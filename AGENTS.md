@@ -4,7 +4,7 @@
 
 Gembo is a cryptocurrency exchange monitoring platform. Monorepo with two components:
 
-- **Backend** (`backend/`): Go 1.25, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `exchange-probe`, `create-user`, and `ccxt-raw-positions`.
+- **Backend** (`backend/`): Go 1.25, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `exchange-probe`, `e2e-public`, `create-user`, and `ccxt-raw-positions`.
 - **Frontend** (`frontend/`): TypeScript, Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui v4. Dashboards for tickers and exchange data.
 
 Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only) and watches positions via WebSocket.
@@ -34,6 +34,9 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make arbitrage-worker` | Build arbitrage worker only |
 | `make position-manager` | Build position manager only |
 | `make test` | Run all Go tests (`go test ./...`) |
+| `make test-integration` | Bybit public API integration tests (`-tags integration`); needs non-US egress; rewrites the recorded fixtures |
+| `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e (issue #7): starts Redis + collector + API with no credentials and checks what the API serves. Default `MODE=live` (non-US egress); `MODE=replay` uses the recorded fixtures. Needs `redis-server`. See `backend/cmd/e2e-public/README.md` |
+| `make test-e2e` | Process-level negative tests for `e2e-public`: doctored fixtures must fail (`-tags e2e`; needs `redis-server`) |
 | `make lint` | Run `golangci-lint run ./...` (default config, no `.golangci.yml`) |
 | `make vet` | Run `go vet ./...` |
 | `make tidy` | Run `go mod tidy` |
@@ -44,9 +47,12 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make run-position-manager` | Build + run position manager |
 | `make docker-build` | Build a Docker image per service binary from `deployments/Dockerfile` |
 | `make docker-build-ci-egress-probe` | Build the `exchange-probe` image used only by the non-US egress CI job (`infra/ci-egress/`, issue #4) |
+| `make docker-build-e2e-public` | Build the `e2e-public` image (e2e command + collector + API + `redis-server`) used only by the live e2e job on the non-US egress runner (`.github/workflows/e2e-live.yml`, issue #7) |
 | `make docker-up` / `docker-down` | Full stack via docker-compose |
 
-The CLI tools `exchange-probe`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except `exchange-probe`, which also has a container image (`make docker-build-ci-egress-probe`) solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. Neither tool runs as a long-lived service.
+The CLI tools `exchange-probe`, `e2e-public`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except two. `exchange-probe` has a container image (`make docker-build-ci-egress-probe`) and `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), each solely so the non-US egress CI jobs (`infra/ci-egress/`) can run them as Cloud Run Jobs. None runs as a long-lived service.
+
+The replay collector that `make e2e-public MODE=replay` uses is built with the `e2ereplay` build tag (`internal/exchanges/replay_on.go`) and exists only as `bin/e2e/market-data-collector-replay`. No production build, `make build` target or Docker image may include it; do not add that tag anywhere else.
 
 **Running a single test:**
 ```bash
@@ -69,7 +75,7 @@ No test framework is configured in the frontend.
 
 ### Project layout
 
-- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `exchange-probe/`, `create-user/`, `ccxt-raw-positions/`
+- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `create-user/`, `ccxt-raw-positions/`
 - `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo`

@@ -58,3 +58,19 @@ variable "labels" {
     purpose = "ci-egress"
   }
 }
+
+variable "e2e_placeholder_image" {
+  description = <<-EOT
+    Image the live e2e Cloud Run Job is created with, before the e2e-live
+    workflow has pushed a real one. The workflow replaces it on every run and
+    Terraform ignores later changes to it. Google's public sample job image.
+  EOT
+  type        = string
+  default     = "us-docker.pkg.dev/cloudrun/container/job:latest"
+}
+
+variable "e2e_timeout_seconds" {
+  description = "Hard timeout for one live e2e execution (stack start plus a 60 s observation window)."
+  type        = number
+  default     = 900
+}

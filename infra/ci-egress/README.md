@@ -220,6 +220,67 @@ Cloud Run execution (`gcloud run jobs executions list --job=ci-egress-probe
 --region=europe-west1` should only ever show finished executions, never a
 running one outside an active workflow run).
 
+## Live public-data e2e (issue #7)
+
+A second Cloud Run Job, `ci-egress-e2e-public`, runs `e2e-public -mode live`
+(`backend/cmd/e2e-public/README.md`): a throwaway Redis plus the real collector
+and API against the real Bybit public endpoints, with no credentials. It lives
+in the same non-production project, region and service account as the probe job.
+
+Unlike the probe job, its image is **not** built by hand. `.github/workflows/e2e-live.yml`
+builds one image per commit (`backend/deployments/Dockerfile`, target `e2e-public`),
+pushes it to the registry above, points the job at it, and executes it, so each
+verdict is about exactly the commit that triggered it. That needs two
+permissions the probe job does not, both added by this configuration and both
+worth reviewing:
+
+- `roles/artifactregistry.writer` for the runner service account on the
+  `ci-egress` repository only (push the per-commit image).
+- `roles/iam.serviceAccountUser` for the runner service account on itself
+  (Cloud Run requires `actAs` on a job's service account to update the job).
+
+The workflow only runs from `main`, behind the `ci-egress` environment, and the
+service account still has no exchange or account credentials and no other
+project access.
+
+Owner actions, after the steps above (this configuration is **written, not
+applied**; `terraform fmt -check` passes, but `terraform validate` and
+`terraform plan` have not been run because the agent has no provider registry or
+GCP access):
+
+1. `terraform plan` and `terraform apply` the new job and bindings. No image has
+   to exist first; the job is created with Google's public sample image and
+   Terraform ignores later image changes.
+2. Add two variables scoped to the **`ci-egress` environment**:
+
+   ```bash
+   gh variable set CI_EGRESS_E2E_JOB_NAME --env ci-egress \
+     --body "$(terraform output -raw e2e_cloud_run_job_name)" --repo zeroclap/gembo
+   gh variable set CI_EGRESS_E2E_IMAGE_REPO --env ci-egress \
+     --body "$(terraform output -raw e2e_image_repository)" --repo zeroclap/gembo
+   ```
+
+3. Run it once and link the run on issue #7, then once with a forced failure to
+   demonstrate the issue path:
+
+   ```bash
+   gh workflow run e2e-live.yml --repo zeroclap/gembo
+   gh workflow run e2e-live.yml --repo zeroclap/gembo -f force_failure=true -f report_issue=true
+   ```
+
+   The second run executes the job with `-max-ticker-age=1ns`, which must fail,
+   and opens (or comments on) an issue labelled `e2e-live-failure` with the
+   evidence. Close that issue afterwards.
+
+**Not implemented: live runs on pull requests.** Issue #7 asks for the live e2e
+on PRs that touch exchange, collector or store code. It cannot run there as the
+egress job is designed in #4: the job executes a prebuilt image from an
+environment that only admits `main`. Running PR code live would need per-PR
+images and an environment policy that admits PR branches, which gives PR code
+(including from branches in this repository) egress from the project. That is an
+owner decision, so the live e2e runs after merge instead (push to `main` and a
+daily schedule), and the deterministic replay e2e gates every PR in `ci.yml`.
+
 ## Acceptance criteria from issue #4
 
 - [ ] `terraform plan` output attached to the PR — blocked on the owner

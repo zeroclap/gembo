@@ -75,6 +75,44 @@ jobs:
         # still supports go1.25.
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 
+  # Deterministic end-to-end check of the public market-data pipeline (issue
+  # #7): real redis-server, market-data-collector and api, fed from the Bybit
+  # fixtures recorded by the integration tests instead of the network. No
+  # exchange or account credentials, no Postgres, a random JWT secret per run.
+  # The live counterpart runs on the non-US egress job (e2e-live.yml).
+  e2e-replay:
+    name: E2E replay (Bybit public data, recorded fixtures)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install redis-server
+        run: |
+          command -v redis-server >/dev/null || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends redis-server
+          }
+          redis-server --version
+      - name: go vet (build-tagged e2e files)
+        working-directory: backend
+        # The default `go vet ./...` does not compile files behind these tags.
+        run: go vet -tags "e2e e2ereplay" ./cmd/e2e-public/... ./internal/e2epublic/... ./internal/exchanges/...
+      - name: make e2e-public (replay)
+        working-directory: backend
+        run: make e2e-public EXCHANGE=bybit MODE=replay
+      - name: Doctored fixtures must fail (stale feed, zero bid, missing BTC, ...)
+        working-directory: backend
+        env:
+          E2E_BIN_DIR: ${{ github.workspace }}/backend/bin/e2e
+        run: make test-e2e
+
   frontend:
     name: Frontend (lint, typecheck)
     needs: changes

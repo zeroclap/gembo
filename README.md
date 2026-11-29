@@ -29,6 +29,7 @@ gembo/
 | `arbitrage-worker` | Computes spread and funding opportunities from Redis | none |
 | `api` | REST + WebSocket API (JWT auth; Postgres optional for read-only data) | API secret |
 | `exchange-probe` | Live check of public exchange endpoints | none |
+| `e2e-public` | Starts Redis + collector + API and verifies the served public market data (live or replay) | none |
 | `account-data-collector` | Positions, balances, funding payments | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
 | `create-user` | Creates an API user in Postgres | DB |
@@ -49,6 +50,7 @@ make run-market-data-collector     # public data only, no credentials
 make run-arbitrage-worker
 make run-api
 go run ./cmd/exchange-probe -exchanges bybit -symbols BTC/USDT:USDT -ws
+make e2e-public EXCHANGE=bybit     # is Bybit's market data correct and fresh right now? (needs redis-server)
 ```
 
 Bybit and Binance block US IP addresses.
@@ -60,6 +62,7 @@ Bybit and Binance block US IP addresses.
 | `make build` | Build the five service binaries into `bin/` |
 | `make <binary>` / `make run-<binary>` | Build / build and run one of `market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager` |
 | `make test` / `vet` / `lint` / `tidy` | Tests, `go vet`, golangci-lint, `go mod tidy` |
+| `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e; see [`backend/cmd/e2e-public/README.md`](backend/cmd/e2e-public/README.md) |
 | `make clean` | Remove build artifacts |
 | `make docker-build` / `docker-up` / `docker-down` | Docker images and compose stack |
 
