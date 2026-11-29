@@ -1,11 +1,19 @@
 .PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
-        tidy lint vet test test-integration clean \
+        tidy lint vet test test-integration test-e2e e2e-public e2e-public-build clean \
         docker-build docker-build-ci-egress-probe \
         up down
 
 BIN_DIR  := bin
 COMPOSE  := deployments/docker-compose.yml
+
+# e2e-public (issue #7). EXCHANGE and MODE are the operator-facing knobs;
+# E2E_ARGS passes any other e2e-public flag (see `go run ./cmd/e2e-public -h`).
+EXCHANGE   ?= bybit
+MODE       ?= live
+E2E_ARGS   ?=
+E2E_BIN    := $(BIN_DIR)/e2e
+COMMIT     := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
 # ---- local build -------------------------------------------------------
 
@@ -63,11 +71,36 @@ test:
 test-integration:
 	go test -tags integration -v ./internal/exchanges/bybit/...
 
+# Process-level negative tests for e2e-public: doctored fixtures (stale feed,
+# zero bid, missing BTC, ...) must make the replay e2e fail. Builds its own
+# binaries and needs redis-server in PATH. Never run by `make test`.
+test-e2e:
+	go test -tags e2e -count=1 -timeout 15m -v ./internal/e2epublic/...
+
 lint:
 	golangci-lint run ./...
 
 clean:
 	rm -rf $(BIN_DIR)
+
+# ---- e2e: public market data (issue #7) ----------------------------------
+#
+#   make e2e-public EXCHANGE=bybit              live: real exchange, needs non-US egress
+#   make e2e-public EXCHANGE=bybit MODE=replay  replay: recorded fixtures, no network
+#
+# Both need redis-server in PATH and use no exchange or account credentials.
+# The replay collector is built with the e2ereplay tag into its own file, so
+# nothing under bin/ or in any Docker image can serve recorded data by mistake.
+
+e2e-public-build:
+	@mkdir -p $(E2E_BIN)
+	go build -trimpath -ldflags="-s -w" -o $(E2E_BIN)/api ./cmd/api
+	go build -trimpath -ldflags="-s -w" -o $(E2E_BIN)/market-data-collector ./cmd/market-data-collector
+	go build -trimpath -tags e2ereplay -ldflags="-s -w" -o $(E2E_BIN)/market-data-collector-replay ./cmd/market-data-collector
+	go build -trimpath -ldflags="-s -w -X main.commit=$(COMMIT)" -o $(BIN_DIR)/e2e-public ./cmd/e2e-public
+
+e2e-public: e2e-public-build
+	./$(BIN_DIR)/e2e-public -exchange $(EXCHANGE) -mode $(MODE) -bin-dir $(E2E_BIN) $(E2E_ARGS)
 
 # ---- docker (production/CI) --------------------------------------------
 

@@ -1,0 +1,309 @@
+package e2epublic
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+const (
+	btc = "BTC/USDT:USDT"
+	eth = "ETH/USDT:USDT"
+)
+
+var t0 = time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
+
+func dec(s string) decimal.Decimal { return decimal.RequireFromString(s) }
+
+func testSpec() Spec {
+	s := DefaultSpec("bybit")
+	s.Window = time.Second
+	return s
+}
+
+func goodMarket(symbol string) *domain.Market {
+	base, quote, settle, _ := splitPerpSymbol(symbol)
+	return &domain.Market{
+		ExchangeID: "bybit", Symbol: symbol, BaseAsset: base, QuoteAsset: quote, SettleAsset: settle,
+		MarketType: domain.MarketTypePerpetual, Active: true,
+		TakerFee: dec("0.0006"), MakerFee: dec("0.0001"), ContractSize: dec("1"),
+	}
+}
+
+// goodTickerObs is a fresh, valid reading taken at `at`.
+func goodTickerObs(symbol string, at time.Time) TickerObs {
+	src := at.Add(-300 * time.Millisecond)
+	return TickerObs{Symbol: symbol, At: at, View: TickerView{
+		Ticker: domain.Ticker{
+			ExchangeID: "bybit", Symbol: symbol, Bid: dec("100.1"), Ask: dec("100.2"),
+			SourceTime: src, ReceivedAt: src.Add(40 * time.Millisecond),
+		},
+		AgeMs: 300, Valid: true, Usable: true,
+	}}
+}
+
+func goodFundingObs(symbol string, at time.Time) FundingObs {
+	fetched := at.Add(-5 * time.Second)
+	return FundingObs{Symbol: symbol, At: at, View: FundingView{
+		FundingRate: domain.FundingRate{
+			ExchangeID: "bybit", Symbol: symbol, Rate: dec("0.0001"), IntervalHours: 8,
+			NextFundingTime: at.Add(3 * time.Hour), FetchedAt: fetched, UpdatedAt: fetched,
+		},
+		AgeMs: 5000,
+	}}
+}
+
+func kinds(vs []Violation) []string {
+	out := make([]string, len(vs))
+	for i, v := range vs {
+		out[i] = v.Kind
+	}
+	return out
+}
+
+func hasKind(vs []Violation, kind string) bool {
+	for _, v := range vs {
+		if v.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCheckMarket(t *testing.T) {
+	spec := testSpec()
+	tests := []struct {
+		name   string
+		mutate func(*domain.Market)
+		nilMkt bool
+		want   string // expected violation kind; empty = pass
+	}{
+		{name: "good"},
+		{name: "missing", nilMkt: true, want: KindMarketMissing},
+		{name: "inactive", mutate: func(m *domain.Market) { m.Active = false }, want: KindMarketInactive},
+		{name: "spot", mutate: func(m *domain.Market) { m.MarketType = domain.MarketTypeSpot }, want: KindMarketType},
+		{name: "zero contract size", mutate: func(m *domain.Market) { m.ContractSize = decimal.Zero }, want: KindContractSize},
+		{name: "zero taker fee", mutate: func(m *domain.Market) { m.TakerFee = decimal.Zero }, want: KindFees},
+		{name: "zero maker fee", mutate: func(m *domain.Market) { m.MakerFee = decimal.Zero }, want: KindFees},
+		{name: "wrong base asset", mutate: func(m *domain.Market) { m.BaseAsset = "ETH" }, want: KindIdentity},
+		{name: "wrong exchange", mutate: func(m *domain.Market) { m.ExchangeID = "okx" }, want: KindIdentity},
+		{name: "wrong symbol", mutate: func(m *domain.Market) { m.Symbol = eth }, want: KindIdentity},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := goodMarket(btc)
+			if tt.mutate != nil {
+				tt.mutate(m)
+			}
+			if tt.nilMkt {
+				m = nil
+			}
+			vs := CheckMarket(spec, btc, m)
+			if tt.want == "" {
+				if len(vs) != 0 {
+					t.Fatalf("want pass, got %v", vs)
+				}
+				return
+			}
+			if !hasKind(vs, tt.want) {
+				t.Fatalf("want kind %q, got %v", tt.want, kinds(vs))
+			}
+		})
+	}
+}
+
+func TestCheckTicker(t *testing.T) {
+	spec := testSpec()
+	tests := []struct {
+		name   string
+		mutate func(*TickerObs)
+		want   string // expected violation kind; empty = pass
+	}{
+		{name: "good"},
+		{name: "zero bid", mutate: func(o *TickerObs) {
+			o.View.Bid = decimal.Zero
+			o.View.Valid, o.View.Usable = false, false
+		}, want: KindBidNotPositive},
+		{name: "zero ask", mutate: func(o *TickerObs) {
+			o.View.Ask = decimal.Zero
+			o.View.Valid, o.View.Usable = false, false
+		}, want: KindAskNotPositive},
+		{name: "crossed", mutate: func(o *TickerObs) {
+			o.View.Bid, o.View.Ask = dec("101"), dec("100")
+			o.View.Valid, o.View.Usable = false, false
+		}, want: KindCrossed},
+		{name: "locked", mutate: func(o *TickerObs) {
+			o.View.Bid, o.View.Ask = dec("100"), dec("100")
+			o.View.Valid, o.View.Usable = false, false
+		}, want: KindCrossed},
+		{name: "no source time", mutate: func(o *TickerObs) {
+			o.View.SourceTime = time.Time{}
+			o.View.Valid, o.View.Usable = false, false
+		}, want: KindNoSourceTime},
+		{name: "source time in future", mutate: func(o *TickerObs) {
+			o.View.SourceTime = o.At.Add(time.Minute)
+			o.View.Valid, o.View.Usable = false, false
+		}, want: KindSourceFuture},
+		{name: "stale feed", mutate: func(o *TickerObs) {
+			o.View.SourceTime = o.At.Add(-5 * time.Minute)
+			o.View.Stale, o.View.Usable = true, false
+		}, want: KindStale},
+		{name: "wrong symbol", mutate: func(o *TickerObs) { o.View.Symbol = eth }, want: KindIdentity},
+		{name: "wrong exchange", mutate: func(o *TickerObs) { o.View.ExchangeID = "okx" }, want: KindIdentity},
+		{name: "api calls a stale quote fresh", mutate: func(o *TickerObs) {
+			o.View.SourceTime = o.At.Add(-5 * time.Minute)
+			o.View.Stale, o.View.Usable = false, true // API lies
+		}, want: KindFlagMismatch},
+		{name: "api calls a zero bid valid", mutate: func(o *TickerObs) {
+			o.View.Bid = decimal.Zero // flags left valid/usable
+		}, want: KindFlagMismatch},
+		{name: "api refuses a good quote", mutate: func(o *TickerObs) {
+			o.View.Valid, o.View.Usable = false, false
+		}, want: KindFlagMismatch},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := goodTickerObs(btc, t0)
+			if tt.mutate != nil {
+				tt.mutate(&o)
+			}
+			vs := CheckTicker(spec, o)
+			if tt.want == "" {
+				if len(vs) != 0 {
+					t.Fatalf("want pass, got %v", vs)
+				}
+				return
+			}
+			if !hasKind(vs, tt.want) {
+				t.Fatalf("want kind %q, got %v", tt.want, kinds(vs))
+			}
+		})
+	}
+}
+
+func TestCheckTickerStaleBoundaryDoesNotFlapFlags(t *testing.T) {
+	spec := testSpec()
+	// Age is 200 ms past the threshold by our clock; the API sampled its clock
+	// slightly earlier and says "not stale yet". That is clock skew between two
+	// reads, not an API bug.
+	o := goodTickerObs(btc, t0)
+	o.View.SourceTime = o.At.Add(-spec.MaxTickerAge - 200*time.Millisecond)
+	o.View.Stale, o.View.Usable = false, true
+
+	vs := CheckTicker(spec, o)
+
+	if !hasKind(vs, KindStale) {
+		t.Fatalf("want the ticker reported stale, got %v", kinds(vs))
+	}
+	if hasKind(vs, KindFlagMismatch) {
+		t.Fatalf("boundary sampling must not raise %s: %v", KindFlagMismatch, vs)
+	}
+}
+
+func TestCheckFunding(t *testing.T) {
+	spec := testSpec()
+	tests := []struct {
+		name   string
+		mutate func(*FundingObs)
+		want   string
+	}{
+		{name: "good"},
+		{name: "unknown interval", mutate: func(o *FundingObs) { o.View.IntervalHours = 0 }, want: KindIntervalUnknown},
+		{name: "unknown next time", mutate: func(o *FundingObs) { o.View.NextFundingTime = time.Time{} }, want: KindNextTimeMissing},
+		{name: "next time before fetch", mutate: func(o *FundingObs) {
+			o.View.NextFundingTime = o.View.FetchedAt.Add(-time.Minute)
+		}, want: KindNextTimePast},
+		{name: "next time beyond interval", mutate: func(o *FundingObs) {
+			o.View.NextFundingTime = o.View.FetchedAt.Add(20 * time.Hour)
+		}, want: KindNextBeyond},
+		{name: "stale fetch", mutate: func(o *FundingObs) {
+			o.View.FetchedAt = o.At.Add(-10 * time.Minute)
+			o.View.NextFundingTime = o.At.Add(time.Hour)
+		}, want: KindFundingStale},
+		{name: "fetched in the future", mutate: func(o *FundingObs) {
+			o.View.FetchedAt = o.At.Add(time.Hour)
+		}, want: KindFundingFuture},
+		{name: "rate unit corruption", mutate: func(o *FundingObs) { o.View.Rate = dec("4") }, want: KindRateOutOfBounds},
+		{name: "wrong symbol", mutate: func(o *FundingObs) { o.View.Symbol = eth }, want: KindIdentity},
+		{name: "legacy row without fetched_at uses updated_at", mutate: func(o *FundingObs) {
+			o.View.FetchedAt = time.Time{}
+		}},
+		{name: "no fetch time at all", mutate: func(o *FundingObs) {
+			o.View.FetchedAt, o.View.UpdatedAt = time.Time{}, time.Time{}
+		}, want: KindFundingStale},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := goodFundingObs(btc, t0)
+			if tt.mutate != nil {
+				tt.mutate(&o)
+			}
+			vs := CheckFunding(spec, o)
+			if tt.want == "" {
+				if len(vs) != 0 {
+					t.Fatalf("want pass, got %v", vs)
+				}
+				return
+			}
+			if !hasKind(vs, tt.want) {
+				t.Fatalf("want kind %q, got %v", tt.want, kinds(vs))
+			}
+		})
+	}
+}
+
+// A run that straddles a funding timestamp sees a row whose next funding time
+// passed seconds ago but which was fetched before it. That is poll lag inside
+// the staleness allowance, not a data fault.
+func TestCheckFundingNextTimeJustPassedAfterFetchIsFine(t *testing.T) {
+	spec := testSpec()
+	o := goodFundingObs(btc, t0)
+	o.View.FetchedAt = t0.Add(-40 * time.Second)
+	o.View.UpdatedAt = o.View.FetchedAt
+	o.View.NextFundingTime = t0.Add(-10 * time.Second) // passed, but after the fetch
+
+	if vs := CheckFunding(spec, o); len(vs) != 0 {
+		t.Fatalf("want pass, got %v", vs)
+	}
+}
+
+func TestTotalsClassification(t *testing.T) {
+	spec := testSpec()
+	var tot Totals
+	good := goodTickerObs(btc, t0).View.Ticker
+	stale := good
+	stale.SourceTime = t0.Add(-time.Hour)
+	zero := good
+	zero.Bid = decimal.Zero
+
+	for _, tk := range []domain.Ticker{good, stale, zero} {
+		tot.classifyTicker(spec, tk, t0)
+	}
+	if tot.Tickers != 3 || tot.TickersValid != 1 || tot.TickersStale != 1 || tot.TickersInvalid != 1 {
+		t.Fatalf("totals = %+v", tot)
+	}
+
+	known := goodFundingObs(btc, t0).View.FundingRate
+	unknown := known
+	unknown.IntervalHours = 0
+	half := known
+	half.NextFundingTime = time.Time{}
+
+	if v := tot.classifyFunding(known); v != nil {
+		t.Fatalf("known row flagged: %v", v)
+	}
+	if v := tot.classifyFunding(unknown); v != nil {
+		t.Fatalf("explicitly unknown interval must be allowed outside required symbols: %v", v)
+	}
+	v := tot.classifyFunding(half)
+	if v == nil || v.Kind != KindHalfKnown || !strings.Contains(v.Detail, "8h") {
+		t.Fatalf("half-known row must be flagged, got %v", v)
+	}
+	if tot.Funding != 3 || tot.FundingKnown != 1 || tot.FundingUnknown != 1 || tot.FundingHalfKnown != 1 {
+		t.Fatalf("totals = %+v", tot)
+	}
+}
