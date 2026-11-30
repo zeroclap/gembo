@@ -52,6 +52,35 @@ func usableTickers(logger *slog.Logger, exchangeID string, tickers []domain.Tick
 	return out
 }
 
+// knownIntervalFunding returns the funding rates whose settlement interval is
+// known (interval_hours > 0). A rate is a per-interval payment, so without the
+// interval it cannot be compared with another venue's rate or annualised;
+// guessing one (for example 8h) fabricates spreads. Rows dropped here are
+// logged at Warn per exchange, like invalid tickers, so a venue that reports no
+// interval is visible instead of silently producing no opportunities.
+func knownIntervalFunding(logger *slog.Logger, exchangeID string, rates []domain.FundingRate) []domain.FundingRate {
+	out := make([]domain.FundingRate, 0, len(rates))
+	var firstUnknownSymbol string
+	for _, fr := range rates {
+		if !fr.HasKnownInterval() {
+			if firstUnknownSymbol == "" {
+				firstUnknownSymbol = fr.Symbol
+			}
+			continue
+		}
+		out = append(out, fr)
+	}
+	if unknown := len(rates) - len(out); unknown > 0 {
+		logger.Warn("dropped funding rates with unknown interval",
+			"exchange", exchangeID,
+			"unknown_interval", unknown,
+			"kept", len(out),
+			"first_symbol", firstUnknownSymbol,
+		)
+	}
+	return out
+}
+
 // freshFunding returns the funding rates fetched within the policy's max age.
 func freshFunding(logger *slog.Logger, exchangeID string, rates []domain.FundingRate, now time.Time, p domain.QualityPolicy) []domain.FundingRate {
 	out := make([]domain.FundingRate, 0, len(rates))

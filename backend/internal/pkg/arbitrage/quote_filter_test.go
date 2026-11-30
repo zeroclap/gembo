@@ -62,3 +62,42 @@ func TestUsableTickers_StaleOnlyDoesNotWarn(t *testing.T) {
 		t.Errorf("plain staleness must not warn, got:\n%s", buf.String())
 	}
 }
+
+func TestKnownIntervalFunding_DropsAndWarnsOnUnknownInterval(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	got := knownIntervalFunding(logger, "htx", []domain.FundingRate{
+		{Symbol: "A", IntervalHours: 8},
+		{Symbol: "B", IntervalHours: 0},
+		{Symbol: "C", IntervalHours: -1},
+		{Symbol: "D", IntervalHours: 1},
+	})
+
+	if len(got) != 2 || got[0].Symbol != "A" || got[1].Symbol != "D" {
+		t.Fatalf("kept = %+v, want A and D", got)
+	}
+	out := buf.String()
+	for _, want := range []string{"level=WARN", "exchange=htx", "unknown_interval=2", "kept=2", "first_symbol=B"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in log, got:\n%s", want, out)
+		}
+	}
+}
+
+func TestKnownIntervalFunding_AllKnownIsSilent(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	got := knownIntervalFunding(logger, "bybit", []domain.FundingRate{
+		{Symbol: "A", IntervalHours: 8},
+		{Symbol: "B", IntervalHours: 4},
+	})
+
+	if len(got) != 2 {
+		t.Fatalf("kept = %+v, want both", got)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("nothing dropped, expected no log output, got:\n%s", buf.String())
+	}
+}

@@ -536,3 +536,123 @@ func TestRecompute_ExcludesStaleAndInvalidQuotes(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeRate8h(t *testing.T) {
+	tests := []struct {
+		name     string
+		rate     string
+		interval int
+		want     string
+		wantOK   bool
+	}{
+		{"8h is unchanged", "0.0001", 8, "0.0001", true},
+		{"4h covers half the period", "0.0001", 4, "0.0002", true},
+		{"1h covers an eighth of the period", "0.0001", 1, "0.0008", true},
+		{"unknown interval is not normalized", "0.0001", 0, "0", false},
+		{"negative interval is not normalized", "0.0001", -4, "0", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := normalizeRate8h(d(tc.rate), tc.interval)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			if !got.Equal(d(tc.want)) {
+				t.Errorf("rate8h = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestComputePair_UnknownIntervalProducesNoOpportunity(t *testing.T) {
+	sym := "BTC/USDT:USDT"
+	build := func(exchange, rate string, interval int) *exchangeData {
+		return &exchangeData{
+			funding: map[string]domain.FundingRate{sym: makeFundingRate(exchange, sym, rate, interval)},
+			tickers: map[string]domain.Ticker{sym: makeTicker(exchange, sym)},
+			markets: map[string]domain.Market{sym: makeMarket(exchange, sym)},
+		}
+	}
+	calc := NewCalculator(nil, slog.Default())
+	now := time.Now().UTC()
+
+	tests := []struct {
+		name         string
+		intA, intB   int
+		wantProduced bool
+	}{
+		{"both known", 8, 4, true},
+		{"first unknown", 0, 8, false},
+		{"second unknown", 8, 0, false},
+		{"both unknown", 0, 0, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// A large rate on the unknown side is what produced the baseline's
+			// bogus "apr 604.87"; it must never turn into an opportunity.
+			arb := calc.computePair(sym, "binance", "htx", build("binance", "0.0001", tc.intA), build("htx", "0.0100", tc.intB), now)
+			if (arb != nil) != tc.wantProduced {
+				t.Fatalf("produced = %v, want %v", arb != nil, tc.wantProduced)
+			}
+		})
+	}
+}
+
+func TestRecompute_ExcludesUnknownFundingInterval(t *testing.T) {
+	sym := "BTC/USDT:USDT"
+	exchanges := []string{"binance", "htx"}
+
+	run := func(t *testing.T, htxInterval int) *mockStore {
+		t.Helper()
+		st := newMockStore()
+		calc := NewCalculator(st, slog.Default())
+		st.mu.Lock()
+		st.fundingRates["binance"] = []domain.FundingRate{makeFundingRate("binance", sym, "0.0001", 8)}
+		st.fundingRates["htx"] = []domain.FundingRate{makeFundingRate("htx", sym, "0.0100", htxInterval)}
+		st.tickers["binance"] = []domain.Ticker{makeTicker("binance", sym)}
+		st.tickers["htx"] = []domain.Ticker{makeTicker("htx", sym)}
+		st.markets["binance"] = []domain.Market{makeMarket("binance", sym)}
+		st.markets["htx"] = []domain.Market{makeMarket("htx", sym)}
+		st.mu.Unlock()
+
+		if err := calc.Recompute(context.Background(), exchanges); err != nil {
+			t.Fatalf("recompute: %v", err)
+		}
+		return st
+	}
+
+	t.Run("unknown interval", func(t *testing.T) {
+		st := run(t, 0)
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if len(st.arbitrages) != 0 {
+			t.Fatalf("expected no arbitrage from an unknown interval, got %d", len(st.arbitrages))
+		}
+	})
+
+	t.Run("known interval is still produced", func(t *testing.T) {
+		st := run(t, 8)
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if len(st.arbitrages) != 1 {
+			t.Fatalf("expected 1 arbitrage, got %d", len(st.arbitrages))
+		}
+	})
+}
+
+func TestComputeFullLoop_UnknownIntervalIsEmptyAndTerminates(t *testing.T) {
+	long := domain.ArbitrageLeg{ExchangeID: "binance", IntervalHours: 0, FundingRate: d("0.0001")}
+	short := domain.ArbitrageLeg{ExchangeID: "bybit", IntervalHours: 8, FundingRate: d("0.0005")}
+
+	done := make(chan domain.FullLoopInfo, 1)
+	go func() { done <- computeFullLoop(long, short) }()
+
+	select {
+	case got := <-done:
+		if got.DurationHours != 0 || len(got.Payments) != 0 || !got.NetPctPerLoop.IsZero() {
+			t.Errorf("expected an empty loop, got %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("computeFullLoop did not return for an unknown interval")
+	}
+}
