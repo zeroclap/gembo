@@ -2,7 +2,7 @@
 
 # ---- deps: download modules and pre-compile the heavy ccxt dependency ----
 # This layer is only invalidated when go.mod/go.sum change, not on source edits.
-FROM golang:1.25-alpine AS deps
+FROM golang:1.26-alpine AS deps
 
 WORKDIR /src
 

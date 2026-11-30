@@ -68,7 +68,7 @@ services:
   # in go.mod into the shared cache volumes. All services depend on it so deps
   # are only built once rather than in parallel per service.
   deps:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     working_dir: /src
     volumes:
       - ..:/src
@@ -86,7 +86,7 @@ services:
   # Market data collectors: one per exchange for isolation and independent restarts.
   # Each instance uses the EXCHANGES env var to limit to a single exchange.
   market-data-collector-bybit:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -109,7 +109,7 @@ services:
     restart: unless-stopped
 
   market-data-collector-okx:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -132,7 +132,7 @@ services:
     restart: unless-stopped
 
   market-data-collector-binance:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -155,7 +155,7 @@ services:
     restart: unless-stopped
 
   market-data-collector-gate:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -180,7 +180,7 @@ services:
       - "6060:6060" # pprof
 
   market-data-collector-htx:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -203,7 +203,7 @@ services:
     restart: unless-stopped
 
   market-data-collector-aster:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -227,7 +227,7 @@ services:
 
   # Account data collector: positions/balances/funding via WebSocket. Requires API credentials.
   account-data-collector:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -252,7 +252,7 @@ services:
     restart: unless-stopped
 
   api:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -280,7 +280,7 @@ services:
     restart: unless-stopped
 
   arbitrage-worker:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
@@ -302,7 +302,7 @@ services:
     restart: unless-stopped
 
   position-manager:
-    image: golang:1.25-alpine
+    image: golang:1.26-alpine
     networks: [gembo]
     working_dir: /src
     volumes:
