@@ -2,7 +2,7 @@
 
 Is an exchange's public perpetual market data (markets, top-of-book tickers,
 funding rates) **correct and fresh right now**, as served by Gembo? One command
-answers that, and the same command gates PRs and runs on a schedule.
+answers that, and the same command gates PRs (replay) and runs after merge (live).
 
 ```bash
 cd backend
@@ -58,7 +58,7 @@ tickers when read, and the exchange-to-collector lag
 also lists each violation with a count and keeps the tail of the process logs.
 The lag and age distributions are the measurement that issue #6 asks for to
 settle `quote_quality.max_ticker_age`, which is still the provisional product
-default (10 s); scheduled runs accumulate it.
+default (10 s); live runs accumulate it.
 
 ## Modes
 
@@ -131,8 +131,9 @@ To re-record fixtures, run the integration tests from non-US egress
   on every PR and push to `main`, on a hosted runner.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
   (`infra/ci-egress/`), built from the commit under test, on push to `main` for
-  code the e2e covers and daily. A failed scheduled run opens or updates an issue
-  labelled `e2e-live-failure` with the evidence. It does not run on PRs; see
+  code the e2e covers and on manual dispatch. There is no schedule. A failed run
+  dispatched with `report_issue=true` opens or updates an issue labelled
+  `e2e-live-failure` with the evidence. It does not run on PRs; see
   `infra/ci-egress/README.md`.
 
 ## Not covered

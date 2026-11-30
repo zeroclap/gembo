@@ -11,15 +11,19 @@ name: E2E live (Bybit public data, non-US egress)
 # Each run builds an image from the commit being tested, pushes it, points the
 # job at it and executes it, so the verdict is about exactly that commit.
 #
-# Triggers: push to main (touching code the e2e covers), a daily schedule, and
-# manual dispatch. It does NOT run on pull requests: like ci-egress.yml, the job
-# lives behind the main-only "ci-egress" environment and executes a prebuilt
-# image, so PR code cannot be run live without per-PR images and a relaxed
-# environment policy. That is an owner decision; see infra/ci-egress/README.md.
-# The deterministic replay e2e runs on every PR in ci.yml.
+# Triggers: push to main (touching code the e2e covers) and manual dispatch.
+# There is no schedule (disabled by the owner); to bring it back, add a
+# `schedule:` trigger and `github.event_name == 'schedule' ||` to the failure
+# issue step's condition below.
 #
-# A failed scheduled run opens, or comments on, a GitHub issue labelled
-# "e2e-live-failure" with the evidence summary.
+# It does NOT run on pull requests: like ci-egress.yml, the job lives behind
+# the main-only "ci-egress" environment and executes a prebuilt image, so PR
+# code cannot be run live without per-PR images and a relaxed environment
+# policy. That is an owner decision; see infra/ci-egress/README.md. The
+# deterministic replay e2e runs on every PR in ci.yml.
+#
+# A failed manual run dispatched with report_issue=true opens, or comments on,
+# a GitHub issue labelled "e2e-live-failure" with the evidence summary.
 #
 # Requires, in addition to what ci-egress.yml needs (infra/ci-egress/README.md):
 #   - `terraform apply` of the e2e job and its IAM bindings (issue #7 changes).
@@ -27,8 +31,6 @@ name: E2E live (Bybit public data, non-US egress)
 #     CI_EGRESS_E2E_JOB_NAME and CI_EGRESS_E2E_IMAGE_REPO (terraform outputs).
 
 on:
-  schedule:
-    - cron: "23 4 * * *"
   push:
     branches: [main]
     paths:
@@ -55,7 +57,7 @@ on:
         type: boolean
         default: false
       report_issue:
-        description: "Open or update the failure issue even though this is not a scheduled run"
+        description: "Open or update the failure issue even though this is a manual run"
         type: boolean
         default: false
 
@@ -173,7 +175,7 @@ jobs:
           echo "live e2e passed"
 
       - name: Report the failure as an issue
-        if: failure() && (github.event_name == 'schedule' || inputs.report_issue)
+        if: failure() && inputs.report_issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

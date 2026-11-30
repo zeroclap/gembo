@@ -27,7 +27,7 @@ import (
 // policy (internal/domain/quote_quality.go) so the e2e judges data by the same
 // rule the API and the arbitrage worker apply. They are PROVISIONAL until the
 // Bybit age measurement requested in issue #6 is recorded; every run prints the
-// observed age distribution so that measurement accrues from scheduled runs.
+// observed age distribution so that measurement accrues from live runs.
 const (
 	DefaultMinTickers   = 5
 	DefaultPollInterval = 200 * time.Millisecond

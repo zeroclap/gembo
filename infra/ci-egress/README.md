@@ -65,7 +65,7 @@ per vCPU-second/memory-second of execution only, nothing between runs).
 - Cloud Run Job: 1 vCPU, 512 MiB, timeout up to 300s. A run that completes in
   under a minute (it fetches markets/funding/one WS ticker for two symbols)
   costs a small fraction of a cent. At, say, 50 runs/month (every PR touching
-  exchange/collector code, plus a daily schedule once #7 lands), this is well
+  exchange/collector code, plus the live e2e from #7), this is well
   under $1/month.
 - Artifact Registry: one small (<50 MB) image, a few cents/month for storage.
 - Workload Identity Federation and IAM: no cost.
@@ -278,8 +278,9 @@ egress job is designed in #4: the job executes a prebuilt image from an
 environment that only admits `main`. Running PR code live would need per-PR
 images and an environment policy that admits PR branches, which gives PR code
 (including from branches in this repository) egress from the project. That is an
-owner decision, so the live e2e runs after merge instead (push to `main` and a
-daily schedule), and the deterministic replay e2e gates every PR in `ci.yml`.
+owner decision, so the live e2e runs after merge instead (push to `main` and
+manual dispatch; the daily schedule was disabled), and the deterministic replay
+e2e gates every PR in `ci.yml`.
 
 ## Acceptance criteria from issue #4
 
