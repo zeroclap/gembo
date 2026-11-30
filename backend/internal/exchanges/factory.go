@@ -21,6 +21,10 @@ import (
 // BuildPublicRegistry constructs a base.Registry populated with all enabled
 // exchanges from cfg, configured for public data collection only (no credentials).
 func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry {
+	// Always (nil, false) unless built with the e2ereplay tag; see replay_off.go.
+	if reg, ok := replayRegistry(cfg, logger); ok {
+		return reg
+	}
 	reg := base.NewRegistry()
 	for _, ecfg := range cfg.Exchanges {
 		if !ecfg.Enabled {

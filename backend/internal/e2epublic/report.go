@@ -1,0 +1,122 @@
+package e2epublic
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"time"
+)
+
+// WriteSummary prints the short evidence summary: one block per check area,
+// then the verdict and, on failure, every violation with its count.
+func (r Report) WriteSummary(w io.Writer) {
+	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format+"\n", args...) }
+	ok := func(b bool) string {
+		if b {
+			return "ok  "
+		}
+		return "FAIL"
+	}
+	ms := func(d time.Duration) string { return fmt.Sprintf("%dms", d.Milliseconds()) }
+
+	p("=== e2e-public evidence ===")
+	p("exchange=%s mode=%s commit=%s window=%s elapsed=%s polls=%d",
+		r.Spec.Exchange, r.Mode, orUnknown(r.Commit), r.Spec.Window, r.Elapsed.Round(time.Second), r.Polls)
+	p("required=%s min_tickers=%d max_ticker_age=%s max_funding_age=%s",
+		strings.Join(r.Spec.Symbols, ","), r.Spec.MinTickers, r.Spec.MaxTickerAge, r.Spec.MaxFundingAge)
+
+	p("")
+	p("markets")
+	for _, m := range r.Markets {
+		if m.Market == nil {
+			p("  %s %-15s missing", ok(m.OK), m.Symbol)
+			continue
+		}
+		p("  %s %-15s type=%s active=%v contract_size=%s taker_fee=%s maker_fee=%s",
+			ok(m.OK), m.Symbol, m.Market.MarketType, m.Market.Active, m.Market.ContractSize, m.Market.TakerFee, m.Market.MakerFee)
+	}
+
+	p("tickers (distinct valid observations per symbol; age = exchange timestamp to API read)")
+	for _, t := range r.Tickers {
+		p("  %s %-15s valid=%d (min %d) invalid=%d polls=%d missing=%d age p50=%s p95=%s max=%s | exchange->collector lag p50=%s p95=%s max=%s",
+			ok(t.OK), t.Symbol, t.Valid, r.Spec.MinTickers, t.Invalid, t.Polls, t.Missing,
+			ms(t.AgeAtAPI.P50), ms(t.AgeAtAPI.P95), ms(t.AgeAtAPI.Max),
+			ms(t.RecvLag.P50), ms(t.RecvLag.P95), ms(t.RecvLag.Max))
+		if t.Last != nil {
+			p("       last bid=%s ask=%s source_time=%s", t.Last.Bid, t.Last.Ask, t.Last.SourceTime.Format(time.RFC3339Nano))
+		}
+	}
+
+	p("funding")
+	for _, f := range r.Funding {
+		if f.Last == nil {
+			p("  %s %-15s missing (polls=%d missing=%d)", ok(f.OK), f.Symbol, f.Polls, f.Missing)
+			continue
+		}
+		fr := f.Last.View.FundingRate
+		until := "n/a"
+		if !fr.NextFundingTime.IsZero() {
+			until = fr.NextFundingTime.Sub(f.Last.At).Round(time.Minute).String()
+		}
+		interval := "unknown"
+		if fr.IntervalHours > 0 {
+			interval = fmt.Sprintf("%dh", fr.IntervalHours)
+		}
+		p("  %s %-15s rate=%s interval=%s next_funding_in=%s polls=%d invalid=%d",
+			ok(f.OK), f.Symbol, fr.Rate, interval, until, f.Polls, f.Invalid)
+	}
+
+	p("readback (API value equals the value the collector stored)")
+	if len(r.Readback) == 0 {
+		p("  none performed")
+	}
+	for _, rb := range r.Readback {
+		state := "equal"
+		switch {
+		case rb.Err != "":
+			state = "unavailable: " + rb.Err
+		case !rb.Equal:
+			state = fmt.Sprintf("DIFFERS: %v", rb.Diff)
+		}
+		p("  %s %-8s %-15s attempts=%d %s", ok(rb.Err == "" && rb.Equal), rb.Kind, rb.Symbol, rb.Attempts, state)
+	}
+
+	p("exchange totals (evidence only)")
+	if r.TotalsErr != "" {
+		p("  unavailable: %s", r.TotalsErr)
+	} else {
+		t := r.Totals
+		p("  markets=%d tickers=%d (valid=%d stale=%d invalid=%d) funding=%d (known=%d unknown_interval=%d half_known=%d)",
+			t.Markets, t.Tickers, t.TickersValid, t.TickersStale, t.TickersInvalid,
+			t.Funding, t.FundingKnown, t.FundingUnknown, t.FundingHalfKnown)
+	}
+
+	p("")
+	if r.Passed() {
+		p("RESULT: PASS")
+		return
+	}
+	p("RESULT: FAIL (%d distinct violations)", len(r.Violations))
+	for _, v := range r.Violations {
+		scope := v.Area
+		if v.Symbol != "" {
+			scope += " " + v.Symbol
+		}
+		p("  - [%s] %s x%d: %s", scope, v.Kind, max(v.Count, 1), v.Detail)
+	}
+	if r.Mode == ModeLive {
+		p("hint: live mode needs non-US egress (Bybit and Binance block US IPs); check with `exchange-probe -print-egress`")
+	}
+	if r.LogTail != "" {
+		p("")
+		p("process logs:")
+		p("%s", r.LogTail)
+	}
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
+}

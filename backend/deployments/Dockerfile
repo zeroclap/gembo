@@ -57,6 +57,20 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags="-s -w" -o /out/exchange-probe ./cmd/exchange-probe
 
+# e2e-public (issue #7) runs the real collector and API with a throwaway Redis
+# against the live exchange, so it needs all three binaries. The replay
+# collector (build tag e2ereplay) is deliberately never built here: nothing in
+# any image can serve recorded data.
+FROM deps AS build-e2e-public
+ARG COMMIT=unknown
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags="-s -w" -o /out/market-data-collector ./cmd/market-data-collector && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags="-s -w -X main.commit=${COMMIT}" -o /out/e2e-public ./cmd/e2e-public
+
 # ---- runtime images ----
 FROM gcr.io/distroless/static-debian12 AS market-data-collector
 COPY --from=build-market-data-collector /out/market-data-collector /market-data-collector
@@ -90,3 +104,13 @@ FROM gcr.io/distroless/static-debian12 AS exchange-probe
 COPY --from=build-exchange-probe /out/exchange-probe /exchange-probe
 COPY configs/config.yaml /configs/config.yaml
 ENTRYPOINT ["/exchange-probe"]
+
+# Runs as the live e2e job on the non-US egress runner (issue #7). It starts
+# its own throwaway Redis, so the image carries redis-server. No exchange or
+# account credentials, no Postgres, no production access: public endpoints only.
+FROM alpine:3.21 AS e2e-public
+RUN apk add --no-cache redis ca-certificates && adduser -D -u 10001 e2e
+COPY --from=build-e2e-public /out/ /usr/local/bin/
+COPY configs/config.yaml /configs/config.yaml
+USER e2e
+ENTRYPOINT ["/usr/local/bin/e2e-public", "-mode", "live", "-bin-dir", "/usr/local/bin", "-config", "/configs/config.yaml"]

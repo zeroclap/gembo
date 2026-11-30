@@ -1,0 +1,142 @@
+# e2e-public
+
+Is an exchange's public perpetual market data (markets, top-of-book tickers,
+funding rates) **correct and fresh right now**, as served by Gembo? One command
+answers that, and the same command gates PRs and runs on a schedule.
+
+```bash
+cd backend
+make e2e-public EXCHANGE=bybit              # live: the real exchange (needs non-US egress)
+make e2e-public EXCHANGE=bybit MODE=replay  # replay: recorded fixtures, no network
+go run ./cmd/e2e-public -h                  # flags, checks, exit codes
+```
+
+It needs `redis-server` (7+) in `PATH`. It needs no exchange or account
+credentials, no Postgres, and no `.env`.
+
+## What it does
+
+1. Starts a throwaway `redis-server` plus the real `market-data-collector` and
+   `api` binaries on loopback ports, with a random `AUTH_JWT_SECRET` per run.
+2. Mints a JWT with that secret (the API runs without Postgres, so there is no
+   login) and polls the API for a bounded window (`-window`, default 60 s live,
+   10 s replay).
+3. Judges what the API served, prints a short evidence summary, and exits.
+
+## What it checks
+
+For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
+
+| Area | Requirement |
+|---|---|
+| markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; taker and maker fee > 0 |
+| tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run |
+| funding | `interval_hours` known (never guessed), next funding time known, after the time the rate was fetched and within one interval of it, fetched under `-max-funding-age` ago, rate within ±5 % |
+| readback | The market, ticker and funding the API serves equal the values the collector stored in Redis, field by field |
+
+The e2e does not trust the API's own `valid`/`stale`/`usable` flags: it
+re-derives them from the raw fields, and a disagreement is itself a failure.
+The API is started with the same age thresholds, so the flags and the e2e judge
+by one rule.
+
+Across the whole exchange it also reports counts (markets, tickers valid/stale/
+invalid, funding rows with known / explicitly unknown interval). These are
+evidence, with one exception: a funding row with an interval but no next funding
+time is neither known nor explicitly unknown, and fails the run. A row with an
+unknown interval (`interval_hours = 0`) is accepted outside the required symbols
+because it is explicit: nothing downstream may normalize it.
+
+Exit status: `0` all checks passed, `1` a check failed (including a collector or
+API that crashed), `2` the run could not be carried out (bad flags, binary or
+`redis-server` missing, interrupted).
+
+### Evidence
+
+Every run prints `=== e2e-public evidence ===`: per-symbol results, the age of
+tickers when read, and the exchange-to-collector lag
+(`received_at - source_time`) as p50/p95/max, plus the verdict. On failure it
+also lists each violation with a count and keeps the tail of the process logs.
+The lag and age distributions are the measurement that issue #6 asks for to
+settle `quote_quality.max_ticker_age`, which is still the provisional product
+default (10 s); scheduled runs accumulate it.
+
+## Modes
+
+**live** runs against the real exchange network. Bybit and Binance block US IPs,
+so run it from non-US egress. Without egress it fails fast (exit 1) with the
+collector's network error and a hint.
+
+**replay** runs the same collector, Redis store and API, but the exchange network
+is replaced by the fixtures that the integration tests record
+(`internal/exchanges/<exchange>/testdata/fixtures/`, see issue #5). It exercises
+mapping, collector, store, API and the checks deterministically, with no network.
+It does not exercise CCXT or the exchange's real behaviour; live and the
+integration tests cover that.
+
+### How replay serves old data as fresh
+
+Recorded timestamps are in the past, so replaying them as-is would make every
+quote stale. The replay adapter (`internal/exchanges/replay`) instead re-stamps
+each emission relative to now, preserving the age the data had when it was
+recorded:
+
+```
+emitted source time  = now - (recorded_at - recorded source time)
+emitted next funding = now + (recorded next funding - recorded_at)
+```
+
+`recorded_at` defaults to the newest timestamp in the fixtures, so a clean
+recording replays with its freshest quote at age zero. An optional
+`meta.json` (`{"recorded_at": "<RFC3339>"}`) overrides it; setting it later than
+the newest timestamp models a lagging feed (five minutes later means every
+ticker replays five minutes old). Fields with no timestamp stay without one.
+
+### Replay cannot leak into production
+
+The replay collector is compiled with the `e2ereplay` build tag
+(`internal/exchanges/replay_on.go`) into its own file,
+`bin/e2e/market-data-collector-replay`. Normal builds, `make build` and every
+Docker image compile `replay_off.go`, which ignores the environment variable that
+selects fixtures (a test asserts this). An empty or broken fixture directory
+makes the replay collector exit; it never falls back to live data.
+
+## Credential safety
+
+* The collector, API and Redis get a from-scratch environment: only `PATH`,
+  `HOME`, `TMPDIR`, locale and proxy/CA variables are inherited. Exchange keys,
+  `DATABASE_URL`, `AUTH_JWT_SECRET`, `REDIS_*` and anything else in the
+  operator's shell never reach them (`TestChildEnvInheritsNoCredentials`).
+* They run in an empty temporary working directory, so `godotenv.Load()` cannot
+  pick up a developer's `.env`.
+* The JWT secret is random per run, never printed, and the API is not started
+  with a database, so there is nothing to log in to.
+
+## Tests
+
+| Command | What it covers |
+|---|---|
+| `go test ./cmd/e2e-public/... ./internal/e2epublic/... ./internal/exchanges/...` | Rules, evidence, readback, flags, and an in-process pipeline: the replay adapter feeds the real API handler, including every doctored fixture below. Part of `make test`. |
+| `make test-e2e` | The same scenarios on real processes (real Redis, collector, API). Builds its own binaries; needs `redis-server`. |
+
+Doctored recordings that must fail (`internal/e2epublic/support_test.go`):
+stale feed, zero bid, missing BTC, missing exchange timestamp, unknown funding
+interval, missing contract size. Each must fail for its own reason.
+
+To re-record fixtures, run the integration tests from non-US egress
+(`make test-integration`); they rewrite the files above.
+
+## CI
+
+* `ci.yml` (`e2e-replay`) runs `make e2e-public MODE=replay` and `make test-e2e`
+  on every PR and push to `main`, on a hosted runner.
+* `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
+  (`infra/ci-egress/`), built from the commit under test, on push to `main` for
+  code the e2e covers and daily. A failed scheduled run opens or updates an issue
+  labelled `e2e-live-failure` with the evidence. It does not run on PRs; see
+  `infra/ci-egress/README.md`.
+
+## Not covered
+
+Other exchanges, arbitrage-worker correctness, and anything private or
+account-related. The exchange is a flag, but only Bybit has recorded fixtures
+(replay) and a Cloud Run job (live).

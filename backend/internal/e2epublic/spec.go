@@ -1,0 +1,133 @@
+// Package e2epublic is the engine behind `make e2e-public` (issue #7): it
+// starts Redis, market-data-collector and api with no exchange or account
+// credentials, lets public market data flow for a bounded window, and checks
+// what the API serves.
+//
+// It answers one question for an operator and for CI: is the exchange's
+// perpetual market data (markets, top-of-book tickers, funding rates) correct
+// and fresh right now? Anything missing, stale, invalid or unknown fails the
+// run. See cmd/e2e-public for usage.
+//
+// The package is split so the judgement is testable without processes:
+//
+//   - check.go, evaluate.go, report.go: pure rules over observations.
+//   - api.go, observe.go: read the API and the store, and cross-check them.
+//   - stack.go, run.go: start and stop the processes, tie it all together.
+package e2epublic
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+// Defaults for a run. The age thresholds are the product's quote-quality
+// policy (internal/domain/quote_quality.go) so the e2e judges data by the same
+// rule the API and the arbitrage worker apply. They are PROVISIONAL until the
+// Bybit age measurement requested in issue #6 is recorded; every run prints the
+// observed age distribution so that measurement accrues from scheduled runs.
+const (
+	DefaultMinTickers   = 5
+	DefaultPollInterval = 200 * time.Millisecond
+
+	// fundingRateBound is a coarse sanity bound on |funding rate| per interval
+	// (5%). Real BTC/ETH rates are far below 1%; this only catches gross
+	// corruption such as wrong units or a misplaced decimal point.
+	fundingRateBound = 0.05
+
+	// fundingIntervalSlack is how far past interval_hours the next funding time
+	// may be before the two are considered inconsistent.
+	fundingIntervalSlack = 5 * time.Minute
+
+	// flagBoundarySlack stops the API's stale/usable flags and our own age
+	// calculation from "disagreeing" merely because they sampled the clock a
+	// few milliseconds apart right at the threshold.
+	flagBoundarySlack = time.Second
+)
+
+// DefaultSymbols are the instruments every run must observe.
+var DefaultSymbols = []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}
+
+// Spec is what a run requires of the exchange's data.
+type Spec struct {
+	Exchange string
+	// Symbols must each have a market, MinTickers valid ticker observations
+	// and a known funding rate.
+	Symbols []string
+	// Window is how long the API is observed once it is up.
+	Window       time.Duration
+	PollInterval time.Duration
+	// MinTickers is the number of distinct (by exchange timestamp) valid
+	// ticker observations required per symbol within Window.
+	MinTickers    int
+	MaxTickerAge  time.Duration
+	MaxFundingAge time.Duration
+	MaxFutureSkew time.Duration
+}
+
+// DefaultSpec returns the requirements for exchange with the product's
+// default quote-quality thresholds.
+func DefaultSpec(exchange string) Spec {
+	p := domain.DefaultQualityPolicy()
+	return Spec{
+		Exchange:      exchange,
+		Symbols:       append([]string(nil), DefaultSymbols...),
+		Window:        60 * time.Second,
+		PollInterval:  DefaultPollInterval,
+		MinTickers:    DefaultMinTickers,
+		MaxTickerAge:  p.MaxTickerAge,
+		MaxFundingAge: p.MaxFundingAge,
+		MaxFutureSkew: p.MaxFutureSkew,
+	}
+}
+
+// Policy is the quality policy the API under test must be started with so
+// that its flags use the same thresholds as this spec.
+func (s Spec) Policy() domain.QualityPolicy {
+	return domain.QualityPolicy{
+		MaxTickerAge:  s.MaxTickerAge,
+		MaxFundingAge: s.MaxFundingAge,
+		MaxFutureSkew: s.MaxFutureSkew,
+	}
+}
+
+// Validate rejects a spec that cannot produce a meaningful verdict.
+func (s Spec) Validate() error {
+	switch {
+	case s.Exchange == "":
+		return fmt.Errorf("spec: exchange is required")
+	case len(s.Symbols) == 0:
+		return fmt.Errorf("spec: at least one required symbol is needed")
+	case s.Window <= 0:
+		return fmt.Errorf("spec: window must be positive, got %s", s.Window)
+	case s.PollInterval <= 0:
+		return fmt.Errorf("spec: poll interval must be positive, got %s", s.PollInterval)
+	case s.MinTickers < 1:
+		return fmt.Errorf("spec: min tickers must be at least 1, got %d", s.MinTickers)
+	case s.MaxTickerAge <= 0 || s.MaxFundingAge <= 0:
+		return fmt.Errorf("spec: max ticker/funding age must be positive, got %s/%s", s.MaxTickerAge, s.MaxFundingAge)
+	case s.MaxFutureSkew < 0:
+		return fmt.Errorf("spec: max future skew must not be negative, got %s", s.MaxFutureSkew)
+	}
+	for _, sym := range s.Symbols {
+		if _, _, _, ok := splitPerpSymbol(sym); !ok {
+			return fmt.Errorf("spec: symbol %q is not a BASE/QUOTE:SETTLE perpetual", sym)
+		}
+	}
+	return nil
+}
+
+// splitPerpSymbol splits a CCXT linear perpetual symbol "BASE/QUOTE:SETTLE".
+func splitPerpSymbol(symbol string) (base, quote, settle string, ok bool) {
+	pair, settle, found := strings.Cut(symbol, ":")
+	if !found || settle == "" {
+		return "", "", "", false
+	}
+	base, quote, found = strings.Cut(pair, "/")
+	if !found || base == "" || quote == "" {
+		return "", "", "", false
+	}
+	return base, quote, settle, true
+}

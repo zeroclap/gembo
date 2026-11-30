@@ -1,0 +1,155 @@
+package e2epublic
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+// ErrNotFound is returned for an API 404: the row is not (yet) served.
+var ErrNotFound = errors.New("not found")
+
+// MintToken signs a short-lived HS256 token the API will accept. The e2e runs
+// the API without Postgres, so there is no login; the API accepts any token
+// signed with its (ephemeral, random) AUTH_JWT_SECRET.
+func MintToken(secret string, ttl time.Duration, now time.Time) (string, error) {
+	claims := jwt.MapClaims{
+		"sub":   "e2e-public",
+		"email": "e2e-public@localhost",
+		"iat":   now.Unix(),
+		"exp":   now.Add(ttl).Unix(),
+	}
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
+	if err != nil {
+		return "", fmt.Errorf("e2e sign token: %w", err)
+	}
+	return signed, nil
+}
+
+// APIClient reads the REST API under test.
+type APIClient struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+// NewAPIClient returns a client for the API at baseURL (e.g. http://127.0.0.1:8080).
+func NewAPIClient(baseURL, token string) *APIClient {
+	return &APIClient{base: baseURL, token: token, http: &http.Client{Timeout: 5 * time.Second}}
+}
+
+// envelope is the API's {data, error, ts} response wrapper.
+type envelope struct {
+	Data  json.RawMessage `json:"data"`
+	Error *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func (c *APIClient) get(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return fmt.Errorf("e2e build request %s: %w", path, err)
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("e2e GET %s: %w", path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return fmt.Errorf("e2e read %s: %w", path, err)
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrNotFound
+	}
+	var env envelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		return fmt.Errorf("e2e GET %s: status %d, undecodable body: %w", path, resp.StatusCode, err)
+	}
+	if resp.StatusCode != http.StatusOK || env.Error != nil {
+		msg := ""
+		if env.Error != nil {
+			msg = env.Error.Code + ": " + env.Error.Message
+		}
+		return fmt.Errorf("e2e GET %s: status %d %s", path, resp.StatusCode, msg)
+	}
+	if err := json.Unmarshal(env.Data, out); err != nil {
+		return fmt.Errorf("e2e decode %s: %w", path, err)
+	}
+	return nil
+}
+
+// Health reports whether the API answers its unauthenticated health route.
+func (c *APIClient) Health(ctx context.Context) error {
+	var out struct {
+		Status string `json:"status"`
+	}
+	if err := c.get(ctx, "/v1/health", &out); err != nil {
+		return err
+	}
+	if out.Status != "ok" {
+		return fmt.Errorf("e2e health: status %q", out.Status)
+	}
+	return nil
+}
+
+func symbolPath(exchange, kind, symbol string) string {
+	return "/v1/exchanges/" + url.PathEscape(exchange) + "/" + kind + "/" + url.PathEscape(symbol)
+}
+
+// Market returns one market, or ErrNotFound.
+func (c *APIClient) Market(ctx context.Context, exchange, symbol string) (domain.Market, error) {
+	var m domain.Market
+	err := c.get(ctx, symbolPath(exchange, "markets", symbol), &m)
+	return m, err
+}
+
+// Ticker returns one ticker with its quality flags, or ErrNotFound.
+func (c *APIClient) Ticker(ctx context.Context, exchange, symbol string) (TickerView, error) {
+	var v TickerView
+	err := c.get(ctx, symbolPath(exchange, "tickers", symbol), &v)
+	return v, err
+}
+
+// FundingRate returns one funding rate with its freshness flags, or ErrNotFound.
+func (c *APIClient) FundingRate(ctx context.Context, exchange, symbol string) (FundingView, error) {
+	var v FundingView
+	err := c.get(ctx, symbolPath(exchange, "funding-rates", symbol), &v)
+	return v, err
+}
+
+// Markets lists every market of the exchange.
+func (c *APIClient) Markets(ctx context.Context, exchange string) ([]domain.Market, error) {
+	var out []domain.Market
+	err := c.get(ctx, "/v1/exchanges/"+url.PathEscape(exchange)+"/markets", &out)
+	return out, err
+}
+
+// Tickers lists every ticker of the exchange.
+func (c *APIClient) Tickers(ctx context.Context, exchange string) ([]TickerView, error) {
+	var out []TickerView
+	err := c.get(ctx, "/v1/exchanges/"+url.PathEscape(exchange)+"/tickers", &out)
+	return out, err
+}
+
+// FundingRates lists every funding rate of the exchange.
+func (c *APIClient) FundingRates(ctx context.Context, exchange string) ([]FundingView, error) {
+	var out []FundingView
+	err := c.get(ctx, "/v1/exchanges/"+url.PathEscape(exchange)+"/funding-rates", &out)
+	return out, err
+}

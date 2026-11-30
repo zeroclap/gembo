@@ -1,0 +1,323 @@
+// Package replay implements base.Exchange from the raw CCXT responses that the
+// integration tests record under internal/exchanges/<name>/testdata/fixtures/
+// (issue #5). It is the deterministic half of the public-data e2e (issue #7):
+// the real collector, Redis store and API run unchanged, and only the exchange
+// network is replaced by recorded data.
+//
+// Production code never constructs this adapter. The only place that wires it
+// into a binary is internal/exchanges/replay_on.go, which is compiled only
+// with the e2ereplay build tag.
+//
+// # Fixture directory
+//
+//	markets.json        map[symbol]ccxt.MarketInterface
+//	tickers.json        map[symbol]ccxt.Ticker
+//	funding_rates.json  map[symbol]ccxt.FundingRate
+//	meta.json           optional: {"recorded_at": "<RFC3339>"}
+//
+// # Time model
+//
+// Recorded timestamps are in the past by the time they are replayed, so they
+// cannot be served as-is without every ticker looking stale. Each emission
+// instead re-stamps a fixture relative to "now", preserving the age it had when
+// it was recorded:
+//
+//	emitted source time = now - (recorded_at - recorded source time)
+//	emitted next funding = now + (recorded next funding - recorded_at)
+//
+// recorded_at defaults to the newest timestamp in the fixtures, so a clean
+// recording replays with its freshest quote at age zero. Setting recorded_at
+// later than that models a feed that lagged the local clock: with a
+// recorded_at five minutes after the newest timestamp, every ticker replays
+// five minutes old, which the e2e must reject. Fields that carry no timestamp
+// (nil or zero) are passed through unchanged so a doctored "missing timestamp"
+// fixture stays missing.
+package replay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+)
+
+const (
+	marketsFile = "markets.json"
+	tickersFile = "tickers.json"
+	fundingFile = "funding_rates.json"
+	metaFile    = "meta.json"
+
+	defaultTickerInterval  = 200 * time.Millisecond
+	defaultFundingInterval = 5 * time.Second
+	channelSize            = 256
+)
+
+// Meta is the optional meta.json sidecar of a fixture directory.
+type Meta struct {
+	// RecordedAt is the wall-clock time the snapshot was taken. Zero means
+	// "use the newest timestamp found in the fixtures".
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
+// Fixtures is a decoded fixture directory.
+type Fixtures struct {
+	Markets    map[string]ccxt.MarketInterface
+	Tickers    map[string]ccxt.Ticker
+	Funding    map[string]ccxt.FundingRate
+	RecordedAt time.Time // zero when the fixtures carry no timestamps at all
+}
+
+// LoadFixtures reads and decodes the fixture directory at dir.
+func LoadFixtures(dir string) (*Fixtures, error) {
+	fx := &Fixtures{}
+	if err := readJSON(filepath.Join(dir, marketsFile), &fx.Markets); err != nil {
+		return nil, err
+	}
+	if err := readJSON(filepath.Join(dir, tickersFile), &fx.Tickers); err != nil {
+		return nil, err
+	}
+	if err := readJSON(filepath.Join(dir, fundingFile), &fx.Funding); err != nil {
+		return nil, err
+	}
+
+	var meta Meta
+	switch err := readJSON(filepath.Join(dir, metaFile), &meta); {
+	case err == nil:
+		fx.RecordedAt = meta.RecordedAt
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+	if fx.RecordedAt.IsZero() {
+		fx.RecordedAt = fx.newestTimestamp()
+	}
+	return fx, nil
+}
+
+func readJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("replay read %s: %w", path, err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("replay decode %s: %w", path, err)
+	}
+	return nil
+}
+
+// newestTimestamp is the latest exchange timestamp across tickers and funding
+// rates, or the zero time when there is none.
+func (fx *Fixtures) newestTimestamp() time.Time {
+	var newest int64
+	for _, t := range fx.Tickers {
+		if t.Timestamp != nil && *t.Timestamp > newest {
+			newest = *t.Timestamp
+		}
+	}
+	for _, f := range fx.Funding {
+		if f.Timestamp != nil && *f.Timestamp > newest {
+			newest = *f.Timestamp
+		}
+	}
+	if newest <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(newest).UTC()
+}
+
+// Client is a base.Exchange that replays Fixtures.
+type Client struct {
+	id     string
+	fx     *Fixtures
+	logger *slog.Logger
+
+	now             func() time.Time
+	tickerInterval  time.Duration
+	fundingInterval time.Duration
+}
+
+// Option configures a Client.
+type Option func(*Client)
+
+// WithClock replaces the clock used to re-stamp fixtures (tests).
+func WithClock(now func() time.Time) Option {
+	return func(c *Client) { c.now = now }
+}
+
+// WithTickerInterval sets how often the recorded tickers are re-emitted.
+func WithTickerInterval(d time.Duration) Option {
+	return func(c *Client) { c.tickerInterval = d }
+}
+
+// WithFundingInterval sets how often the recorded funding rates are re-emitted.
+func WithFundingInterval(d time.Duration) Option {
+	return func(c *Client) { c.fundingInterval = d }
+}
+
+// New loads the fixtures in dir and returns an adapter that reports itself as
+// the exchange id (e.g. "bybit"), so stored rows and API routes are identical
+// to a live run.
+func New(logger *slog.Logger, id, dir string, opts ...Option) (*Client, error) {
+	fx, err := LoadFixtures(dir)
+	if err != nil {
+		return nil, fmt.Errorf("replay %s load fixtures: %w", id, err)
+	}
+	c := &Client{
+		id:              id,
+		fx:              fx,
+		logger:          logger.With("exchange", id),
+		now:             func() time.Time { return time.Now().UTC() },
+		tickerInterval:  defaultTickerInterval,
+		fundingInterval: defaultFundingInterval,
+	}
+	for _, o := range opts {
+		o(c)
+	}
+	c.logger.Warn("REPLAY MODE: serving recorded fixtures, NOT live exchange data",
+		"dir", dir,
+		"recorded_at", fx.RecordedAt,
+		"markets", len(fx.Markets),
+		"tickers", len(fx.Tickers),
+		"funding_rates", len(fx.Funding),
+	)
+	return c, nil
+}
+
+// ID satisfies base.Exchange.
+func (c *Client) ID() string { return c.id }
+
+// Run blocks until ctx is cancelled. There is no connection to keep alive.
+func (c *Client) Run(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// Markets returns the recorded markets, ordered by symbol.
+func (c *Client) Markets(_ context.Context) ([]domain.Market, error) {
+	now := c.now()
+	out := make([]domain.Market, 0, len(c.fx.Markets))
+	for _, sym := range sortedKeys(c.fx.Markets) {
+		out = append(out, ccxtutil.MapMarket(c.fx.Markets[sym], c.id, now))
+	}
+	return out, nil
+}
+
+// Tickers re-emits the recorded tickers for the requested symbols every
+// ticker interval until ctx is cancelled. Symbols without a fixture are
+// skipped; if none of the requested symbols has one, it is an error, as it
+// would be for an exchange that serves none of them.
+func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.Ticker, error) {
+	want := make(map[string]struct{}, len(symbols))
+	for _, s := range symbols {
+		want[s] = struct{}{}
+	}
+	var syms []string
+	for _, s := range sortedKeys(c.fx.Tickers) {
+		if _, ok := want[s]; ok {
+			syms = append(syms, s)
+		}
+	}
+	if len(syms) == 0 {
+		return nil, fmt.Errorf("replay %s: no ticker fixtures for the %d requested symbols", c.id, len(symbols))
+	}
+
+	ch := make(chan domain.Ticker, channelSize)
+	go func() {
+		defer close(ch)
+		tick := time.NewTicker(c.tickerInterval)
+		defer tick.Stop()
+		for {
+			now := c.now()
+			for _, s := range syms {
+				select {
+				case ch <- c.tickerAt(s, now):
+				case <-ctx.Done():
+					return
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return ch, nil
+}
+
+// FundingRates re-emits the recorded funding rates every funding interval
+// until ctx is cancelled.
+func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, error) {
+	syms := sortedKeys(c.fx.Funding)
+	ch := make(chan domain.FundingRate, channelSize)
+	go func() {
+		defer close(ch)
+		tick := time.NewTicker(c.fundingInterval)
+		defer tick.Stop()
+		for {
+			now := c.now()
+			for _, s := range syms {
+				select {
+				case ch <- c.fundingAt(s, now):
+				case <-ctx.Done():
+					return
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return ch, nil
+}
+
+// tickerAt maps the fixture for symbol, re-stamped to now.
+func (c *Client) tickerAt(symbol string, now time.Time) domain.Ticker {
+	raw := c.fx.Tickers[symbol]
+	raw.Timestamp = c.restampMillis(raw.Timestamp, now)
+	return ccxtutil.MapTicker(raw, c.id, now)
+}
+
+// fundingAt maps the fixture for symbol, re-stamped to now.
+func (c *Client) fundingAt(symbol string, now time.Time) domain.FundingRate {
+	raw := c.fx.Funding[symbol]
+	raw.Timestamp = c.restampMillis(raw.Timestamp, now)
+	if raw.FundingTimestamp != nil && *raw.FundingTimestamp > 0 && !c.fx.RecordedAt.IsZero() {
+		lead := time.UnixMilli(int64(*raw.FundingTimestamp)).Sub(c.fx.RecordedAt)
+		v := float64(now.Add(lead).UnixMilli())
+		raw.FundingTimestamp = &v
+	}
+	return ccxtutil.MapFundingRate(raw, c.id, now)
+}
+
+// restampMillis moves a recorded exchange timestamp so that it is as old
+// relative to now as it was relative to recorded_at. Nil and non-positive
+// timestamps are returned unchanged.
+func (c *Client) restampMillis(ts *int64, now time.Time) *int64 {
+	if ts == nil || *ts <= 0 || c.fx.RecordedAt.IsZero() {
+		return ts
+	}
+	age := c.fx.RecordedAt.Sub(time.UnixMilli(*ts))
+	v := now.Add(-age).UnixMilli()
+	return &v
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

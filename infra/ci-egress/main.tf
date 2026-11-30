@@ -145,3 +145,67 @@ resource "google_cloud_run_v2_job" "ci_egress_probe" {
 
   depends_on = [google_project_service.run]
 }
+
+# ---- Live public-data e2e (issue #7) -----------------------------------------
+#
+# A second Cloud Run Job, in the same non-US region and as the same service
+# account, that runs `e2e-public -mode live`: a throwaway Redis plus the real
+# collector and API against the real Bybit public endpoints, no credentials.
+#
+# The e2e-live workflow builds one image per commit, pushes it to the registry
+# above, points this job at it, and executes it, so the run judges exactly the
+# commit that triggered it. That needs two permissions beyond the probe job:
+# push to this one repository, and act as the runner service account (Cloud Run
+# requires actAs on the job's service account to update the job).
+
+resource "google_artifact_registry_repository_iam_member" "runner_writer" {
+  project    = var.project_id
+  location   = google_artifact_registry_repository.ci_egress.location
+  repository = google_artifact_registry_repository.ci_egress.name
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${google_service_account.runner.email}"
+}
+
+resource "google_service_account_iam_member" "runner_acts_as_self" {
+  service_account_id = google_service_account.runner.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = "serviceAccount:${google_service_account.runner.email}"
+}
+
+resource "google_cloud_run_v2_job" "e2e_public" {
+  project  = var.project_id
+  name     = "ci-egress-e2e-public"
+  location = var.region
+  labels   = var.labels
+
+  # Disposable CI infra, like the probe job above.
+  deletion_protection = false
+
+  template {
+    template {
+      service_account = google_service_account.runner.email
+      timeout         = "${var.e2e_timeout_seconds}s"
+      max_retries     = 0
+
+      containers {
+        # Placeholder so the job can be created before the first image exists.
+        # The e2e-live workflow replaces it on every run.
+        image = var.e2e_placeholder_image
+
+        resources {
+          limits = {
+            cpu    = "2"
+            memory = "2Gi"
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    # Do not let a later `terraform apply` revert the image the workflow set.
+    ignore_changes = [template[0].template[0].containers[0].image]
+  }
+
+  depends_on = [google_project_service.run]
+}

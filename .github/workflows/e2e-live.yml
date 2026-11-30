@@ -1,0 +1,206 @@
+name: E2E live (Bybit public data, non-US egress)
+
+# Live public-data e2e (issue #7). Bybit geo-blocks US IPs, so, like
+# ci-egress.yml, this runs the check in an ephemeral Cloud Run Job in a non-US
+# region, authenticated from a GitHub-hosted runner via Workload Identity
+# Federation (no long-lived key). The job carries no exchange or account
+# credentials: it starts a throwaway Redis plus the real market-data-collector
+# and api, observes the real Bybit public endpoints for a bounded window, and
+# exits non-zero on missing, stale, invalid or unknown data.
+#
+# Each run builds an image from the commit being tested, pushes it, points the
+# job at it and executes it, so the verdict is about exactly that commit.
+#
+# Triggers: push to main (touching code the e2e covers), a daily schedule, and
+# manual dispatch. It does NOT run on pull requests: like ci-egress.yml, the job
+# lives behind the main-only "ci-egress" environment and executes a prebuilt
+# image, so PR code cannot be run live without per-PR images and a relaxed
+# environment policy. That is an owner decision; see infra/ci-egress/README.md.
+# The deterministic replay e2e runs on every PR in ci.yml.
+#
+# A failed scheduled run opens, or comments on, a GitHub issue labelled
+# "e2e-live-failure" with the evidence summary.
+#
+# Requires, in addition to what ci-egress.yml needs (infra/ci-egress/README.md):
+#   - `terraform apply` of the e2e job and its IAM bindings (issue #7 changes).
+#   - Two more variables scoped to the "ci-egress" environment:
+#     CI_EGRESS_E2E_JOB_NAME and CI_EGRESS_E2E_IMAGE_REPO (terraform outputs).
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "backend/internal/exchanges/**"
+      - "backend/internal/service/market-data-collector/**"
+      - "backend/internal/service/api/**"
+      - "backend/internal/store/**"
+      - "backend/internal/domain/**"
+      - "backend/internal/config/**"
+      - "backend/internal/e2epublic/**"
+      - "backend/cmd/e2e-public/**"
+      - "backend/cmd/market-data-collector/**"
+      - "backend/cmd/api/**"
+      - "backend/configs/config.yaml"
+      - "backend/deployments/Dockerfile"
+      - "backend/go.mod"
+      - "backend/go.sum"
+      - "infra/ci-egress/**"
+      - ".github/workflows/e2e-live.yml"
+  workflow_dispatch:
+    inputs:
+      force_failure:
+        description: "Force a failure (max ticker age 1ns) to demonstrate the failure path"
+        type: boolean
+        default: false
+      report_issue:
+        description: "Open or update the failure issue even though this is not a scheduled run"
+        type: boolean
+        default: false
+
+# One run at a time: the job's image is updated in place before each run.
+concurrency:
+  group: e2e-live
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-live:
+    name: Bybit public e2e (Cloud Run Job, non-US)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Skip cleanly until the owner has finished the Terraform apply
+    # (CI_EGRESS_READY is a plain repo variable; see ci-egress.yml for why), and
+    # never run from anything but main: the ci-egress environment only admits main.
+    if: |
+      vars.CI_EGRESS_READY == 'true' &&
+      github.ref == 'refs/heads/main'
+    environment: ci-egress
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Authenticate to GCP (Workload Identity Federation)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.CI_EGRESS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CI_EGRESS_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          project_id: ${{ vars.CI_EGRESS_PROJECT_ID }}
+
+      - name: Build and push the e2e image for this commit
+        id: image
+        env:
+          REGION: ${{ vars.CI_EGRESS_REGION }}
+          IMAGE_REPO: ${{ vars.CI_EGRESS_E2E_IMAGE_REPO }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          image="${IMAGE_REPO}/e2e-public:${GITHUB_SHA}"
+          docker build --platform=linux/amd64 \
+            -f backend/deployments/Dockerfile --target e2e-public \
+            --build-arg "COMMIT=${GITHUB_SHA:0:12}" \
+            -t "${image}" backend
+          docker push "${image}"
+          echo "image=${image}" >>"$GITHUB_OUTPUT"
+
+      - name: Point the job at that image
+        env:
+          REGION: ${{ vars.CI_EGRESS_REGION }}
+          JOB: ${{ vars.CI_EGRESS_E2E_JOB_NAME }}
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+          gcloud run jobs update "${JOB}" --region "${REGION}" --image "${IMAGE}" --quiet
+
+      - name: Execute the live e2e job
+        id: run
+        env:
+          REGION: ${{ vars.CI_EGRESS_REGION }}
+          JOB: ${{ vars.CI_EGRESS_E2E_JOB_NAME }}
+          FORCE_FAILURE: ${{ inputs.force_failure }}
+        run: |
+          # A failing job must not fail this step: the verdict is judged in a
+          # later step, after the evidence has been collected.
+          echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
+          args=()
+          if [ "${FORCE_FAILURE}" = "true" ]; then
+            args+=("--args=-max-ticker-age=1ns")
+          fi
+          if gcloud run jobs execute "${JOB}" --region "${REGION}" --wait "${args[@]}"; then
+            status=0
+          else
+            status=$?
+          fi
+          echo "exit=${status}" >>"$GITHUB_OUTPUT"
+
+      - name: Collect the evidence from the job logs
+        if: always() && steps.run.outputs.started != ''
+        env:
+          PROJECT: ${{ vars.CI_EGRESS_PROJECT_ID }}
+          JOB: ${{ vars.CI_EGRESS_E2E_JOB_NAME }}
+          STARTED: ${{ steps.run.outputs.started }}
+        run: |
+          # Cloud Logging lags the job by a few seconds; wait for the verdict line.
+          for attempt in 1 2 3 4 5 6; do
+            gcloud logging read \
+              "resource.type=cloud_run_job AND resource.labels.job_name=\"${JOB}\" AND timestamp>=\"${STARTED}\"" \
+              --project "${PROJECT}" --format='value(textPayload)' --order=asc --limit=5000 >evidence.txt || true
+            grep -q '^RESULT:' evidence.txt && break
+            sleep 10
+          done
+          cat evidence.txt
+
+      - name: Judge the run
+        if: always()
+        env:
+          RUN_EXIT: ${{ steps.run.outputs.exit }}
+        run: |
+          if [ "${RUN_EXIT}" != "0" ]; then
+            echo "::error::live e2e did not pass (job exit status '${RUN_EXIT:-not run}')"
+            exit 1
+          fi
+          echo "live e2e passed"
+
+      - name: Report the failure as an issue
+        if: failure() && (github.event_name == 'schedule' || inputs.report_issue)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          label=e2e-live-failure
+          gh label create "${label}" --color B60205 \
+            --description "The live public-data e2e failed" --force || true
+          {
+            echo "The live public-data e2e failed."
+            echo
+            echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "- Commit: ${GITHUB_SHA}"
+            echo "- Trigger: ${GITHUB_EVENT_NAME}"
+            echo
+            echo '```text'
+            if [ -s evidence.txt ]; then
+              sed -n '/=== e2e-public evidence ===/,$p' evidence.txt | tail -c 50000
+            else
+              echo "(no job output was collected; see the workflow run)"
+            fi
+            echo '```'
+          } >issue.md
+          number=$(gh issue list --state open --label "${label}" --json number --jq '.[0].number // empty')
+          if [ -n "${number}" ]; then
+            gh issue comment "${number}" --body-file issue.md
+          else
+            gh issue create --title "Live Bybit public-data e2e is failing" \
+              --label "${label}" --body-file issue.md
+          fi
