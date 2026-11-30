@@ -66,14 +66,15 @@ jobs:
           version: v2.15.0
           working-directory: backend
           only-new-issues: true
-      - name: govulncheck (informational)
+      - name: govulncheck
         working-directory: backend
-        continue-on-error: true
-        # Pinned (not @latest): golang.org/x/vuln v1.8.0+ requires go >= 1.26,
-        # newer than this repo's pinned Go 1.25.0 toolchain, and fails this
-        # step on every run otherwise. v1.7.0 is the latest release that
-        # still supports go1.25.
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
+        # Required (issue #8): this step is part of the job that main's branch
+        # protection requires, so a reachable vulnerability blocks merging.
+        # Keep the job name unchanged, or update the protection rule with it.
+        # A newly published advisory against the Go toolchain (go.mod's go
+        # line) or a dependency fails this on every PR until it is bumped.
+        # The govulncheck version is pinned in the Makefile.
+        run: make vulncheck
 
   # Deterministic end-to-end check of the public market-data pipeline (issue
   # #7): real redis-server, market-data-collector and api, fed from the Bybit

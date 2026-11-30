@@ -1,18 +1,18 @@
 module github.com/zeroclap/gembo
 
-go 1.25.0
+go 1.26.11
 
 require (
 	github.com/ccxt/ccxt/go/v4 v4.5.44
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/golang-migrate/migrate/v4 v4.19.1
-	github.com/gorilla/websocket v1.4.2
-	github.com/jackc/pgx/v5 v5.9.1
+	github.com/gorilla/websocket v1.5.1 // GO-2026-6278 fix; do not move to v1.5.3, it reverts the fix (mask key back to math/rand)
+	github.com/jackc/pgx/v5 v5.9.2
 	github.com/joho/godotenv v1.5.1
 	github.com/redis/go-redis/v9 v9.18.0
 	github.com/shopspring/decimal v1.4.0
 	golang.org/x/crypto v0.45.0
-	golang.org/x/sync v0.20.0
+	golang.org/x/sync v0.22.0
 	gopkg.in/yaml.v3 v3.0.1
 )
 
@@ -41,6 +41,6 @@ require (
 	go.uber.org/atomic v1.11.0 // indirect
 	golang.org/x/net v0.47.0 // indirect
 	golang.org/x/sys v0.39.0 // indirect
-	golang.org/x/text v0.31.0 // indirect
+	golang.org/x/text v0.41.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )

@@ -1,6 +1,6 @@
 .PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
-        tidy lint vet test test-integration test-e2e e2e-public e2e-public-build clean \
+        tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-build clean \
         docker-build docker-build-ci-egress-probe docker-build-e2e-public \
         up down
 
@@ -61,6 +61,16 @@ tidy:
 
 vet:
 	go vet ./...
+
+# Fails (exit 3) when a known vulnerability is reachable from this module's
+# code. CI runs this same target as a required check (issue #8). The version
+# is pinned, not @latest, so a new release cannot change a verdict by itself;
+# v1.8.0+ needs Go 1.26, which go.mod now requires. Needs network access to
+# the module proxy and vuln.go.dev.
+GOVULNCHECK_VERSION := v1.10.0
+
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 test:
 	go test ./...

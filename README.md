@@ -39,7 +39,7 @@ Exchanges configured in `backend/configs/config.yaml`: Bybit, OKX, Binance, Gate
 
 ## Getting started
 
-Prerequisites: Go 1.25+, Redis 7+, Docker (optional).
+Prerequisites: Go 1.26+, Redis 7+, Docker (optional).
 
 ```bash
 cd backend
