@@ -64,7 +64,7 @@ func (c *Calculator) Recompute(ctx context.Context, exchangeIDs []string) error 
 			c.logger.Warn("list funding rates", "exchange", eid, "error", err)
 			continue
 		}
-		for _, fr := range freshFunding(c.logger, eid, rates, now, c.policy) {
+		for _, fr := range knownIntervalFunding(c.logger, eid, freshFunding(c.logger, eid, rates, now, c.policy)) {
 			ed.funding[fr.Symbol] = fr
 		}
 
@@ -140,9 +140,13 @@ func (c *Calculator) computePair(
 		return nil
 	}
 
-	// Normalize both rates to 8h equivalent.
-	rate8hA := normalizeRate8h(frA.Rate, frA.IntervalHours)
-	rate8hB := normalizeRate8h(frB.Rate, frB.IntervalHours)
+	// Normalize both rates to 8h equivalent. An unknown interval cannot be
+	// normalized, so no opportunity is produced from it.
+	rate8hA, okA8 := normalizeRate8h(frA.Rate, frA.IntervalHours)
+	rate8hB, okB8 := normalizeRate8h(frB.Rate, frB.IntervalHours)
+	if !okA8 || !okB8 {
+		return nil
+	}
 
 	// Strategy: long on the exchange with the lower 8h rate, short on the higher.
 	// Net = short_rate_8h - long_rate_8h (positive = profitable).
@@ -235,11 +239,15 @@ func (c *Calculator) computePair(
 // normalizeRate8h normalizes a funding rate to an 8-hour equivalent.
 // If the interval is 4h, the rate covers half the period, so multiply by 2.
 // If 8h, use as-is. General formula: rate * (8 / interval).
-func normalizeRate8h(rate decimal.Decimal, intervalHours int) decimal.Decimal {
+//
+// It returns false when the interval is unknown (<= 0). There is no safe
+// default: assuming 8h makes a 1h or 4h rate look 8x or 2x too small (or too
+// large), so the caller must drop the pair instead.
+func normalizeRate8h(rate decimal.Decimal, intervalHours int) (decimal.Decimal, bool) {
 	if intervalHours <= 0 {
-		intervalHours = 8
+		return decimal.Zero, false
 	}
-	return rate.Mul(dec8).Div(decimal.NewFromInt(int64(intervalHours)))
+	return rate.Mul(dec8).Div(decimal.NewFromInt(int64(intervalHours))), true
 }
 
 func buildLeg(
@@ -359,14 +367,15 @@ func computeNextPayment(long, short domain.ArbitrageLeg, now time.Time) domain.N
 
 // computeFullLoop calculates the full funding cycle (LCM of intervals) and
 // generates the ordered payment schedule with cumulative P&L.
+//
+// An unknown interval (<= 0) has no schedule, so it returns an empty loop
+// rather than assuming one. computePair never gets here with one; the guard
+// also keeps the payment loops below from spinning forever on a zero step.
 func computeFullLoop(long, short domain.ArbitrageLeg) domain.FullLoopInfo {
 	longInt := long.IntervalHours
 	shortInt := short.IntervalHours
-	if longInt <= 0 {
-		longInt = 8
-	}
-	if shortInt <= 0 {
-		shortInt = 8
+	if longInt <= 0 || shortInt <= 0 {
+		return domain.FullLoopInfo{}
 	}
 
 	loopHours := lcm(longInt, shortInt)
