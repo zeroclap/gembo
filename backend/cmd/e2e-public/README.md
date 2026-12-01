@@ -76,8 +76,8 @@ integration tests cover that.
 
 ### One stream or two
 
-Bybit's ticker stream carries the whole top of book, so its recording is
-`markets.json`, `tickers.json` and `funding_rates.json`. Binance and Gate
+Bybit's and OKX's ticker streams carry the whole top of book, so their
+recordings are `markets.json`, `tickers.json` and `funding_rates.json`. Binance and Gate
 deliver prices and the top of book as separate streams (`WatchTickers` and
 `WatchBidsAsks`) and their adapters merge them, so their recordings also hold
 `bids_asks.json`, and replay merges the two with the same `ccxtutil` functions
@@ -173,7 +173,7 @@ so.
   builds.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
   (`infra/ci-egress/`), built from the commit under test, once per venue
-  (Bybit, Gate, Binance, one after the other), on push to `main` for code the
+  (Bybit, OKX, Gate, Binance, one after the other), on push to `main` for code the
   e2e covers and on manual dispatch. There is no schedule. A failed run
   dispatched with `report_issue=true` opens or updates an issue labelled
   `e2e-live-failure` with the evidence, one issue per venue. It does not run on
@@ -181,8 +181,9 @@ so.
 
 ## Not covered
 
-Other exchanges (OKX is issue #28), arbitrage-worker correctness, and anything
-private or account-related. Bybit, Gate and Binance have recorded fixtures. The
-first Gate and Binance runs of the live job are pending (issue #27). Replay
-serves only complete quotes, so a passing replay says nothing about the zero or
-stale quotes a live venue can serve (issue #31).
+Venues without integration tests (HTX, Aster, KuCoin), arbitrage-worker
+correctness, and anything private or account-related. Bybit, OKX, Gate and
+Binance have recorded fixtures. The first OKX run of the live job happens once
+this reaches `main` (issue #28). Replay serves only complete quotes, so a passing
+replay says nothing about the zero or stale quotes a live venue can serve (issue
+#31).

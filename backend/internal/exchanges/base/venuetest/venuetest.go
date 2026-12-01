@@ -83,6 +83,19 @@ func ValidatePrice(raw ccxt.Ticker, mapped domain.Ticker) error {
 	return nil
 }
 
+// ValidateTicker asserts a raw CCXT ticker from a venue whose single ticker
+// stream carries the whole quote (OKX's tickers channel): symbol, exchange
+// timestamp, a positive last price and a positive uncrossed bid/ask pair.
+func ValidateTicker(raw ccxt.Ticker, mapped domain.Ticker) error {
+	if err := validateStamped("ticker", raw, mapped); err != nil {
+		return err
+	}
+	if !mapped.Price.IsPositive() {
+		return fmt.Errorf("ticker %s: last price must be positive, got %s", mapped.Symbol, mapped.Price)
+	}
+	return validateBook("ticker", mapped.Symbol, mapped.Bid, mapped.Ask)
+}
+
 // ValidateBidAsk asserts a raw CCXT ticker from a venue's book stream
 // (WatchBidsAsks): symbol, exchange timestamp, and a positive uncrossed
 // bid/ask pair.

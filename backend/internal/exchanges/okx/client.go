@@ -19,6 +19,16 @@ const (
 	fundingPollDefault = 60 * time.Second
 	marketsPollDefault = 60 * time.Second
 	maxBackoff         = 60 * time.Second
+
+	// maxSymbolsPerConn keeps each WebSocket connection under OKX's limit of
+	// 480 subscribe requests per connection per hour: beyond it OKX answers
+	// error 60014 "Requests too frequent" and those symbols never get a ticker.
+	// Every symbol is one request, and the other half of the budget is left for
+	// resubscribing after errors.
+	maxSymbolsPerConn = 240
+	// connStagger spaces the dialling of ticker connections: OKX limits new
+	// connections to 3 per second per IP.
+	connStagger = 500 * time.Millisecond
 )
 
 // Client is the OKX exchange adapter.
@@ -33,6 +43,13 @@ type Client struct {
 	apiKey     string
 	secret     string
 	passphrase string
+
+	// mu guards tickerAPIs and closed.
+	mu sync.Mutex
+	// tickerAPIs are the extra CCXT instances, each with its own WebSocket
+	// connection, for symbols beyond the first connection's share.
+	tickerAPIs []*ccxtpro.Okx
+	closed     bool
 }
 
 // New creates a new OKX client.
@@ -45,7 +62,13 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	for _, o := range opts {
 		o(c)
 	}
+	c.api = c.newAPI()
 
+	return c
+}
+
+// newAPI builds a CCXT OKX instance from the client's configuration.
+func (c *Client) newAPI() *ccxtpro.Okx {
 	apiCfg := map[string]interface{}{
 		"options": map[string]any{
 			"defaultType": "swap",
@@ -64,9 +87,38 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	if c.passphrase != "" {
 		apiCfg["password"] = c.passphrase
 	}
-	c.api = ccxtpro.NewOkx(apiCfg)
+	return ccxtpro.NewOkx(apiCfg)
+}
 
-	return c
+// addTickerAPI opens one more instance for ticker subscriptions. It returns nil
+// once the client is closed.
+func (c *Client) addTickerAPI() *ccxtpro.Okx {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	api := c.newAPI()
+	c.tickerAPIs = append(c.tickerAPIs, api)
+	return api
+}
+
+// closeAll shuts down every WebSocket connection the client opened.
+func (c *Client) closeAll() {
+	c.mu.Lock()
+	c.closed = true
+	apis := append([]*ccxtpro.Okx{c.api}, c.tickerAPIs...)
+	c.mu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, api := range apis {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			api.Close()
+		}()
+	}
+	wg.Wait()
 }
 
 // ID satisfies exchange.Exchange.
@@ -76,10 +128,10 @@ func (c *Client) ID() string { return exchangeID }
 func (c *Client) Run(ctx context.Context) error {
 	<-ctx.Done()
 
-	// Close WebSocket with timeout to prevent hanging
+	// Close WebSockets with a timeout to prevent hanging
 	done := make(chan struct{})
 	go func() {
-		c.api.Close()
+		c.closeAll()
 		close(done)
 	}()
 
@@ -110,8 +162,9 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 }
 
 // Tickers starts WebSocket subscriptions and returns a channel of domain.Ticker.
-// Each symbol is subscribed individually to avoid the goroutine leak in CCXT's
-// FutureRace mechanism. All subscriptions share the same WebSocket connection.
+// Each symbol is subscribed individually. Symbols are spread over as many
+// WebSocket connections as OKX's per-connection request limit requires (see
+// maxSymbolsPerConn).
 func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.Ticker, error) {
 	if len(symbols) == 0 {
 		return nil, fmt.Errorf("okx: no symbols provided for ticker subscription")
@@ -124,20 +177,46 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 	go func() {
 		defer close(ch)
 		var wg sync.WaitGroup
-		for _, sym := range symbols {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				c.watchTickerSymbol(ctx, sym, ch)
-			}()
+		defer wg.Wait()
+		for i, shard := range shardSymbols(symbols, maxSymbolsPerConn) {
+			api := c.api
+			if i > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(connStagger):
+				}
+				if api = c.addTickerAPI(); api == nil {
+					return
+				}
+			}
+			for _, sym := range shard {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					c.watchTickerSymbol(ctx, api, sym, ch)
+				}()
+			}
 		}
-		wg.Wait()
 	}()
 
 	return ch, nil
 }
 
-func (c *Client) watchTickerSymbol(ctx context.Context, symbol string, ch chan<- domain.Ticker) {
+// shardSymbols splits symbols, in order, into groups of at most size.
+func shardSymbols(symbols []string, size int) [][]string {
+	var shards [][]string
+	for len(symbols) > size {
+		shards = append(shards, symbols[:size])
+		symbols = symbols[size:]
+	}
+	if len(symbols) > 0 {
+		shards = append(shards, symbols)
+	}
+	return shards
+}
+
+func (c *Client) watchTickerSymbol(ctx context.Context, api *ccxtpro.Okx, symbol string, ch chan<- domain.Ticker) {
 	backoff := ccxtutil.InitialBackoff
 
 	for {
@@ -146,7 +225,7 @@ func (c *Client) watchTickerSymbol(ctx context.Context, symbol string, ch chan<-
 		}
 
 		tickers, err := ccxtutil.WatchWithContext(ctx, func() (ccxt.Tickers, error) {
-			return c.api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
+			return api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
 		})
 		if err != nil {
 			if ctx.Err() != nil {
