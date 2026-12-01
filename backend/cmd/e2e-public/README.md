@@ -74,6 +74,11 @@ Every run prints `=== e2e-public evidence ===`: per-symbol results, the age of
 tickers when read, and the exchange-to-collector lag
 (`received_at - source_time`) as p50/p95/max, plus the verdict. On failure it
 also lists each violation with a count and keeps the tail of the process logs.
+The block ends with `=== end of e2e-public evidence: N lines ===`, where N is
+the number of non-blank lines from the header to the line before it. A log that
+can lose lines, such as Cloud Logging (which also keeps no blank lines), is read
+until it holds exactly N: `.github/scripts/check-e2e-evidence.sh` does that for
+the live job, and the step fails if the block never becomes whole (issue #45).
 The lag and age distributions are the measurement that issue #6 asks for to
 settle `quote_quality.max_ticker_age`, which is still the provisional product
 default (10 s); live runs accumulate it.
@@ -150,6 +155,11 @@ makes the replay collector exit; it never falls back to live data.
 | `go test ./cmd/e2e-public/... ./internal/e2epublic/... ./internal/exchanges/...` | Rules, evidence, readback, flags, and an in-process pipeline: the replay adapter feeds the real API handler, including every doctored fixture below. Part of `make test`. |
 | `make test-e2e` | The same scenarios on real processes (real Redis, collector, API). Builds its own binaries; needs `redis-server`. |
 
+The evidence block and the script that checks it for the live job
+(`.github/scripts/check-e2e-evidence.sh`) are tested together
+(`TestEvidenceCheckScript`): a whole block passes and a block lacking any one of
+its lines does not. That test needs `bash`.
+
 Doctored recordings that must fail (`internal/e2epublic/support_test.go`):
 stale feed, zero bid, missing BTC, missing exchange timestamp, unknown funding
 interval, missing contract size, missing amount step. Each must fail for its own
@@ -201,7 +211,7 @@ so.
 
 Venues without integration tests (HTX, Aster, KuCoin), arbitrage-worker
 correctness, and anything private or account-related. Bybit, OKX, Gate and
-Binance have recorded fixtures. The first OKX run of the live job happens once
-this reaches `main` (issue #28). Replay serves only complete quotes, so a passing
+Binance have recorded fixtures. The OKX leg of the live job has run and passed
+(issue #28). Replay serves only complete quotes, so a passing
 replay says nothing about the zero or stale quotes a live venue can serve (issue
 #31).
