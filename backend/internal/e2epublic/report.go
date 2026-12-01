@@ -32,8 +32,8 @@ func (r Report) WriteSummary(w io.Writer) {
 			p("  %s %-15s missing", ok(m.OK), m.Symbol)
 			continue
 		}
-		p("  %s %-15s type=%s active=%v contract_size=%s taker_fee=%s maker_fee=%s",
-			ok(m.OK), m.Symbol, m.Market.MarketType, m.Market.Active, m.Market.ContractSize, m.Market.TakerFee, m.Market.MakerFee)
+		p("  %s %-15s type=%s active=%v contract_size=%s amount_step=%s taker_fee=%s maker_fee=%s",
+			ok(m.OK), m.Symbol, m.Market.MarketType, m.Market.Active, m.Market.ContractSize, m.Market.AmountStep, m.Market.TakerFee, m.Market.MakerFee)
 	}
 
 	p("tickers (distinct valid observations per symbol; age = exchange timestamp to API read)")

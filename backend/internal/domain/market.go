@@ -29,15 +29,17 @@ type Market struct {
 	TakerFee decimal.Decimal `json:"taker_fee"`
 	MakerFee decimal.Decimal `json:"maker_fee"`
 
-	// Contract/lot size: the smallest tradeable unit in base currency.
-	// For linear perpetuals this is typically 1 (1 contract = 1 base unit).
-	// For inverse or coin-margined it may differ (e.g. 100 USD per contract).
+	// ContractSize is how much of the underlying one contract stands for: base
+	// units for linear contracts (1 on Binance and Bybit, 0.01 for BTC on OKX),
+	// quote units for inverse ones (e.g. 100 USD per contract). It is not the
+	// smallest order, which can be a fraction of a contract (see AmountStep).
 	// Zero means "unknown / not reported".
 	ContractSize decimal.Decimal `json:"contract_size"`
 
 	// Trading limits as reported by exchange market metadata.
 	// Zero means "unknown / not reported".
 	MinAmount   decimal.Decimal `json:"min_amount"`   // minimum contracts/amount
+	AmountStep  decimal.Decimal `json:"amount_step"`  // order amount increment, in contracts for derivatives
 	MinCost     decimal.Decimal `json:"min_cost"`     // generic minimum cost/notional
 	MinNotional decimal.Decimal `json:"min_notional"` // explicit notional floor when available
 

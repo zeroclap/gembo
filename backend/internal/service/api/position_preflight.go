@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 
 	"github.com/shopspring/decimal"
@@ -50,6 +51,7 @@ type legOpenPreflight struct {
 
 	ContractSize decimal.Decimal `json:"contract_size"`
 	MinContracts decimal.Decimal `json:"min_contracts"`
+	AmountStep   decimal.Decimal `json:"amount_step"` // in contracts; 0 = not reported
 	MinCost      decimal.Decimal `json:"min_cost"`
 	MinNotional  decimal.Decimal `json:"min_notional"`
 
@@ -134,12 +136,8 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 
 	errs := validateLegOpen(longLeg)
 	errs = append(errs, validateLegOpen(shortLeg)...)
-	requiredBaseQty := longLeg.RequiredBaseQty
-	if shortLeg.RequiredBaseQty.GreaterThan(requiredBaseQty) {
-		requiredBaseQty = shortLeg.RequiredBaseQty
-	}
-
 	warns := warnMarginConfig(req)
+	warns = append(warns, warnUnknownAmountStep(longLeg, shortLeg)...)
 
 	res := &openPreflightResponse{
 		Symbol:          req.Symbol,
@@ -151,10 +149,10 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 		Steps:           steps,
 		BaseQtyTotal:    baseQtyTotal,
 		BaseQtyStep:     baseQtyStep,
-		RequiredBaseQty: requiredBaseQty,
+		RequiredBaseQty: commonOrderQty(longLeg, shortLeg),
 		Long:            *longLeg,
 		Short:           *shortLeg,
-		RulesVersion:    "market-metadata-v2",
+		RulesVersion:    "market-metadata-v3",
 		Errors:          errs,
 		Warnings:        warns,
 		CanOpen:         len(errs) == 0,
@@ -270,7 +268,11 @@ func (h *Handler) preflightLeg(
 	notionalStep := baseQtyStep.Mul(price)
 
 	minContracts := m.MinAmount
-	if minContracts.LessThanOrEqual(decimal.Zero) {
+	if !minContracts.IsPositive() {
+		// No minimum reported: one step is the smallest order there is.
+		minContracts = m.AmountStep
+	}
+	if !minContracts.IsPositive() {
 		minContracts = decimal.NewFromInt(defaultMinContracts)
 	}
 
@@ -279,6 +281,7 @@ func (h *Handler) preflightLeg(
 		contractSize,
 		price,
 		minContracts,
+		m.AmountStep,
 		m.MinCost,
 		m.MinNotional,
 	)
@@ -288,6 +291,7 @@ func (h *Handler) preflightLeg(
 		Price:             price,
 		ContractSize:      contractSize,
 		MinContracts:      minContracts,
+		AmountStep:        m.AmountStep,
 		MinCost:           m.MinCost,
 		MinNotional:       m.MinNotional,
 		ContractsTotal:    contractsTotal,
@@ -325,6 +329,24 @@ func warnMarginConfig(req preflightOpenRequest) []openPreflightItem {
 	return warns
 }
 
+// warnUnknownAmountStep reports the legs whose required quantity could not be
+// rounded to an order size.
+func warnUnknownAmountStep(legs ...*legOpenPreflight) []openPreflightItem {
+	var warns []openPreflightItem
+	for _, leg := range legs {
+		if leg.AmountStep.IsPositive() {
+			continue
+		}
+		warns = append(warns, openPreflightItem{
+			Code:     "unknown_amount_step",
+			Exchange: leg.ExchangeID,
+			Field:    "amount_step",
+			Message:  fmt.Sprintf("%s market metadata has no amount step; the required quantity is not rounded to an order size", leg.ExchangeID),
+		})
+	}
+	return warns
+}
+
 func validateLegOpen(leg *legOpenPreflight) []openPreflightItem {
 	errOut := make([]openPreflightItem, 0, 4)
 
@@ -358,38 +380,86 @@ func validateLegOpen(leg *legOpenPreflight) []openPreflightItem {
 	return errOut
 }
 
+// deriveOrderPlanForLeg returns the smallest order on one market that is at or
+// above all of: baseQtyTarget, minContracts, and the minimum cost and notional
+// at price. The order is a whole number of amountStep contracts. When the
+// market reports no amount step (zero), the quantity meets the same floors but
+// is not rounded to an order size.
 func deriveOrderPlanForLeg(
 	baseQtyTarget decimal.Decimal,
 	contractSize decimal.Decimal,
 	price decimal.Decimal,
 	minContracts decimal.Decimal,
+	amountStep decimal.Decimal,
 	minCost decimal.Decimal,
 	minNotional decimal.Decimal,
 ) (contracts decimal.Decimal, notional decimal.Decimal, adjustedBaseQty decimal.Decimal) {
-	if contractSize.LessThanOrEqual(decimal.Zero) {
-		contractSize = decimal.NewFromInt(1)
+	one := decimal.NewFromInt(1)
+	if !contractSize.IsPositive() {
+		contractSize = one
+	}
+	if !amountStep.IsPositive() {
+		// Keep quotients that do not terminate at the usual division precision,
+		// rounded up so the result still reaches every floor.
+		amountStep = decimal.New(1, -int32(decimal.DivisionPrecision))
 	}
 
-	contracts = baseQtyTarget.Div(contractSize)
-	if contracts.LessThan(minContracts) {
-		contracts = minContracts
-	}
+	contracts = decimal.Max(
+		ceilToStep(baseQtyTarget, contractSize, amountStep),
+		ceilToStep(minContracts, one, amountStep),
+	)
 
-	if price.GreaterThan(decimal.Zero) && minCost.GreaterThan(decimal.Zero) {
-		reqContractsByCost := minCost.Div(price).Div(contractSize).Ceil()
-		if reqContractsByCost.GreaterThan(contracts) {
-			contracts = reqContractsByCost
-		}
-	}
-
-	if price.GreaterThan(decimal.Zero) && minNotional.GreaterThan(decimal.Zero) {
-		reqContractsByNotional := minNotional.Div(price).Div(contractSize).Ceil()
-		if reqContractsByNotional.GreaterThan(contracts) {
-			contracts = reqContractsByNotional
-		}
+	// Both are quote values the order has to reach.
+	minValue := decimal.Max(minCost, minNotional)
+	if price.IsPositive() && minValue.IsPositive() {
+		contracts = decimal.Max(contracts, ceilToStep(minValue, price.Mul(contractSize), amountStep))
 	}
 
 	adjustedBaseQty = contracts.Mul(contractSize)
 	notional = adjustedBaseQty.Mul(price)
 	return contracts, notional, adjustedBaseQty
+}
+
+// commonOrderQty returns the smallest base quantity that is at or above what
+// each leg requires and is a whole number of amount steps on both markets. The
+// legs are opened for the same quantity, so the figure for the position has to
+// be an order size on each. A leg with no known step adds no rounding.
+func commonOrderQty(long, short *legOpenPreflight) decimal.Decimal {
+	qty := decimal.Max(long.RequiredBaseQty, short.RequiredBaseQty)
+	baseStep := leastCommonMultiple(
+		long.AmountStep.Mul(long.ContractSize),
+		short.AmountStep.Mul(short.ContractSize),
+	)
+	if !baseStep.IsPositive() {
+		return qty
+	}
+	return ceilToStep(qty, decimal.NewFromInt(1), baseStep)
+}
+
+// ceilToStep returns the smallest whole multiple of step that is at or above
+// num/den. It divides once and looks at the remainder, so a quotient that falls
+// exactly on a step is never pushed to the next one by rounding. num must not be
+// negative; den and step must be positive.
+func ceilToStep(num, den, step decimal.Decimal) decimal.Decimal {
+	steps, rem := num.QuoRem(den.Mul(step), 0)
+	if rem.IsPositive() {
+		steps = steps.Add(decimal.NewFromInt(1))
+	}
+	return steps.Mul(step)
+}
+
+// leastCommonMultiple returns the smallest positive number that is a whole
+// multiple of both a and b. An argument that is not positive is ignored.
+func leastCommonMultiple(a, b decimal.Decimal) decimal.Decimal {
+	if !a.IsPositive() {
+		return b
+	}
+	if !b.IsPositive() {
+		return a
+	}
+	// Scaled by the finer of the two exponents, both are integers.
+	exp := min(a.Exponent(), b.Exponent())
+	x, y := a.Shift(-exp).BigInt(), b.Shift(-exp).BigInt()
+	lcm := new(big.Int).Quo(x, new(big.Int).GCD(nil, nil, x, y))
+	return decimal.NewFromBigInt(lcm.Mul(lcm, y), exp)
 }

@@ -98,8 +98,8 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 		}
 		// Evidence for #29 (contract sizes) and #31: Gate's contract size is
 		// not 1, and its public maker fee is a rebate.
-		t.Logf("market %s: id=%s contract_size=%s taker=%s maker=%s",
-			symbol, ccxtutil.DerefString(rawMarket.Id), mapped.ContractSize, mapped.TakerFee, mapped.MakerFee)
+		t.Logf("market %s: id=%s contract_size=%s amount_step=%s min_amount=%s min_cost=%s taker=%s maker=%s",
+			symbol, ccxtutil.DerefString(rawMarket.Id), mapped.ContractSize, mapped.AmountStep, mapped.MinAmount, mapped.MinCost, mapped.TakerFee, mapped.MakerFee)
 	}
 	t.Logf("FetchMarkets: %d markets", len(raw))
 

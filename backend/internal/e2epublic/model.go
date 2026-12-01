@@ -22,6 +22,7 @@ const (
 	KindMarketType     = "market_not_perpetual"
 	KindIdentity       = "identity_mismatch"
 	KindContractSize   = "contract_size_missing"
+	KindAmountStep     = "amount_step_missing"
 	KindFees           = "fees_missing"
 
 	KindTickerMissing  = "ticker_missing"

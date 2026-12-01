@@ -29,7 +29,7 @@ For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
 
 | Area | Requirement |
 |---|---|
-| markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; taker fee > 0 and maker fee non-zero (a negative maker fee is a rebate, which Gate publishes; zero is indistinguishable from missing) |
+| markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; amount step > 0; taker fee > 0 and maker fee non-zero (a negative maker fee is a rebate, which Gate publishes; zero is indistinguishable from missing) |
 | tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run |
 | funding | `interval_hours` known (never guessed), next funding time known, after the time the rate was fetched and within one interval of it, fetched under `-max-funding-age` ago, rate within ±5 % |
 | readback | The market, ticker and funding the API serves equal the values the collector stored in Redis, field by field |
@@ -134,8 +134,8 @@ makes the replay collector exit; it never falls back to live data.
 
 Doctored recordings that must fail (`internal/e2epublic/support_test.go`):
 stale feed, zero bid, missing BTC, missing exchange timestamp, unknown funding
-interval, missing contract size. Each must fail for its own reason, on **every
-venue that has a recording**: the tests find them under
+interval, missing contract size, missing amount step. Each must fail for its own
+reason, on **every venue that has a recording**: the tests find them under
 `internal/exchanges/*/testdata/fixtures`, so a venue is covered the day its
 recording is committed. They also run on one synthetic two-stream recording,
 built in the test and labelled as such, whose price stream has no timestamp, so

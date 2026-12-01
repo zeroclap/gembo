@@ -30,7 +30,7 @@ func goodMarket(symbol string) *domain.Market {
 	return &domain.Market{
 		ExchangeID: "bybit", Symbol: symbol, BaseAsset: base, QuoteAsset: quote, SettleAsset: settle,
 		MarketType: domain.MarketTypePerpetual, Active: true,
-		TakerFee: dec("0.0006"), MakerFee: dec("0.0001"), ContractSize: dec("1"),
+		TakerFee: dec("0.0006"), MakerFee: dec("0.0001"), ContractSize: dec("1"), AmountStep: dec("0.001"),
 	}
 }
 
@@ -87,6 +87,7 @@ func TestCheckMarket(t *testing.T) {
 		{name: "inactive", mutate: func(m *domain.Market) { m.Active = false }, want: KindMarketInactive},
 		{name: "spot", mutate: func(m *domain.Market) { m.MarketType = domain.MarketTypeSpot }, want: KindMarketType},
 		{name: "zero contract size", mutate: func(m *domain.Market) { m.ContractSize = decimal.Zero }, want: KindContractSize},
+		{name: "zero amount step", mutate: func(m *domain.Market) { m.AmountStep = decimal.Zero }, want: KindAmountStep},
 		{name: "zero taker fee", mutate: func(m *domain.Market) { m.TakerFee = decimal.Zero }, want: KindFees},
 		{name: "zero maker fee", mutate: func(m *domain.Market) { m.MakerFee = decimal.Zero }, want: KindFees},
 		// Gate's public maker fee is a rebate on every contract: present, so valid.

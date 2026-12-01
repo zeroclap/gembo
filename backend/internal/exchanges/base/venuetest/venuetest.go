@@ -44,7 +44,8 @@ var FundingRateSanityBound = decimal.NewFromFloat(0.05)
 
 // ValidateMarket asserts that a raw CCXT market and its domain.Market mapping
 // are what a linear perpetual must be: identified by the venue's own id,
-// perpetual, linear, with a positive contract size and fees present.
+// perpetual, linear, with a positive contract size and amount step and fees
+// present.
 func ValidateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 	if mapped.Symbol == "" {
 		return fmt.Errorf("market: missing symbol")
@@ -60,6 +61,9 @@ func ValidateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 	}
 	if !mapped.ContractSize.IsPositive() {
 		return fmt.Errorf("market %s: contract size must be positive, got %s", mapped.Symbol, mapped.ContractSize)
+	}
+	if !mapped.AmountStep.IsPositive() {
+		return fmt.Errorf("market %s: amount step must be positive, got %s", mapped.Symbol, mapped.AmountStep)
 	}
 	if raw.Taker == nil || raw.Maker == nil {
 		return fmt.Errorf("market %s: missing taker/maker fee in raw response", mapped.Symbol)

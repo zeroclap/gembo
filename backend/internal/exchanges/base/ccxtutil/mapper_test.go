@@ -44,6 +44,7 @@ func TestMapMarket(t *testing.T) {
 		Future:        ptrBool(false),
 		Taker:         ptrFloat(0.0004),
 		Maker:         ptrFloat(0.0002),
+		Precision:     ccxt.Precision{Amount: ptrFloat(0.001), Price: ptrFloat(0.1)},
 		Limits: ccxt.Limits{
 			Amount: ccxt.MinMax{Min: ptrFloat(1)},
 			Cost:   ccxt.MinMax{Min: ptrFloat(5)},
@@ -84,6 +85,9 @@ func TestMapMarket(t *testing.T) {
 	if !dm.MinAmount.Equal(decimal.NewFromInt(1)) {
 		t.Errorf("MinAmount = %s, want 1", dm.MinAmount)
 	}
+	if dm.AmountStep.String() != "0.001" {
+		t.Errorf("AmountStep = %s, want 0.001", dm.AmountStep)
+	}
 	if !dm.MinCost.Equal(decimal.NewFromInt(5)) {
 		t.Errorf("MinCost = %s, want 5", dm.MinCost)
 	}
@@ -101,6 +105,9 @@ func TestMapMarket_NilFields(t *testing.T) {
 	}
 	if dm.MarketType != domain.MarketTypeSpot {
 		t.Errorf("MarketType = %q, want %q", dm.MarketType, domain.MarketTypeSpot)
+	}
+	if !dm.AmountStep.IsZero() {
+		t.Errorf("AmountStep = %s, want 0 (unknown)", dm.AmountStep)
 	}
 }
 
