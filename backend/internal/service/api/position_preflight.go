@@ -10,6 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
 )
 
 const defaultMinContracts = 1
@@ -125,16 +126,17 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 		return nil, err
 	}
 
-	longLeg, err := h.preflightLeg(ctx, req.Symbol, req.LongExchangeID, baseQtyTotal, baseQtyStep)
+	longLeg, longMarket, err := h.preflightLeg(ctx, req.Symbol, req.LongExchangeID, baseQtyTotal, baseQtyStep)
 	if err != nil {
 		return nil, err
 	}
-	shortLeg, err := h.preflightLeg(ctx, req.Symbol, req.ShortExchangeID, baseQtyTotal, baseQtyStep)
+	shortLeg, shortMarket, err := h.preflightLeg(ctx, req.Symbol, req.ShortExchangeID, baseQtyTotal, baseQtyStep)
 	if err != nil {
 		return nil, err
 	}
 
-	errs := validateLegOpen(longLeg)
+	errs := validateInstrumentIdentity(h.identity, req.Symbol, longMarket, shortMarket)
+	errs = append(errs, validateLegOpen(longLeg)...)
 	errs = append(errs, validateLegOpen(shortLeg)...)
 	warns := warnMarginConfig(req)
 	warns = append(warns, warnUnknownAmountStep(longLeg, shortLeg)...)
@@ -232,29 +234,31 @@ func bestTickerPrice(t *domain.Ticker) decimal.Decimal {
 	return decimal.Zero
 }
 
+// preflightLeg sizes one leg of a position. It returns the market it read, so
+// the caller can check that the two legs are the same instrument.
 func (h *Handler) preflightLeg(
 	ctx context.Context,
 	symbol, exchangeID string,
 	baseQtyTotal, baseQtyStep decimal.Decimal,
-) (*legOpenPreflight, error) {
+) (*legOpenPreflight, domain.Market, error) {
 	m, err := h.store.GetMarket(ctx, exchangeID, symbol)
 	if err != nil {
-		return nil, fmt.Errorf("load market %s/%s: %w", exchangeID, symbol, err)
+		return nil, domain.Market{}, fmt.Errorf("load market %s/%s: %w", exchangeID, symbol, err)
 	}
 	if m == nil {
-		return nil, fmt.Errorf("market %s/%s not found", exchangeID, symbol)
+		return nil, domain.Market{}, fmt.Errorf("market %s/%s not found", exchangeID, symbol)
 	}
 	t, err := h.store.GetTicker(ctx, exchangeID, symbol)
 	if err != nil {
-		return nil, fmt.Errorf("load ticker %s/%s: %w", exchangeID, symbol, err)
+		return nil, domain.Market{}, fmt.Errorf("load ticker %s/%s: %w", exchangeID, symbol, err)
 	}
 	if t == nil {
-		return nil, fmt.Errorf("ticker %s/%s not found", exchangeID, symbol)
+		return nil, domain.Market{}, fmt.Errorf("ticker %s/%s not found", exchangeID, symbol)
 	}
 
 	price := bestTickerPrice(t)
 	if price.LessThanOrEqual(decimal.Zero) {
-		return nil, fmt.Errorf("ticker %s/%s has no positive price", exchangeID, symbol)
+		return nil, domain.Market{}, fmt.Errorf("ticker %s/%s has no positive price", exchangeID, symbol)
 	}
 
 	contractSize := m.ContractSize
@@ -301,7 +305,23 @@ func (h *Handler) preflightLeg(
 		RequiredContracts: requiredContracts,
 		RequiredBaseQty:   requiredBaseQty,
 		RequiredNotional:  requiredNotional,
-	}, nil
+	}, *m, nil
+}
+
+// validateInstrumentIdentity rejects a position whose two legs are not verified
+// as the same instrument. The CCXT symbol is built from the ticker alone, so
+// two assets that share one (ON is a stock on Bybit and a coin on Binance) pass
+// every other check here.
+func validateInstrumentIdentity(rules arbitrage.IdentityRules, symbol string, long, short domain.Market) []openPreflightItem {
+	reason, detail := rules.Verify(long, short)
+	if reason == arbitrage.PairVerified {
+		return nil
+	}
+	return []openPreflightItem{{
+		Code:    "unverified_instrument",
+		Field:   "symbol",
+		Message: fmt.Sprintf("%s on %s and %s is not verified as one instrument (%s): %s", symbol, long.ExchangeID, short.ExchangeID, reason, detail),
+	}}
 }
 
 func warnMarginConfig(req preflightOpenRequest) []openPreflightItem {

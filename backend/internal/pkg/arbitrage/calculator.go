@@ -24,17 +24,21 @@ var (
 
 // Calculator recomputes arbitrage opportunities from funding rates and tickers.
 type Calculator struct {
-	store  store.Store
-	logger *slog.Logger
-	policy domain.QualityPolicy
+	store    store.Store
+	logger   *slog.Logger
+	policy   domain.QualityPolicy
+	identity IdentityRules
+	reporter identityReporter
 }
 
 // NewCalculator creates a new arbitrage calculator.
 func NewCalculator(st store.Store, logger *slog.Logger, opts ...Option) *Calculator {
+	s := applyOptions(opts)
 	return &Calculator{
-		store:  st,
-		logger: logger,
-		policy: applyOptions(opts),
+		store:    st,
+		logger:   logger,
+		policy:   s.policy,
+		identity: s.identity,
 	}
 }
 
@@ -96,6 +100,9 @@ func (c *Calculator) Recompute(ctx context.Context, exchangeIDs []string) error 
 		}
 	}
 
+	// A shared symbol is not a shared instrument: pair only verified contracts.
+	gate := newPairGate(c.identity)
+
 	for sym, eids := range symbolExchanges {
 		if len(eids) < 2 {
 			continue
@@ -107,6 +114,9 @@ func (c *Calculator) Recompute(ctx context.Context, exchangeIDs []string) error 
 		for i := 0; i < len(eids); i++ {
 			for j := i + 1; j < len(eids); j++ {
 				exA, exB := eids[i], eids[j]
+				if !gate.allow(sym, exA, exB, data[exA], data[exB]) {
+					continue
+				}
 				arb := c.computePair(sym, exA, exB, data[exA], data[exB], now)
 				if arb == nil {
 					continue
@@ -117,6 +127,7 @@ func (c *Calculator) Recompute(ctx context.Context, exchangeIDs []string) error 
 			}
 		}
 	}
+	c.reporter.report(gate, c.logger, "funding", now)
 
 	return nil
 }

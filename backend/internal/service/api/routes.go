@@ -8,6 +8,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -22,6 +23,7 @@ type Handler struct {
 	jwtSecret     string
 	tokenTTL      time.Duration
 	quality       domain.QualityPolicy
+	identity      arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
 }
 
 // NewHandler creates a Handler and registers all routes.
@@ -31,6 +33,7 @@ func NewHandler(registry *base.Registry, st store.Store, opts ...HandlerOption) 
 		registry: registry,
 		store:    st,
 		quality:  domain.DefaultQualityPolicy(),
+		identity: arbitrage.DefaultIdentityRules(),
 	}
 	for _, o := range opts {
 		o(h)
@@ -60,6 +63,12 @@ func WithRedis(rc *goredis.Client) HandlerOption {
 // WithQualityPolicy sets the thresholds used to flag stale or invalid quotes.
 func WithQualityPolicy(p domain.QualityPolicy) HandlerOption {
 	return func(h *Handler) { h.quality = p }
+}
+
+// WithIdentityRules overrides arbitrage.DefaultIdentityRules, the check that a
+// position's two legs are the same instrument.
+func WithIdentityRules(r arbitrage.IdentityRules) HandlerOption {
+	return func(h *Handler) { h.identity = r }
 }
 
 // WithJWTSecret sets the HMAC secret used to sign and verify JWT tokens.

@@ -96,6 +96,36 @@ func TestMapMarket(t *testing.T) {
 	}
 }
 
+// The venue's own ids and listing time are kept: the normalized symbol is built
+// from the ticker alone and cannot tell two assets that share one apart.
+func TestMapMarket_KeepsVenueIdentity(t *testing.T) {
+	listed := time.Date(2026, 7, 21, 8, 0, 0, 0, time.UTC)
+	created := listed.UnixMilli()
+	m := ccxt.MarketInterface{
+		Symbol:       ptrString("ON/USDT:USDT"),
+		Id:           ptrString("ONUSDT"),
+		BaseId:       ptrString("ON"),
+		BaseCurrency: ptrString("ON"),
+		Created:      &created,
+		Info:         map[string]any{"symbolType": "stock"},
+	}
+
+	dm := MapMarket(m, "bybit", time.Now().UTC())
+
+	if dm.NativeID != "ONUSDT" {
+		t.Errorf("NativeID = %q, want ONUSDT", dm.NativeID)
+	}
+	if dm.BaseID != "ON" {
+		t.Errorf("BaseID = %q, want ON", dm.BaseID)
+	}
+	if dm.AssetClass != domain.AssetClassTradFi {
+		t.Errorf("AssetClass = %q, want %q", dm.AssetClass, domain.AssetClassTradFi)
+	}
+	if !dm.ListedAt.Equal(listed) {
+		t.Errorf("ListedAt = %s, want %s", dm.ListedAt, listed)
+	}
+}
+
 func TestMapMarket_NilFields(t *testing.T) {
 	now := time.Now().UTC()
 	dm := MapMarket(ccxt.MarketInterface{}, "testexch", now)
@@ -108,6 +138,12 @@ func TestMapMarket_NilFields(t *testing.T) {
 	}
 	if !dm.AmountStep.IsZero() {
 		t.Errorf("AmountStep = %s, want 0 (unknown)", dm.AmountStep)
+	}
+	if dm.NativeID != "" || dm.BaseID != "" || !dm.ListedAt.IsZero() {
+		t.Errorf("identity = %q, %q, %s, want all unknown", dm.NativeID, dm.BaseID, dm.ListedAt)
+	}
+	if dm.AssetClass != domain.AssetClassUnknown {
+		t.Errorf("AssetClass = %q, want unknown", dm.AssetClass)
 	}
 }
 

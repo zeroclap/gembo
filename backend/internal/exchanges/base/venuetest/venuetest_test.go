@@ -59,6 +59,8 @@ func validMarket() ccxt.MarketInterface {
 		Maker:        ptrFloat(0.0002),
 		ContractSize: ptrFloat(0.0001),
 		Precision:    ccxt.Precision{Amount: ptrFloat(1)},
+		// A Gate crypto contract: an empty contract_type is how it says so.
+		Info: map[string]any{"contract_type": ""},
 	}
 }
 
@@ -82,15 +84,79 @@ func TestValidateMarket(t *testing.T) {
 		{name: "missing amount step", mutate: func(m *ccxt.MarketInterface) { m.Precision.Amount = nil }, wantErr: "amount step must be positive"},
 		{name: "missing taker fee", mutate: func(m *ccxt.MarketInterface) { m.Taker = nil }, wantErr: "missing taker/maker fee"},
 		{name: "missing maker fee", mutate: func(m *ccxt.MarketInterface) { m.Maker = nil }, wantErr: "missing taker/maker fee"},
+		{name: "no category field", mutate: func(m *ccxt.MarketInterface) { m.Info = map[string]any{} }, wantErr: "asset class is unknown"},
+		{name: "unmapped category", mutate: func(m *ccxt.MarketInterface) { m.Info = map[string]any{"contract_type": "bonds"} }, wantErr: "asset class is unknown"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			raw := validMarket()
 			tt.mutate(&raw)
-			mapped := ccxtutil.MapMarket(raw, testExchange, now)
+			mapped := ccxtutil.MapMarket(raw, "gate", now)
 			assertErrContains(t, ValidateMarket(raw, mapped), tt.wantErr)
 		})
 	}
+}
+
+type fakeReporter struct{ logs, errs []string }
+
+func (*fakeReporter) Helper() {}
+func (r *fakeReporter) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+func (r *fakeReporter) Errorf(format string, args ...any) {
+	r.errs = append(r.errs, fmt.Sprintf(format, args...))
+}
+
+// Only active USDT perpetuals count: a delisted or inverse contract may have any
+// category without costing a pairing.
+func TestCheckAssetClasses(t *testing.T) {
+	market := func(id string, mutate func(*ccxt.MarketInterface), contractType any) ccxt.MarketInterface {
+		m := validMarket()
+		m.Id = ptrString(id)
+		m.Info = map[string]any{"contract_type": contractType}
+		if mutate != nil {
+			mutate(&m)
+		}
+		return m
+	}
+	t.Run("every contract has a class", func(t *testing.T) {
+		var r fakeReporter
+		CheckAssetClasses(&r, "gate", []ccxt.MarketInterface{market("BTC_USDT", nil, ""), market("AAPL_USDT", nil, "stocks")})
+		if len(r.errs) != 0 {
+			t.Errorf("unexpected failure: %v", r.errs)
+		}
+		if len(r.logs) != 1 || !strings.Contains(r.logs[0], "1 crypto, 1 tradfi, 0 unknown") {
+			t.Errorf("log = %v, want the split 1 crypto, 1 tradfi, 0 unknown", r.logs)
+		}
+	})
+	t.Run("a new category fails and names the contract", func(t *testing.T) {
+		var r fakeReporter
+		CheckAssetClasses(&r, "gate", []ccxt.MarketInterface{market("BTC_USDT", nil, ""), market("T10Y_USDT", nil, "bonds")})
+		if len(r.errs) != 1 || !strings.Contains(r.errs[0], "T10Y_USDT") || !strings.Contains(r.errs[0], "1 active USDT perpetuals") {
+			t.Errorf("errors = %v, want one naming T10Y_USDT", r.errs)
+		}
+	})
+	t.Run("contracts that cannot be paired are not counted", func(t *testing.T) {
+		var r fakeReporter
+		raw := []ccxt.MarketInterface{
+			market("BTC_USDT", nil, ""),
+			market("OLD_USDT", func(m *ccxt.MarketInterface) { m.Active = ptrBool(false) }, "bonds"),
+			market("INV_USD", func(m *ccxt.MarketInterface) { m.Linear = ptrBool(false) }, "bonds"),
+			market("DATED_USDT", func(m *ccxt.MarketInterface) { m.Swap = ptrBool(false) }, "bonds"),
+			market("BTC_USDC", func(m *ccxt.MarketInterface) { m.Settle = ptrString("USDC") }, "bonds"),
+		}
+		CheckAssetClasses(&r, "gate", raw)
+		if len(r.errs) != 0 {
+			t.Errorf("unexpected failure: %v", r.errs)
+		}
+	})
+	t.Run("a venue with no mapping fails every contract", func(t *testing.T) {
+		var r fakeReporter
+		CheckAssetClasses(&r, "htx", []ccxt.MarketInterface{market("BTC-USDT", nil, "")})
+		if len(r.errs) != 1 {
+			t.Errorf("errors = %v, want one", r.errs)
+		}
+	})
 }
 
 func validTicker() ccxt.Ticker {
