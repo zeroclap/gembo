@@ -639,6 +639,8 @@ func TestPreflightOpenPosition_MinNotionalFail(t *testing.T) {
 			marketKey("binance", "SOON/USDT:USDT"): {
 				ExchangeID:   "binance",
 				Symbol:       "SOON/USDT:USDT",
+				NativeID:     "binance-SOON",
+				AssetClass:   domain.AssetClassCrypto,
 				ContractSize: decimal.NewFromInt(1),
 				MinAmount:    decimal.NewFromInt(1),
 				MinCost:      decimal.NewFromInt(5),
@@ -647,6 +649,8 @@ func TestPreflightOpenPosition_MinNotionalFail(t *testing.T) {
 			marketKey("okx", "SOON/USDT:USDT"): {
 				ExchangeID:   "okx",
 				Symbol:       "SOON/USDT:USDT",
+				NativeID:     "okx-SOON",
+				AssetClass:   domain.AssetClassCrypto,
 				ContractSize: decimal.NewFromInt(1),
 				MinAmount:    decimal.NewFromInt(1),
 				MinCost:      decimal.NewFromInt(5),
@@ -705,6 +709,8 @@ func TestPreflightOpenPosition_SteppedPass(t *testing.T) {
 			marketKey("binance", "SOON/USDT:USDT"): {
 				ExchangeID:   "binance",
 				Symbol:       "SOON/USDT:USDT",
+				NativeID:     "binance-SOON",
+				AssetClass:   domain.AssetClassCrypto,
 				ContractSize: decimal.NewFromInt(1),
 				MinAmount:    decimal.NewFromInt(1),
 				MinCost:      decimal.NewFromInt(5),
@@ -713,6 +719,8 @@ func TestPreflightOpenPosition_SteppedPass(t *testing.T) {
 			marketKey("okx", "SOON/USDT:USDT"): {
 				ExchangeID:   "okx",
 				Symbol:       "SOON/USDT:USDT",
+				NativeID:     "okx-SOON",
+				AssetClass:   domain.AssetClassCrypto,
 				ContractSize: decimal.NewFromInt(1),
 				MinAmount:    decimal.NewFromInt(1),
 				MinCost:      decimal.NewFromInt(5),

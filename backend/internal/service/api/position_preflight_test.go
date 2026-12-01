@@ -39,8 +39,12 @@ func (r orderRules) market(exchangeID, symbol string) domain.Market {
 		return dec(s)
 	}
 	return domain.Market{
-		ExchangeID:   exchangeID,
-		Symbol:       symbol,
+		ExchangeID: exchangeID,
+		Symbol:     symbol,
+		// An ordinary crypto contract, a verified instrument: the tests that are
+		// not about identity open positions on it.
+		NativeID:     exchangeID + "-" + symbol,
+		AssetClass:   domain.AssetClassCrypto,
 		ContractSize: opt(r.contractSize),
 		MinAmount:    opt(r.minAmount),
 		AmountStep:   opt(r.amountStep),
@@ -338,6 +342,52 @@ func TestPreflightOpenPosition_UnknownAmountStep(t *testing.T) {
 	wantDecimal(t, "required_base_qty", res.RequiredBaseQty, "0.011")
 	if !res.CanOpen {
 		t.Errorf("can_open = false, errors %v; an unknown step is a warning only", res.Errors)
+	}
+}
+
+// The symbol alone does not make two contracts one instrument (issue #29): ON
+// is a stock on Bybit and OKX and a coin on Binance and Gate, and a position
+// that is long one and short the other is a bet on two unrelated prices.
+func TestPreflightOpenPosition_RejectsUnverifiedInstruments(t *testing.T) {
+	const symbol = "ON/USDT:USDT"
+	rules := orderRules{contractSize: "1", minAmount: "1", amountStep: "1", minCost: "5"}
+	market := func(exchange, nativeID string, class domain.AssetClass) domain.Market {
+		m := rules.market(exchange, symbol)
+		m.NativeID, m.AssetClass = nativeID, class
+		return m
+	}
+	bybitStock := market("bybit", "ONUSDT", domain.AssetClassTradFi)
+	okxStock := market("okx", "ON-USDT-SWAP", domain.AssetClassTradFi)
+	binanceCoin := market("binance", "ONUSDT", domain.AssetClassCrypto)
+	htx := market("htx", "ON-USDT", domain.AssetClassUnknown)
+
+	tests := []struct {
+		name        string
+		long, short domain.Market
+		wantOpen    bool
+	}{
+		{"the stock on two venues", bybitStock, okxStock, true},
+		{"a stock against a coin", bybitStock, binanceCoin, false},
+		{"a coin against a stock", binanceCoin, okxStock, false},
+		{"a venue that reports no class", binanceCoin, htx, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := postPreflight(t, []domain.Market{tt.long, tt.short}, "71", preflightOpenRequest{
+				Symbol: symbol, LongExchangeID: tt.long.ExchangeID, ShortExchangeID: tt.short.ExchangeID,
+				SizeType: string(domain.SizeTypeQuantity), RequestedSize: "10",
+			})
+			if res.CanOpen != tt.wantOpen {
+				t.Fatalf("can_open = %v, want %v; errors %v", res.CanOpen, tt.wantOpen, res.Errors)
+			}
+			var codes []string
+			for _, e := range res.Errors {
+				codes = append(codes, e.Code)
+			}
+			if got := slices.Contains(codes, "unverified_instrument"); got == tt.wantOpen {
+				t.Errorf("error codes %v: unverified_instrument present = %v, want %v", codes, got, !tt.wantOpen)
+			}
+		})
 	}
 }
 

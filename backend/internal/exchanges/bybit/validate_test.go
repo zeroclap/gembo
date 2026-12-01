@@ -46,6 +46,10 @@ func validateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 	if raw.Taker == nil || raw.Maker == nil {
 		return fmt.Errorf("market %s: missing taker/maker fee in raw response", mapped.Symbol)
 	}
+	if !mapped.AssetClass.Known() {
+		return fmt.Errorf("market %s: asset class is unknown: symbolType is missing or holds a value "+
+			"ccxtutil.AssetClassOf does not map, so the contract pairs with nothing (issue #29)", mapped.Symbol)
+	}
 	return nil
 }
 
@@ -122,6 +126,8 @@ func baseValidMarket() ccxt.MarketInterface {
 		Maker:        ptrFloat(0.0001),
 		ContractSize: ptrFloat(1),
 		Precision:    ccxt.Precision{Amount: ptrFloat(0.001)},
+		// Bybit says "crypto" with an empty symbolType.
+		Info: map[string]any{"symbolType": ""},
 	}
 }
 
@@ -172,6 +178,19 @@ func TestValidateMarket(t *testing.T) {
 				return m
 			},
 			wantErr: "missing taker/maker fee",
+		},
+		{
+			name:    "no symbolType",
+			mutate:  func(m ccxt.MarketInterface) ccxt.MarketInterface { m.Info = map[string]any{}; return m },
+			wantErr: "asset class is unknown",
+		},
+		{
+			name: "unmapped symbolType",
+			mutate: func(m ccxt.MarketInterface) ccxt.MarketInterface {
+				m.Info = map[string]any{"symbolType": "bond"}
+				return m
+			},
+			wantErr: "asset class is unknown",
 		},
 	}
 

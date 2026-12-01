@@ -15,6 +15,30 @@ const (
 	MarketTypeFutures   MarketType = "futures"
 )
 
+// AssetClass says what kind of asset a contract tracks, as the venue itself
+// reports it. Two contracts that share a ticker are only the same instrument if
+// they share a class: "ON" is On Semiconductor stock on Bybit and OKX and the
+// Orochi Network coin on Binance and Gate.
+//
+// The class is a necessary condition for pairing venues, not a sufficient one:
+// it separates a stock from a coin but not two coins with the same ticker.
+type AssetClass string
+
+const (
+	// AssetClassUnknown means the venue did not report a class, or reported a
+	// value Gembo does not know. It is never treated as crypto: Bybit and Gate
+	// mark crypto with an empty string, so an absent field must not read as one.
+	AssetClassUnknown AssetClass = ""
+	// AssetClassCrypto is a coin or token, or an index of them.
+	AssetClassCrypto AssetClass = "crypto"
+	// AssetClassTradFi is a stock, ETF, commodity, index or currency from
+	// traditional finance.
+	AssetClassTradFi AssetClass = "tradfi"
+)
+
+// Known reports whether the venue's class could be determined.
+func (c AssetClass) Known() bool { return c == AssetClassCrypto || c == AssetClassTradFi }
+
 // Market represents a tradable instrument on an exchange.
 type Market struct {
 	ExchangeID  string     `json:"exchange_id"`  // e.g. "bybit"
@@ -24,6 +48,15 @@ type Market struct {
 	SettleAsset string     `json:"settle_asset"` // e.g. "USDT" (derivatives only)
 	MarketType  MarketType `json:"market_type"`  // spot | perpetual | futures
 	Active      bool       `json:"active"`
+
+	// Identity as the venue reports it. The normalized Symbol is built from the
+	// ticker alone, so it cannot tell two assets with the same ticker apart.
+	NativeID   string     `json:"native_id"`   // the venue's own instrument id, e.g. "ONUSDT", "ON_USDT", "ON-USDT-SWAP"
+	BaseID     string     `json:"base_id"`     // the venue's own base-asset id; equal ids do not make equal assets
+	AssetClass AssetClass `json:"asset_class"` // crypto | tradfi | "" (unknown)
+	// ListedAt is when the venue listed the contract. Zero means unknown. It is
+	// a signal, not proof: real pairs list months or years apart.
+	ListedAt time.Time `json:"listed_at"`
 
 	// Trading fees as reported by the exchange (ratios, e.g. 0.00055 = 0.055%).
 	TakerFee decimal.Decimal `json:"taker_fee"`

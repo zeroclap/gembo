@@ -16,17 +16,21 @@ import (
 // from ticker data. It finds symbols traded on 2+ exchanges where the bid
 // on one exchange exceeds the ask on another, indicating a price spread.
 type SpreadCalculator struct {
-	store  store.Store
-	logger *slog.Logger
-	policy domain.QualityPolicy
+	store    store.Store
+	logger   *slog.Logger
+	policy   domain.QualityPolicy
+	identity IdentityRules
+	reporter identityReporter
 }
 
 // NewSpreadCalculator creates a new spread arbitrage calculator.
 func NewSpreadCalculator(st store.Store, logger *slog.Logger, opts ...Option) *SpreadCalculator {
+	s := applyOptions(opts)
 	return &SpreadCalculator{
-		store:  st,
-		logger: logger,
-		policy: applyOptions(opts),
+		store:    st,
+		logger:   logger,
+		policy:   s.policy,
+		identity: s.identity,
 	}
 }
 
@@ -74,6 +78,9 @@ func (c *SpreadCalculator) Recompute(ctx context.Context, exchangeIDs []string) 
 		}
 	}
 
+	// A shared symbol is not a shared instrument: pair only verified contracts.
+	gate := newPairGate(c.identity)
+
 	for sym, eids := range symbolExchanges {
 		if len(eids) < 2 {
 			continue
@@ -83,6 +90,9 @@ func (c *SpreadCalculator) Recompute(ctx context.Context, exchangeIDs []string) 
 		for i := 0; i < len(eids); i++ {
 			for j := i + 1; j < len(eids); j++ {
 				exA, exB := eids[i], eids[j]
+				if !gate.allow(sym, exA, exB, data[exA], data[exB]) {
+					continue
+				}
 				arb := c.computeSpreadPair(sym, exA, exB, data[exA], data[exB], now)
 				if arb == nil {
 					continue
@@ -94,6 +104,7 @@ func (c *SpreadCalculator) Recompute(ctx context.Context, exchangeIDs []string) 
 			}
 		}
 	}
+	c.reporter.report(gate, c.logger, "spread", now)
 
 	return nil
 }

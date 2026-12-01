@@ -68,7 +68,67 @@ func ValidateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 	if raw.Taker == nil || raw.Maker == nil {
 		return fmt.Errorf("market %s: missing taker/maker fee in raw response", mapped.Symbol)
 	}
+	if !mapped.AssetClass.Known() {
+		return fmt.Errorf("market %s: asset class is unknown: %s", mapped.Symbol, assetClassHint)
+	}
 	return nil
+}
+
+// assetClassHint says what an unknown asset class means and how to fix it.
+const assetClassHint = "the venue's category field is missing or holds a value ccxtutil.AssetClassOf does not map, " +
+	"so the contract pairs with nothing (issue #29); map the new value there"
+
+// AssetClassCoverage counts the active USDT perpetuals of a FetchMarkets
+// response by the asset class Gembo maps for them: these are the contracts the
+// arbitrage path can pair. unknown lists the venue's own ids of those whose
+// class could not be mapped, sorted.
+func AssetClassCoverage(exchangeID string, raw []ccxt.MarketInterface) (crypto, tradfi int, unknown []string) {
+	now := time.Now().UTC()
+	for _, m := range raw {
+		active := m.Active != nil && *m.Active
+		swap := m.Swap != nil && *m.Swap
+		linear := m.Linear != nil && *m.Linear
+		if !active || !swap || !linear || ccxtutil.DerefString(m.Settle) != "USDT" {
+			continue
+		}
+		switch ccxtutil.MapMarket(m, exchangeID, now).AssetClass {
+		case domain.AssetClassCrypto:
+			crypto++
+		case domain.AssetClassTradFi:
+			tradfi++
+		default:
+			unknown = append(unknown, ccxtutil.DerefString(m.Id))
+		}
+	}
+	sort.Strings(unknown)
+	return crypto, tradfi, unknown
+}
+
+// AssetClassReporter is the part of testing.TB that CheckAssetClasses needs.
+type AssetClassReporter interface {
+	Helper()
+	Logf(format string, args ...any)
+	Errorf(format string, args ...any)
+}
+
+// CheckAssetClasses logs how a venue's active USDT perpetuals split by asset
+// class and fails the test if any has none. The class comes from a field each
+// venue is free to extend, and a contract without one is silently left out of
+// every opportunity, so a new value has to fail here, where it can be mapped,
+// not go unnoticed in production.
+func CheckAssetClasses(t AssetClassReporter, exchangeID string, raw []ccxt.MarketInterface) {
+	t.Helper()
+	crypto, tradfi, unknown := AssetClassCoverage(exchangeID, raw)
+	t.Logf("%s active USDT perpetuals by asset class: %d crypto, %d tradfi, %d unknown", exchangeID, crypto, tradfi, len(unknown))
+	if len(unknown) == 0 {
+		return
+	}
+	first := unknown
+	if len(first) > 5 {
+		first = first[:5]
+	}
+	t.Errorf("%s: %d active USDT perpetuals have an unknown asset class (first %v): %s",
+		exchangeID, len(unknown), first, assetClassHint)
 }
 
 // ValidatePrice asserts a raw CCXT ticker from a venue whose ticker stream

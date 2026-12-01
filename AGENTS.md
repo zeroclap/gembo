@@ -143,6 +143,8 @@ Create adapter under `internal/exchanges/<name>/` with `client.go` (implements `
 
 Every public venue also needs an `integration_test.go` (build tag `integration`) with one test per CCXT call the adapter makes, built on `internal/exchanges/base/venuetest`, and a recording of its raw responses in `testdata/fixtures/` (written by a passing `make test-integration`; collect it with a `venuetest.Recorder` saved from `TestMain`, so that only a fully passing run replaces it) so the replay e2e and its doctored-fixture tests cover it. A venue with integration tests and no recording must be listed in `recordingPending` in `internal/e2epublic/recordings_test.go` with the reason, and removed from it in the PR that commits the recording. A venue with a separate book stream (Binance, Gate) records `bids_asks.json` as well as `tickers.json`.
 
+A venue also needs an asset-class rule in `ccxtutil.AssetClassOf` (`internal/exchanges/base/ccxtutil/asset_class.go`): its contracts are paired with another venue's only when both report the same class (issue #29), so a venue without a rule, like HTX and Aster today, appears in no opportunity. Its markets integration test must call `venuetest.CheckAssetClasses` so that a category the venue adds fails there instead of silently dropping its contracts.
+
 ## Code style — TypeScript/React (frontend)
 
 ### CRITICAL: Next.js 16 breaking changes
