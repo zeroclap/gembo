@@ -45,6 +45,10 @@ backend/position-manager
 *.tfstate
 *.tfstate.*
 *.tfplan
+# Variable files hold project and image values for a real apply; this repository
+# is public. A committed example would need a negation rule (e.g. !example.tfvars).
+*.tfvars
+*.tfvars.json
 crash.log
 crash.*.log
 override.tf
