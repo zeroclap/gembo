@@ -19,7 +19,10 @@ import (
 )
 
 const (
-	bybitFixtures = "../bybit/testdata/fixtures"
+	// bybitFixtures is a frozen copy of a Bybit recording, so tests may pin its
+	// exact prices and timings. The recording under ../bybit/testdata/fixtures
+	// changes with every `make test-integration`; do not read it here.
+	bybitFixtures = "testdata/frozen"
 	btc           = "BTC/USDT:USDT"
 	eth           = "ETH/USDT:USDT"
 )
@@ -28,7 +31,7 @@ var _ base.Exchange = (*Client)(nil)
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// copyFixtures copies the committed Bybit fixtures into a temp dir that a test
+// copyFixtures copies the frozen Bybit recording into a temp dir that a test
 // can doctor freely.
 func copyFixtures(t *testing.T) string {
 	t.Helper()
@@ -98,7 +101,7 @@ func TestLoadFixturesDefaultsRecordedAtToNewestTimestamp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFixtures: %v", err)
 	}
-	// BTC ticker 1793896321221 is the newest timestamp in the committed set.
+	// BTC ticker 1793896321221 is the newest timestamp in the frozen set.
 	want := time.UnixMilli(1793896321221).UTC()
 	if !fx.RecordedAt.Equal(want) {
 		t.Fatalf("RecordedAt = %s, want %s", fx.RecordedAt, want)

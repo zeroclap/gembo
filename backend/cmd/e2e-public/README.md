@@ -151,6 +151,10 @@ when every test of that venue passes and every file was observed
 (`venuetest.Recorder`), so a bad response cannot replace any part of a good
 recording, and a run narrowed with `-run` writes nothing.
 
+Re-recording changes prices and timings. A test that pins exact values must
+read the frozen copy in `internal/exchanges/replay/testdata/frozen/`, never a
+venue's `testdata/fixtures/`.
+
 ### Venues without a recording yet
 
 A venue can have its integration tests before anyone has been able to record it.

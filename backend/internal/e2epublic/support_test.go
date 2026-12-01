@@ -19,8 +19,10 @@ import (
 	"github.com/zeroclap/gembo/internal/store"
 )
 
-// baseFixtures is the committed Bybit recording from issue #5.
-const baseFixtures = "../exchanges/bybit/testdata/fixtures"
+// baseFixtures is a frozen copy of a Bybit recording, for tests that depend on
+// its exact timings. It is not one of the committedRecordings, which change with
+// every `make test-integration`.
+const baseFixtures = "../exchanges/replay/testdata/frozen"
 
 // memStore is an in-memory store.Store for the market-data methods the API's
 // read routes use. It also satisfies Reader. Calling any other Store method
@@ -234,8 +236,8 @@ func copyFixtureDir(t *testing.T, src string) string {
 	return dst
 }
 
-// copyBaseFixtures copies the committed Bybit recording, for the tests that
-// depend on its exact timings.
+// copyBaseFixtures copies the frozen recording, for the tests that depend on
+// its exact timings.
 func copyBaseFixtures(t *testing.T) string {
 	t.Helper()
 	return copyFixtureDir(t, baseFixtures)
@@ -292,7 +294,7 @@ func committedRecordings(t *testing.T) []recording {
 // timestamp nor a book and a book stream with both, so that a quote's age can
 // only come from the book. It exercises the replay's two-stream path and the
 // doctored scenarios on it without depending on any real recording of such a
-// venue. Markets and funding are copied from the Bybit recording.
+// venue. Markets and funding are copied from the frozen recording.
 func syntheticTwoStream(t *testing.T) recording {
 	t.Helper()
 	dir := t.TempDir()
@@ -305,6 +307,8 @@ func syntheticTwoStream(t *testing.T) recording {
 			t.Fatal(err)
 		}
 	}
+	// Just after the frozen recording's funding timestamps, which makes the book
+	// the newest thing in this input: it replays at age zero.
 	const bookMillis = int64(1793896321000)
 	price := map[string]map[string]any{
 		btc: {"Symbol": btc, "Last": 76789.35},
