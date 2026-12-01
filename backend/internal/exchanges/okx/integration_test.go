@@ -112,8 +112,9 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 // TestIntegrationFetchFundingRates asserts FetchFundingRates ->
 // domain.FundingRate for BTC/USDT:USDT and ETH/USDT:USDT: known interval, next
 // funding time in the future, rate within a sanity bound. It makes the call the
-// way the adapter does, for every contract, and reports how many rows have an
-// unknown interval, with their raw values, as evidence for #30.
+// way the adapter does, for every contract. OKX sends no interval field: CCXT
+// takes fundingTime to nextFundingTime of the row. No row with both may end up
+// unknown, and the rows left unknown are logged with their raw values.
 func TestIntegrationFetchFundingRates(t *testing.T) {
 	c := newIntegrationClient(t)
 
@@ -143,6 +144,18 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 	known, unknown, unknownSymbols := venuetest.IntervalCoverage(mappedAll)
 	t.Logf("FetchFundingRates: %d rows, interval known=%d unknown=%d raw=%v %v",
 		len(mappedAll), known, unknown, unmapped, unknownSymbols)
+	dropped := venuetest.DroppedIntervals(bySymbol,
+		func(raw ccxt.FundingRate) string {
+			from, to := venuetest.InfoValue(raw, "fundingTime"), venuetest.InfoValue(raw, "nextFundingTime")
+			if from == "" || to == "" {
+				return ""
+			}
+			return from + " to " + to
+		},
+		func(raw ccxt.FundingRate) domain.FundingRate { return mapFundingRate(raw, now) })
+	if len(dropped) > 0 {
+		t.Errorf("%d rows report their funding times but map to an unknown interval: %v", len(dropped), dropped)
+	}
 
 	fixture := make(map[string]ccxt.FundingRate, len(venuetest.Symbols))
 	for _, symbol := range venuetest.Symbols {

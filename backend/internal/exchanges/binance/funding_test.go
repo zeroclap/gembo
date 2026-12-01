@@ -5,6 +5,7 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 )
 
 func sp(s string) *string { return &s }
@@ -38,6 +39,20 @@ func TestWithReportedInterval(t *testing.T) {
 				t.Fatalf("interval = %v, want %q", got.Interval, tt.want)
 			}
 		})
+	}
+}
+
+// fundingInfo reports whole hours in fundingIntervalHours. The rows go through
+// CCXT's own parser.
+func TestFundingInfoHoursReachTheDomain(t *testing.T) {
+	api := ccxtpro.NewBinance(nil)
+	for _, hours := range []int{1, 2, 4, 6, 8, 12, 24} {
+		info := api.ParseFundingRate(map[string]any{"symbol": "BTCUSDT", "fundingIntervalHours": float64(hours)})
+		row := ccxt.FundingRate{Symbol: info.Symbol}
+		merged := withReportedInterval(row, map[string]ccxt.FundingRate{*info.Symbol: info})
+		if got := mapFundingRate(merged, time.Now()).IntervalHours; got != hours {
+			t.Errorf("fundingIntervalHours %d: IntervalHours = %d", hours, got)
+		}
 	}
 }
 

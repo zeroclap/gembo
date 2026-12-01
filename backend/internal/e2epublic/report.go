@@ -89,6 +89,15 @@ func (r Report) WriteSummary(w io.Writer) {
 		p("  markets=%d tickers=%d (valid=%d stale=%d invalid=%d) funding=%d (known=%d unknown_interval=%d half_known=%d)",
 			t.Markets, t.Tickers, t.TickersValid, t.TickersStale, t.TickersInvalid,
 			t.Funding, t.FundingKnown, t.FundingUnknown, t.FundingHalfKnown)
+		if t.FundingUnknown > 0 {
+			examples := ""
+			if len(t.UnknownActiveSymbols) > 0 {
+				examples = ", e.g. " + strings.Join(t.UnknownActiveSymbols, ",")
+			}
+			p("  unknown_interval by market: active_perpetual=%d%s dated_or_inactive=%d unlisted=%d",
+				t.FundingUnknownActive, examples,
+				t.FundingUnknown-t.FundingUnknownActive-t.FundingUnknownUnlisted, t.FundingUnknownUnlisted)
+		}
 	}
 
 	p("")

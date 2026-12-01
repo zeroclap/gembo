@@ -21,10 +21,17 @@ const (
 	maxBackoff         = 60 * time.Second
 )
 
+// fundingAPI is what a funding poll calls.
+type fundingAPI interface {
+	FetchFundingRates(options ...ccxt.FetchFundingRatesOptions) (ccxt.FundingRates, error)
+	FetchFundingIntervals(options ...ccxt.FetchFundingIntervalsOptions) (ccxt.FundingRates, error)
+}
+
 // Client is the Binance exchange adapter.
 type Client struct {
-	api    *ccxtpro.Binance
-	logger *slog.Logger
+	api     *ccxtpro.Binance
+	funding fundingAPI // api, except in tests
+	logger  *slog.Logger
 
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
@@ -60,6 +67,7 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 		apiCfg["secret"] = c.secret
 	}
 	c.api = ccxtpro.NewBinance(apiCfg)
+	c.funding = c.api
 
 	return c
 }
@@ -353,7 +361,7 @@ func (c *Client) pollFundingRates(ctx context.Context, ch chan<- domain.FundingR
 			return
 		}
 
-		rates, err := c.api.FetchFundingRates()
+		rates, err := c.funding.FetchFundingRates()
 		if err != nil {
 			if ccxtutil.IsRetryable(err) {
 				c.logger.Warn("fetch funding rates error, retrying",
@@ -372,9 +380,25 @@ func (c *Client) pollFundingRates(ctx context.Context, ch chan<- domain.FundingR
 			return
 		}
 
-		intervals, err := c.api.FetchFundingIntervals()
+		intervals, err := c.funding.FetchFundingIntervals()
 		if err != nil {
-			c.logger.Error("fetch funding intervals error", "error", err)
+			// Emitting now would replace every stored row with one of unknown
+			// interval, so a transient failure is retried. The stored rows age
+			// meanwhile and the staleness rules judge them.
+			if ccxtutil.IsRetryable(err) {
+				c.logger.Warn("fetch funding intervals error, retrying",
+					"error", err,
+					"backoff", backoff,
+				)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(backoff):
+				}
+				backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
+				continue
+			}
+			c.logger.Error("fetch funding intervals fatal error, intervals are unknown for this poll", "error", err)
 		} else {
 			c.logger.Debug("fetched funding intervals", "count", len(intervals.FundingRates))
 		}

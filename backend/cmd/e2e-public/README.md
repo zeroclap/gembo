@@ -46,6 +46,24 @@ time is neither known nor explicitly unknown, and fails the run. A row with an
 unknown interval (`interval_hours = 0`) is accepted outside the required symbols
 because it is explicit: nothing downstream may normalize it.
 
+When any interval is unknown, the evidence splits those rows by what the served
+market list says about their symbol:
+
+* `active_perpetual` is a gap in coverage and should be zero: look at the named
+  symbols' raw rows.
+* `dated_or_inactive` is listed as something else, for example a settling or
+  delisted contract.
+* `unlisted` is not in the list. The collector's `market_filter` (USDT
+  perpetuals by default) applies to markets but not to funding rows, so dated
+  futures land here, and so would an active perpetual outside the filter.
+
+| Venue | Where the interval comes from |
+|---|---|
+| Bybit | `fundingIntervalHour` on the ticker row |
+| Binance | `fundingIntervalHours` of `fundingInfo`, matched by symbol |
+| Gate | `funding_interval` (seconds) on the contract row |
+| OKX | no interval field: CCXT takes `fundingTime` to `nextFundingTime` of the same row |
+
 Exit status: `0` all checks passed, `1` a check failed (including a collector or
 API that crashed), `2` the run could not be carried out (bad flags, binary or
 `redis-server` missing, interrupted).

@@ -93,8 +93,34 @@ func TestIntervalFromString(t *testing.T) {
 		{ptrString("8h"), 8},
 		{ptrString("12h"), 12},
 		{ptrString("24h"), 24},
+		// "<n>h" outside the set above.
+		{ptrString("3h"), 3},
+		{ptrString("6h"), 6},
+		{ptrString("16h"), 16},
+		// Milliseconds, as CCXT passes through intervals it does not translate.
+		{ptrString("3600000"), 1},
+		{ptrString("7200000"), 2},
+		{ptrString("43200000"), 12},
+		{ptrString("86400000"), 24},
+		// Unknown.
 		{ptrString("unknown"), 0},
 		{ptrString(""), 0},
+		{ptrString("h"), 0},
+		{ptrString("0h"), 0},  // CCXT's Bybit parser, for a contract without funding
+		{ptrString("-8h"), 0}, // negative
+		{ptrString("25h"), 0}, // longer than the longest accepted
+		{ptrString("1.5h"), 0},
+		{ptrString("8H"), 0},
+		{ptrString("8 h"), 0},
+		{ptrString("480m"), 0},
+		{ptrString("8"), 0},         // a bare number is milliseconds, never hours
+		{ptrString("28800"), 0},     // seconds
+		{ptrString("0"), 0},         // zero milliseconds
+		{ptrString("5400000"), 0},   // an hour and a half
+		{ptrString("-3600000"), 0},  // negative
+		{ptrString("90000000"), 0},  // 25h
+		{ptrString("7200000.0"), 0}, // not an integer
+		{ptrString("99999999999999999999h"), 0},
 	}
 
 	for _, tt := range tests {

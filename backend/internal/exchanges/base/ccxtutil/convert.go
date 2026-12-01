@@ -5,6 +5,7 @@ package ccxtutil
 
 import (
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,27 +59,37 @@ func TimestampToTime(ts *float64) time.Time {
 	return time.Unix(sec, ns).UTC()
 }
 
-// IntervalFromString parses CCXT funding interval strings like "4h" or "8h"
-// into an integer number of hours.
+// maxIntervalHours is the longest funding interval IntervalFromString accepts.
+// A longer one is treated as bad data and stays unknown.
+const maxIntervalHours = 24
+
+// IntervalFromString parses a CCXT funding interval into whole hours. CCXT
+// writes it as "<n>h", except that its Gate and OKX parsers translate only a
+// fixed set of intervals and pass any other through as a count of milliseconds
+// (Gate's 2h arrives as "7200000").
+//
+// Anything else, including a part of an hour and a value outside 1 to
+// maxIntervalHours, is 0 (unknown). It never substitutes a default.
 func IntervalFromString(s *string) int {
 	if s == nil {
 		return 0
 	}
-	switch *s {
-	case "1h":
-		return 1
-	case "2h":
-		return 2
-	case "4h":
-		return 4
-	case "8h":
-		return 8
-	case "12h":
-		return 12
-	case "24h":
-		return 24
+	number, inHours := strings.CutSuffix(*s, "h")
+	n, err := strconv.ParseInt(number, 10, 64)
+	if err != nil {
+		return 0
 	}
-	return 0
+	if !inHours {
+		msPerHour := time.Hour.Milliseconds()
+		if n%msPerHour != 0 {
+			return 0
+		}
+		n /= msPerHour
+	}
+	if n < 1 || n > maxIntervalHours {
+		return 0
+	}
+	return int(n)
 }
 
 // NormalizePositionSide converts a raw CCXT position side string to a

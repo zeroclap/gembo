@@ -223,8 +223,12 @@ func (g *gatherer) totals(ctx context.Context) {
 	var half *Violation
 	halfCount := 0
 	sort.Slice(rates, func(i, j int) bool { return rates[i].Symbol < rates[j].Symbol })
+	listed := make(map[string]*domain.Market, len(markets))
+	for i := range markets {
+		listed[markets[i].Symbol] = &markets[i]
+	}
 	for _, fr := range rates {
-		if v := g.d.Totals.classifyFunding(fr.FundingRate); v != nil {
+		if v := g.d.Totals.classifyFunding(fr.FundingRate, listed[fr.Symbol]); v != nil {
 			halfCount++
 			if half == nil {
 				half = v
