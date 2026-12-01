@@ -1,152 +1,97 @@
 {
   "BTC/USDT:USDT": {
     "Info": {
-      "active": true,
-      "base": "BTC",
-      "baseId": "BTC",
-      "contract": true,
-      "contractSize": 1,
-      "created": 1567965300000,
-      "expiry": null,
-      "expiryDatetime": null,
-      "future": false,
-      "id": "BTCUSDT",
-      "info": {
-        "baseAsset": "BTC",
-        "baseAssetPrecision": 8,
-        "contractType": "PERPETUAL",
-        "deliveryDate": 4133404800000,
-        "filters": [
-          {
-            "filterType": "PRICE_FILTER",
-            "maxPrice": "4529764",
-            "minPrice": "556.80",
-            "tickSize": "0.10"
-          },
-          {
-            "filterType": "LOT_SIZE",
-            "maxQty": "1000",
-            "minQty": "0.001",
-            "stepSize": "0.001"
-          },
-          {
-            "filterType": "MARKET_LOT_SIZE",
-            "maxQty": "120",
-            "minQty": "0.001",
-            "stepSize": "0.001"
-          },
-          {
-            "filterType": "MAX_NUM_ORDERS",
-            "limit": 200
-          },
-          {
-            "filterType": "MIN_NOTIONAL",
-            "notional": "50"
-          },
-          {
-            "filterType": "PERCENT_PRICE",
-            "multiplierDecimal": "4",
-            "multiplierDown": "0.9700",
-            "multiplierUp": "1.0300"
-          },
-          {
-            "filterType": "POSITION_RISK_CONTROL",
-            "positionControlSide": "NONE"
-          }
-        ],
-        "liquidationFee": "0.012500",
-        "maintMarginPercent": "2.5000",
-        "marginAsset": "USDT",
-        "marketTakeBound": "0.03",
-        "maxMoveOrderLimit": 10000,
-        "onboardDate": 1567965300000,
-        "orderTypes": [
-          "LIMIT",
-          "MARKET",
-          "STOP",
-          "STOP_MARKET",
-          "TAKE_PROFIT",
-          "TAKE_PROFIT_MARKET",
-          "TRAILING_STOP_MARKET"
-        ],
-        "pair": "BTCUSDT",
-        "permissionSets": [
-          "GRID",
-          "COPY",
-          "DCA",
-          "PSB"
-        ],
-        "pricePrecision": 2,
-        "quantityPrecision": 3,
-        "quoteAsset": "USDT",
-        "quotePrecision": 8,
-        "requiredMarginPercent": "5.0000",
-        "status": "TRADING",
-        "symbol": "BTCUSDT",
-        "timeInForce": [
-          "GTC",
-          "IOC",
-          "FOK",
-          "GTX",
-          "GTD"
-        ],
-        "triggerProtect": "0.0300",
-        "underlyingSubType": [
-          "PoW",
-          "Crypto"
-        ],
-        "underlyingType": "COIN"
-      },
-      "inverse": false,
-      "limits": {
-        "amount": {
-          "max": 1000,
-          "min": 0.001
+      "baseAsset": "BTC",
+      "baseAssetPrecision": 8,
+      "contractType": "PERPETUAL",
+      "deliveryDate": 4133404800000,
+      "filters": [
+        {
+          "filterType": "PRICE_FILTER",
+          "maxPrice": "4529764",
+          "minPrice": "556.80",
+          "tickSize": "0.10"
         },
-        "cost": {
-          "max": null,
-          "min": 50
+        {
+          "filterType": "LOT_SIZE",
+          "maxQty": "1000",
+          "minQty": "0.001",
+          "stepSize": "0.001"
         },
-        "leverage": {
-          "max": null,
-          "min": null
+        {
+          "filterType": "MARKET_LOT_SIZE",
+          "maxQty": "120",
+          "minQty": "0.001",
+          "stepSize": "0.001"
         },
-        "market": {
-          "max": 120,
-          "min": 0.001
+        {
+          "filterType": "MAX_NUM_ORDERS",
+          "limit": 200
         },
-        "price": {
-          "max": 4529764,
-          "min": 556.8
+        {
+          "filterType": "MIN_NOTIONAL",
+          "notional": "50"
+        },
+        {
+          "filterType": "PERCENT_PRICE",
+          "multiplierDecimal": "4",
+          "multiplierDown": "0.9700",
+          "multiplierUp": "1.0300"
+        },
+        {
+          "filterType": "POSITION_RISK_CONTROL",
+          "positionControlSide": "NONE"
         }
-      },
-      "linear": true,
-      "lowercaseId": "btcusdt",
-      "maker": 0.0002,
-      "margin": false,
-      "marginModes": {
-        "cross": true,
-        "isolated": true
-      },
-      "option": false,
-      "optionType": null,
-      "precision": {
-        "amount": 0.001,
-        "base": 1e-8,
-        "price": 0.1,
-        "quote": 1e-8
-      },
-      "quote": "USDT",
-      "quoteId": "USDT",
-      "settle": "USDT",
-      "settleId": "USDT",
-      "spot": false,
-      "strike": null,
-      "swap": true,
-      "symbol": "BTC/USDT:USDT",
-      "taker": 0.0005,
-      "type": "swap"
+      ],
+      "liquidationFee": "0.012500",
+      "maintMarginPercent": "2.5000",
+      "marginAsset": "USDT",
+      "marketTakeBound": "0.03",
+      "maxMoveOrderLimit": 10000,
+      "onboardDate": 1567965300000,
+      "orderTypes": [
+        "LIMIT",
+        "MARKET",
+        "STOP",
+        "STOP_MARKET",
+        "TAKE_PROFIT",
+        "TAKE_PROFIT_MARKET",
+        "TRAILING_STOP_MARKET"
+      ],
+      "pair": "BTCUSDT",
+      "permissionSets": [
+        "GRID",
+        "COPY",
+        "DCA",
+        "PSB"
+      ],
+      "pricePrecision": 2,
+      "quantityPrecision": 3,
+      "quoteAsset": "USDT",
+      "quotePrecision": 8,
+      "requiredMarginPercent": "5.0000",
+      "status": "TRADING",
+      "symbol": "BTCUSDT",
+      "timeInForce": [
+        "GTC",
+        "IOC",
+        "FOK",
+        "GTX",
+        "GTD"
+      ],
+      "triggerProtect": "0.0300",
+      "underlyingSubType": [
+        "PoW",
+        "Crypto"
+      ],
+      "underlyingType": "COIN"
     },
+    "Market": null,
+    "MarketType": null,
+    "ExecutionModel": null,
+    "Collateral": null,
+    "Resolved": null,
+    "ResolvedOutcome": null,
     "Id": "BTCUSDT",
     "UppercaseId": null,
     "LowercaseId": "btcusdt",
@@ -162,6 +107,8 @@
     "Swap": true,
     "Future": false,
     "Option": false,
+    "Index": null,
+    "Stock": false,
     "Contract": true,
     "Settle": "USDT",
     "SettleId": "USDT",
@@ -175,6 +122,13 @@
     "OptionType": null,
     "Taker": 0.0005,
     "Maker": 0.0002,
+    "Precision": {
+      "Amount": 0.001,
+      "Price": 0.1,
+      "Cost": null,
+      "Base": 1e-8,
+      "Quote": 1e-8
+    },
     "Limits": {
       "Amount": {
         "Min": 0.001,
@@ -191,158 +145,122 @@
       "Price": {
         "Min": 556.8,
         "Max": 4529764
+      },
+      "Market": {
+        "Min": 0.001,
+        "Max": 120
       }
     },
-    "Created": 1567965300000
+    "Created": 1567965300000,
+    "BaseName": null,
+    "Id2": null,
+    "InstIdCode": null,
+    "Tiers": null,
+    "NumericId": null,
+    "SubType": "linear",
+    "Prediction": null,
+    "Percentage": null,
+    "TierBased": null,
+    "FeeSide": null,
+    "MarginModes": {
+      "Cross": true,
+      "Isolated": true
+    },
+    "Outcomes": null
   },
   "ETH/USDT:USDT": {
     "Info": {
-      "active": true,
-      "base": "ETH",
-      "baseId": "ETH",
-      "contract": true,
-      "contractSize": 1,
-      "created": 1574840700000,
-      "expiry": null,
-      "expiryDatetime": null,
-      "future": false,
-      "id": "ETHUSDT",
-      "info": {
-        "baseAsset": "ETH",
-        "baseAssetPrecision": 8,
-        "contractType": "PERPETUAL",
-        "deliveryDate": 4133404800000,
-        "filters": [
-          {
-            "filterType": "PRICE_FILTER",
-            "maxPrice": "306177",
-            "minPrice": "39.86",
-            "tickSize": "0.01"
-          },
-          {
-            "filterType": "LOT_SIZE",
-            "maxQty": "10000",
-            "minQty": "0.001",
-            "stepSize": "0.001"
-          },
-          {
-            "filterType": "MARKET_LOT_SIZE",
-            "maxQty": "2000",
-            "minQty": "0.001",
-            "stepSize": "0.001"
-          },
-          {
-            "filterType": "MAX_NUM_ORDERS",
-            "limit": 200
-          },
-          {
-            "filterType": "MIN_NOTIONAL",
-            "notional": "20"
-          },
-          {
-            "filterType": "PERCENT_PRICE",
-            "multiplierDecimal": "4",
-            "multiplierDown": "0.9700",
-            "multiplierUp": "1.0300"
-          },
-          {
-            "filterType": "POSITION_RISK_CONTROL",
-            "positionControlSide": "NONE"
-          }
-        ],
-        "liquidationFee": "0.012500",
-        "maintMarginPercent": "2.5000",
-        "marginAsset": "USDT",
-        "marketTakeBound": "0.03",
-        "maxMoveOrderLimit": 10000,
-        "onboardDate": 1574840700000,
-        "orderTypes": [
-          "LIMIT",
-          "MARKET",
-          "STOP",
-          "STOP_MARKET",
-          "TAKE_PROFIT",
-          "TAKE_PROFIT_MARKET",
-          "TRAILING_STOP_MARKET"
-        ],
-        "pair": "ETHUSDT",
-        "permissionSets": [
-          "GRID",
-          "COPY",
-          "DCA",
-          "PSB"
-        ],
-        "pricePrecision": 2,
-        "quantityPrecision": 3,
-        "quoteAsset": "USDT",
-        "quotePrecision": 8,
-        "requiredMarginPercent": "5.0000",
-        "status": "TRADING",
-        "symbol": "ETHUSDT",
-        "timeInForce": [
-          "GTC",
-          "IOC",
-          "FOK",
-          "GTX",
-          "GTD"
-        ],
-        "triggerProtect": "0.0300",
-        "underlyingSubType": [
-          "Layer-1",
-          "Crypto"
-        ],
-        "underlyingType": "COIN"
-      },
-      "inverse": false,
-      "limits": {
-        "amount": {
-          "max": 10000,
-          "min": 0.001
+      "baseAsset": "ETH",
+      "baseAssetPrecision": 8,
+      "contractType": "PERPETUAL",
+      "deliveryDate": 4133404800000,
+      "filters": [
+        {
+          "filterType": "PRICE_FILTER",
+          "maxPrice": "306177",
+          "minPrice": "39.86",
+          "tickSize": "0.01"
         },
-        "cost": {
-          "max": null,
-          "min": 20
+        {
+          "filterType": "LOT_SIZE",
+          "maxQty": "10000",
+          "minQty": "0.001",
+          "stepSize": "0.001"
         },
-        "leverage": {
-          "max": null,
-          "min": null
+        {
+          "filterType": "MARKET_LOT_SIZE",
+          "maxQty": "2000",
+          "minQty": "0.001",
+          "stepSize": "0.001"
         },
-        "market": {
-          "max": 2000,
-          "min": 0.001
+        {
+          "filterType": "MAX_NUM_ORDERS",
+          "limit": 200
         },
-        "price": {
-          "max": 306177,
-          "min": 39.86
+        {
+          "filterType": "MIN_NOTIONAL",
+          "notional": "20"
+        },
+        {
+          "filterType": "PERCENT_PRICE",
+          "multiplierDecimal": "4",
+          "multiplierDown": "0.9700",
+          "multiplierUp": "1.0300"
+        },
+        {
+          "filterType": "POSITION_RISK_CONTROL",
+          "positionControlSide": "NONE"
         }
-      },
-      "linear": true,
-      "lowercaseId": "ethusdt",
-      "maker": 0.0002,
-      "margin": false,
-      "marginModes": {
-        "cross": true,
-        "isolated": true
-      },
-      "option": false,
-      "optionType": null,
-      "precision": {
-        "amount": 0.001,
-        "base": 1e-8,
-        "price": 0.01,
-        "quote": 1e-8
-      },
-      "quote": "USDT",
-      "quoteId": "USDT",
-      "settle": "USDT",
-      "settleId": "USDT",
-      "spot": false,
-      "strike": null,
-      "swap": true,
-      "symbol": "ETH/USDT:USDT",
-      "taker": 0.0005,
-      "type": "swap"
+      ],
+      "liquidationFee": "0.012500",
+      "maintMarginPercent": "2.5000",
+      "marginAsset": "USDT",
+      "marketTakeBound": "0.03",
+      "maxMoveOrderLimit": 10000,
+      "onboardDate": 1574840700000,
+      "orderTypes": [
+        "LIMIT",
+        "MARKET",
+        "STOP",
+        "STOP_MARKET",
+        "TAKE_PROFIT",
+        "TAKE_PROFIT_MARKET",
+        "TRAILING_STOP_MARKET"
+      ],
+      "pair": "ETHUSDT",
+      "permissionSets": [
+        "GRID",
+        "COPY",
+        "DCA",
+        "PSB"
+      ],
+      "pricePrecision": 2,
+      "quantityPrecision": 3,
+      "quoteAsset": "USDT",
+      "quotePrecision": 8,
+      "requiredMarginPercent": "5.0000",
+      "status": "TRADING",
+      "symbol": "ETHUSDT",
+      "timeInForce": [
+        "GTC",
+        "IOC",
+        "FOK",
+        "GTX",
+        "GTD"
+      ],
+      "triggerProtect": "0.0300",
+      "underlyingSubType": [
+        "Layer-1",
+        "Crypto"
+      ],
+      "underlyingType": "COIN"
     },
+    "Market": null,
+    "MarketType": null,
+    "ExecutionModel": null,
+    "Collateral": null,
+    "Resolved": null,
+    "ResolvedOutcome": null,
     "Id": "ETHUSDT",
     "UppercaseId": null,
     "LowercaseId": "ethusdt",
@@ -358,6 +276,8 @@
     "Swap": true,
     "Future": false,
     "Option": false,
+    "Index": null,
+    "Stock": false,
     "Contract": true,
     "Settle": "USDT",
     "SettleId": "USDT",
@@ -371,6 +291,13 @@
     "OptionType": null,
     "Taker": 0.0005,
     "Maker": 0.0002,
+    "Precision": {
+      "Amount": 0.001,
+      "Price": 0.01,
+      "Cost": null,
+      "Base": 1e-8,
+      "Quote": 1e-8
+    },
     "Limits": {
       "Amount": {
         "Min": 0.001,
@@ -387,8 +314,27 @@
       "Price": {
         "Min": 39.86,
         "Max": 306177
+      },
+      "Market": {
+        "Min": 0.001,
+        "Max": 2000
       }
     },
-    "Created": 1574840700000
+    "Created": 1574840700000,
+    "BaseName": null,
+    "Id2": null,
+    "InstIdCode": null,
+    "Tiers": null,
+    "NumericId": null,
+    "SubType": "linear",
+    "Prediction": null,
+    "Percentage": null,
+    "TierBased": null,
+    "FeeSide": null,
+    "MarginModes": {
+      "Cross": true,
+      "Isolated": true
+    },
+    "Outcomes": null
   }
 }

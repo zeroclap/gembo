@@ -97,8 +97,8 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 		if want := integrationNativeIDs[symbol]; rawMarket.Id == nil || *rawMarket.Id != want {
 			t.Errorf("market %s: native id = %q, want %q", symbol, ccxtutil.DerefString(rawMarket.Id), want)
 		}
-		t.Logf("market %s: id=%s contract_size=%s taker=%s maker=%s",
-			symbol, ccxtutil.DerefString(rawMarket.Id), mapped.ContractSize, mapped.TakerFee, mapped.MakerFee)
+		t.Logf("market %s: id=%s contract_size=%s amount_step=%s min_amount=%s min_cost=%s taker=%s maker=%s",
+			symbol, ccxtutil.DerefString(rawMarket.Id), mapped.ContractSize, mapped.AmountStep, mapped.MinAmount, mapped.MinCost, mapped.TakerFee, mapped.MakerFee)
 	}
 	t.Logf("FetchMarkets: %d markets", len(raw))
 

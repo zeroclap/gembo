@@ -240,7 +240,20 @@ func copyFixtureDir(t *testing.T, src string) string {
 // its exact timings.
 func copyBaseFixtures(t *testing.T) string {
 	t.Helper()
-	return copyFixtureDir(t, baseFixtures)
+	dir := copyFixtureDir(t, baseFixtures)
+	addAmountSteps(t, dir)
+	return dir
+}
+
+// addAmountSteps gives a copy of the frozen markets the amount steps that
+// recording predates (the qtyStep of its raw Bybit info), without which every
+// run on it would fail the market check.
+func addAmountSteps(t *testing.T, dir string) {
+	t.Helper()
+	editFixture(t, dir, "markets.json", func(m map[string]map[string]any) {
+		m[btc]["Precision"] = map[string]any{"Amount": 0.001}
+		m[eth]["Precision"] = map[string]any{"Amount": 0.01}
+	})
 }
 
 // recording is one source of replay data the doctored-fixture tests run on.
@@ -307,6 +320,7 @@ func syntheticTwoStream(t *testing.T) recording {
 			t.Fatal(err)
 		}
 	}
+	addAmountSteps(t, dir)
 	// Just after the frozen recording's funding timestamps, which makes the book
 	// the newest thing in this input: it replays at age zero.
 	const bookMillis = int64(1793896321000)
@@ -414,6 +428,12 @@ var scenarios = []scenario{
 		name: "missing-contract-size", wantKind: KindContractSize,
 		doctor: func(t *testing.T, dir string) {
 			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) { m[eth]["ContractSize"] = nil })
+		},
+	},
+	{
+		name: "missing-amount-step", wantKind: KindAmountStep,
+		doctor: func(t *testing.T, dir string) {
+			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) { m[eth]["Precision"] = nil })
 		},
 	},
 }

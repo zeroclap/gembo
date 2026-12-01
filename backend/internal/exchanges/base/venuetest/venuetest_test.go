@@ -58,6 +58,7 @@ func validMarket() ccxt.MarketInterface {
 		Taker:        ptrFloat(0.0005),
 		Maker:        ptrFloat(0.0002),
 		ContractSize: ptrFloat(0.0001),
+		Precision:    ccxt.Precision{Amount: ptrFloat(1)},
 	}
 }
 
@@ -77,6 +78,8 @@ func TestValidateMarket(t *testing.T) {
 		{name: "linear unknown", mutate: func(m *ccxt.MarketInterface) { m.Linear = nil }, wantErr: "expected a linear contract"},
 		{name: "zero contract size", mutate: func(m *ccxt.MarketInterface) { m.ContractSize = ptrFloat(0) }, wantErr: "contract size must be positive"},
 		{name: "missing contract size", mutate: func(m *ccxt.MarketInterface) { m.ContractSize = nil }, wantErr: "contract size must be positive"},
+		{name: "zero amount step", mutate: func(m *ccxt.MarketInterface) { m.Precision.Amount = ptrFloat(0) }, wantErr: "amount step must be positive"},
+		{name: "missing amount step", mutate: func(m *ccxt.MarketInterface) { m.Precision.Amount = nil }, wantErr: "amount step must be positive"},
 		{name: "missing taker fee", mutate: func(m *ccxt.MarketInterface) { m.Taker = nil }, wantErr: "missing taker/maker fee"},
 		{name: "missing maker fee", mutate: func(m *ccxt.MarketInterface) { m.Maker = nil }, wantErr: "missing taker/maker fee"},
 	}

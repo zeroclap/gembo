@@ -101,8 +101,8 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 			t.Errorf("market %s: native id = %q, want %q", symbol, ccxtutil.DerefString(rawMarket.Id), want)
 		}
 		// Evidence for #29: OKX's contract size is not 1.
-		t.Logf("market %s: id=%s contract_size=%s taker=%s maker=%s",
-			symbol, ccxtutil.DerefString(rawMarket.Id), mapped.ContractSize, mapped.TakerFee, mapped.MakerFee)
+		t.Logf("market %s: id=%s contract_size=%s amount_step=%s min_amount=%s min_cost=%s taker=%s maker=%s",
+			symbol, ccxtutil.DerefString(rawMarket.Id), mapped.ContractSize, mapped.AmountStep, mapped.MinAmount, mapped.MinCost, mapped.TakerFee, mapped.MakerFee)
 	}
 	t.Logf("FetchMarkets: %d markets", len(raw))
 

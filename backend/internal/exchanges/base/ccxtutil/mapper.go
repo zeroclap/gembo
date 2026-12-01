@@ -23,6 +23,10 @@ func ResolveMarketType(m ccxt.MarketInterface) domain.MarketType {
 }
 
 // MapMarket converts a CCXT MarketInterface to a domain.Market.
+//
+// The CCXT class of every venue Gembo supports uses the TICK_SIZE precision
+// mode, so precision.amount is the order amount increment itself, not a number
+// of decimal places (internal/exchanges.TestVenuesReportAmountPrecisionAsStep).
 func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) domain.Market {
 	minNotional := decimalFromMarketNotional(m)
 	return domain.Market{
@@ -37,6 +41,7 @@ func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) d
 		MakerFee:     FloatToDecimal(m.Maker),
 		ContractSize: FloatToDecimal(m.ContractSize),
 		MinAmount:    FloatToDecimal(m.Limits.Amount.Min),
+		AmountStep:   FloatToDecimal(m.Precision.Amount),
 		MinCost:      FloatToDecimal(m.Limits.Cost.Min),
 		MinNotional:  minNotional,
 		UpdatedAt:    updatedAt,

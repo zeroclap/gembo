@@ -40,6 +40,9 @@ func validateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 	if !mapped.ContractSize.IsPositive() {
 		return fmt.Errorf("market %s: contract size must be positive, got %s", mapped.Symbol, mapped.ContractSize)
 	}
+	if !mapped.AmountStep.IsPositive() {
+		return fmt.Errorf("market %s: amount step must be positive, got %s", mapped.Symbol, mapped.AmountStep)
+	}
 	if raw.Taker == nil || raw.Maker == nil {
 		return fmt.Errorf("market %s: missing taker/maker fee in raw response", mapped.Symbol)
 	}
@@ -118,6 +121,7 @@ func baseValidMarket() ccxt.MarketInterface {
 		Taker:        ptrFloat(0.0006),
 		Maker:        ptrFloat(0.0001),
 		ContractSize: ptrFloat(1),
+		Precision:    ccxt.Precision{Amount: ptrFloat(0.001)},
 	}
 }
 
@@ -154,6 +158,11 @@ func TestValidateMarket(t *testing.T) {
 			name:    "zero contract size",
 			mutate:  func(m ccxt.MarketInterface) ccxt.MarketInterface { m.ContractSize = ptrFloat(0); return m },
 			wantErr: "contract size must be positive",
+		},
+		{
+			name:    "missing amount step",
+			mutate:  func(m ccxt.MarketInterface) ccxt.MarketInterface { m.Precision.Amount = nil; return m },
+			wantErr: "amount step must be positive",
 		},
 		{
 			name: "missing fees",
