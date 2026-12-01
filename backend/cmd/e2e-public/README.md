@@ -146,12 +146,10 @@ WebSocket endpoints are reachable (non-US egress for Bybit and Binance):
 `make test-integration`, or `make test-integration INTEGRATION_EXCHANGES=gate`
 for one venue.
 
-For Binance and Gate a recording is replaced as a whole or not at all: it is
-written only when every test of that venue passes and every file was observed
+A venue's recording is replaced as a whole or not at all: it is written only
+when every test of that venue passes and every file was observed
 (`venuetest.Recorder`), so a bad response cannot replace any part of a good
-recording, and a run narrowed with `-run` writes nothing. Bybit's older tests
-still write each file as they go, even when they fail: check the diff before
-committing a Bybit recording.
+recording, and a run narrowed with `-run` writes nothing.
 
 ### Venues without a recording yet
 

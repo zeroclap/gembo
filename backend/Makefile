@@ -78,11 +78,9 @@ test:
 # Calls real exchange public endpoints, REST and WebSocket, so it needs direct
 # network access to them (and non-US egress for Bybit and Binance, which
 # geo-block US IPs, issue #4). Never run by `make test` or plain `go test ./...`.
-# It rewrites each venue's recorded fixtures from the responses it observed
-# (issues #5, #27): for Binance and Gate only when all of that venue's tests
-# pass, while Bybit's older tests write file by file, passing or not.
-# INTEGRATION_EXCHANGES defaults to every venue that has an
-# integration_test.go; narrow it to record or check one:
+# It rewrites a venue's recorded fixtures only when all of that venue's tests
+# pass (issues #5, #27). INTEGRATION_EXCHANGES defaults to every venue that has
+# an integration_test.go; narrow it to record or check one:
 #   make test-integration INTEGRATION_EXCHANGES=gate
 INTEGRATION_EXCHANGES ?= $(sort $(patsubst internal/exchanges/%/integration_test.go,%,$(wildcard internal/exchanges/*/integration_test.go)))
 
