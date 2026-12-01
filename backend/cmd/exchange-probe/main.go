@@ -49,10 +49,10 @@ func main() {
 
 	flag.StringVar(&cfgPath, "config", os.Getenv("CONFIG_PATH"), "path to config file")
 	flag.StringVar(&exchangeList, "exchanges", "bybit,okx,binance,gate", "comma-separated exchange IDs")
-	flag.StringVar(&symbolList, "symbols", "BTC/USDT:USDT", "comma-separated symbols")
+	flag.StringVar(&symbolList, "symbols", "BTC/USDT:USDT", "comma-separated symbols; when given on the command line, the funding check fails unless every one has a funding row")
 	flag.DurationVar(&timeout, "timeout", 15*time.Second, "per-check timeout")
 	flag.IntVar(&marketSample, "market-sample", 5, "number of markets to print")
-	flag.IntVar(&fundingSample, "funding-sample", 5, "number of funding rows to read")
+	flag.IntVar(&fundingSample, "funding-sample", 5, "number of funding rows to read when -symbols is not given")
 	flag.BoolVar(&withWS, "ws", false, "run one websocket ticker check")
 	flag.IntVar(&tickerSamples, "ticker-samples", 1, "with -ws: bid/ask quotes to collect; reports source->receive age p50/p95/max and fails if source time is missing")
 	flag.BoolVar(&withPrivate, "private", false, "run authenticated checks (balances/positions)")
@@ -97,6 +97,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	// -symbols has a default that the markets and ticker checks use. Funding is
+	// required per symbol only for symbols the operator named, so a bare run
+	// still reads the first rows as it always did.
+	var fundingSymbols []string
+	if flagWasSet(flag.CommandLine, "symbols") {
+		fundingSymbols = symbols
+	}
+
 	byID := make(map[string]config.ExchangeCfg, len(cfg.Exchanges))
 	for _, ex := range cfg.Exchanges {
 		byID[ex.ID] = ex
@@ -114,7 +122,7 @@ func main() {
 			continue
 		}
 
-		results := runChecks(ex, id, symbols, timeout, marketSample, fundingSample, tickerSamples, withWS, withPrivate)
+		results := runChecks(ex, id, symbols, fundingSymbols, timeout, marketSample, fundingSample, tickerSamples, withWS, withPrivate)
 		printResults(id, results)
 		if hasFailure(results) {
 			failed = true
@@ -170,6 +178,7 @@ func runChecks(
 	ex base.Exchange,
 	id string,
 	symbols []string,
+	fundingSymbols []string,
 	timeout time.Duration,
 	marketSample int,
 	fundingSample int,
@@ -180,7 +189,7 @@ func runChecks(
 	results := make([]checkResult, 0, 5)
 
 	results = append(results, checkMarkets(ex, symbols, timeout, marketSample))
-	results = append(results, checkFunding(ex, timeout, fundingSample))
+	results = append(results, checkFunding(ex, fundingSymbols, timeout, fundingSample))
 	if withWS {
 		results = append(results, checkTickers(ex, symbols, timeout, tickerSamples))
 	}
@@ -240,13 +249,26 @@ func checkMarkets(ex base.Exchange, symbols []string, timeout time.Duration, sam
 	return checkResult{name: "markets", ok: true, detail: detail}
 }
 
-func checkFunding(ex base.Exchange, timeout time.Duration, sample int) checkResult {
+// checkFunding reads funding rows from ex.
+//
+// With wanted symbols it keeps reading until every one of them has a row, and
+// fails, naming the missing ones, if the stream ends or the timeout expires
+// first. The adapters emit rows for every market in exchange order, so the
+// first rows say nothing about the symbols the operator asked for.
+//
+// Without wanted symbols it reads the first sample rows, whichever symbols
+// they are for.
+func checkFunding(ex base.Exchange, wanted []string, timeout time.Duration, sample int) checkResult {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	ch, err := ex.FundingRates(ctx)
 	if err != nil {
 		return checkResult{name: "funding", ok: false, detail: err.Error()}
+	}
+
+	if len(wanted) > 0 {
+		return checkWantedFunding(ctx, ch, wanted)
 	}
 
 	if sample <= 0 {
@@ -273,6 +295,67 @@ func checkFunding(ex base.Exchange, timeout time.Duration, sample int) checkResu
 	}
 
 	return checkResult{name: "funding", ok: true, detail: summarizeFunding(rows)}
+}
+
+// checkWantedFunding reads ch until every wanted symbol has a funding row.
+func checkWantedFunding(ctx context.Context, ch <-chan domain.FundingRate, wanted []string) checkResult {
+	want := make(map[string]struct{}, len(wanted))
+	for _, s := range wanted {
+		want[s] = struct{}{}
+	}
+
+	var (
+		found  = make(map[string]domain.FundingRate, len(want))
+		rows   int
+		reason string
+	)
+	for len(found) < len(want) && reason == "" {
+		select {
+		case <-ctx.Done():
+			reason = "not seen before timeout"
+		case fr, ok := <-ch:
+			if !ok {
+				reason = "channel closed"
+				continue
+			}
+			rows++
+			if _, isWanted := want[fr.Symbol]; isWanted {
+				found[fr.Symbol] = fr
+			}
+		}
+	}
+
+	return wantedFundingResult(wanted, found, rows, reason)
+}
+
+// wantedFundingResult builds the funding check result for requested symbols.
+// It passes only if every wanted symbol is in found, and then reports each
+// one's rate and settlement interval. An interval the exchange did not report
+// is shown as "unknown", not guessed.
+func wantedFundingResult(wanted []string, found map[string]domain.FundingRate, rows int, reason string) checkResult {
+	var seen, missing []string
+	for _, s := range wanted {
+		fr, ok := found[s]
+		if !ok {
+			missing = append(missing, s)
+			continue
+		}
+		interval := "unknown"
+		if fr.HasKnownInterval() {
+			interval = fmt.Sprintf("%dh", fr.IntervalHours)
+		}
+		seen = append(seen, fmt.Sprintf("%s rate=%s interval=%s", s, fr.Rate, interval))
+	}
+
+	if len(missing) == 0 {
+		return checkResult{name: "funding", ok: true, detail: fmt.Sprintf("rows=%d %s", rows, strings.Join(seen, "; "))}
+	}
+
+	detail := fmt.Sprintf("missing_symbols=%s (%s) rows=%d", strings.Join(missing, ","), reason, rows)
+	if len(seen) > 0 {
+		detail += " got: " + strings.Join(seen, "; ")
+	}
+	return checkResult{name: "funding", ok: false, detail: detail}
 }
 
 func checkTickers(ex base.Exchange, symbols []string, timeout time.Duration, samples int) checkResult {
@@ -488,6 +571,18 @@ func fetchEgressCountry(ctx context.Context, url string, timeout time.Duration) 
 	}
 
 	return strings.ToUpper(strings.TrimSpace(string(body))), nil
+}
+
+// flagWasSet reports whether name was given on the command line, as opposed to
+// holding its default value.
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
 }
 
 func parseCSV(v string) []string {

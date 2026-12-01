@@ -49,7 +49,7 @@ make build                         # market-data-collector, account-data-collect
 make run-market-data-collector     # public data only, no credentials
 make run-arbitrage-worker
 make run-api
-go run ./cmd/exchange-probe -exchanges bybit -symbols BTC/USDT:USDT -ws
+go run ./cmd/exchange-probe -exchanges bybit -symbols BTC/USDT:USDT -ws   # with -symbols, the funding check fails unless every symbol has a funding row
 make e2e-public EXCHANGE=bybit     # is Bybit's market data correct and fresh right now? (needs redis-server)
 ```
 
