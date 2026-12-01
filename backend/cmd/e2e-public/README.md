@@ -183,6 +183,15 @@ Re-recording changes prices and timings. A test that pins exact values must
 read the frozen copy in `internal/exchanges/replay/testdata/frozen/`, never a
 venue's `testdata/fixtures/`.
 
+A recording must come from the CCXT version in `go.mod`: upgrading CCXT can change
+what a market's `Info` holds (4.5.92 made it the venue's raw reply), and replay
+then serves limits the live collector no longer does. After an upgrade, re-record
+every venue. `TestRecordedOrderLimitsAreWhatTheVenueStates`
+(`internal/exchanges/recorded_limits_test.go`) fails when a recording's order
+limits (minimum amount, amount step, cost floor) differ from what the venue's
+own reply in `Info` states, or when that reply is not in the raw shape. It pins
+no value, so a recording that follows a venue's own change passes.
+
 ### Venues without a recording yet
 
 A venue can have its integration tests before anyone has been able to record it.
