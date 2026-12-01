@@ -138,8 +138,8 @@ interval, missing contract size. Each must fail for its own reason, on **every
 venue that has a recording**: the tests find them under
 `internal/exchanges/*/testdata/fixtures`, so a venue is covered the day its
 recording is committed. They also run on one synthetic two-stream recording,
-built in the test and labelled as such, so the `bids_asks.json` path is covered
-before any real Gate or Binance recording exists. It is not exchange data.
+built in the test and labelled as such, whose price stream has no timestamp, so
+a quote's age can only come from `bids_asks.json`. It is not exchange data.
 
 To re-record fixtures, run the integration tests where the venue's REST and
 WebSocket endpoints are reachable (non-US egress for Bybit and Binance):
@@ -182,6 +182,7 @@ so.
 ## Not covered
 
 Other exchanges (OKX is issue #28), arbitrage-worker correctness, and anything
-private or account-related. Bybit has recorded fixtures and has been run live.
-Gate and Binance have integration tests and are wired into replay and live, but
-their first recording and first live run are pending (issue #27).
+private or account-related. Bybit, Gate and Binance have recorded fixtures. The
+first Gate and Binance runs of the live job are pending (issue #27). Replay
+serves only complete quotes, so a passing replay says nothing about the zero or
+stale quotes a live venue can serve (issue #31).

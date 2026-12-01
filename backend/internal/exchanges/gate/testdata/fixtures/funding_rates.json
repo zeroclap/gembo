@@ -1,0 +1,38 @@
+{
+  "BTC/USDT:USDT": {
+    "Symbol": "BTC/USDT:USDT",
+    "Timestamp": null,
+    "Datetime": null,
+    "FundingRate": 0.0000985,
+    "MarkPrice": 61254.48,
+    "IndexPrice": 61277.94,
+    "InterestRate": 0.0003,
+    "EstimatedSettlePrice": null,
+    "FundingTimestamp": 1796140800000,
+    "NextFundingTimestamp": null,
+    "NextFundingRate": 0.0000985,
+    "NextFundingDatetime": null,
+    "PreviousFundingTimestamp": null,
+    "PreviousFundingDatetime": null,
+    "PreviousFundingRate": null,
+    "Interval": "8h"
+  },
+  "ETH/USDT:USDT": {
+    "Symbol": "ETH/USDT:USDT",
+    "Timestamp": null,
+    "Datetime": null,
+    "FundingRate": 0.0001,
+    "MarkPrice": 1709.9,
+    "IndexPrice": 1710.41,
+    "InterestRate": 0.0003,
+    "EstimatedSettlePrice": null,
+    "FundingTimestamp": 1796140800000,
+    "NextFundingTimestamp": null,
+    "NextFundingRate": 0.0001,
+    "NextFundingDatetime": null,
+    "PreviousFundingTimestamp": null,
+    "PreviousFundingDatetime": null,
+    "PreviousFundingRate": null,
+    "Interval": "8h"
+  }
+}

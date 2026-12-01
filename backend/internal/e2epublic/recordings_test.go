@@ -22,10 +22,7 @@ import (
 
 // recordingPending maps a venue with integration tests but no recording yet to
 // why. Remove the entry in the PR that commits the recording.
-var recordingPending = map[string]string{
-	"binance": "not recorded: Binance returns HTTP 451 to US egress and the recording needs direct WebSocket access (run `make test-integration INTEGRATION_EXCHANGES=binance` on non-US egress, issue #27)",
-	"gate":    "not recorded: the recording needs direct REST and WebSocket access (run `make test-integration INTEGRATION_EXCHANGES=gate`, issue #27)",
-}
+var recordingPending = map[string]string{}
 
 // twoStreamVenues deliver prices and the top of book as separate streams, so
 // their recording also holds bids_asks.json (see internal/exchanges/replay).
