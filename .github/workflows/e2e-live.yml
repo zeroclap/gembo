@@ -1,6 +1,6 @@
 name: E2E live (public data, non-US egress)
 
-# Live public-data e2e (issues #7, #27), one leg per venue (the matrix below).
+# Live public-data e2e (issues #7, #27, #28), one leg per venue (the matrix below).
 # Bybit and Binance geo-block US IPs, so, like ci-egress.yml, this runs the
 # check in an ephemeral Cloud Run Job in a non-US region, authenticated from a
 # GitHub-hosted runner via Workload Identity Federation (no long-lived key).
@@ -83,7 +83,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        exchange: [bybit, gate, binance]
+        exchange: [bybit, okx, gate, binance]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Skip cleanly until the owner has finished the Terraform apply

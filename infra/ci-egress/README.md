@@ -225,10 +225,10 @@ running one outside an active workflow run).
 A second Cloud Run Job, `ci-egress-e2e-public`, runs `e2e-public -mode live`
 (`backend/cmd/e2e-public/README.md`): a throwaway Redis plus the real collector
 and API against the real public endpoints of one venue per run, with no
-credentials. The workflow runs it once for each of Bybit, Gate and Binance (issue
-#27), passing `-exchange` as an execution argument, so the Terraform job is the
-same for every venue. It lives in the same non-production project, region and
-service account as the probe job.
+credentials. The workflow runs it once for each of Bybit, OKX, Gate and Binance
+(issues #27, #28), passing `-exchange` as an execution argument, so the Terraform
+job is the same for every venue. It lives in the same non-production project,
+region and service account as the probe job.
 
 Unlike the probe job, its image is **not** built by hand. `.github/workflows/e2e-live.yml`
 builds one image per commit (`backend/deployments/Dockerfile`, target `e2e-public`),

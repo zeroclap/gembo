@@ -1,0 +1,252 @@
+//go:build integration
+
+// Package okx integration tests call OKX's real public REST/WebSocket
+// endpoints (issue #28). They need network egress that reaches www.okx.com and
+// ws.okx.com directly, including WebSocket upgrades, and are gated behind the
+// "integration" build tag so `go test ./...` never dials the network. Run with:
+//
+//	go test -tags integration -count=1 -v ./internal/exchanges/okx/...
+//
+// There is one test per CCXT call the adapter makes for public data
+// (FetchMarkets, FetchFundingRates, WatchTickers), each asserting the raw CCXT
+// response and its mapping to the domain model, and one on the adapter's own
+// Tickers stream for every contract, which needs more than one connection.
+// OKX's ticker channel carries the whole quote, so it is a one-stream venue,
+// like Bybit. The raw responses are
+// recorded under testdata/fixtures/ for the replay e2e (issue #7) only when the
+// whole run passes and observed every file; a failing run, or one narrowed with
+// -run, records nothing.
+package okx
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"testing"
+	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
+)
+
+const (
+	integrationWindow     = 30 * time.Second
+	integrationMinUpdates = 3
+	// integrationMinCoverage is the share of subscribed contracts that must
+	// deliver a ticker in the window. OKX sends a snapshot on subscribe, so
+	// only a contract suspended mid-run should be silent.
+	integrationMinCoverage = 0.99
+)
+
+// integrationNativeIDs is OKX's own instrument id for each symbol.
+var integrationNativeIDs = map[string]string{
+	"BTC/USDT:USDT": "BTC-USDT-SWAP",
+	"ETH/USDT:USDT": "ETH-USDT-SWAP",
+}
+
+// recording is this venue's replay fixtures. TestMain writes it only if the
+// whole run passes and observed every file.
+var recording = venuetest.NewRecorder("markets.json", "tickers.json", "funding_rates.json")
+
+func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
+
+func newIntegrationClient(t *testing.T) *Client {
+	t.Helper()
+	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Cleanup(c.closeAll)
+	return c
+}
+
+// TestIntegrationFetchMarkets asserts FetchMarkets -> domain.Market for
+// BTC/USDT:USDT and ETH/USDT:USDT: present, linear perpetual, positive
+// contract size, fees present, and native id matching OKX's own instrument id.
+func TestIntegrationFetchMarkets(t *testing.T) {
+	c := newIntegrationClient(t)
+
+	raw, err := c.api.FetchMarkets()
+	if err != nil {
+		t.Fatalf("FetchMarkets: %v", err)
+	}
+	if len(raw) == 0 {
+		t.Fatal("FetchMarkets returned no markets")
+	}
+
+	bySymbol := make(map[string]ccxt.MarketInterface, len(raw))
+	for _, m := range raw {
+		if m.Symbol != nil {
+			bySymbol[*m.Symbol] = m
+		}
+	}
+
+	fixture := make(map[string]ccxt.MarketInterface, len(venuetest.Symbols))
+	now := time.Now().UTC()
+	for _, symbol := range venuetest.Symbols {
+		rawMarket, ok := bySymbol[symbol]
+		if !ok {
+			t.Errorf("market %s: not present in FetchMarkets response (count=%d)", symbol, len(raw))
+			continue
+		}
+		fixture[symbol] = rawMarket
+
+		mapped := mapMarket(rawMarket, now)
+		if err := venuetest.ValidateMarket(rawMarket, mapped); err != nil {
+			t.Errorf("market %s: %v", symbol, err)
+			continue
+		}
+		if want := integrationNativeIDs[symbol]; rawMarket.Id == nil || *rawMarket.Id != want {
+			t.Errorf("market %s: native id = %q, want %q", symbol, ccxtutil.DerefString(rawMarket.Id), want)
+		}
+		// Evidence for #29: OKX's contract size is not 1.
+		t.Logf("market %s: id=%s contract_size=%s taker=%s maker=%s",
+			symbol, ccxtutil.DerefString(rawMarket.Id), mapped.ContractSize, mapped.TakerFee, mapped.MakerFee)
+	}
+	t.Logf("FetchMarkets: %d markets", len(raw))
+
+	recording.Add(t, "markets.json", fixture)
+}
+
+// TestIntegrationFetchFundingRates asserts FetchFundingRates ->
+// domain.FundingRate for BTC/USDT:USDT and ETH/USDT:USDT: known interval, next
+// funding time in the future, rate within a sanity bound. It makes the call the
+// way the adapter does, for every contract, and reports how many rows have an
+// unknown interval, with their raw values, as evidence for #30.
+func TestIntegrationFetchFundingRates(t *testing.T) {
+	c := newIntegrationClient(t)
+
+	rates, err := c.api.FetchFundingRates()
+	if err != nil {
+		t.Fatalf("FetchFundingRates: %v", err)
+	}
+	if len(rates.FundingRates) == 0 {
+		t.Fatal("FetchFundingRates returned no funding rates")
+	}
+
+	now := time.Now().UTC()
+	bySymbol := make(map[string]ccxt.FundingRate, len(rates.FundingRates))
+	mappedAll := make([]domain.FundingRate, 0, len(rates.FundingRates))
+	unmapped := map[string]int{} // raw interval values that map to "unknown"
+	for _, fr := range rates.FundingRates {
+		if fr.Symbol == nil {
+			continue
+		}
+		bySymbol[*fr.Symbol] = fr
+		mapped := mapFundingRate(fr, now)
+		if mapped.IntervalHours == 0 {
+			unmapped[ccxtutil.DerefString(fr.Interval)]++
+		}
+		mappedAll = append(mappedAll, mapped)
+	}
+	known, unknown, unknownSymbols := venuetest.IntervalCoverage(mappedAll)
+	t.Logf("FetchFundingRates: %d rows, interval known=%d unknown=%d raw=%v %v",
+		len(mappedAll), known, unknown, unmapped, unknownSymbols)
+
+	fixture := make(map[string]ccxt.FundingRate, len(venuetest.Symbols))
+	for _, symbol := range venuetest.Symbols {
+		rawRate, ok := bySymbol[symbol]
+		if !ok {
+			t.Errorf("funding rate %s: not present in FetchFundingRates response", symbol)
+			continue
+		}
+		fixture[symbol] = rawRate
+
+		mapped := mapFundingRate(rawRate, now)
+		if err := venuetest.ValidateFundingRate(rawRate, mapped, now); err != nil {
+			t.Errorf("funding rate %s: %v", symbol, err)
+		}
+	}
+
+	recording.Add(t, "funding_rates.json", fixture)
+}
+
+// TestIntegrationWatchTickers asserts WatchTickers -> domain.Ticker for a
+// symbol at a time, as the adapter calls it: within a bounded window, at least
+// integrationMinUpdates updates per symbol, each with an exchange timestamp, a
+// positive last price and a positive, uncrossed quote.
+func TestIntegrationWatchTickers(t *testing.T) {
+	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
+	defer cancel()
+
+	next := 0
+	watch := func() (ccxt.Tickers, error) {
+		symbol := venuetest.Symbols[next%len(venuetest.Symbols)]
+		next++
+		return c.api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
+	}
+	obs := venuetest.Observe(ctx, venuetest.Symbols, integrationMinUpdates, watch,
+		func(raw ccxt.Ticker) (string, error) {
+			mapped := mapTicker(raw, time.Now().UTC())
+			return mapped.Symbol, venuetest.ValidateTicker(raw, mapped)
+		})
+
+	for _, err := range obs.Invalid {
+		t.Errorf("ticker update: %v", err)
+	}
+	for _, msg := range obs.Shortfalls("ticker", venuetest.Symbols, integrationMinUpdates, integrationWindow) {
+		t.Error(msg)
+	}
+
+	recording.Add(t, "tickers.json", obs.First)
+}
+
+// TestIntegrationTickers asserts that the adapter's Tickers stream covers every
+// active USDT perpetual, as the collector subscribes them. OKX allows 480
+// subscribe requests per connection per hour and there are more contracts than
+// that, so a single connection can never pass this.
+func TestIntegrationTickers(t *testing.T) {
+	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
+	defer cancel()
+
+	markets, err := c.Markets(ctx)
+	if err != nil {
+		t.Fatalf("Markets: %v", err)
+	}
+	markets = domain.FilterMarkets(markets, domain.MarketFilter{
+		QuoteAssets:  []string{"USDT"},
+		SettleAssets: []string{"USDT"},
+		MarketTypes:  []domain.MarketType{domain.MarketTypePerpetual},
+	})
+	var symbols []string
+	for _, m := range markets {
+		if m.Active {
+			symbols = append(symbols, m.Symbol)
+		}
+	}
+	if len(symbols) <= maxSymbolsPerConn {
+		t.Fatalf("only %d active USDT perpetuals: too few to need a second connection", len(symbols))
+	}
+
+	ch, err := c.Tickers(ctx, symbols)
+	if err != nil {
+		t.Fatalf("Tickers: %v", err)
+	}
+	seen := make(map[string]bool, len(symbols))
+	for tk := range ch {
+		seen[tk.Symbol] = true
+		if len(seen) == len(symbols) {
+			cancel()
+			break
+		}
+	}
+
+	var silent []string
+	for _, s := range symbols {
+		if !seen[s] {
+			silent = append(silent, s)
+		}
+	}
+	t.Logf("Tickers: %d of %d contracts delivered a ticker; silent: %v", len(seen), len(symbols), silent)
+	for _, s := range venuetest.Symbols {
+		if !seen[s] {
+			t.Errorf("ticker %s: nothing delivered in %s", s, integrationWindow)
+		}
+	}
+	if coverage := float64(len(seen)) / float64(len(symbols)); coverage < integrationMinCoverage {
+		t.Errorf("tickers cover %.1f%% of contracts, want at least %.0f%%", 100*coverage, 100*integrationMinCoverage)
+	}
+}

@@ -153,6 +153,32 @@ func TestValidateBidAsk(t *testing.T) {
 	}
 }
 
+// A single stream carries the whole quote, so it is judged on all of it.
+func TestValidateTicker(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*ccxt.Ticker)
+		wantErr string
+	}{
+		{name: "valid", mutate: func(*ccxt.Ticker) {}},
+		{name: "missing symbol", mutate: func(tk *ccxt.Ticker) { tk.Symbol = nil }, wantErr: "missing symbol"},
+		{name: "missing timestamp", mutate: func(tk *ccxt.Ticker) { tk.Timestamp = nil }, wantErr: "missing exchange timestamp"},
+		{name: "zero timestamp", mutate: func(tk *ccxt.Ticker) { zero := int64(0); tk.Timestamp = &zero }, wantErr: "missing exchange timestamp"},
+		{name: "missing last price", mutate: func(tk *ccxt.Ticker) { tk.Last = nil }, wantErr: "last price must be positive"},
+		{name: "missing bid", mutate: func(tk *ccxt.Ticker) { tk.Bid = nil }, wantErr: "bid must be positive"},
+		{name: "zero ask", mutate: func(tk *ccxt.Ticker) { tk.Ask = ptrFloat(0) }, wantErr: "ask must be positive"},
+		{name: "crossed quote", mutate: func(tk *ccxt.Ticker) { tk.Bid = ptrFloat(50002) }, wantErr: "crossed quote"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := validTicker()
+			tt.mutate(&raw)
+			mapped := ccxtutil.MapTicker(raw, testExchange, time.Now().UTC())
+			assertErrContains(t, ValidateTicker(raw, mapped), tt.wantErr)
+		})
+	}
+}
+
 func TestValidateMerged(t *testing.T) {
 	valid := func() domain.Ticker {
 		return domain.Ticker{
