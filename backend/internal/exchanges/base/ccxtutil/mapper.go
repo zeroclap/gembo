@@ -44,12 +44,13 @@ func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) d
 }
 
 func decimalFromMarketNotional(m ccxt.MarketInterface) decimal.Decimal {
-	if m.Info == nil {
+	info, ok := m.Info.(map[string]any)
+	if !ok {
 		return decimal.Zero
 	}
 
 	// Binance/derivatives often expose this under "notional" filter.
-	filters, ok := m.Info["filters"]
+	filters, ok := info["filters"]
 	if !ok {
 		return decimal.Zero
 	}

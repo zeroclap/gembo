@@ -2,6 +2,7 @@ package base_test
 
 import (
 	"testing"
+	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 	"github.com/shopspring/decimal"
@@ -84,5 +85,45 @@ func TestMapBalances_Empty(t *testing.T) {
 	bals := base.MapBalances(b)
 	if len(bals) != 0 {
 		t.Errorf("len(bals) = %d, want 0 for empty balances", len(bals))
+	}
+}
+
+func TestMapFundingHistory(t *testing.T) {
+	ts := int64(1700000000500)
+	rows := []ccxt.FundingHistory{
+		{
+			Id:        ptrString("tran-1"),
+			Symbol:    ptrString("BTC/USDT:USDT"),
+			Amount:    ptrFloat(-0.125),
+			Code:      ptrString("USDT"),
+			Timestamp: &ts,
+		},
+		{Id: ptrString("no-amount"), Timestamp: &ts},
+		{Id: ptrString("no-timestamp"), Amount: ptrFloat(1)},
+	}
+
+	got := base.MapFundingHistory(rows)
+
+	if len(got) != 1 {
+		t.Fatalf("got %d entries, want only the complete row: %+v", len(got), got)
+	}
+	e := got[0]
+	if e.ID != "tran-1" || e.Symbol != "BTC/USDT:USDT" {
+		t.Errorf("ID, Symbol = %q, %q, want tran-1, BTC/USDT:USDT", e.ID, e.Symbol)
+	}
+	if !e.Amount.Equal(decimal.RequireFromString("-0.125")) {
+		t.Errorf("Amount = %s, want -0.125", e.Amount)
+	}
+	if e.Currency != "USDT" {
+		t.Errorf("Currency = %q, want USDT", e.Currency)
+	}
+	if !e.Timestamp.Equal(time.UnixMilli(ts)) || e.Timestamp.Location() != time.UTC {
+		t.Errorf("Timestamp = %s, want %s in UTC", e.Timestamp, time.UnixMilli(ts).UTC())
+	}
+}
+
+func TestMapFundingHistory_Empty(t *testing.T) {
+	if got := base.MapFundingHistory(nil); len(got) != 0 {
+		t.Errorf("MapFundingHistory(nil) = %+v, want no entries", got)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
-	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -278,20 +277,7 @@ func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []bas
 		return
 	}
 
-	out := make([]base.FundingHistoryEntry, 0, len(rows))
-	for _, row := range rows {
-		if row.Amount == nil || row.Timestamp == nil {
-			continue
-		}
-		out = append(out, base.FundingHistoryEntry{
-			ID:        ccxtutil.DerefString(row.Id),
-			Symbol:    ccxtutil.DerefString(row.Symbol),
-			Amount:    decimal.NewFromFloat(*row.Amount),
-			Currency:  ccxtutil.DerefString(row.Currency),
-			Timestamp: time.UnixMilli(*row.Timestamp).UTC(),
-		})
-	}
-
+	out := base.MapFundingHistory(rows)
 	if len(out) == 0 {
 		return
 	}
