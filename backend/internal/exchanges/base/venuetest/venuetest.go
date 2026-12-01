@@ -15,10 +15,14 @@ package venuetest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
+	"sync"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -66,10 +70,9 @@ func ValidateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 // ValidatePrice asserts a raw CCXT ticker from a venue whose ticker stream
 // carries prices and volumes but no top of book (Binance's miniTicker, Gate's
 // futures.tickers): a symbol and a positive last price. Neither the book nor an
-// exchange timestamp is asserted. Gate's price stream has no timestamp at all
-// (CCXT reads "t", which only its book stream carries), and a quote's age is
-// the book stream's anyway: the adapters tie the merged SourceTime to the held
-// bid/ask. ValidateBidAsk judges the book stream and ValidateMerged the result.
+// exchange timestamp is asserted: a quote's age is the book stream's, because
+// the adapters tie the merged SourceTime to the held bid/ask. ValidateBidAsk
+// judges the book stream and ValidateMerged the result.
 func ValidatePrice(raw ccxt.Ticker, mapped domain.Ticker) error {
 	if mapped.Symbol == "" {
 		return fmt.Errorf("ticker stream: missing symbol")
@@ -161,38 +164,114 @@ func validateBook(what, symbol string, bid, ask decimal.Decimal) error {
 	return nil
 }
 
-// TB is the part of testing.TB that WriteFixture needs.
+// fixtureDir is where a venue's recording lives, relative to its package
+// directory (the working directory of its tests).
+var fixtureDir = filepath.Join("testdata", "fixtures")
+
+// ErrNotRecorded is wrapped by the error Recorder.Save returns when it leaves
+// the recording alone on purpose.
+var ErrNotRecorded = errors.New("recording not written")
+
+// TB is the part of testing.TB that Recorder.Add needs.
 type TB interface {
 	Helper()
-	Failed() bool
-	Logf(format string, args ...any)
 	Fatalf(format string, args ...any)
 }
 
-// WriteFixture records v, the raw CCXT responses for Symbols, as
-// testdata/fixtures/<name> in the calling test's package directory, for the
-// replay e2e (issue #7) to consume without the network.
+// Recorder collects the raw CCXT responses a venue's integration tests observed
+// and writes them as its recording, under testdata/fixtures/ in the venue's
+// package directory, for the replay e2e (issue #7) to consume without the
+// network.
 //
-// A test that has already failed records nothing: a fixture must only ever be
-// a response that passed the validators, so a bad day at the exchange cannot
-// overwrite a good recording and quietly make the replay e2e agree with it.
-func WriteFixture(t TB, name string, v any) {
+// It replaces a recording as a whole or not at all: only a run in which every
+// test passed and every file was observed writes anything. A bad day at the
+// exchange therefore cannot overwrite a good recording, in whole or in part,
+// and the files of a recording always come from the same run.
+type Recorder struct {
+	files []string
+
+	mu       sync.Mutex
+	observed map[string][]byte
+}
+
+// NewRecorder returns a Recorder for a recording made of the named files.
+func NewRecorder(files ...string) *Recorder {
+	return &Recorder{files: files, observed: map[string][]byte{}}
+}
+
+// Add holds v, the raw CCXT responses for Symbols, as the recording's file name.
+// Nothing is written until Save.
+func (r *Recorder) Add(t TB, name string, v any) {
 	t.Helper()
-	if t.Failed() {
-		t.Logf("fixture %s not recorded: the test failed", name)
+	if !slices.Contains(r.files, name) {
+		t.Fatalf("fixture %s is not one of the recording's files %v", name, r.files)
 		return
 	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal fixture %s: %v", name, err)
+		return
 	}
-	path := filepath.Join("testdata", "fixtures", name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir fixture dir for %s: %v", name, err)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.observed[name] = append(b, '\n')
+}
+
+// Save writes the recording if the test run passed (exitCode 0) and Add was
+// given every file. Otherwise it writes nothing and returns an error wrapping
+// ErrNotRecorded that says why.
+func (r *Recorder) Save(exitCode int) error {
+	if exitCode != 0 {
+		return fmt.Errorf("%w: the test run failed", ErrNotRecorded)
 	}
-	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
-		t.Fatalf("write fixture %s: %v", name, err)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var missing []string
+	for _, name := range r.files {
+		if _, ok := r.observed[name]; !ok {
+			missing = append(missing, name)
+		}
 	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: this run did not observe %s", ErrNotRecorded, strings.Join(missing, ", "))
+	}
+
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		return fmt.Errorf("venuetest create fixture dir: %w", err)
+	}
+	// Stage every file before replacing any, so that a failed write leaves the
+	// previous recording whole.
+	for _, name := range r.files {
+		staged := filepath.Join(fixtureDir, name+".tmp")
+		defer func() { _ = os.Remove(staged) }() // already gone once renamed
+		if err := os.WriteFile(staged, r.observed[name], 0o644); err != nil {
+			return fmt.Errorf("venuetest stage fixture %s: %w", name, err)
+		}
+	}
+	for _, name := range r.files {
+		path := filepath.Join(fixtureDir, name)
+		if err := os.Rename(path+".tmp", path); err != nil {
+			return fmt.Errorf("venuetest replace fixture %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// RunAndRecord runs a venue package's tests, saves the recording if they allow
+// it, and returns the exit code. A venue's TestMain is
+// os.Exit(venuetest.RunAndRecord(m, recorder)).
+func RunAndRecord(m interface{ Run() int }, r *Recorder) int {
+	code := m.Run()
+	switch err := r.Save(code); {
+	case err == nil:
+		fmt.Printf("venuetest: recording written to %s: %s\n", fixtureDir, strings.Join(r.files, ", "))
+	case errors.Is(err, ErrNotRecorded):
+		fmt.Printf("venuetest: %v\n", err)
+	default:
+		fmt.Fprintf(os.Stderr, "venuetest: %v\n", err)
+		return 1
+	}
+	return code
 }
 
 // Observation is what Observe saw on one raw CCXT watch stream.
@@ -238,9 +317,13 @@ func (o *Observation) Shortfalls(stream string, want []string, min int, window t
 // ends. watch is one CCXT call, exactly as the adapter makes it (Gate watches
 // one symbol per call, Binance returns the whole market), and validate judges
 // each distinct update for a wanted symbol; updates for other symbols are
-// ignored. A
-// watch error is remembered and the call repeated until ctx ends, as the
-// adapters' retry loops do.
+// ignored.
+//
+// The calls are driven as the adapters' watch loops drive them: ctx ends the
+// observation even while a call is still blocked (a silent stream never
+// returns), a retryable error is retried after an exponential backoff, and any
+// other error ends the observation. The last watch error is remembered either
+// way.
 func Observe(
 	ctx context.Context,
 	want []string,
@@ -255,22 +338,31 @@ func Observe(
 	obs := &Observation{Valid: map[string]int{}, First: map[string]ccxt.Ticker{}}
 	// An update counts once per exchange timestamp: a call that hands back its
 	// cached ticker again must not satisfy "N updates" with one old quote. An
-	// update without a timestamp (Gate's price stream) cannot be told apart, so
-	// each one counts.
+	// update without a timestamp cannot be told apart, so each one counts.
 	type stamped struct {
 		symbol string
 		millis int64
 	}
 	seen := map[stamped]struct{}{}
+	backoff := ccxtutil.InitialBackoff
 	for ctx.Err() == nil && !obs.Done(want, min) {
-		tickers, err := watch()
+		tickers, err := ccxtutil.WatchWithContext(ctx, watch)
 		if err != nil {
 			if ctx.Err() != nil {
 				break
 			}
 			obs.LastErr = err
+			if !ccxtutil.IsRetryable(err) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(backoff):
+			}
+			backoff = ccxtutil.NextBackoff(backoff, ccxtutil.MaxBackoff)
 			continue
 		}
+		backoff = ccxtutil.InitialBackoff
 		for _, raw := range tickers.Tickers {
 			if raw.Symbol == nil {
 				continue

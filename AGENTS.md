@@ -34,7 +34,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make arbitrage-worker` | Build arbitrage worker only |
 | `make position-manager` | Build position manager only |
 | `make test` | Run all Go tests (`go test ./...`) |
-| `make test-integration` | Public API integration tests for every venue that has an `integration_test.go` (Bybit, Binance, Gate; `-tags integration`); needs direct REST and WebSocket access to the exchanges and non-US egress for Bybit and Binance; rewrites the recorded fixtures of the tests that pass. `INTEGRATION_EXCHANGES=gate` narrows it to one venue |
+| `make test-integration` | Public API integration tests for every venue that has an `integration_test.go` (Bybit, Binance, Gate; `-tags integration`); needs direct REST and WebSocket access to the exchanges and non-US egress for Bybit and Binance; rewrites the recorded fixtures (Binance and Gate: only when all of that venue's tests pass; Bybit: file by file, passing or not). `INTEGRATION_EXCHANGES=gate` narrows it to one venue |
 | `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e (issue #7): starts Redis + collector + API with no credentials and checks what the API serves. Default `MODE=live` (non-US egress); `MODE=replay` uses the recorded fixtures. Needs `redis-server`. See `backend/cmd/e2e-public/README.md` |
 | `make e2e-public-replay-all` | Replay e2e for every venue that has a recording under `internal/exchanges/<venue>/testdata/fixtures` (what CI runs) |
 | `make test-e2e` | Process-level negative tests for `e2e-public`: doctored fixtures must fail, for every venue with a recording (`-tags e2e`; needs `redis-server`) |
@@ -141,7 +141,7 @@ import (
 
 Create adapter under `internal/exchanges/<name>/` with `client.go` (implements `base.Exchange`), `mapper.go` (CCXT to domain), `options.go` (functional options). Register it in the `switch` statements in `internal/exchanges/factory.go` (`BuildPublicRegistry` and, for private/credentialed access, `NewPrivateExchangeFromCredential`).
 
-Every public venue also needs an `integration_test.go` (build tag `integration`) with one test per CCXT call the adapter makes, built on `internal/exchanges/base/venuetest`, and a recording of its raw responses in `testdata/fixtures/` (written by a passing `make test-integration`) so the replay e2e and its doctored-fixture tests cover it. A venue with integration tests and no recording must be listed in `recordingPending` in `internal/e2epublic/recordings_test.go` with the reason, and removed from it in the PR that commits the recording. A venue with a separate book stream (Binance, Gate) records `bids_asks.json` as well as `tickers.json`.
+Every public venue also needs an `integration_test.go` (build tag `integration`) with one test per CCXT call the adapter makes, built on `internal/exchanges/base/venuetest`, and a recording of its raw responses in `testdata/fixtures/` (written by a passing `make test-integration`; collect it with a `venuetest.Recorder` saved from `TestMain`, so that only a fully passing run replaces it) so the replay e2e and its doctored-fixture tests cover it. A venue with integration tests and no recording must be listed in `recordingPending` in `internal/e2epublic/recordings_test.go` with the reason, and removed from it in the PR that commits the recording. A venue with a separate book stream (Binance, Gate) records `bids_asks.json` as well as `tickers.json`.
 
 ## Code style — TypeScript/React (frontend)
 

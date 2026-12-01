@@ -288,10 +288,11 @@ func committedRecordings(t *testing.T) []recording {
 }
 
 // syntheticTwoStream is NOT an exchange recording. It is a small hand-built
-// input shaped like a venue whose price stream has no timestamp and no book and
-// whose book stream has both (Gate's shape), so the replay's two-stream path and
-// the doctored scenarios on it are exercised before any real recording of such
-// a venue exists. Markets and funding are copied from the Bybit recording.
+// input in the strictest two-stream shape, a price stream with neither a
+// timestamp nor a book and a book stream with both, so that a quote's age can
+// only come from the book. It exercises the replay's two-stream path and the
+// doctored scenarios on it without depending on any real recording of such a
+// venue. Markets and funding are copied from the Bybit recording.
 func syntheticTwoStream(t *testing.T) recording {
 	t.Helper()
 	dir := t.TempDir()

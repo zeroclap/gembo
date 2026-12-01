@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -99,8 +101,8 @@ func validTicker() ccxt.Ticker {
 	}
 }
 
-// A price stream carries no book and may carry no timestamp: a response with no
-// bid or ask is the normal shape, and one with no last price is the broken one.
+// A price stream is judged on its price only: a response with no bid or ask is
+// the normal shape, and one with no last price is the broken one.
 func TestValidatePrice(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -109,8 +111,8 @@ func TestValidatePrice(t *testing.T) {
 	}{
 		{name: "valid, no book", mutate: func(tk *ccxt.Ticker) { tk.Bid, tk.Ask = nil, nil }},
 		{name: "valid, with book", mutate: func(*ccxt.Ticker) {}},
-		// Gate's price stream has no timestamp at all; the book stream's is the
-		// quote's, so its absence here is the normal shape.
+		// A quote's age is the book stream's, so the price stream is not
+		// required to carry a timestamp.
 		{name: "valid, no timestamp", mutate: func(tk *ccxt.Ticker) { tk.Timestamp = nil }},
 		{name: "missing symbol", mutate: func(tk *ccxt.Ticker) { tk.Symbol = nil }, wantErr: "missing symbol"},
 		{name: "zero last price", mutate: func(tk *ccxt.Ticker) { tk.Last = ptrFloat(0) }, wantErr: "last price must be positive"},
@@ -249,54 +251,171 @@ func TestValidateFundingRateValueIgnoresTheInterval(t *testing.T) {
 	assertErrContains(t, ValidateFundingRateValue(ccxtutil.MapFundingRate(raw, testExchange, now), now), "missing symbol")
 }
 
-// fakeTB is a TB whose failure state the test controls.
-type fakeTB struct {
-	testing.TB
-	failed bool
-	logs   []string
-	fatals []string
-}
+// ---- recorder ---------------------------------------------------------------
 
-func (f *fakeTB) Helper()      {}
-func (f *fakeTB) Failed() bool { return f.failed }
-func (f *fakeTB) Logf(format string, args ...any) {
-	f.logs = append(f.logs, fmt.Sprintf(format, args...))
-}
+// fakeTB is a TB that keeps what it was failed with.
+type fakeTB struct{ fatals []string }
+
+func (f *fakeTB) Helper() {}
 func (f *fakeTB) Fatalf(format string, args ...any) {
 	f.fatals = append(f.fatals, fmt.Sprintf(format, args...))
 }
 
-func TestWriteFixture(t *testing.T) {
-	// WriteFixture writes relative to the working directory, like the
-	// per-venue tests that call it.
-	t.Chdir(t.TempDir())
-	want := filepath.Join("testdata", "fixtures", "tickers.json")
+// fakeRun stands in for *testing.M: a test run with a fixed outcome.
+type fakeRun int
 
-	t.Run("a failed test records nothing", func(t *testing.T) {
-		tb := &fakeTB{failed: true}
-		WriteFixture(tb, "tickers.json", map[string]int{"a": 1})
-		if _, err := os.Stat(want); !os.IsNotExist(err) {
-			t.Fatalf("fixture written although the test had failed (stat err=%v)", err)
-		}
-		if len(tb.logs) != 1 || !strings.Contains(tb.logs[0], "not recorded") {
-			t.Fatalf("the skipped recording must be logged, got %q", tb.logs)
-		}
-	})
+func (r fakeRun) Run() int { return int(r) }
 
-	t.Run("a passing test records the response", func(t *testing.T) {
+// recorderWith returns a recorder for a two-file recording that has observed the
+// named files.
+func recorderWith(t *testing.T, observed ...string) *Recorder {
+	t.Helper()
+	r := NewRecorder("markets.json", "tickers.json")
+	for _, name := range observed {
 		tb := &fakeTB{}
-		WriteFixture(tb, "tickers.json", map[string]int{"a": 1})
+		r.Add(tb, name, map[string]string{"run": "new"})
 		if len(tb.fatals) != 0 {
-			t.Fatalf("unexpected failure: %v", tb.fatals)
+			t.Fatalf("add %s: %v", name, tb.fatals)
 		}
-		b, err := os.ReadFile(want)
+	}
+	return r
+}
+
+// oldRecording moves to a temp dir, as a venue's tests run in its package
+// directory, and writes a previous recording there.
+func oldRecording(t *testing.T) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"markets.json", "tickers.json"} {
+		if err := os.WriteFile(filepath.Join(fixtureDir, name), []byte("old"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// recordingContents is every file in the fixture directory, by name.
+func recordingContents(t *testing.T) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(fixtureDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(fixtureDir, e.Name()))
 		if err != nil {
-			t.Fatalf("read fixture: %v", err)
+			t.Fatal(err)
 		}
-		if got := string(b); got != "{\n  \"a\": 1\n}\n" {
-			t.Fatalf("fixture = %q", got)
+		out[e.Name()] = string(b)
+	}
+	return out
+}
+
+func TestRunAndRecordReplacesTheWholeRecordingAfterAPassingRun(t *testing.T) {
+	oldRecording(t)
+
+	if code := RunAndRecord(fakeRun(0), recorderWith(t, "markets.json", "tickers.json")); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+
+	const want = "{\n  \"run\": \"new\"\n}\n"
+	got := recordingContents(t)
+	if len(got) != 2 || got["markets.json"] != want || got["tickers.json"] != want {
+		t.Fatalf("recording = %q, want both files replaced and nothing else left", got)
+	}
+}
+
+func TestRunAndRecordCreatesAFirstRecording(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	if code := RunAndRecord(fakeRun(0), recorderWith(t, "markets.json", "tickers.json")); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+
+	if got := recordingContents(t); len(got) != 2 {
+		t.Fatalf("recording = %q, want the two files", got)
+	}
+}
+
+// A recording is never a mix of two runs: whatever keeps one file from being
+// replaced keeps all of them.
+func TestRecorderLeavesTheRecordingAloneUnlessTheWholeRunSucceeded(t *testing.T) {
+	tests := []struct {
+		name     string
+		exitCode int
+		observed []string
+		wantErr  string
+	}{
+		{name: "a test failed after both files were observed", exitCode: 1,
+			observed: []string{"markets.json", "tickers.json"}, wantErr: "the test run failed"},
+		{name: "a narrowed run observed only one file",
+			observed: []string{"markets.json"}, wantErr: "did not observe tickers.json"},
+		{name: "nothing observed", wantErr: "did not observe markets.json, tickers.json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			oldRecording(t)
+			r := recorderWith(t, tt.observed...)
+
+			err := r.Save(tt.exitCode)
+
+			if !errors.Is(err, ErrNotRecorded) {
+				t.Fatalf("err = %v, want ErrNotRecorded", err)
+			}
+			assertErrContains(t, err, tt.wantErr)
+			if code := RunAndRecord(fakeRun(tt.exitCode), r); code != tt.exitCode {
+				t.Errorf("exit code = %d, want the run's own %d", code, tt.exitCode)
+			}
+			if got := recordingContents(t); len(got) != 2 || got["markets.json"] != "old" || got["tickers.json"] != "old" {
+				t.Fatalf("recording = %q, want the old one untouched", got)
+			}
+		})
+	}
+}
+
+func TestRunAndRecordFailsTheRunWhenTheRecordingCannotBeWritten(t *testing.T) {
+	t.Chdir(t.TempDir())
+	// A file where the testdata directory has to be.
+	if err := os.WriteFile("testdata", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := RunAndRecord(fakeRun(0), recorderWith(t, "markets.json", "tickers.json")); code != 1 {
+		t.Fatalf("exit code = %d, want 1: a lost recording must not look like success", code)
+	}
+}
+
+func TestRecorderKeepsTheOldRecordingWhenOneFileCannotBeStaged(t *testing.T) {
+	oldRecording(t)
+	// A directory in the way of the second file's staging path.
+	if err := os.Mkdir(filepath.Join(fixtureDir, "tickers.json.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := recorderWith(t, "markets.json", "tickers.json").Save(0)
+
+	if err == nil || errors.Is(err, ErrNotRecorded) {
+		t.Fatalf("err = %v, want a write failure", err)
+	}
+	for _, name := range []string{"markets.json", "tickers.json"} {
+		b, readErr := os.ReadFile(filepath.Join(fixtureDir, name))
+		if readErr != nil || string(b) != "old" {
+			t.Errorf("%s = %q (err %v), want the old content", name, b, readErr)
 		}
-	})
+	}
+}
+
+func TestRecorderRejectsAFileThatIsNotPartOfTheRecording(t *testing.T) {
+	tb := &fakeTB{}
+
+	NewRecorder("markets.json").Add(tb, "market.json", 1)
+
+	if len(tb.fatals) != 1 || !strings.Contains(tb.fatals[0], "market.json is not one of") {
+		t.Fatalf("fatals = %q, want one naming the unknown file", tb.fatals)
+	}
 }
 
 // ---- observation helpers ----------------------------------------------------
@@ -384,6 +503,101 @@ func TestObserveRemembersWatchErrorsAndStopsAtDeadline(t *testing.T) {
 	short := obs.Shortfalls("ticker stream", []string{"BTC/USDT:USDT"}, 1, 50*time.Millisecond)
 	if len(short) != 1 || !strings.Contains(short[0], "websocket closed") || !strings.Contains(short[0], "got 0 valid updates") {
 		t.Fatalf("shortfalls = %q, want one naming the watch error", short)
+	}
+}
+
+// A stream that goes silent never returns from its watch call, so the window
+// has to end the observation from outside. The clock is synctest's.
+func TestObserveStopsAtDeadlineWhileTheWatchCallIsBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		defer close(release) // lets the abandoned call return before the bubble ends
+		const window = 30 * time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), window)
+		defer cancel()
+		start := time.Now()
+
+		obs := Observe(ctx, []string{"BTC/USDT:USDT"}, 1,
+			func() (ccxt.Tickers, error) { <-release; return ccxt.Tickers{}, nil }, validatePrice)
+
+		if got := time.Since(start); got != window {
+			t.Fatalf("Observe returned after %s, want the %s window", got, window)
+		}
+		if obs.LastErr != nil {
+			t.Errorf("LastErr = %v, want nil: the watch call itself never failed", obs.LastErr)
+		}
+	})
+}
+
+// callTimes runs Observe for a 30 s window against a watch call that returns
+// results(n) on its n-th call, and reports when each call was made.
+func callTimes(t *testing.T, results func(n int) (ccxt.Tickers, error)) (at []time.Duration, obs *Observation, took time.Duration) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		start := time.Now()
+		obs = Observe(ctx, []string{"BTC/USDT:USDT"}, 1, func() (ccxt.Tickers, error) {
+			at = append(at, time.Since(start))
+			return results(len(at))
+		}, validatePrice)
+		took = time.Since(start)
+	})
+	return at, obs, took
+}
+
+func TestObserveBacksOffBetweenFailedCalls(t *testing.T) {
+	at, _, took := callTimes(t, func(int) (ccxt.Tickers, error) {
+		return ccxt.Tickers{}, &ccxt.Error{Type: "NetworkError"}
+	})
+
+	want := []time.Duration{0}
+	for backoff, next := ccxtutil.InitialBackoff, time.Duration(0); ; backoff = ccxtutil.NextBackoff(backoff, ccxtutil.MaxBackoff) {
+		if next += backoff; next >= 30*time.Second {
+			break
+		}
+		want = append(want, next)
+	}
+	if !slices.Equal(at, want) {
+		t.Fatalf("calls at %v, want %v", at, want)
+	}
+	if took != 30*time.Second {
+		t.Errorf("Observe returned after %s, want the 30s window even mid-backoff", took)
+	}
+}
+
+func TestObserveResetsTheBackoffAfterASuccessfulCall(t *testing.T) {
+	at, obs, _ := callTimes(t, func(n int) (ccxt.Tickers, error) {
+		switch n {
+		case 1, 2, 4:
+			return ccxt.Tickers{}, errors.New("websocket closed")
+		case 3:
+			return ccxt.Tickers{}, nil // connected again, nothing wanted yet
+		default:
+			return tickersOf("BTC/USDT:USDT", 100), nil
+		}
+	})
+
+	if len(at) != 5 || obs.Valid["BTC/USDT:USDT"] != 1 {
+		t.Fatalf("calls at %v, valid=%d, want 5 calls ending in one valid update", at, obs.Valid["BTC/USDT:USDT"])
+	}
+	if got := at[4] - at[3]; got != ccxtutil.InitialBackoff {
+		t.Fatalf("wait after the first error following a success = %s, want %s", got, ccxtutil.InitialBackoff)
+	}
+}
+
+// The adapters give up on an error that retrying cannot fix, and so must the
+// tests, naming it.
+func TestObserveStopsOnAnErrorThatIsNotRetryable(t *testing.T) {
+	bad := &ccxt.Error{Type: "BadSymbol"}
+
+	at, obs, took := callTimes(t, func(int) (ccxt.Tickers, error) { return ccxt.Tickers{}, bad })
+
+	if len(at) != 1 || took != 0 {
+		t.Fatalf("calls at %v, returned after %s, want one call and an immediate return", at, took)
+	}
+	if !errors.Is(obs.LastErr, bad) {
+		t.Fatalf("LastErr = %v, want the watch error", obs.LastErr)
 	}
 }
 

@@ -144,8 +144,14 @@ before any real Gate or Binance recording exists. It is not exchange data.
 To re-record fixtures, run the integration tests where the venue's REST and
 WebSocket endpoints are reachable (non-US egress for Bybit and Binance):
 `make test-integration`, or `make test-integration INTEGRATION_EXCHANGES=gate`
-for one venue. A test that fails records nothing, so a bad response can never
-replace a good recording.
+for one venue.
+
+For Binance and Gate a recording is replaced as a whole or not at all: it is
+written only when every test of that venue passes and every file was observed
+(`venuetest.Recorder`), so a bad response cannot replace any part of a good
+recording, and a run narrowed with `-run` writes nothing. Bybit's older tests
+still write each file as they go, even when they fail: check the diff before
+committing a Bybit recording.
 
 ### Venues without a recording yet
 

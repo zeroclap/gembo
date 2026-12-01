@@ -11,21 +11,24 @@
 // There is one test per CCXT call the adapter makes (FetchMarkets,
 // FetchFundingRates, WatchTickers, WatchBidsAsks), each asserting the raw CCXT
 // response and its mapping to the domain model, and one on the adapter's own
-// merged Tickers stream. A passing run records the raw responses under
-// testdata/fixtures/ for the replay e2e (issue #7); a failing one records
-// nothing.
+// merged Tickers stream. The raw responses are recorded under
+// testdata/fixtures/ for the replay e2e (issue #7) only when the whole run
+// passes and observed every file; a failing run, or one narrowed with -run,
+// records nothing.
 package gate
 
 import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"testing"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
 )
 
@@ -40,6 +43,12 @@ var integrationNativeIDs = map[string]string{
 	"BTC/USDT:USDT": "BTC_USDT",
 	"ETH/USDT:USDT": "ETH_USDT",
 }
+
+// recording is this venue's replay fixtures. TestMain writes it only if the
+// whole run passes and observed every file.
+var recording = venuetest.NewRecorder("markets.json", "tickers.json", "bids_asks.json", "funding_rates.json")
+
+func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
 
 func newIntegrationClient(t *testing.T) *Client {
 	t.Helper()
@@ -85,16 +94,16 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 			continue
 		}
 		if want := integrationNativeIDs[symbol]; rawMarket.Id == nil || *rawMarket.Id != want {
-			t.Errorf("market %s: native id = %v, want %s", symbol, rawMarket.Id, want)
+			t.Errorf("market %s: native id = %q, want %q", symbol, ccxtutil.DerefString(rawMarket.Id), want)
 		}
 		// Evidence for #29 (contract sizes) and #31: Gate's contract size is
 		// not 1, and its public maker fee is a rebate.
-		t.Logf("market %s: id=%v contract_size=%s taker=%s maker=%s",
-			symbol, rawMarket.Id, mapped.ContractSize, mapped.TakerFee, mapped.MakerFee)
+		t.Logf("market %s: id=%s contract_size=%s taker=%s maker=%s",
+			symbol, ccxtutil.DerefString(rawMarket.Id), mapped.ContractSize, mapped.TakerFee, mapped.MakerFee)
 	}
 	t.Logf("FetchMarkets: %d markets", len(raw))
 
-	venuetest.WriteFixture(t, "markets.json", fixture)
+	recording.Add(t, "markets.json", fixture)
 }
 
 // TestIntegrationFetchFundingRates asserts FetchFundingRates ->
@@ -141,13 +150,13 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 		}
 	}
 
-	venuetest.WriteFixture(t, "funding_rates.json", fixture)
+	recording.Add(t, "funding_rates.json", fixture)
 }
 
 // TestIntegrationWatchTickers asserts the price stream: WatchTickers ->
 // domain.Ticker for a symbol at a time, as the adapter calls it. Gate's price
-// stream (futures.tickers) has a last price but no top of book and no exchange
-// timestamp; the book stream below has those.
+// stream (futures.tickers) has a last price but no top of book; that, and the
+// timestamp that dates a quote, are judged on the book stream below.
 func TestIntegrationWatchTickers(t *testing.T) {
 	c := newIntegrationClient(t)
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
@@ -175,9 +184,7 @@ func TestIntegrationWatchTickers(t *testing.T) {
 		t.Logf("ticker stream %s: first valid update has timestamp=%v bid=%v ask=%v", symbol, raw.Timestamp != nil, raw.Bid != nil, raw.Ask != nil)
 	}
 
-	if len(obs.First) > 0 {
-		venuetest.WriteFixture(t, "tickers.json", obs.First)
-	}
+	recording.Add(t, "tickers.json", obs.First)
 }
 
 // TestIntegrationWatchBidsAsks asserts the book stream: WatchBidsAsks ->
@@ -208,9 +215,7 @@ func TestIntegrationWatchBidsAsks(t *testing.T) {
 		t.Error(msg)
 	}
 
-	if len(obs.First) > 0 {
-		venuetest.WriteFixture(t, "bids_asks.json", obs.First)
-	}
+	recording.Add(t, "bids_asks.json", obs.First)
 }
 
 // TestIntegrationTickers asserts what the adapter emits after merging the two
