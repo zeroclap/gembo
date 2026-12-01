@@ -1,12 +1,19 @@
-name: E2E live (Bybit public data, non-US egress)
+name: E2E live (public data, non-US egress)
 
-# Live public-data e2e (issue #7). Bybit geo-blocks US IPs, so, like
-# ci-egress.yml, this runs the check in an ephemeral Cloud Run Job in a non-US
-# region, authenticated from a GitHub-hosted runner via Workload Identity
-# Federation (no long-lived key). The job carries no exchange or account
+# Live public-data e2e (issues #7, #27), one leg per venue (the matrix below).
+# Bybit and Binance geo-block US IPs, so, like ci-egress.yml, this runs the
+# check in an ephemeral Cloud Run Job in a non-US region, authenticated from a
+# GitHub-hosted runner via Workload Identity Federation (no long-lived key).
+# The job carries no exchange or account
 # credentials: it starts a throwaway Redis plus the real market-data-collector
-# and api, observes the real Bybit public endpoints for a bounded window, and
-# exits non-zero on missing, stale, invalid or unknown data.
+# and api, observes the venue's real public endpoints for a bounded window, and
+# exits non-zero on missing, stale, invalid or unknown data. The venue is passed
+# to the job at execution time (-exchange), so the Terraform job is unchanged.
+#
+# The legs run one after the other: they share one Cloud Run Job whose image is
+# updated in place before each run and whose logs are read back by job name, so
+# overlapping legs would mix evidence. A venue that fails does not stop the
+# others (fail-fast is off), and each failure is its own issue.
 #
 # Each run builds an image from the commit being tested, pushes it, points the
 # job at it and executes it, so the verdict is about exactly that commit.
@@ -71,7 +78,12 @@ permissions:
 
 jobs:
   e2e-live:
-    name: Bybit public e2e (Cloud Run Job, non-US)
+    name: ${{ matrix.exchange }} public e2e (Cloud Run Job, non-US)
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        exchange: [bybit, gate, binance]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Skip cleanly until the owner has finished the Terraform apply
@@ -131,15 +143,18 @@ jobs:
           REGION: ${{ vars.CI_EGRESS_REGION }}
           JOB: ${{ vars.CI_EGRESS_E2E_JOB_NAME }}
           FORCE_FAILURE: ${{ inputs.force_failure }}
+          EXCHANGE: ${{ matrix.exchange }}
         run: |
           # A failing job must not fail this step: the verdict is judged in a
           # later step, after the evidence has been collected.
           echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
-          args=()
+          # --args are appended to the image's entrypoint (-mode live ...), so
+          # they add flags without replacing it.
+          flags="-exchange=${EXCHANGE}"
           if [ "${FORCE_FAILURE}" = "true" ]; then
-            args+=("--args=-max-ticker-age=1ns")
+            flags="${flags},-max-ticker-age=1ns"
           fi
-          if gcloud run jobs execute "${JOB}" --region "${REGION}" --wait "${args[@]}"; then
+          if gcloud run jobs execute "${JOB}" --region "${REGION}" --wait "--args=${flags}"; then
             status=0
           else
             status=$?
@@ -179,13 +194,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          EXCHANGE: ${{ matrix.exchange }}
         run: |
           set -euo pipefail
           label=e2e-live-failure
+          name="${EXCHANGE^}"
           gh label create "${label}" --color B60205 \
             --description "The live public-data e2e failed" --force || true
           {
-            echo "The live public-data e2e failed."
+            echo "The live public-data e2e failed for ${name}."
             echo
             echo "- Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "- Commit: ${GITHUB_SHA}"
@@ -199,10 +216,13 @@ jobs:
             fi
             echo '```'
           } >issue.md
-          number=$(gh issue list --state open --label "${label}" --json number --jq '.[0].number // empty')
+          title="Live ${name} public-data e2e is failing"
+          # One open issue per venue: match on the exact title, not just the label.
+          number=$(gh issue list --state open --label "${label}" --json number,title \
+            --jq "[.[] | select(.title == \"${title}\")][0].number // empty")
           if [ -n "${number}" ]; then
             gh issue comment "${number}" --body-file issue.md
           else
-            gh issue create --title "Live Bybit public-data e2e is failing" \
+            gh issue create --title "${title}" \
               --label "${label}" --body-file issue.md
           fi

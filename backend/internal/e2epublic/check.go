@@ -20,7 +20,10 @@ func violation(area, symbol, kind, format string, args ...any) Violation {
 // CheckMarket judges the API's market row for a required symbol: it must
 // exist, be the right instrument, be an active perpetual, and carry a contract
 // size and fees. The domain model cannot tell a missing fee from a zero fee,
-// so a zero fee is treated as missing (Bybit's public base rates are non-zero).
+// so a zero fee is treated as missing. A taker fee must be positive. A maker fee
+// may be negative: that is a rebate, which Gate publishes (maker_fee_rate is
+// -0.0001 on every one of its USDT contracts), and the arbitrage calculator
+// likewise treats fees as missing only when they are zero.
 func CheckMarket(spec Spec, symbol string, m *domain.Market) []Violation {
 	if m == nil {
 		return []Violation{violation(AreaMarkets, symbol, KindMarketMissing, "market %s not served by the API", symbol)}
@@ -51,8 +54,8 @@ func CheckMarket(spec Spec, symbol string, m *domain.Market) []Violation {
 	if !m.ContractSize.IsPositive() {
 		add(KindContractSize, "contract size is %s, want > 0", m.ContractSize)
 	}
-	if !m.TakerFee.IsPositive() || !m.MakerFee.IsPositive() {
-		add(KindFees, "taker/maker fee are %s/%s, want both > 0", m.TakerFee, m.MakerFee)
+	if !m.TakerFee.IsPositive() || m.MakerFee.IsZero() {
+		add(KindFees, "taker/maker fee are %s/%s, want taker > 0 and maker != 0", m.TakerFee, m.MakerFee)
 	}
 	return vs
 }

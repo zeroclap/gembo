@@ -71,8 +71,8 @@ type buildFailure struct {
 
 func (e *buildFailure) Error() string { return e.pkg + ": " + e.err.Error() + "\n" + e.out }
 
-func e2eSpec() Spec {
-	s := DefaultSpec("bybit")
+func e2eSpec(exchange string) Spec {
+	s := DefaultSpec(exchange)
 	s.Window = 4 * time.Second
 	return s
 }
@@ -104,39 +104,48 @@ func e2eRun(t *testing.T, fixtures string, spec Spec) Report {
 }
 
 func TestReplayE2EPasses(t *testing.T) {
-	rep := e2eRun(t, copyBaseFixtures(t), e2eSpec())
-	if !rep.Passed() {
-		t.Fatalf("the committed recording must pass the replay e2e, got %v", rep.Violations)
-	}
-	for _, rb := range rep.Readback {
-		if !rb.Equal {
-			t.Errorf("readback %s %s differs: %v", rb.Kind, rb.Symbol, rb.Diff)
-		}
+	e2eBinaries(t) // build once, before the parallel subtests start
+	for _, rec := range allRecordings(t) {
+		t.Run(rec.name, func(t *testing.T) {
+			t.Parallel()
+			rep := e2eRun(t, copyFixtureDir(t, rec.dir), e2eSpec(rec.exchange))
+			if !rep.Passed() {
+				t.Fatalf("the committed recording must pass the replay e2e, got %v", rep.Violations)
+			}
+			for _, rb := range rep.Readback {
+				if !rb.Equal {
+					t.Errorf("readback %s %s differs: %v", rb.Kind, rb.Symbol, rb.Diff)
+				}
+			}
+		})
 	}
 }
 
-// The acceptance criterion of issue #7: doctored fixtures (stale feed, zero
-// bid, missing BTC, ...) make the replay e2e fail, for the reason doctored.
+// The acceptance criterion of issue #7, for every venue with a recording
+// (issue #27): doctored fixtures (stale feed, zero bid, missing BTC, ...) make
+// the replay e2e fail, for the reason doctored.
 func TestReplayE2EFailsDoctoredFixtures(t *testing.T) {
 	e2eBinaries(t) // build once, before the parallel subtests start
-	for _, sc := range scenarios {
-		t.Run(sc.name, func(t *testing.T) {
-			t.Parallel()
-			dir := copyBaseFixtures(t)
-			sc.doctor(t, dir)
+	for _, rec := range allRecordings(t) {
+		for _, sc := range scenarios {
+			t.Run(rec.name+"/"+sc.name, func(t *testing.T) {
+				t.Parallel()
+				dir := copyFixtureDir(t, rec.dir)
+				sc.doctor(t, dir)
 
-			rep := e2eRun(t, dir, e2eSpec())
+				rep := e2eRun(t, dir, e2eSpec(rec.exchange))
 
-			if rep.Passed() {
-				t.Fatal("doctored fixtures must fail the replay e2e")
-			}
-			if !hasKind(rep.Violations, sc.wantKind) {
-				t.Fatalf("want a %q violation, got %v", sc.wantKind, kinds(rep.Violations))
-			}
-			if rep.LogTail == "" {
-				t.Error("a failing run must keep the process logs as evidence")
-			}
-		})
+				if rep.Passed() {
+					t.Fatal("doctored fixtures must fail the replay e2e")
+				}
+				if !hasKind(rep.Violations, sc.wantKind) {
+					t.Fatalf("want a %q violation, got %v", sc.wantKind, kinds(rep.Violations))
+				}
+				if rep.LogTail == "" {
+					t.Error("a failing run must keep the process logs as evidence")
+				}
+			})
+		}
 	}
 }
 
@@ -144,7 +153,7 @@ func TestReplayE2EFailsDoctoredFixtures(t *testing.T) {
 // error and never a pass: here the fixture directory is empty, so the replay
 // build refuses to fall back to live data and the collector exits.
 func TestReplayE2ECollectorCrashIsAFailure(t *testing.T) {
-	spec := e2eSpec()
+	spec := e2eSpec("bybit")
 	rep := e2eRun(t, t.TempDir(), spec)
 
 	if rep.Passed() || !hasKind(rep.Violations, KindProcessExited) {

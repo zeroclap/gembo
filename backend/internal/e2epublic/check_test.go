@@ -89,6 +89,9 @@ func TestCheckMarket(t *testing.T) {
 		{name: "zero contract size", mutate: func(m *domain.Market) { m.ContractSize = decimal.Zero }, want: KindContractSize},
 		{name: "zero taker fee", mutate: func(m *domain.Market) { m.TakerFee = decimal.Zero }, want: KindFees},
 		{name: "zero maker fee", mutate: func(m *domain.Market) { m.MakerFee = decimal.Zero }, want: KindFees},
+		// Gate's public maker fee is a rebate on every contract: present, so valid.
+		{name: "negative maker fee is a rebate", mutate: func(m *domain.Market) { m.MakerFee = dec("-0.0001") }},
+		{name: "negative taker fee", mutate: func(m *domain.Market) { m.TakerFee = dec("-0.0001") }, want: KindFees},
 		{name: "wrong base asset", mutate: func(m *domain.Market) { m.BaseAsset = "ETH" }, want: KindIdentity},
 		{name: "wrong exchange", mutate: func(m *domain.Market) { m.ExchangeID = "okx" }, want: KindIdentity},
 		{name: "wrong symbol", mutate: func(m *domain.Market) { m.Symbol = eth }, want: KindIdentity},

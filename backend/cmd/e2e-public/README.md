@@ -29,7 +29,7 @@ For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
 
 | Area | Requirement |
 |---|---|
-| markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; taker and maker fee > 0 |
+| markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; taker fee > 0 and maker fee non-zero (a negative maker fee is a rebate, which Gate publishes; zero is indistinguishable from missing) |
 | tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run |
 | funding | `interval_hours` known (never guessed), next funding time known, after the time the rate was fetched and within one interval of it, fetched under `-max-funding-age` ago, rate within ±5 % |
 | readback | The market, ticker and funding the API serves equal the values the collector stored in Redis, field by field |
@@ -64,14 +64,28 @@ default (10 s); live runs accumulate it.
 
 **live** runs against the real exchange network. Bybit and Binance block US IPs,
 so run it from non-US egress. Without egress it fails fast (exit 1) with the
-collector's network error and a hint.
+collector's network error and a hint. The collector needs WebSocket upgrades as
+well as REST, so a path that only proxies HTTPS requests cannot run it.
 
 **replay** runs the same collector, Redis store and API, but the exchange network
 is replaced by the fixtures that the integration tests record
-(`internal/exchanges/<exchange>/testdata/fixtures/`, see issue #5). It exercises
+(`internal/exchanges/<exchange>/testdata/fixtures/`, see issues #5 and #27). It exercises
 mapping, collector, store, API and the checks deterministically, with no network.
 It does not exercise CCXT or the exchange's real behaviour; live and the
 integration tests cover that.
+
+### One stream or two
+
+Bybit's ticker stream carries the whole top of book, so its recording is
+`markets.json`, `tickers.json` and `funding_rates.json`. Binance and Gate
+deliver prices and the top of book as separate streams (`WatchTickers` and
+`WatchBidsAsks`) and their adapters merge them, so their recordings also hold
+`bids_asks.json`, and replay merges the two with the same `ccxtutil` functions
+the adapters use. A quote's age is then the book stream's. Replay emits the
+merged result once per tick; a live adapter can also emit the partial state
+between its two streams (the baseline's first Binance ticker had `bid=0 ask=0`,
+its first Gate ticker `price=0`), which the live e2e and the integration tests
+report as evidence (`TestIntegrationTickers`) rather than hide.
 
 ### How replay serves old data as fresh
 
@@ -120,24 +134,46 @@ makes the replay collector exit; it never falls back to live data.
 
 Doctored recordings that must fail (`internal/e2epublic/support_test.go`):
 stale feed, zero bid, missing BTC, missing exchange timestamp, unknown funding
-interval, missing contract size. Each must fail for its own reason.
+interval, missing contract size. Each must fail for its own reason, on **every
+venue that has a recording**: the tests find them under
+`internal/exchanges/*/testdata/fixtures`, so a venue is covered the day its
+recording is committed. They also run on one synthetic two-stream recording,
+built in the test and labelled as such, so the `bids_asks.json` path is covered
+before any real Gate or Binance recording exists. It is not exchange data.
 
-To re-record fixtures, run the integration tests from non-US egress
-(`make test-integration`); they rewrite the files above.
+To re-record fixtures, run the integration tests where the venue's REST and
+WebSocket endpoints are reachable (non-US egress for Bybit and Binance):
+`make test-integration`, or `make test-integration INTEGRATION_EXCHANGES=gate`
+for one venue. A test that fails records nothing, so a bad response can never
+replace a good recording.
+
+### Venues without a recording yet
+
+A venue can have its integration tests before anyone has been able to record it.
+`TestEveryVenueWithIntegrationTestsHasARecordingOrIsPending` makes that state
+explicit: such a venue must be listed in `recordingPending`
+(`internal/e2epublic/recordings_test.go`) with the reason, a half-made recording
+fails the test, and the entry must be removed in the PR that commits the
+recording. Until then the venue is not in the replay gate, and the CI log says
+so.
 
 ## CI
 
-* `ci.yml` (`e2e-replay`) runs `make e2e-public MODE=replay` and `make test-e2e`
-  on every PR and push to `main`, on a hosted runner.
+* `ci.yml` (`e2e-replay`) runs `make e2e-public-replay-all` (every venue with a
+  recording) and `make test-e2e` on every PR and push to `main`, on a hosted
+  runner. It also compiles the `integration`-tagged tests, which nothing else
+  builds.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
-  (`infra/ci-egress/`), built from the commit under test, on push to `main` for
-  code the e2e covers and on manual dispatch. There is no schedule. A failed run
+  (`infra/ci-egress/`), built from the commit under test, once per venue
+  (Bybit, Gate, Binance, one after the other), on push to `main` for code the
+  e2e covers and on manual dispatch. There is no schedule. A failed run
   dispatched with `report_issue=true` opens or updates an issue labelled
-  `e2e-live-failure` with the evidence. It does not run on PRs; see
-  `infra/ci-egress/README.md`.
+  `e2e-live-failure` with the evidence, one issue per venue. It does not run on
+  PRs; see `infra/ci-egress/README.md`.
 
 ## Not covered
 
-Other exchanges, arbitrage-worker correctness, and anything private or
-account-related. The exchange is a flag, but only Bybit has recorded fixtures
-(replay) and a Cloud Run job (live).
+Other exchanges (OKX is issue #28), arbitrage-worker correctness, and anything
+private or account-related. Bybit has recorded fixtures and has been run live.
+Gate and Binance have integration tests and are wired into replay and live, but
+their first recording and first live run are pending (issue #27).

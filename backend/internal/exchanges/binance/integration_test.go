@@ -1,0 +1,308 @@
+//go:build integration
+
+// Package binance integration tests call Binance's real public REST/WebSocket
+// endpoints (issue #27). They require non-US network egress (Binance geo-blocks
+// US IPs with HTTP 451; see issue #4) that reaches fapi.binance.com and
+// fstream.binance.com directly, including WebSocket upgrades, and are gated
+// behind the "integration" build tag so `go test ./...` never dials the
+// network. Run with:
+//
+//	go test -tags integration -count=1 -v ./internal/exchanges/binance/...
+//
+// There is one test per CCXT call the adapter makes (FetchMarkets,
+// FetchFundingRates, FetchFundingIntervals, WatchTickers, WatchBidsAsks), each
+// asserting the raw CCXT response and its mapping to the domain model, plus one
+// on the funding rows as the adapter emits them and one on its merged Tickers
+// stream. A passing run records the raw responses under testdata/fixtures/ for
+// the replay e2e (issue #7); a failing one records nothing.
+package binance
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"sort"
+	"testing"
+	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
+)
+
+const (
+	integrationWindow     = 30 * time.Second
+	integrationMinUpdates = 3
+)
+
+// integrationNativeIDs is Binance's own instrument id for each symbol.
+var integrationNativeIDs = map[string]string{
+	"BTC/USDT:USDT": "BTCUSDT",
+	"ETH/USDT:USDT": "ETHUSDT",
+}
+
+func newIntegrationClient(t *testing.T) *Client {
+	t.Helper()
+	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Cleanup(func() { c.api.Close() })
+	return c
+}
+
+// TestIntegrationFetchMarkets asserts FetchMarkets -> domain.Market for
+// BTC/USDT:USDT and ETH/USDT:USDT: present, linear perpetual, positive
+// contract size, fees present, and native id matching Binance's own symbol.
+func TestIntegrationFetchMarkets(t *testing.T) {
+	c := newIntegrationClient(t)
+
+	raw, err := c.api.FetchMarkets()
+	if err != nil {
+		t.Fatalf("FetchMarkets: %v", err)
+	}
+	if len(raw) == 0 {
+		t.Fatal("FetchMarkets returned no markets")
+	}
+
+	bySymbol := make(map[string]ccxt.MarketInterface, len(raw))
+	for _, m := range raw {
+		if m.Symbol != nil {
+			bySymbol[*m.Symbol] = m
+		}
+	}
+
+	fixture := make(map[string]ccxt.MarketInterface, len(venuetest.Symbols))
+	now := time.Now().UTC()
+	for _, symbol := range venuetest.Symbols {
+		rawMarket, ok := bySymbol[symbol]
+		if !ok {
+			t.Errorf("market %s: not present in FetchMarkets response (count=%d)", symbol, len(raw))
+			continue
+		}
+		fixture[symbol] = rawMarket
+
+		mapped := mapMarket(rawMarket, now)
+		if err := venuetest.ValidateMarket(rawMarket, mapped); err != nil {
+			t.Errorf("market %s: %v", symbol, err)
+			continue
+		}
+		if want := integrationNativeIDs[symbol]; rawMarket.Id == nil || *rawMarket.Id != want {
+			t.Errorf("market %s: native id = %v, want %s", symbol, rawMarket.Id, want)
+		}
+		t.Logf("market %s: id=%v contract_size=%s taker=%s maker=%s",
+			symbol, rawMarket.Id, mapped.ContractSize, mapped.TakerFee, mapped.MakerFee)
+	}
+	t.Logf("FetchMarkets: %d markets", len(raw))
+
+	venuetest.WriteFixture(t, "markets.json", fixture)
+}
+
+// TestIntegrationFetchFundingRates asserts FetchFundingRates ->
+// domain.FundingRate for BTC/USDT:USDT and ETH/USDT:USDT on everything except
+// the interval: Binance's premium index does not report one, and
+// TestIntegrationFetchFundingIntervals and TestIntegrationFundingRates cover
+// where it comes from. Rate within a sanity bound, next funding time in the
+// future.
+func TestIntegrationFetchFundingRates(t *testing.T) {
+	c := newIntegrationClient(t)
+
+	rates, err := c.api.FetchFundingRates()
+	if err != nil {
+		t.Fatalf("FetchFundingRates: %v", err)
+	}
+	if len(rates.FundingRates) == 0 {
+		t.Fatal("FetchFundingRates returned no funding rates")
+	}
+
+	now := time.Now().UTC()
+	withInterval := 0
+	for _, fr := range rates.FundingRates {
+		if fr.Interval != nil && *fr.Interval != "" {
+			withInterval++
+		}
+	}
+	t.Logf("FetchFundingRates: %d rows, %d report an interval themselves", len(rates.FundingRates), withInterval)
+
+	for _, symbol := range venuetest.Symbols {
+		rawRate, ok := rates.FundingRates[symbol]
+		if !ok {
+			t.Errorf("funding rate %s: not present in FetchFundingRates response", symbol)
+			continue
+		}
+		mapped := mapFundingRate(rawRate, now)
+		if err := venuetest.ValidateFundingRateValue(mapped, now); err != nil {
+			t.Errorf("funding rate %s: %v", symbol, err)
+		}
+	}
+}
+
+// TestIntegrationFetchFundingIntervals asserts FetchFundingIntervals: Binance's
+// fundingInfo, the only place the adapter can get an interval from. Every
+// interval it reports must parse to a known number of hours, so that no real
+// value is silently stored as unknown (issue #30's hypothesis). Whether BTC and
+// ETH are listed at all is reported, not assumed: fundingInfo is documented to
+// list symbols with adjusted funding parameters.
+func TestIntegrationFetchFundingIntervals(t *testing.T) {
+	c := newIntegrationClient(t)
+
+	intervals, err := c.api.FetchFundingIntervals()
+	if err != nil {
+		t.Fatalf("FetchFundingIntervals: %v", err)
+	}
+	if len(intervals.FundingRates) == 0 {
+		t.Fatal("FetchFundingIntervals returned no intervals")
+	}
+
+	var unparsed []string
+	byHours := map[int]int{}
+	for symbol, fr := range intervals.FundingRates {
+		if hours := ccxtutil.IntervalFromString(fr.Interval); hours > 0 {
+			byHours[hours]++
+		} else {
+			unparsed = append(unparsed, symbol+"="+ccxtutil.DerefString(fr.Interval))
+		}
+	}
+	sort.Strings(unparsed)
+	t.Logf("FetchFundingIntervals: %d symbols; by hours %v", len(intervals.FundingRates), byHours)
+	if len(unparsed) > 0 {
+		t.Errorf("%d intervals do not parse to a known number of hours (stored as unknown): %v", len(unparsed), unparsed)
+	}
+	for _, symbol := range venuetest.Symbols {
+		fr, listed := intervals.FundingRates[symbol]
+		t.Logf("fundingInfo lists %s: %v (interval %q)", symbol, listed, ccxtutil.DerefString(fr.Interval))
+	}
+}
+
+// TestIntegrationFundingRates asserts the funding rows as the adapter emits
+// them: FetchFundingRates with the interval filled in from
+// FetchFundingIntervals, for BTC/USDT:USDT and ETH/USDT:USDT. This is the one
+// that requires a known interval, and it is not loosened: if Binance does not
+// report BTC's or ETH's interval, the failure is the evidence for issue #30,
+// and no fixture is recorded. The unknown-interval count over all rows is
+// reported either way.
+func TestIntegrationFundingRates(t *testing.T) {
+	c := newIntegrationClient(t)
+
+	rates, err := c.api.FetchFundingRates()
+	if err != nil {
+		t.Fatalf("FetchFundingRates: %v", err)
+	}
+	intervals, err := c.api.FetchFundingIntervals()
+	if err != nil {
+		t.Fatalf("FetchFundingIntervals: %v", err)
+	}
+
+	now := time.Now().UTC()
+	merged := make(map[string]ccxt.FundingRate, len(rates.FundingRates))
+	mappedAll := make([]domain.FundingRate, 0, len(rates.FundingRates))
+	for symbol, fr := range rates.FundingRates {
+		fr = withReportedInterval(fr, intervals.FundingRates)
+		merged[symbol] = fr
+		mappedAll = append(mappedAll, mapFundingRate(fr, now))
+	}
+	known, unknown, unknownSymbols := venuetest.IntervalCoverage(mappedAll)
+	t.Logf("funding rows after merge: %d, interval known=%d unknown=%d", len(mappedAll), known, unknown)
+	t.Logf("unknown-interval symbols: %v", unknownSymbols)
+
+	fixture := make(map[string]ccxt.FundingRate, len(venuetest.Symbols))
+	for _, symbol := range venuetest.Symbols {
+		rawRate, ok := merged[symbol]
+		if !ok {
+			t.Errorf("funding rate %s: not present in FetchFundingRates response", symbol)
+			continue
+		}
+		fixture[symbol] = rawRate
+
+		mapped := mapFundingRate(rawRate, now)
+		if err := venuetest.ValidateFundingRate(rawRate, mapped, now); err != nil {
+			t.Errorf("funding rate %s: %v", symbol, err)
+		}
+	}
+
+	venuetest.WriteFixture(t, "funding_rates.json", fixture)
+}
+
+// TestIntegrationWatchTickers asserts the price stream: WatchTickers ->
+// domain.Ticker over the whole market, as the adapter calls it
+// (!miniTicker@arr). The stream has a last price and no top of book.
+func TestIntegrationWatchTickers(t *testing.T) {
+	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
+	defer cancel()
+
+	obs := venuetest.Observe(ctx, venuetest.Symbols, integrationMinUpdates,
+		func() (ccxt.Tickers, error) { return c.api.WatchTickers() },
+		func(raw ccxt.Ticker) (string, error) {
+			mapped := mapTicker(raw, time.Now().UTC())
+			return mapped.Symbol, venuetest.ValidatePrice(raw, mapped)
+		})
+
+	for _, err := range obs.Invalid {
+		t.Errorf("ticker stream update: %v", err)
+	}
+	for _, msg := range obs.Shortfalls("ticker stream", venuetest.Symbols, integrationMinUpdates, integrationWindow) {
+		t.Error(msg)
+	}
+	for symbol, raw := range obs.First {
+		t.Logf("ticker stream %s: first valid update has timestamp=%v bid=%v ask=%v", symbol, raw.Timestamp != nil, raw.Bid != nil, raw.Ask != nil)
+	}
+
+	if len(obs.First) > 0 {
+		venuetest.WriteFixture(t, "tickers.json", obs.First)
+	}
+}
+
+// TestIntegrationWatchBidsAsks asserts the book stream: WatchBidsAsks ->
+// domain.Ticker (bid/ask only) over the whole market, as the adapter calls it
+// (!bookTicker). Every update must carry an exchange timestamp and a positive,
+// uncrossed bid/ask: the freshness of a Binance quote is this stream's.
+func TestIntegrationWatchBidsAsks(t *testing.T) {
+	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
+	defer cancel()
+
+	obs := venuetest.Observe(ctx, venuetest.Symbols, integrationMinUpdates,
+		func() (ccxt.Tickers, error) { return c.api.WatchBidsAsks() },
+		func(raw ccxt.Ticker) (string, error) {
+			mapped := mapBidAsk(raw, time.Now().UTC())
+			return mapped.Symbol, venuetest.ValidateBidAsk(raw, mapped)
+		})
+
+	for _, err := range obs.Invalid {
+		t.Errorf("bid/ask stream update: %v", err)
+	}
+	for _, msg := range obs.Shortfalls("bid/ask stream", venuetest.Symbols, integrationMinUpdates, integrationWindow) {
+		t.Error(msg)
+	}
+
+	if len(obs.First) > 0 {
+		venuetest.WriteFixture(t, "bids_asks.json", obs.First)
+	}
+}
+
+// TestIntegrationTickers asserts what the adapter emits after merging the two
+// streams. Early emissions may be partial (the baseline's first Binance ticker
+// had a price and bid=0 ask=0): they are counted as evidence for the
+// venue-quality work (#31). What must hold is that each symbol reaches complete
+// quotes, and never loses one once it has it.
+func TestIntegrationTickers(t *testing.T) {
+	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
+	defer cancel()
+
+	ch, err := c.Tickers(ctx, venuetest.Symbols)
+	if err != nil {
+		t.Fatalf("Tickers: %v", err)
+	}
+	obs := venuetest.ObserveMerged(ctx, ch, venuetest.Symbols, integrationMinUpdates)
+
+	for _, err := range obs.Regressions {
+		t.Errorf("merged ticker lost a quote it had: %v", err)
+	}
+	for _, msg := range obs.Shortfalls(venuetest.Symbols, integrationMinUpdates, integrationWindow) {
+		t.Error(msg)
+	}
+	for _, symbol := range venuetest.Symbols {
+		t.Logf("merged ticker %s: %d complete quotes, %d partial emissions before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
+	}
+}
