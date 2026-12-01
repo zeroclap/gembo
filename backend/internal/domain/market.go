@@ -39,6 +39,39 @@ const (
 // Known reports whether the venue's class could be determined.
 func (c AssetClass) Known() bool { return c == AssetClassCrypto || c == AssetClassTradFi }
 
+// TradingStatus says whether a contract is an ordinary, trading one, as the
+// venue itself reports it (issue #50). CCXT's Active flag is not that: it is set
+// from the trading status alone, so it is true for a pre-market contract on
+// Binance, Gate and OKX, and a settling or delisting contract is not always
+// marked on it either.
+//
+// Only TradingStatusTrading is usable. A pre-market contract is live on its
+// venue but has no spot or index price behind it, and the same ticker can be a
+// different instrument on each venue, so it is kept out of opportunities until a
+// pre-market pair can be verified (issues #29 and #50).
+type TradingStatus string
+
+const (
+	// TradingStatusUnknown means the venue did not report a state, or reported a
+	// value Gembo does not know. It is never treated as trading: the zero value
+	// of a market stored before the field existed must not read as tradable.
+	TradingStatusUnknown TradingStatus = ""
+	// TradingStatusTrading is a contract the venue lists as trading and does not
+	// mark as pre-market.
+	TradingStatusTrading TradingStatus = "trading"
+	// TradingStatusPreMarket is a contract the venue marks as pre-market or
+	// pre-launch. It may already accept orders.
+	TradingStatusPreMarket TradingStatus = "pre_market"
+	// TradingStatusNotTrading is a contract the venue does not list as trading:
+	// settling, delivering, delisting, suspended or not yet open.
+	TradingStatusNotTrading TradingStatus = "not_trading"
+)
+
+// Known reports whether the venue's state could be determined.
+func (s TradingStatus) Known() bool {
+	return s == TradingStatusTrading || s == TradingStatusPreMarket || s == TradingStatusNotTrading
+}
+
 // Market represents a tradable instrument on an exchange.
 type Market struct {
 	ExchangeID  string     `json:"exchange_id"`  // e.g. "bybit"
@@ -48,6 +81,11 @@ type Market struct {
 	SettleAsset string     `json:"settle_asset"` // e.g. "USDT" (derivatives only)
 	MarketType  MarketType `json:"market_type"`  // spot | perpetual | futures
 	Active      bool       `json:"active"`
+
+	// State as the venue reports it, from the venue's own status and pre-market
+	// fields, not from Active (see TradingStatus).
+	TradingStatus TradingStatus `json:"trading_status"` // trading | pre_market | not_trading | "" (unknown)
+	NativeStatus  string        `json:"native_status"`  // the venue's own status value, e.g. "TRADING", "SETTLING", "PreLaunch"; "" if none
 
 	// Identity as the venue reports it. The normalized Symbol is built from the
 	// ticker alone, so it cannot tell two assets with the same ticker apart.

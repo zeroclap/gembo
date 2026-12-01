@@ -107,7 +107,7 @@ func TestMapMarket_KeepsVenueIdentity(t *testing.T) {
 		BaseId:       ptrString("ON"),
 		BaseCurrency: ptrString("ON"),
 		Created:      &created,
-		Info:         map[string]any{"symbolType": "stock"},
+		Info:         map[string]any{"symbolType": "stock", "status": "Trading", "isPreListing": false},
 	}
 
 	dm := MapMarket(m, "bybit", time.Now().UTC())
@@ -120,6 +120,9 @@ func TestMapMarket_KeepsVenueIdentity(t *testing.T) {
 	}
 	if dm.AssetClass != domain.AssetClassTradFi {
 		t.Errorf("AssetClass = %q, want %q", dm.AssetClass, domain.AssetClassTradFi)
+	}
+	if dm.TradingStatus != domain.TradingStatusTrading || dm.NativeStatus != "Trading" {
+		t.Errorf("TradingStatus = %q, NativeStatus = %q, want trading, Trading", dm.TradingStatus, dm.NativeStatus)
 	}
 	if !dm.ListedAt.Equal(listed) {
 		t.Errorf("ListedAt = %s, want %s", dm.ListedAt, listed)
@@ -144,6 +147,9 @@ func TestMapMarket_NilFields(t *testing.T) {
 	}
 	if dm.AssetClass != domain.AssetClassUnknown {
 		t.Errorf("AssetClass = %q, want unknown", dm.AssetClass)
+	}
+	if dm.TradingStatus != domain.TradingStatusUnknown || dm.NativeStatus != "" {
+		t.Errorf("TradingStatus = %q, NativeStatus = %q, want unknown and empty", dm.TradingStatus, dm.NativeStatus)
 	}
 }
 

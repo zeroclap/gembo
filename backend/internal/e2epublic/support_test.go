@@ -242,6 +242,7 @@ func copyBaseFixtures(t *testing.T) string {
 	t.Helper()
 	dir := copyFixtureDir(t, baseFixtures)
 	addAmountSteps(t, dir)
+	addTradingState(t, dir)
 	return dir
 }
 
@@ -253,6 +254,23 @@ func addAmountSteps(t *testing.T, dir string) {
 	editFixture(t, dir, "markets.json", func(m map[string]map[string]any) {
 		m[btc]["Precision"] = map[string]any{"Amount": 0.001}
 		m[eth]["Precision"] = map[string]any{"Amount": 0.01}
+	})
+}
+
+// addTradingState gives a copy of the frozen markets the status fields that
+// recording predates: its Info is CCXT's parsed market, not the venue's own
+// reply, so it has none, and a market with no state is not trading. The fields
+// are those of Bybit (status, isPreListing) and of Gate (status, in_delisting,
+// is_pre_market), the two venues the copy is served as; both read "trading".
+func addTradingState(t *testing.T, dir string) {
+	t.Helper()
+	editFixture(t, dir, "markets.json", func(m map[string]map[string]any) {
+		for _, symbol := range []string{btc, eth} {
+			m[symbol]["Info"] = map[string]any{
+				"status": "Trading", "isPreListing": false,
+				"in_delisting": false, "is_pre_market": false,
+			}
+		}
 	})
 }
 
@@ -321,6 +339,7 @@ func syntheticTwoStream(t *testing.T) recording {
 		}
 	}
 	addAmountSteps(t, dir)
+	addTradingState(t, dir)
 	// Just after the frozen recording's funding timestamps, which makes the book
 	// the newest thing in this input: it replays at age zero.
 	const bookMillis = int64(1793896321000)

@@ -1,0 +1,199 @@
+package ccxtutil
+
+import (
+	"slices"
+	"strings"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+// TradingStatusOf reads whether a contract is an ordinary trading one from the
+// venue's own contract metadata (CCXT keeps it in Market.Info), and returns the
+// venue's own status value alongside for logs. It does not use CCXT's Active
+// flag: CCXT sets that from the trading status alone, so it is true for a
+// pre-market contract on Binance, Gate and OKX (issue #50).
+//
+// A contract is TradingStatusNotTrading when its status says so, whatever else
+// it carries; TradingStatusPreMarket when it trades but the venue marks it
+// pre-market or pre-launch; TradingStatusTrading when it does neither. A venue
+// it has no rule for, a field that is missing, and a value it does not
+// recognise give domain.TradingStatusUnknown, so a venue that adds a state is
+// excluded from opportunities until someone maps it.
+//
+// The fields and values are exchange behaviour, observed on 2026-12-01 on the
+// public REST endpoints of each venue (issue #50), not documented guarantees:
+//
+//	bybit    status          Trading; PreLaunch (pre-market); Delivering and Closed (not trading).
+//	                         isPreListing true marks a pre-market contract that is already Trading.
+//	binance  status          TRADING; PENDING_TRADING, PRE_DELIVERING, DELIVERING, DELIVERED,
+//	                         PRE_SETTLE, SETTLING, CLOSE (not trading).
+//	                         underlyingType PREMARKET marks a pre-market contract, whose status is TRADING.
+//	gate     status          trading; prelaunch (pre-market); delisting, delisted, circuit_breaker (not trading).
+//	                         in_delisting true marks a delisting contract that is still "trading";
+//	                         is_pre_market true marks a pre-market contract, whose status is "trading".
+//	okx      state           live; preopen, suspend, test (not trading).
+//	                         ruleType pre_market marks a pre-market contract, whose state is "live";
+//	                         normal marks an ordinary one.
+//
+// The pre-market marker is required on a trading contract: when the field is
+// missing the contract cannot be told from a pre-market one, so it is unknown.
+//
+// What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
+// SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
+// live. The other values above come from the venues' API documentation, and the
+// markets integration tests report any value outside these lists.
+func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingStatus, string) {
+	info, ok := m.Info.(map[string]any)
+	if !ok {
+		return domain.TradingStatusUnknown, ""
+	}
+	switch exchangeID {
+	case "bybit":
+		return bybitTradingStatus(info)
+	case "binance":
+		return binanceTradingStatus(info)
+	case "okx":
+		return okxTradingStatus(info)
+	case "gate":
+		return gateTradingStatus(info)
+	default:
+		return domain.TradingStatusUnknown, ""
+	}
+}
+
+// statusValues are the values, lower-cased, that a venue's status field takes,
+// grouped by what Gembo does with them.
+type statusValues struct {
+	trading    []string // the contract trades; the pre-market marker decides the rest
+	preMarket  []string // the status itself says pre-market or pre-launch
+	notTrading []string
+}
+
+// read reports what a status field says: TradingStatusTrading means the contract
+// trades and the caller must still look at the pre-market marker. It returns the
+// field's value as the venue sent it, and TradingStatusUnknown for a missing
+// field or a value in none of the groups.
+func (v statusValues) read(info map[string]any, key string) (domain.TradingStatus, string) {
+	native, ok := infoRaw(info, key)
+	if !ok {
+		return domain.TradingStatusUnknown, ""
+	}
+	switch s := strings.ToLower(native); {
+	case slices.Contains(v.trading, s):
+		return domain.TradingStatusTrading, native
+	case slices.Contains(v.preMarket, s):
+		return domain.TradingStatusPreMarket, native
+	case slices.Contains(v.notTrading, s):
+		return domain.TradingStatusNotTrading, native
+	}
+	return domain.TradingStatusUnknown, native
+}
+
+var (
+	bybitStatuses = statusValues{
+		trading:    []string{"trading"},
+		preMarket:  []string{"prelaunch"},
+		notTrading: []string{"delivering", "closed"},
+	}
+	binanceStatuses = statusValues{
+		trading: []string{"trading"},
+		notTrading: []string{
+			"pending_trading", "pre_delivering", "delivering", "delivered",
+			"pre_settle", "settling", "close",
+		},
+	}
+	gateStatuses = statusValues{
+		trading:    []string{"trading"},
+		preMarket:  []string{"prelaunch"},
+		notTrading: []string{"delisting", "delisted", "circuit_breaker"},
+	}
+	okxStatuses = statusValues{
+		trading:    []string{"live"},
+		notTrading: []string{"preopen", "suspend", "test"},
+	}
+)
+
+func bybitTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	st, native := bybitStatuses.read(info, "status")
+	if st != domain.TradingStatusTrading {
+		return st, native
+	}
+	pre, ok := infoBool(info, "isPreListing")
+	return preMarketFlag(pre, ok), native
+}
+
+func binanceTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	st, native := binanceStatuses.read(info, "status")
+	if st != domain.TradingStatusTrading {
+		return st, native
+	}
+	underlying, ok := infoString(info, "underlyingType")
+	return preMarketFlag(underlying == "premarket", ok), native
+}
+
+func gateTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	st, native := gateStatuses.read(info, "status")
+	if st != domain.TradingStatusTrading {
+		return st, native
+	}
+	// A contract in delisting keeps the status "trading" and takes only
+	// orders that reduce a position.
+	delisting, ok := infoBool(info, "in_delisting")
+	if !ok {
+		return domain.TradingStatusUnknown, native
+	}
+	if delisting {
+		return domain.TradingStatusNotTrading, native
+	}
+	pre, ok := infoBool(info, "is_pre_market")
+	return preMarketFlag(pre, ok), native
+}
+
+func okxTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	st, native := okxStatuses.read(info, "state")
+	if st != domain.TradingStatusTrading {
+		return st, native
+	}
+	// Unlike the other venues, OKX names both kinds, so a value other than the
+	// two it has is unknown rather than ordinary.
+	switch rule, _ := infoString(info, "ruleType"); rule {
+	case "normal":
+		return domain.TradingStatusTrading, native
+	case "pre_market":
+		return domain.TradingStatusPreMarket, native
+	}
+	return domain.TradingStatusUnknown, native
+}
+
+// preMarketFlag turns a venue's pre-market marker into the status of a contract
+// that trades. A missing marker is unknown, not "not pre-market".
+func preMarketFlag(preMarket, present bool) domain.TradingStatus {
+	switch {
+	case !present:
+		return domain.TradingStatusUnknown
+	case preMarket:
+		return domain.TradingStatusPreMarket
+	default:
+		return domain.TradingStatusTrading
+	}
+}
+
+// infoRaw returns info[key] trimmed, as the venue sent it, and whether the key
+// holds a string.
+func infoRaw(info map[string]any, key string) (string, bool) {
+	s, ok := info[key].(string)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(s), true
+}
+
+// infoBool returns info[key] and whether the key holds a bool. A missing key and
+// a value of another type both report false, which callers must treat as
+// unknown rather than as "not set".
+func infoBool(info map[string]any, key string) (value, ok bool) {
+	value, ok = info[key].(bool)
+	return value, ok
+}

@@ -29,26 +29,29 @@ func ResolveMarketType(m ccxt.MarketInterface) domain.MarketType {
 // of decimal places (internal/exchanges.TestVenuesReportAmountPrecisionAsStep).
 func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) domain.Market {
 	minNotional := decimalFromMarketNotional(m)
+	tradingStatus, nativeStatus := TradingStatusOf(exchangeID, m)
 	return domain.Market{
-		ExchangeID:   exchangeID,
-		Symbol:       DerefString(m.Symbol),
-		BaseAsset:    DerefString(m.BaseCurrency),
-		QuoteAsset:   DerefString(m.QuoteCurrency),
-		SettleAsset:  DerefString(m.Settle),
-		MarketType:   ResolveMarketType(m),
-		Active:       DerefBool(m.Active),
-		NativeID:     DerefString(m.Id),
-		BaseID:       DerefString(m.BaseId),
-		AssetClass:   AssetClassOf(exchangeID, m),
-		ListedAt:     MillisToTime(m.Created),
-		TakerFee:     FloatToDecimal(m.Taker),
-		MakerFee:     FloatToDecimal(m.Maker),
-		ContractSize: FloatToDecimal(m.ContractSize),
-		MinAmount:    FloatToDecimal(m.Limits.Amount.Min),
-		AmountStep:   FloatToDecimal(m.Precision.Amount),
-		MinCost:      FloatToDecimal(m.Limits.Cost.Min),
-		MinNotional:  minNotional,
-		UpdatedAt:    updatedAt,
+		ExchangeID:    exchangeID,
+		Symbol:        DerefString(m.Symbol),
+		BaseAsset:     DerefString(m.BaseCurrency),
+		QuoteAsset:    DerefString(m.QuoteCurrency),
+		SettleAsset:   DerefString(m.Settle),
+		MarketType:    ResolveMarketType(m),
+		Active:        DerefBool(m.Active),
+		TradingStatus: tradingStatus,
+		NativeStatus:  nativeStatus,
+		NativeID:      DerefString(m.Id),
+		BaseID:        DerefString(m.BaseId),
+		AssetClass:    AssetClassOf(exchangeID, m),
+		ListedAt:      MillisToTime(m.Created),
+		TakerFee:      FloatToDecimal(m.Taker),
+		MakerFee:      FloatToDecimal(m.Maker),
+		ContractSize:  FloatToDecimal(m.ContractSize),
+		MinAmount:     FloatToDecimal(m.Limits.Amount.Min),
+		AmountStep:    FloatToDecimal(m.Precision.Amount),
+		MinCost:       FloatToDecimal(m.Limits.Cost.Min),
+		MinNotional:   minNotional,
+		UpdatedAt:     updatedAt,
 	}
 }
 

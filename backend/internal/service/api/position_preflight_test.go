@@ -41,15 +41,16 @@ func (r orderRules) market(exchangeID, symbol string) domain.Market {
 	return domain.Market{
 		ExchangeID: exchangeID,
 		Symbol:     symbol,
-		// An ordinary crypto contract, a verified instrument: the tests that are
-		// not about identity open positions on it.
-		NativeID:     exchangeID + "-" + symbol,
-		AssetClass:   domain.AssetClassCrypto,
-		ContractSize: opt(r.contractSize),
-		MinAmount:    opt(r.minAmount),
-		AmountStep:   opt(r.amountStep),
-		MinCost:      opt(r.minCost),
-		MinNotional:  opt(r.minNotional),
+		// An ordinary trading crypto contract, a verified instrument: the tests
+		// that are not about identity or state open positions on it.
+		NativeID:      exchangeID + "-" + symbol,
+		AssetClass:    domain.AssetClassCrypto,
+		TradingStatus: domain.TradingStatusTrading,
+		ContractSize:  opt(r.contractSize),
+		MinAmount:     opt(r.minAmount),
+		AmountStep:    opt(r.amountStep),
+		MinCost:       opt(r.minCost),
+		MinNotional:   opt(r.minNotional),
 	}
 }
 
@@ -386,6 +387,66 @@ func TestPreflightOpenPosition_RejectsUnverifiedInstruments(t *testing.T) {
 			}
 			if got := slices.Contains(codes, "unverified_instrument"); got == tt.wantOpen {
 				t.Errorf("error codes %v: unverified_instrument present = %v, want %v", codes, got, !tt.wantOpen)
+			}
+		})
+	}
+}
+
+// A contract that is not an ordinary trading one is not a position to open
+// (issue #50): the symbol and the class can be right and the contract still be
+// settling, or pre-market with a price that nothing anchors. Both legs are
+// checked, and a venue that reports no state is not trusted.
+func TestPreflightOpenPosition_RejectsContractsThatAreNotTrading(t *testing.T) {
+	rules := orderRules{contractSize: "1", minAmount: "1", amountStep: "1", minCost: "5"}
+	market := func(exchange string, status domain.TradingStatus, native string) domain.Market {
+		m := rules.market(exchange, preflightBTC)
+		m.TradingStatus, m.NativeStatus = status, native
+		return m
+	}
+	trading := func(exchange string) domain.Market { return market(exchange, domain.TradingStatusTrading, "TRADING") }
+
+	tests := []struct {
+		name        string
+		long, short domain.Market
+		wantOpen    bool
+		wantReason  string
+	}{
+		{"both trading", trading("bybit"), trading("okx"), true, ""},
+		{"long leg pre-market", market("okx", domain.TradingStatusPreMarket, "live"), trading("binance"), false, "pre_market"},
+		{"short leg pre-market", trading("binance"), market("gate", domain.TradingStatusPreMarket, "trading"), false, "pre_market"},
+		{"long leg settling", market("binance", domain.TradingStatusNotTrading, "SETTLING"), trading("bybit"), false, "not_trading"},
+		{"short leg suspended", trading("bybit"), market("okx", domain.TradingStatusNotTrading, "suspend"), false, "not_trading"},
+		{"a venue that reports no state", trading("bybit"), market("htx", domain.TradingStatusUnknown, ""), false, "unknown_trading_status"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := postPreflight(t, []domain.Market{tt.long, tt.short}, "50000", preflightOpenRequest{
+				Symbol: preflightBTC, LongExchangeID: tt.long.ExchangeID, ShortExchangeID: tt.short.ExchangeID,
+				SizeType: string(domain.SizeTypeQuantity), RequestedSize: "1",
+			})
+			if res.CanOpen != tt.wantOpen {
+				t.Fatalf("can_open = %v, want %v; errors %v", res.CanOpen, tt.wantOpen, res.Errors)
+			}
+			var found *openPreflightItem
+			for i := range res.Errors {
+				if res.Errors[i].Code == "contract_not_tradable" {
+					found = &res.Errors[i]
+				}
+			}
+			if tt.wantOpen {
+				if found != nil {
+					t.Errorf("a trading pair got %+v", *found)
+				}
+				return
+			}
+			if found == nil {
+				t.Fatalf("errors %v: no contract_not_tradable", res.Errors)
+			}
+			if !strings.Contains(found.Message, tt.wantReason) {
+				t.Errorf("message %q does not name the reason %q", found.Message, tt.wantReason)
+			}
+			if slices.ContainsFunc(res.Errors, func(e openPreflightItem) bool { return e.Code == "unverified_instrument" }) {
+				t.Errorf("errors %v: a state failure must not also read as an identity failure", res.Errors)
 			}
 		})
 	}

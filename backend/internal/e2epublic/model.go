@@ -19,6 +19,7 @@ const (
 const (
 	KindMarketMissing  = "market_missing"
 	KindMarketInactive = "market_inactive"
+	KindMarketState    = "market_not_trading"
 	KindMarketType     = "market_not_perpetual"
 	KindIdentity       = "identity_mismatch"
 	KindContractSize   = "contract_size_missing"

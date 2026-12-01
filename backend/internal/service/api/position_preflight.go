@@ -309,13 +309,24 @@ func (h *Handler) preflightLeg(
 }
 
 // validateInstrumentIdentity rejects a position whose two legs are not verified
-// as the same instrument. The CCXT symbol is built from the ticker alone, so
-// two assets that share one (ON is a stock on Bybit and a coin on Binance) pass
-// every other check here.
+// as the same instrument, or whose legs are not ordinary trading contracts. The
+// CCXT symbol is built from the ticker alone, so two assets that share one (ON
+// is a stock on Bybit and a coin on Binance) pass every other check here, and a
+// contract that is settling or pre-market passes them too (issue #50).
+//
+// The check is advisory, like the rest of the preflight: creating a position
+// does not run it (issue #48).
 func validateInstrumentIdentity(rules arbitrage.IdentityRules, symbol string, long, short domain.Market) []openPreflightItem {
 	reason, detail := rules.Verify(long, short)
-	if reason == arbitrage.PairVerified {
+	switch reason {
+	case arbitrage.PairVerified:
 		return nil
+	case arbitrage.ReasonNotTrading, arbitrage.ReasonPreMarket, arbitrage.ReasonUnknownStatus:
+		return []openPreflightItem{{
+			Code:    "contract_not_tradable",
+			Field:   "symbol",
+			Message: fmt.Sprintf("%s on %s and %s is not an ordinary trading contract (%s): %s", symbol, long.ExchangeID, short.ExchangeID, reason, detail),
+		}}
 	}
 	return []openPreflightItem{{
 		Code:    "unverified_instrument",

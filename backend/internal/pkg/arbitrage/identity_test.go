@@ -201,6 +201,8 @@ func TestIdentityRules_Verify(t *testing.T) {
 	const sym = "X/USDT:USDT"
 	crypto := func(ex, id string) domain.Market { return makeMarketOf(ex, sym, id, domain.AssetClassCrypto) }
 	tradfi := func(ex, id string) domain.Market { return makeMarketOf(ex, sym, id, domain.AssetClassTradFi) }
+	preMarket := func(m domain.Market) domain.Market { return withStatus(m, domain.TradingStatusPreMarket, "pre") }
+	notTrading := func(m domain.Market) domain.Market { return withStatus(m, domain.TradingStatusNotTrading, "SETTLING") }
 	rules := NewIdentityRules(DeniedInstrument{ExchangeID: "gate", NativeID: "X_USDT", Reason: "tracks another asset"})
 
 	tests := []struct {
@@ -217,6 +219,15 @@ func TestIdentityRules_Verify(t *testing.T) {
 		{"denied on the second side", crypto("binance", "XUSDT"), crypto("gate", "X_USDT"), ReasonDenied},
 		{"denial is for that venue's id only", crypto("bybit", "X_USDT"), crypto("binance", "XUSDT"), PairVerified},
 		{"denial wins over a class mismatch", tradfi("gate", "X_USDT"), crypto("binance", "XUSDT"), ReasonDenied},
+
+		// A contract's own state is checked first (issue #50).
+		{"pre-market on the first side", preMarket(crypto("bybit", "XUSDT")), crypto("binance", "XUSDT"), ReasonPreMarket},
+		{"pre-market on the second side", crypto("binance", "XUSDT"), preMarket(crypto("okx", "X-USDT-SWAP")), ReasonPreMarket},
+		{"pre-market on both sides", preMarket(crypto("bybit", "XUSDT")), preMarket(crypto("gate", "XUSDT")), ReasonPreMarket},
+		{"not trading", crypto("bybit", "XUSDT"), notTrading(crypto("binance", "XUSDT")), ReasonNotTrading},
+		{"no state", withStatus(crypto("bybit", "XUSDT"), domain.TradingStatusUnknown, ""), crypto("binance", "XUSDT"), ReasonUnknownStatus},
+		{"pre-market wins over denial", preMarket(crypto("gate", "X_USDT")), crypto("binance", "XUSDT"), ReasonPreMarket},
+		{"not trading wins over a class mismatch", notTrading(tradfi("bybit", "XUSDT")), crypto("binance", "XUSDT"), ReasonNotTrading},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
