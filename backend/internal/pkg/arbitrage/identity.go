@@ -16,10 +16,18 @@ import (
 // Binance and Gate list it as the Orochi Network coin at about 0.10 (issue #29).
 //
 // IdentityRules is the check that runs before a pair is computed. A pair is
-// verified only when both contracts are known, neither is on the deny list and
-// both report the same asset class. Anything else is unverified and produces no
-// opportunity: the rule fails safe, so a venue that reports no class (HTX, Aster)
-// is not paired until its field is mapped.
+// verified only when both contracts are ordinary trading ones (issue #50), are
+// known, are not on the deny list, and report the same asset class. Anything
+// else is unverified and produces no opportunity: the rule fails safe, so a
+// venue that reports no state or class (HTX, Aster) is not paired until its
+// fields are mapped.
+//
+// A contract is ordinary when its venue lists it as trading and does not mark it
+// pre-market. A pre-market contract is live on its venue (OKX state "live", Gate
+// status "trading", Binance TRADING), but it has no spot or index price behind
+// it and the same ticker can be a different instrument on each venue, so it is
+// excluded outright until a pre-market pair can be verified. There is no
+// allowlist: adding one is a decision for the owner (issue #50).
 //
 // Two limits are known. The class separates a stock from a coin but not two
 // coins that share a ticker, so those need a deny list entry. And a venue that
@@ -41,7 +49,21 @@ const (
 	ReasonUnknownClass UnverifiedReason = "unknown_asset_class"
 	// ReasonClassMismatch means the two contracts track different kinds of asset.
 	ReasonClassMismatch UnverifiedReason = "asset_class_mismatch"
+	// ReasonNotTrading means a venue does not list a contract as trading: it is
+	// settling, delivering, delisting, suspended or not yet open.
+	ReasonNotTrading UnverifiedReason = "not_trading"
+	// ReasonPreMarket means a venue marks a contract as pre-market or pre-launch.
+	ReasonPreMarket UnverifiedReason = "pre_market"
+	// ReasonUnknownStatus means a venue did not report whether a contract trades,
+	// or reported a state Gembo does not know.
+	ReasonUnknownStatus UnverifiedReason = "unknown_trading_status"
 )
+
+// isContractState reports whether the reason is about one contract's state, so
+// that it belongs to a venue, rather than about the pair.
+func (r UnverifiedReason) isContractState() bool {
+	return r == ReasonNotTrading || r == ReasonPreMarket || r == ReasonUnknownStatus
+}
 
 // DeniedInstrument is a contract that is never paired with another venue's.
 type DeniedInstrument struct {
@@ -88,16 +110,43 @@ var defaultDenied = []DeniedInstrument{
 	},
 	{
 		ExchangeID: "okx", NativeID: "OPENAI-USDT-SWAP",
-		Reason: "priced at a tenth of Binance and Gate (OKX's own index converts their prices by 0.1); also pre-market, see #50",
+		Reason: "priced at a tenth of Binance and Gate (OKX's own index converts their prices by 0.1); also pre-market, which is excluded on its own (#50)",
 	},
 }
 
 // DefaultIdentityRules are the rules the workers and the API use.
 func DefaultIdentityRules() IdentityRules { return NewIdentityRules(defaultDenied...) }
 
+// Tradable reports whether one contract is an ordinary trading one. When it is
+// not, it returns the reason and a sentence naming the contract.
+func (r IdentityRules) Tradable(m domain.Market) (UnverifiedReason, string) {
+	name := fmt.Sprintf("%s %s", m.ExchangeID, nativeOrSymbol(m))
+	venueStatus := ""
+	if m.NativeStatus != "" {
+		venueStatus = fmt.Sprintf(" (venue status %s)", m.NativeStatus)
+	}
+	switch m.TradingStatus {
+	case domain.TradingStatusTrading:
+		return PairVerified, ""
+	case domain.TradingStatusPreMarket:
+		return ReasonPreMarket, fmt.Sprintf("%s is a pre-market contract%s: kept out of opportunities until a pre-market pair can be verified", name, venueStatus)
+	case domain.TradingStatusNotTrading:
+		return ReasonNotTrading, fmt.Sprintf("%s is not trading%s", name, venueStatus)
+	default:
+		return ReasonUnknownStatus, fmt.Sprintf("%s reports no trading status%s", name, venueStatus)
+	}
+}
+
 // Verify reports whether a and b may be paired. When they may not, it returns
 // the reason and a sentence naming the contracts, for logs and error messages.
+// A contract that is not an ordinary trading one is reported before the identity
+// checks, so a pre-market contract is never paired, whatever its class.
 func (r IdentityRules) Verify(a, b domain.Market) (UnverifiedReason, string) {
+	for _, m := range [...]domain.Market{a, b} {
+		if reason, detail := r.Tradable(m); reason != PairVerified {
+			return reason, detail
+		}
+	}
 	for _, m := range [...]domain.Market{a, b} {
 		if why, ok := r.denied[instrumentKey{m.ExchangeID, m.NativeID}]; ok {
 			return ReasonDenied, fmt.Sprintf("%s %s is on the deny list: %s", m.ExchangeID, m.NativeID, why)
@@ -135,6 +184,22 @@ type pairGate struct {
 	rules    IdentityRules
 	rejected map[UnverifiedReason]int
 	example  map[UnverifiedReason]string
+	// legs counts, per exchange and reason, the pairs lost to a contract's own
+	// state (not trading, pre-market, unknown), which belongs to one venue.
+	legs map[legKey]*legDrops
+}
+
+// legKey is one venue's reason for dropping contracts.
+type legKey struct {
+	exchangeID string
+	reason     UnverifiedReason
+}
+
+// legDrops is what one venue's contracts cost a recompute for one reason.
+type legDrops struct {
+	pairs   int
+	symbols map[string]struct{}
+	example string
 }
 
 func newPairGate(rules IdentityRules) *pairGate {
@@ -142,6 +207,7 @@ func newPairGate(rules IdentityRules) *pairGate {
 		rules:    rules,
 		rejected: make(map[UnverifiedReason]int),
 		example:  make(map[UnverifiedReason]string),
+		legs:     make(map[legKey]*legDrops),
 	}
 }
 
@@ -164,6 +230,18 @@ func (g *pairGate) allow(symbol, exA, exB string, dataA, dataB *exchangeData) bo
 	if reason == PairVerified {
 		return true
 	}
+	if reason.isContractState() {
+		// Say which venue's contract is at fault: the pair of a pre-market
+		// contract and an ordinary one is lost to the pre-market venue.
+		for _, leg := range [...]struct {
+			exchangeID string
+			market     domain.Market
+		}{{exA, mA}, {exB, mB}} {
+			if r, d := g.rules.Tradable(leg.market); r != PairVerified {
+				g.dropLeg(leg.exchangeID, r, symbol, d)
+			}
+		}
+	}
 	g.rejected[reason]++
 	if _, seen := g.example[reason]; !seen {
 		g.example[reason] = fmt.Sprintf("%s: %s", symbol, detail)
@@ -171,12 +249,27 @@ func (g *pairGate) allow(symbol, exA, exB string, dataA, dataB *exchangeData) bo
 	return false
 }
 
-// report logs what the gate rejected, one line per reason, at Warn so that a
-// pair that disappears is visible. kind names the calculator.
+// dropLeg counts one pair lost to a contract's state on one venue.
+func (g *pairGate) dropLeg(exchangeID string, reason UnverifiedReason, symbol, detail string) {
+	key := legKey{exchangeID, reason}
+	d, ok := g.legs[key]
+	if !ok {
+		d = &legDrops{symbols: make(map[string]struct{}), example: fmt.Sprintf("%s: %s", symbol, detail)}
+		g.legs[key] = d
+	}
+	d.pairs++
+	d.symbols[symbol] = struct{}{}
+}
+
+// report logs what the gate rejected at Warn, so that a pair that disappears is
+// visible: one line per reason for the pair-level reasons, and one per exchange
+// and reason for a contract's state. kind names the calculator.
 func (g *pairGate) report(logger *slog.Logger, kind string) {
 	reasons := make([]string, 0, len(g.rejected))
 	for r := range g.rejected {
-		reasons = append(reasons, string(r))
+		if !r.isContractState() {
+			reasons = append(reasons, string(r))
+		}
 	}
 	sort.Strings(reasons)
 	for _, r := range reasons {
@@ -185,6 +278,28 @@ func (g *pairGate) report(logger *slog.Logger, kind string) {
 			"reason", r,
 			"pairs", g.rejected[UnverifiedReason(r)],
 			"example", g.example[UnverifiedReason(r)],
+		)
+	}
+
+	keys := make([]legKey, 0, len(g.legs))
+	for k := range g.legs {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].exchangeID != keys[j].exchangeID {
+			return keys[i].exchangeID < keys[j].exchangeID
+		}
+		return keys[i].reason < keys[j].reason
+	})
+	for _, k := range keys {
+		d := g.legs[k]
+		logger.Warn("dropped pairs with a contract that is not an ordinary trading one",
+			"calculator", kind,
+			"exchange", k.exchangeID,
+			"reason", string(k.reason),
+			"contracts", len(d.symbols),
+			"pairs", d.pairs,
+			"example", d.example,
 		)
 	}
 }

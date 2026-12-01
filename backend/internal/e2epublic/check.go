@@ -49,6 +49,11 @@ func CheckMarket(spec Spec, symbol string, m *domain.Market) []Violation {
 	if !m.Active {
 		add(KindMarketInactive, "market is not active")
 	}
+	// Active comes from CCXT and is true for a pre-market contract on three of
+	// the four venues, so the venue's own state is checked as well (issue #50).
+	if m.TradingStatus != domain.TradingStatusTrading {
+		add(KindMarketState, "trading status is %q (venue status %q), want %q", m.TradingStatus, m.NativeStatus, domain.TradingStatusTrading)
+	}
 	if m.MarketType != domain.MarketTypePerpetual {
 		add(KindMarketType, "market type is %q, want %q", m.MarketType, domain.MarketTypePerpetual)
 	}

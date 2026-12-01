@@ -43,9 +43,9 @@ var Symbols = []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}
 var FundingRateSanityBound = decimal.NewFromFloat(0.05)
 
 // ValidateMarket asserts that a raw CCXT market and its domain.Market mapping
-// are what a linear perpetual must be: identified by the venue's own id,
-// perpetual, linear, with a positive contract size and amount step and fees
-// present.
+// are what an ordinary linear perpetual must be: identified by the venue's own
+// id, perpetual, linear, trading and not pre-market, with a positive contract
+// size and amount step and fees present.
 func ValidateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 	if mapped.Symbol == "" {
 		return fmt.Errorf("market: missing symbol")
@@ -71,8 +71,16 @@ func ValidateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 	if !mapped.AssetClass.Known() {
 		return fmt.Errorf("market %s: asset class is unknown: %s", mapped.Symbol, assetClassHint)
 	}
+	if mapped.TradingStatus != domain.TradingStatusTrading {
+		return fmt.Errorf("market %s: trading status is %q (venue status %q), want %q: %s",
+			mapped.Symbol, mapped.TradingStatus, mapped.NativeStatus, domain.TradingStatusTrading, tradingStatusHint)
+	}
 	return nil
 }
+
+// tradingStatusHint says what an unknown trading status means and how to fix it.
+const tradingStatusHint = "the venue's status or pre-market field is missing or holds a value ccxtutil.TradingStatusOf does not map, " +
+	"so the contract pairs with nothing (issue #50); map the new value there"
 
 // assetClassHint says what an unknown asset class means and how to fix it.
 const assetClassHint = "the venue's category field is missing or holds a value ccxtutil.AssetClassOf does not map, " +
@@ -129,6 +137,59 @@ func CheckAssetClasses(t AssetClassReporter, exchangeID string, raw []ccxt.Marke
 	}
 	t.Errorf("%s: %d active USDT perpetuals have an unknown asset class (first %v): %s",
 		exchangeID, len(unknown), first, assetClassHint)
+}
+
+// TradingStatusCoverage counts the USDT perpetuals of a FetchMarkets response,
+// active or not, by the trading status Gembo maps for them, and lists the venue's
+// own ids of those whose state could not be mapped, sorted. Inactive contracts
+// are included on purpose: CCXT's active flag is the very thing the status
+// replaces, so it cannot choose which contracts are checked.
+func TradingStatusCoverage(exchangeID string, raw []ccxt.MarketInterface) (trading, preMarket, notTrading int, unknown []string) {
+	now := time.Now().UTC()
+	for _, m := range raw {
+		swap := m.Swap != nil && *m.Swap
+		linear := m.Linear != nil && *m.Linear
+		if !swap || !linear || ccxtutil.DerefString(m.Settle) != "USDT" {
+			continue
+		}
+		switch ccxtutil.MapMarket(m, exchangeID, now).TradingStatus {
+		case domain.TradingStatusTrading:
+			trading++
+		case domain.TradingStatusPreMarket:
+			preMarket++
+		case domain.TradingStatusNotTrading:
+			notTrading++
+		default:
+			unknown = append(unknown, ccxtutil.DerefString(m.Id))
+		}
+	}
+	sort.Strings(unknown)
+	return trading, preMarket, notTrading, unknown
+}
+
+// CheckTradingStatuses logs how a venue's USDT perpetuals split by trading
+// status and fails the test if any has none. The state comes from fields each
+// venue is free to extend, and a contract without one is left out of every
+// opportunity, so a new value has to fail here, where it can be mapped, not go
+// unnoticed in production. It also fails when a venue reports no ordinary
+// trading contract at all, which would mean the mapping reads the wrong field.
+func CheckTradingStatuses(t AssetClassReporter, exchangeID string, raw []ccxt.MarketInterface) {
+	t.Helper()
+	trading, preMarket, notTrading, unknown := TradingStatusCoverage(exchangeID, raw)
+	t.Logf("%s USDT perpetuals by trading status: %d trading, %d pre-market, %d not trading, %d unknown",
+		exchangeID, trading, preMarket, notTrading, len(unknown))
+	if trading == 0 {
+		t.Errorf("%s: no USDT perpetual maps to %q: %s", exchangeID, domain.TradingStatusTrading, tradingStatusHint)
+	}
+	if len(unknown) == 0 {
+		return
+	}
+	first := unknown
+	if len(first) > 5 {
+		first = first[:5]
+	}
+	t.Errorf("%s: %d USDT perpetuals have an unknown trading status (first %v): %s",
+		exchangeID, len(unknown), first, tradingStatusHint)
 }
 
 // ValidatePrice asserts a raw CCXT ticker from a venue whose ticker stream

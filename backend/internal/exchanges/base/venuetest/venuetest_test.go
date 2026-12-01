@@ -59,8 +59,9 @@ func validMarket() ccxt.MarketInterface {
 		Maker:        ptrFloat(0.0002),
 		ContractSize: ptrFloat(0.0001),
 		Precision:    ccxt.Precision{Amount: ptrFloat(1)},
-		// A Gate crypto contract: an empty contract_type is how it says so.
-		Info: map[string]any{"contract_type": ""},
+		// A Gate crypto contract that trades normally: an empty contract_type says
+		// crypto, and the status fields say trading and not pre-market.
+		Info: map[string]any{"contract_type": "", "status": "trading", "in_delisting": false, "is_pre_market": false},
 	}
 }
 
@@ -86,6 +87,13 @@ func TestValidateMarket(t *testing.T) {
 		{name: "missing maker fee", mutate: func(m *ccxt.MarketInterface) { m.Maker = nil }, wantErr: "missing taker/maker fee"},
 		{name: "no category field", mutate: func(m *ccxt.MarketInterface) { m.Info = map[string]any{} }, wantErr: "asset class is unknown"},
 		{name: "unmapped category", mutate: func(m *ccxt.MarketInterface) { m.Info = map[string]any{"contract_type": "bonds"} }, wantErr: "asset class is unknown"},
+		{name: "pre-market", mutate: func(m *ccxt.MarketInterface) { m.Info = gateInfo("trading", false, true) }, wantErr: `trading status is "pre_market"`},
+		{name: "delisting", mutate: func(m *ccxt.MarketInterface) { m.Info = gateInfo("trading", true, false) }, wantErr: `trading status is "not_trading"`},
+		{name: "delisted", mutate: func(m *ccxt.MarketInterface) { m.Info = gateInfo("delisted", false, false) }, wantErr: `trading status is "not_trading"`},
+		{name: "new status value", mutate: func(m *ccxt.MarketInterface) { m.Info = gateInfo("paused", false, false) }, wantErr: `trading status is ""`},
+		{name: "no pre-market field", mutate: func(m *ccxt.MarketInterface) {
+			m.Info = map[string]any{"contract_type": "", "status": "trading", "in_delisting": false}
+		}, wantErr: "ccxtutil.TradingStatusOf does not map"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -95,6 +103,11 @@ func TestValidateMarket(t *testing.T) {
 			assertErrContains(t, ValidateMarket(raw, mapped), tt.wantErr)
 		})
 	}
+}
+
+// gateInfo is what Gate sends for a crypto contract in the given state.
+func gateInfo(status string, inDelisting, preMarket bool) map[string]any {
+	return map[string]any{"contract_type": "", "status": status, "in_delisting": inDelisting, "is_pre_market": preMarket}
 }
 
 type fakeReporter struct{ logs, errs []string }
@@ -155,6 +168,77 @@ func TestCheckAssetClasses(t *testing.T) {
 		CheckAssetClasses(&r, "htx", []ccxt.MarketInterface{market("BTC-USDT", nil, "")})
 		if len(r.errs) != 1 {
 			t.Errorf("errors = %v, want one", r.errs)
+		}
+	})
+}
+
+// Unlike the asset class, the status of every USDT perpetual counts, active or
+// not: CCXT's active flag is what the status replaces.
+func TestCheckTradingStatuses(t *testing.T) {
+	market := func(id string, info map[string]any, mutate func(*ccxt.MarketInterface)) ccxt.MarketInterface {
+		m := validMarket()
+		m.Id = ptrString(id)
+		m.Info = info
+		if mutate != nil {
+			mutate(&m)
+		}
+		return m
+	}
+	t.Run("every contract has a status", func(t *testing.T) {
+		var r fakeReporter
+		raw := []ccxt.MarketInterface{
+			market("BTC_USDT", gateInfo("trading", false, false), nil),
+			market("BP_USDT", gateInfo("trading", false, true), nil),
+			market("OLD_USDT", gateInfo("delisted", false, false), func(m *ccxt.MarketInterface) { m.Active = ptrBool(false) }),
+		}
+		CheckTradingStatuses(&r, "gate", raw)
+		if len(r.errs) != 0 {
+			t.Errorf("unexpected failure: %v", r.errs)
+		}
+		if len(r.logs) != 1 || !strings.Contains(r.logs[0], "1 trading, 1 pre-market, 1 not trading, 0 unknown") {
+			t.Errorf("log = %v, want the split 1 trading, 1 pre-market, 1 not trading, 0 unknown", r.logs)
+		}
+	})
+	t.Run("a new status fails and names the contract", func(t *testing.T) {
+		var r fakeReporter
+		raw := []ccxt.MarketInterface{
+			market("BTC_USDT", gateInfo("trading", false, false), nil),
+			market("ODD_USDT", gateInfo("paused", false, false), nil),
+			// An inactive contract counts: it may be the pre-market one.
+			market("ODD2_USDT", gateInfo("halted", false, false), func(m *ccxt.MarketInterface) { m.Active = ptrBool(false) }),
+		}
+		CheckTradingStatuses(&r, "gate", raw)
+		if len(r.errs) != 1 || !strings.Contains(r.errs[0], "ODD_USDT") || !strings.Contains(r.errs[0], "ODD2_USDT") || !strings.Contains(r.errs[0], "2 USDT perpetuals") {
+			t.Errorf("errors = %v, want one naming ODD_USDT and ODD2_USDT", r.errs)
+		}
+	})
+	t.Run("contracts that cannot be paired are not counted", func(t *testing.T) {
+		var r fakeReporter
+		odd := gateInfo("paused", false, false)
+		raw := []ccxt.MarketInterface{
+			market("BTC_USDT", gateInfo("trading", false, false), nil),
+			market("INV_USD", odd, func(m *ccxt.MarketInterface) { m.Linear = ptrBool(false) }),
+			market("DATED_USDT", odd, func(m *ccxt.MarketInterface) { m.Swap = ptrBool(false) }),
+			market("BTC_USDC", odd, func(m *ccxt.MarketInterface) { m.Settle = ptrString("USDC") }),
+		}
+		CheckTradingStatuses(&r, "gate", raw)
+		if len(r.errs) != 0 {
+			t.Errorf("unexpected failure: %v", r.errs)
+		}
+	})
+	t.Run("a venue that reports no ordinary contract fails", func(t *testing.T) {
+		var r fakeReporter
+		// Every contract reads as pre-market: the mapping looks at the wrong field.
+		CheckTradingStatuses(&r, "gate", []ccxt.MarketInterface{market("BTC_USDT", gateInfo("trading", false, true), nil)})
+		if len(r.errs) != 1 || !strings.Contains(r.errs[0], `no USDT perpetual maps to "trading"`) {
+			t.Errorf("errors = %v, want one saying no contract trades", r.errs)
+		}
+	})
+	t.Run("a venue with no mapping fails every contract", func(t *testing.T) {
+		var r fakeReporter
+		CheckTradingStatuses(&r, "htx", []ccxt.MarketInterface{market("BTC-USDT", gateInfo("trading", false, false), nil)})
+		if len(r.errs) != 2 {
+			t.Errorf("errors = %v, want two (nothing trades, one unknown)", r.errs)
 		}
 	})
 }

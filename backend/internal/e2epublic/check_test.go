@@ -30,6 +30,7 @@ func goodMarket(symbol string) *domain.Market {
 	return &domain.Market{
 		ExchangeID: "bybit", Symbol: symbol, BaseAsset: base, QuoteAsset: quote, SettleAsset: settle,
 		MarketType: domain.MarketTypePerpetual, Active: true,
+		TradingStatus: domain.TradingStatusTrading, NativeStatus: "Trading",
 		TakerFee: dec("0.0006"), MakerFee: dec("0.0001"), ContractSize: dec("1"), AmountStep: dec("0.001"),
 	}
 }
@@ -85,6 +86,9 @@ func TestCheckMarket(t *testing.T) {
 		{name: "good"},
 		{name: "missing", nilMkt: true, want: KindMarketMissing},
 		{name: "inactive", mutate: func(m *domain.Market) { m.Active = false }, want: KindMarketInactive},
+		{name: "pre-market", mutate: func(m *domain.Market) { m.TradingStatus = domain.TradingStatusPreMarket }, want: KindMarketState},
+		{name: "settling", mutate: func(m *domain.Market) { m.TradingStatus = domain.TradingStatusNotTrading }, want: KindMarketState},
+		{name: "no trading status", mutate: func(m *domain.Market) { m.TradingStatus = domain.TradingStatusUnknown }, want: KindMarketState},
 		{name: "spot", mutate: func(m *domain.Market) { m.MarketType = domain.MarketTypeSpot }, want: KindMarketType},
 		{name: "zero contract size", mutate: func(m *domain.Market) { m.ContractSize = decimal.Zero }, want: KindContractSize},
 		{name: "zero amount step", mutate: func(m *domain.Market) { m.AmountStep = decimal.Zero }, want: KindAmountStep},

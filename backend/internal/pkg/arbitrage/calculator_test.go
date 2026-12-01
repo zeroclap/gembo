@@ -150,8 +150,9 @@ func makeTicker(exchange, symbol string) domain.Ticker {
 	}
 }
 
-// makeMarket is an ordinary crypto perpetual: a verified instrument, so the
-// tests that are not about identity pair it. Identity tests use makeMarketOf.
+// makeMarket is an ordinary trading crypto perpetual: a verified instrument, so
+// the tests that are not about identity or state pair it. Identity tests use
+// makeMarketOf, state tests withStatus.
 func makeMarket(exchange, symbol string) domain.Market {
 	return makeMarketOf(exchange, symbol, exchange+"-"+symbol, domain.AssetClassCrypto)
 }
@@ -159,15 +160,23 @@ func makeMarket(exchange, symbol string) domain.Market {
 // makeMarketOf is a perpetual with the identity a venue reported for it.
 func makeMarketOf(exchange, symbol, nativeID string, class domain.AssetClass) domain.Market {
 	return domain.Market{
-		ExchangeID: exchange,
-		Symbol:     symbol,
-		NativeID:   nativeID,
-		AssetClass: class,
-		MarketType: domain.MarketTypePerpetual,
-		Active:     true,
-		TakerFee:   d("0.00055"),
-		MakerFee:   d("0.0002"),
+		ExchangeID:    exchange,
+		Symbol:        symbol,
+		NativeID:      nativeID,
+		AssetClass:    class,
+		MarketType:    domain.MarketTypePerpetual,
+		Active:        true,
+		TradingStatus: domain.TradingStatusTrading,
+		NativeStatus:  "trading",
+		TakerFee:      d("0.00055"),
+		MakerFee:      d("0.0002"),
 	}
+}
+
+// withStatus is m in another state, as the venue reports it.
+func withStatus(m domain.Market, status domain.TradingStatus, native string) domain.Market {
+	m.TradingStatus, m.NativeStatus = status, native
+	return m
 }
 
 // --- tests ---

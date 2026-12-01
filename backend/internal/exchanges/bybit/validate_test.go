@@ -50,6 +50,11 @@ func validateMarket(raw ccxt.MarketInterface, mapped domain.Market) error {
 		return fmt.Errorf("market %s: asset class is unknown: symbolType is missing or holds a value "+
 			"ccxtutil.AssetClassOf does not map, so the contract pairs with nothing (issue #29)", mapped.Symbol)
 	}
+	if mapped.TradingStatus != domain.TradingStatusTrading {
+		return fmt.Errorf("market %s: trading status is %q (venue status %q), want %q: status or isPreListing is missing "+
+			"or holds a value ccxtutil.TradingStatusOf does not map, so the contract pairs with nothing (issue #50)",
+			mapped.Symbol, mapped.TradingStatus, mapped.NativeStatus, domain.TradingStatusTrading)
+	}
 	return nil
 }
 
@@ -126,8 +131,9 @@ func baseValidMarket() ccxt.MarketInterface {
 		Maker:        ptrFloat(0.0001),
 		ContractSize: ptrFloat(1),
 		Precision:    ccxt.Precision{Amount: ptrFloat(0.001)},
-		// Bybit says "crypto" with an empty symbolType.
-		Info: map[string]any{"symbolType": ""},
+		// Bybit says "crypto" with an empty symbolType, and that the contract
+		// trades normally with status Trading and isPreListing false.
+		Info: map[string]any{"symbolType": "", "status": "Trading", "isPreListing": false},
 	}
 }
 
@@ -191,6 +197,39 @@ func TestValidateMarket(t *testing.T) {
 				return m
 			},
 			wantErr: "asset class is unknown",
+		},
+		{
+			name: "pre-launch",
+			mutate: func(m ccxt.MarketInterface) ccxt.MarketInterface {
+				m.Active = ptrBool(false)
+				m.Info = map[string]any{"symbolType": "", "status": "PreLaunch", "isPreListing": true}
+				return m
+			},
+			wantErr: `trading status is "pre_market"`,
+		},
+		{
+			name: "pre-listing but Trading",
+			mutate: func(m ccxt.MarketInterface) ccxt.MarketInterface {
+				m.Info = map[string]any{"symbolType": "", "status": "Trading", "isPreListing": true}
+				return m
+			},
+			wantErr: `trading status is "pre_market"`,
+		},
+		{
+			name: "delivering",
+			mutate: func(m ccxt.MarketInterface) ccxt.MarketInterface {
+				m.Info = map[string]any{"symbolType": "", "status": "Delivering", "isPreListing": false}
+				return m
+			},
+			wantErr: `trading status is "not_trading"`,
+		},
+		{
+			name: "no isPreListing",
+			mutate: func(m ccxt.MarketInterface) ccxt.MarketInterface {
+				m.Info = map[string]any{"symbolType": "", "status": "Trading"}
+				return m
+			},
+			wantErr: "ccxtutil.TradingStatusOf does not map",
 		},
 	}
 

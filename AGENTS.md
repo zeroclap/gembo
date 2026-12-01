@@ -145,6 +145,8 @@ Every public venue also needs an `integration_test.go` (build tag `integration`)
 
 A venue also needs an asset-class rule in `ccxtutil.AssetClassOf` (`internal/exchanges/base/ccxtutil/asset_class.go`): its contracts are paired with another venue's only when both report the same class (issue #29), so a venue without a rule, like HTX and Aster today, appears in no opportunity. Its markets integration test must call `venuetest.CheckAssetClasses` so that a category the venue adds fails there instead of silently dropping its contracts.
 
+It also needs a trading-status rule in `ccxtutil.TradingStatusOf` (`internal/exchanges/base/ccxtutil/trading_status.go`), read from the venue's own status and pre-market fields, never from CCXT's `active` flag, which is true for a pre-market contract on three of the four venues (issue #50). Both calculators and the open-position preflight pair only contracts that are trading and not pre-market, so a venue without a rule appears in no opportunity. Its markets integration test must call `venuetest.CheckTradingStatuses` for the same reason as the asset classes.
+
 ## Code style — TypeScript/React (frontend)
 
 ### CRITICAL: Next.js 16 breaking changes

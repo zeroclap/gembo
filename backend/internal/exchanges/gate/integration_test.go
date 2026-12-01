@@ -106,6 +106,7 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 	// A venue category Gembo does not map would drop its contracts from every
 	// opportunity without a sign: fail here, where it can be mapped (issue #29).
 	venuetest.CheckAssetClasses(t, exchangeID, raw)
+	venuetest.CheckTradingStatuses(t, exchangeID, raw)
 
 	recording.Add(t, "markets.json", fixture)
 }
