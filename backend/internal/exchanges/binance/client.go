@@ -381,12 +381,8 @@ func (c *Client) pollFundingRates(ctx context.Context, ch chan<- domain.FundingR
 
 		now := time.Now().UTC()
 		for _, fr := range rates.FundingRates {
-			// set Interval from intervals response if available, since Binance's funding rate API doesn't include it
-			if i, ok := intervals.FundingRates[*fr.Symbol]; fr.Interval == nil && ok {
-				if (i.Interval != nil) && (*i.Interval != "") {
-					fr.Interval = i.Interval
-				}
-			}
+			// Binance's funding rate API doesn't include the interval.
+			fr = withReportedInterval(fr, intervals.FundingRates)
 
 			dfr := mapFundingRate(fr, now)
 			if dfr.Symbol == "" {

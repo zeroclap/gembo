@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +19,10 @@ import (
 )
 
 const (
-	bybitFixtures = "../bybit/testdata/fixtures"
+	// bybitFixtures is a frozen copy of a Bybit recording, so tests may pin its
+	// exact prices and timings. The recording under ../bybit/testdata/fixtures
+	// changes with every `make test-integration`; do not read it here.
+	bybitFixtures = "testdata/frozen"
 	btc           = "BTC/USDT:USDT"
 	eth           = "ETH/USDT:USDT"
 )
@@ -27,7 +31,7 @@ var _ base.Exchange = (*Client)(nil)
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// copyFixtures copies the committed Bybit fixtures into a temp dir that a test
+// copyFixtures copies the frozen Bybit recording into a temp dir that a test
 // can doctor freely.
 func copyFixtures(t *testing.T) string {
 	t.Helper()
@@ -77,6 +81,10 @@ func writeMeta(t *testing.T, dir string, recordedAt time.Time) {
 	}
 }
 
+// newState is the per-symbol merge state Tickers keeps for a venue with a
+// separate book stream; a single-stream venue never touches it.
+func newState() map[string]*domain.Ticker { return map[string]*domain.Ticker{} }
+
 func fixedClock(now time.Time) Option { return WithClock(func() time.Time { return now }) }
 
 func newClient(t *testing.T, dir string, opts ...Option) *Client {
@@ -93,7 +101,7 @@ func TestLoadFixturesDefaultsRecordedAtToNewestTimestamp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFixtures: %v", err)
 	}
-	// BTC ticker 1793896321221 is the newest timestamp in the committed set.
+	// BTC ticker 1793896321221 is the newest timestamp in the frozen set.
 	want := time.UnixMilli(1793896321221).UTC()
 	if !fx.RecordedAt.Equal(want) {
 		t.Fatalf("RecordedAt = %s, want %s", fx.RecordedAt, want)
@@ -167,8 +175,8 @@ func TestTickerAgePreservedRelativeToRecordedAt(t *testing.T) {
 	now := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
 	c := newClient(t, bybitFixtures, fixedClock(now))
 
-	btcTicker := c.tickerAt(btc, now)
-	ethTicker := c.tickerAt(eth, now)
+	btcTicker := c.tickerAt(newState(), btc, now)
+	ethTicker := c.tickerAt(newState(), eth, now)
 
 	// BTC is the newest recorded quote, so it replays at age zero.
 	if age := btcTicker.SourceAge(now); age != 0 {
@@ -192,7 +200,7 @@ func TestStaleFeedViaRecordedAtLag(t *testing.T) {
 	now := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
 	c := newClient(t, dir, fixedClock(now))
 
-	tk := c.tickerAt(btc, now)
+	tk := c.tickerAt(newState(), btc, now)
 	if age := tk.SourceAge(now); age != 5*time.Minute {
 		t.Fatalf("age = %s, want 5m", age)
 	}
@@ -240,7 +248,7 @@ func TestMissingTimestampStaysMissing(t *testing.T) {
 	now := time.Now().UTC()
 	c := newClient(t, dir, fixedClock(now))
 
-	if tk := c.tickerAt(btc, now); !tk.SourceTime.IsZero() {
+	if tk := c.tickerAt(newState(), btc, now); !tk.SourceTime.IsZero() {
 		t.Errorf("source time = %s, want zero (missing)", tk.SourceTime)
 	}
 	fr := c.fundingAt(btc, now)
@@ -366,5 +374,179 @@ func TestChannelsCloseOnCancel(t *testing.T) {
 	runCancel()
 	if err := c.Run(runCtx); err == nil {
 		t.Fatal("Run should return the context error")
+	}
+}
+
+// ---- venues with a separate book stream (issue #27) -----------------------
+
+func i64(v int64) *int64     { return &v }
+func f64(v float64) *float64 { return &v }
+func str(v string) *string   { return &v }
+func writeJSON(t *testing.T, dir, name string, v any) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Timestamps of the synthetic two-stream recording below: the price stream was
+// 700 ms older than the book stream, which is the newest thing recorded.
+const (
+	bookMillis  = int64(1_800_000_000_000)
+	priceMillis = bookMillis - 700
+)
+
+// twoStreamFixtures writes a small recording of a venue like Binance or Gate,
+// whose price stream (tickers.json) has no top of book and whose book stream
+// (bids_asks.json) has no last price. The data is synthetic test input for the
+// merge, not an exchange recording.
+func twoStreamFixtures(t *testing.T) string {
+	t.Helper()
+	dir := copyFixtures(t) // markets and funding are not what these tests are about
+	writeJSON(t, dir, tickersFile, map[string]ccxt.Ticker{
+		btc: {Symbol: str(btc), Timestamp: i64(priceMillis), Last: f64(100.5)},
+		eth: {Symbol: str(eth), Timestamp: i64(priceMillis), Last: f64(10.5)},
+	})
+	writeJSON(t, dir, bidsAsksFile, map[string]ccxt.Ticker{
+		btc: {Symbol: str(btc), Timestamp: i64(bookMillis), Bid: f64(100), Ask: f64(101)},
+		eth: {Symbol: str(eth), Timestamp: i64(bookMillis), Bid: f64(10), Ask: f64(11)},
+	})
+	return dir
+}
+
+func TestTwoStreamMergesPriceAndBookLikeTheAdapters(t *testing.T) {
+	dir := twoStreamFixtures(t)
+	now := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
+	c := newClient(t, dir, fixedClock(now))
+
+	// recorded_at is the newest timestamp across both files, the book's.
+	if want := time.UnixMilli(bookMillis).UTC(); !c.fx.RecordedAt.Equal(want) {
+		t.Fatalf("RecordedAt = %s, want %s (newest of tickers.json and bids_asks.json)", c.fx.RecordedAt, want)
+	}
+
+	tk := c.tickerAt(newState(), btc, now)
+	if !tk.Price.Equal(decimal.NewFromFloat(100.5)) {
+		t.Errorf("price = %s, want 100.5 from the price stream", tk.Price)
+	}
+	if !tk.Bid.Equal(decimal.NewFromInt(100)) || !tk.Ask.Equal(decimal.NewFromInt(101)) {
+		t.Errorf("bid/ask = %s/%s, want 100/101 from the book stream", tk.Bid, tk.Ask)
+	}
+	// The quote's source time is the book's (the newest recording, age 0), not
+	// the 700 ms older price stream's: the merge ties it to the held bid/ask.
+	if age := tk.SourceAge(now); age != 0 {
+		t.Errorf("source age = %s, want 0 (the book stream's)", age)
+	}
+	if tk.ExchangeID != "bybit" || !tk.ReceivedAt.Equal(now) {
+		t.Errorf("exchange/received_at = %q/%s", tk.ExchangeID, tk.ReceivedAt)
+	}
+}
+
+func TestTwoStreamNeverEmitsAPartialQuote(t *testing.T) {
+	// A live adapter can emit price-only or book-only state before its second
+	// stream delivers. Replay must not: the e2e reads whatever was stored last,
+	// and a recording of a healthy exchange has no zero quotes in it.
+	c := newClient(t, twoStreamFixtures(t), WithTickerInterval(2*time.Millisecond))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := c.Tickers(ctx, []string{btc, eth})
+	if err != nil {
+		t.Fatalf("Tickers: %v", err)
+	}
+	for i := 0; i < 10; i++ {
+		select {
+		case tk := <-ch:
+			if !tk.Price.IsPositive() || !tk.Bid.IsPositive() || !tk.Ask.IsPositive() || tk.SourceTime.IsZero() {
+				t.Fatalf("emission %d is a partial quote: %+v", i, tk)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for tickers")
+		}
+	}
+}
+
+func TestTwoStreamStaleFeedViaRecordedAtLag(t *testing.T) {
+	dir := twoStreamFixtures(t)
+	writeMeta(t, dir, time.UnixMilli(bookMillis).Add(5*time.Minute))
+	now := time.Date(2030, 6, 1, 12, 0, 0, 0, time.UTC)
+	c := newClient(t, dir, fixedClock(now))
+
+	tk := c.tickerAt(newState(), btc, now)
+	if age := tk.SourceAge(now); age != 5*time.Minute {
+		t.Fatalf("age = %s, want 5m", age)
+	}
+	if !tk.IsStale(now, domain.DefaultQualityPolicy()) {
+		t.Fatal("a feed whose book is five minutes old must be stale")
+	}
+}
+
+func TestTwoStreamMissingBookTimestampStaysMissing(t *testing.T) {
+	dir := twoStreamFixtures(t)
+	rewrite(t, dir, bidsAsksFile, func(m map[string]ccxt.Ticker) {
+		b := m[btc]
+		b.Timestamp = nil
+		m[btc] = b
+	})
+	now := time.Now().UTC()
+	c := newClient(t, dir, fixedClock(now))
+
+	if tk := c.tickerAt(newState(), btc, now); !tk.SourceTime.IsZero() {
+		t.Errorf("source time = %s, want zero: the price stream's timestamp must not stand in for the book's", tk.SourceTime)
+	}
+}
+
+func TestTwoStreamZeroBidStaysZero(t *testing.T) {
+	dir := twoStreamFixtures(t)
+	rewrite(t, dir, bidsAsksFile, func(m map[string]ccxt.Ticker) {
+		b := m[btc]
+		b.Bid = f64(0)
+		m[btc] = b
+	})
+	now := time.Now().UTC()
+	c := newClient(t, dir, fixedClock(now))
+
+	if tk := c.tickerAt(newState(), btc, now); !tk.Bid.IsZero() {
+		t.Errorf("bid = %s, want the doctored 0 to reach the store", tk.Bid)
+	}
+}
+
+func TestLoadFixturesBidsAsksMustCoverTheSameSymbols(t *testing.T) {
+	t.Run("ticker without a book", func(t *testing.T) {
+		dir := twoStreamFixtures(t)
+		rewrite(t, dir, bidsAsksFile, func(m map[string]ccxt.Ticker) { delete(m, btc) })
+		_, err := LoadFixtures(dir)
+		if err == nil || !strings.Contains(err.Error(), btc) {
+			t.Fatalf("err = %v, want an error naming %s", err, btc)
+		}
+	})
+	t.Run("book without a ticker", func(t *testing.T) {
+		dir := twoStreamFixtures(t)
+		rewrite(t, dir, tickersFile, func(m map[string]ccxt.Ticker) { delete(m, eth) })
+		_, err := LoadFixtures(dir)
+		if err == nil || !strings.Contains(err.Error(), eth) {
+			t.Fatalf("err = %v, want an error naming %s", err, eth)
+		}
+	})
+	t.Run("malformed bids_asks.json", func(t *testing.T) {
+		dir := twoStreamFixtures(t)
+		if err := os.WriteFile(filepath.Join(dir, bidsAsksFile), []byte("{nope"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadFixtures(dir); err == nil {
+			t.Fatal("want error for malformed bids_asks.json")
+		}
+	})
+}
+
+func TestSingleStreamVenueIsUnchangedByTheMergePath(t *testing.T) {
+	fx, err := LoadFixtures(bybitFixtures)
+	if err != nil {
+		t.Fatalf("LoadFixtures: %v", err)
+	}
+	if fx.BidsAsks != nil {
+		t.Fatalf("Bybit has one ticker stream; BidsAsks = %v, want nil", fx.BidsAsks)
 	}
 }

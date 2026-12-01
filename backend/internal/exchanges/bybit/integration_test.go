@@ -5,21 +5,25 @@
 // see issue #4) and are gated behind the "integration" build tag so `go
 // test ./...` never dials the network. Run with:
 //
-//	go test -tags integration ./internal/exchanges/bybit/...
+//	go test -tags integration -count=1 -v ./internal/exchanges/bybit/...
+//
+// The raw responses are recorded under testdata/fixtures/ for the replay e2e
+// (issue #7) only when the whole run passes and observed every file; a failing
+// run, or one narrowed with -run, records nothing.
 package bybit
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
 )
 
 const (
@@ -37,28 +41,18 @@ var (
 	}
 )
 
+// recording is this venue's replay fixtures: the raw responses for
+// integrationSymbols. TestMain writes it only if the whole run passes and
+// observed every file.
+var recording = venuetest.NewRecorder("markets.json", "tickers.json", "funding_rates.json")
+
+func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
+
 func newIntegrationClient(t *testing.T) *Client {
 	t.Helper()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(logger)
-}
-
-// writeFixture records a sanitized (scoped to the symbols this test suite
-// cares about) raw CCXT response under testdata/fixtures/ for the replay
-// e2e (issue #7) to consume without dialing the network.
-func writeFixture(t *testing.T, name string, v interface{}) {
-	t.Helper()
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal fixture %s: %v", name, err)
-	}
-	path := filepath.Join("testdata", "fixtures", name)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir fixture dir for %s: %v", name, err)
-	}
-	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
-		t.Fatalf("write fixture %s: %v", name, err)
-	}
+	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	t.Cleanup(func() { c.api.Close() })
+	return c
 }
 
 // TestIntegrationFetchMarkets asserts FetchMarkets -> domain.Market mapping
@@ -100,11 +94,11 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 
 		wantNativeID := integrationNativeIDs[symbol]
 		if rawMarket.Id == nil || *rawMarket.Id != wantNativeID {
-			t.Errorf("market %s: native id = %v, want %s", symbol, rawMarket.Id, wantNativeID)
+			t.Errorf("market %s: native id = %q, want %q", symbol, ccxtutil.DerefString(rawMarket.Id), wantNativeID)
 		}
 	}
 
-	writeFixture(t, "markets.json", fixture)
+	recording.Add(t, "markets.json", fixture)
 }
 
 // TestIntegrationFetchFundingRates asserts FetchFundingRates ->
@@ -142,7 +136,7 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 		}
 	}
 
-	writeFixture(t, "funding_rates.json", fixture)
+	recording.Add(t, "funding_rates.json", fixture)
 }
 
 // TestIntegrationWatchTickers asserts WatchTickers -> domain.Ticker mapping:
@@ -155,55 +149,21 @@ func TestIntegrationWatchTickers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
 	defer cancel()
 
-	counts := make(map[string]int, len(integrationSymbols))
-	fixture := make(map[string]ccxt.Ticker, len(integrationSymbols))
-	var lastErr error
+	obs := venuetest.Observe(ctx, integrationSymbols, integrationMinTickerUpdates,
+		func() (ccxt.Tickers, error) {
+			return c.api.WatchTickers(ccxt.WithWatchTickersSymbols(integrationSymbols))
+		},
+		func(raw ccxt.Ticker) (string, error) {
+			mapped := mapTicker(raw, time.Now().UTC())
+			return mapped.Symbol, validateTicker(raw, mapped)
+		})
 
-	for ctx.Err() == nil {
-		done := true
-		for _, symbol := range integrationSymbols {
-			if counts[symbol] < integrationMinTickerUpdates {
-				done = false
-			}
-		}
-		if done {
-			break
-		}
-
-		tickers, err := c.api.WatchTickers(ccxt.WithWatchTickersSymbols(integrationSymbols))
-		if err != nil {
-			if ctx.Err() != nil {
-				break
-			}
-			lastErr = err
-			continue
-		}
-
-		for _, rawTicker := range tickers.Tickers {
-			mapped := mapTicker(rawTicker, time.Now().UTC())
-			if err := validateTicker(rawTicker, mapped); err != nil {
-				t.Errorf("ticker update: %v", err)
-				continue
-			}
-			if _, ok := fixture[mapped.Symbol]; !ok {
-				fixture[mapped.Symbol] = rawTicker
-			}
-			counts[mapped.Symbol]++
-		}
+	for _, err := range obs.Invalid {
+		t.Errorf("ticker update: %v", err)
+	}
+	for _, msg := range obs.Shortfalls("ticker", integrationSymbols, integrationMinTickerUpdates, integrationWindow) {
+		t.Error(msg)
 	}
 
-	for _, symbol := range integrationSymbols {
-		if counts[symbol] < integrationMinTickerUpdates {
-			detail := fmt.Sprintf("ticker %s: got %d valid updates in %s, want >= %d",
-				symbol, counts[symbol], integrationWindow, integrationMinTickerUpdates)
-			if lastErr != nil {
-				detail = fmt.Sprintf("%s (last watch error: %v)", detail, lastErr)
-			}
-			t.Error(detail)
-		}
-	}
-
-	if len(fixture) > 0 {
-		writeFixture(t, "tickers.json", fixture)
-	}
+	recording.Add(t, "tickers.json", obs.First)
 }

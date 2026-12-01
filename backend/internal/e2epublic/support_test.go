@@ -19,8 +19,10 @@ import (
 	"github.com/zeroclap/gembo/internal/store"
 )
 
-// baseFixtures is the committed Bybit recording from issue #5.
-const baseFixtures = "../exchanges/bybit/testdata/fixtures"
+// baseFixtures is a frozen copy of a Bybit recording, for tests that depend on
+// its exact timings. It is not one of the committedRecordings, which change with
+// every `make test-integration`.
+const baseFixtures = "../exchanges/replay/testdata/frozen"
 
 // memStore is an in-memory store.Store for the market-data methods the API's
 // read routes use. It also satisfies Reader. Calling any other Store method
@@ -205,20 +207,135 @@ func startMiniStack(t *testing.T, spec Spec, dir string) *miniStack {
 
 // ---- fixture doctoring ------------------------------------------------------
 
-// copyBaseFixtures copies the committed fixtures into a fresh temp dir.
-func copyBaseFixtures(t *testing.T) string {
+// fixtureFiles are the files of a recording; bids_asks.json exists only for a
+// venue whose book stream is separate from its ticker stream.
+var fixtureFiles = []string{"markets.json", "tickers.json", "bids_asks.json", "funding_rates.json"}
+
+// copyFixtureDir copies the recording in src into a fresh temp dir that a test
+// can doctor freely. Files the recording does not have are skipped.
+func copyFixtureDir(t *testing.T, src string) string {
 	t.Helper()
 	dst := t.TempDir()
-	for _, name := range []string{"markets.json", "tickers.json", "funding_rates.json"} {
-		b, err := os.ReadFile(filepath.Join(baseFixtures, name))
+	copied := 0
+	for _, name := range fixtureFiles {
+		b, err := os.ReadFile(filepath.Join(src, name))
+		if os.IsNotExist(err) {
+			continue
+		}
 		if err != nil {
 			t.Fatalf("read fixture %s: %v", name, err)
 		}
 		if err := os.WriteFile(filepath.Join(dst, name), b, 0o644); err != nil {
 			t.Fatalf("write fixture %s: %v", name, err)
 		}
+		copied++
+	}
+	if copied == 0 {
+		t.Fatalf("no fixture files in %s", src)
 	}
 	return dst
+}
+
+// copyBaseFixtures copies the frozen recording, for the tests that depend on
+// its exact timings.
+func copyBaseFixtures(t *testing.T) string {
+	t.Helper()
+	return copyFixtureDir(t, baseFixtures)
+}
+
+// recording is one source of replay data the doctored-fixture tests run on.
+type recording struct {
+	name     string // subtest name
+	exchange string // the exchange id the stack serves it as; must be enabled in configs/config.yaml
+	dir      string
+}
+
+// quoteFile is the file that holds the top of book: bids_asks.json for a venue
+// with a separate book stream, tickers.json otherwise.
+func quoteFile(dir string) string {
+	if _, err := os.Stat(filepath.Join(dir, "bids_asks.json")); err == nil {
+		return "bids_asks.json"
+	}
+	return "tickers.json"
+}
+
+// recordedAt is the time a recording was taken, as replay derives it.
+func recordedAt(t *testing.T, dir string) time.Time {
+	t.Helper()
+	fx, err := replay.LoadFixtures(dir)
+	if err != nil {
+		t.Fatalf("load fixtures %s: %v", dir, err)
+	}
+	return fx.RecordedAt
+}
+
+// committedRecordings are the exchange recordings committed under
+// internal/exchanges/*/testdata/fixtures, one per venue that has been recorded.
+// A venue is picked up as soon as its recording lands, with no change here.
+func committedRecordings(t *testing.T) []recording {
+	t.Helper()
+	dirs, err := filepath.Glob("../exchanges/*/testdata/fixtures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []recording
+	for _, dir := range dirs {
+		name := filepath.Base(filepath.Dir(filepath.Dir(dir)))
+		out = append(out, recording{name: name, exchange: name, dir: dir})
+	}
+	if len(out) == 0 {
+		t.Fatal("no committed recordings found under ../exchanges/*/testdata/fixtures")
+	}
+	return out
+}
+
+// syntheticTwoStream is NOT an exchange recording. It is a small hand-built
+// input in the strictest two-stream shape, a price stream with neither a
+// timestamp nor a book and a book stream with both, so that a quote's age can
+// only come from the book. It exercises the replay's two-stream path and the
+// doctored scenarios on it without depending on any real recording of such a
+// venue. Markets and funding are copied from the frozen recording.
+func syntheticTwoStream(t *testing.T) recording {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"markets.json", "funding_rates.json"} {
+		b, err := os.ReadFile(filepath.Join(baseFixtures, name))
+		if err != nil {
+			t.Fatalf("read fixture %s: %v", name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Just after the frozen recording's funding timestamps, which makes the book
+	// the newest thing in this input: it replays at age zero.
+	const bookMillis = int64(1793896321000)
+	price := map[string]map[string]any{
+		btc: {"Symbol": btc, "Last": 76789.35},
+		eth: {"Symbol": eth, "Last": 2431.85},
+	}
+	book := map[string]map[string]any{
+		btc: {"Symbol": btc, "Timestamp": bookMillis, "Bid": 76789.3, "Ask": 76789.4},
+		eth: {"Symbol": eth, "Timestamp": bookMillis - 300, "Bid": 2431.8, "Ask": 2431.9},
+	}
+	for name, v := range map[string]any{"tickers.json": price, "bids_asks.json": book} {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// "gate": the process-level tests serve it through the real collector, which
+	// only starts exchanges enabled in configs/config.yaml.
+	return recording{name: "synthetic-two-stream", exchange: "gate", dir: dir}
+}
+
+// allRecordings is every recording the scenario tests run on.
+func allRecordings(t *testing.T) []recording {
+	t.Helper()
+	return append(committedRecordings(t), syntheticTwoStream(t))
 }
 
 // editFixture applies edit to the generic JSON object stored in dir/name.
@@ -242,10 +359,8 @@ func editFixture(t *testing.T, dir, name string, edit func(m map[string]map[stri
 	}
 }
 
-// newestTickerMillis is the newest ticker timestamp in the base recording.
-const newestTickerMillis = 1793896321221
-
 // doctoring scenarios, shared by the in-process and the process-level tests.
+// Each works on any recording: it edits the quote file the recording has.
 type scenario struct {
 	name string
 	// wantKind is the violation kind the scenario must raise.
@@ -259,7 +374,7 @@ var scenarios = []scenario{
 		// The snapshot was taken five minutes after the newest quote: every
 		// ticker replays five minutes old.
 		doctor: func(t *testing.T, dir string) {
-			meta := map[string]string{"recorded_at": time.UnixMilli(newestTickerMillis).Add(5 * time.Minute).UTC().Format(time.RFC3339Nano)}
+			meta := map[string]string{"recorded_at": recordedAt(t, dir).Add(5 * time.Minute).UTC().Format(time.RFC3339Nano)}
 			b, _ := json.Marshal(meta)
 			if err := os.WriteFile(filepath.Join(dir, "meta.json"), b, 0o644); err != nil {
 				t.Fatal(err)
@@ -269,13 +384,16 @@ var scenarios = []scenario{
 	{
 		name: "zero-bid", wantKind: KindBidNotPositive,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[btc]["Bid"] = 0 })
+			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[btc]["Bid"] = 0 })
 		},
 	},
 	{
 		name: "missing-btc", wantKind: KindMarketMissing,
 		doctor: func(t *testing.T, dir string) {
-			for _, f := range []string{"markets.json", "tickers.json", "funding_rates.json"} {
+			for _, f := range fixtureFiles {
+				if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+					continue
+				}
 				editFixture(t, dir, f, func(m map[string]map[string]any) { delete(m, btc) })
 			}
 		},
@@ -283,7 +401,7 @@ var scenarios = []scenario{
 	{
 		name: "no-exchange-timestamp", wantKind: KindNoSourceTime,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[eth]["Timestamp"] = nil })
+			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[eth]["Timestamp"] = nil })
 		},
 	},
 	{

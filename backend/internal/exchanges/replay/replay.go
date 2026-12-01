@@ -12,8 +12,21 @@
 //
 //	markets.json        map[symbol]ccxt.MarketInterface
 //	tickers.json        map[symbol]ccxt.Ticker
+//	bids_asks.json      optional: map[symbol]ccxt.Ticker
 //	funding_rates.json  map[symbol]ccxt.FundingRate
 //	meta.json           optional: {"recorded_at": "<RFC3339>"}
+//
+// # One stream or two
+//
+// Bybit's ticker stream carries the whole top of book, so its tickers.json is
+// replayed as it is. Binance and Gate deliver prices (WatchTickers) and the top
+// of book (WatchBidsAsks) as separate streams and their adapters merge them.
+// For those venues the integration tests record the two raw streams as
+// tickers.json and bids_asks.json, and replay merges them with the same
+// ccxtutil.ApplyTickerUpdate and ApplyBidAskUpdate the adapters use, so the
+// merge is exercised too. A venue has either both files covering the same
+// symbols or only tickers.json. Unlike a live adapter, replay emits the merged
+// result once per tick, never the partial state between the two streams.
 //
 // # Time model
 //
@@ -52,10 +65,11 @@ import (
 )
 
 const (
-	marketsFile = "markets.json"
-	tickersFile = "tickers.json"
-	fundingFile = "funding_rates.json"
-	metaFile    = "meta.json"
+	marketsFile  = "markets.json"
+	tickersFile  = "tickers.json"
+	bidsAsksFile = "bids_asks.json"
+	fundingFile  = "funding_rates.json"
+	metaFile     = "meta.json"
 
 	defaultTickerInterval  = 200 * time.Millisecond
 	defaultFundingInterval = 5 * time.Second
@@ -71,8 +85,11 @@ type Meta struct {
 
 // Fixtures is a decoded fixture directory.
 type Fixtures struct {
-	Markets    map[string]ccxt.MarketInterface
-	Tickers    map[string]ccxt.Ticker
+	Markets map[string]ccxt.MarketInterface
+	Tickers map[string]ccxt.Ticker
+	// BidsAsks is the venue's separate top-of-book stream, nil for a venue
+	// whose Tickers already carry it.
+	BidsAsks   map[string]ccxt.Ticker
 	Funding    map[string]ccxt.FundingRate
 	RecordedAt time.Time // zero when the fixtures carry no timestamps at all
 }
@@ -84,6 +101,14 @@ func LoadFixtures(dir string) (*Fixtures, error) {
 		return nil, err
 	}
 	if err := readJSON(filepath.Join(dir, tickersFile), &fx.Tickers); err != nil {
+		return nil, err
+	}
+	switch err := readJSON(filepath.Join(dir, bidsAsksFile), &fx.BidsAsks); {
+	case err == nil:
+		if err := fx.checkBidsAsksCoverage(); err != nil {
+			return nil, err
+		}
+	case !errors.Is(err, os.ErrNotExist):
 		return nil, err
 	}
 	if err := readJSON(filepath.Join(dir, fundingFile), &fx.Funding); err != nil {
@@ -114,13 +139,33 @@ func readJSON(path string, v any) error {
 	return nil
 }
 
-// newestTimestamp is the latest exchange timestamp across tickers and funding
-// rates, or the zero time when there is none.
+// checkBidsAsksCoverage requires the two streams to cover the same symbols. A
+// symbol with a price but no book (or the reverse) would replay as the partial
+// quote a live adapter only emits before its second stream delivers, which is
+// not a recording of anything the exchange served.
+func (fx *Fixtures) checkBidsAsksCoverage() error {
+	for _, s := range sortedKeys(fx.Tickers) {
+		if _, ok := fx.BidsAsks[s]; !ok {
+			return fmt.Errorf("replay %s has a ticker for %s but no entry in %s", tickersFile, s, bidsAsksFile)
+		}
+	}
+	for _, s := range sortedKeys(fx.BidsAsks) {
+		if _, ok := fx.Tickers[s]; !ok {
+			return fmt.Errorf("replay %s has an entry for %s but no ticker in %s", bidsAsksFile, s, tickersFile)
+		}
+	}
+	return nil
+}
+
+// newestTimestamp is the latest exchange timestamp across tickers, bids/asks
+// and funding rates, or the zero time when there is none.
 func (fx *Fixtures) newestTimestamp() time.Time {
 	var newest int64
-	for _, t := range fx.Tickers {
-		if t.Timestamp != nil && *t.Timestamp > newest {
-			newest = *t.Timestamp
+	for _, set := range []map[string]ccxt.Ticker{fx.Tickers, fx.BidsAsks} {
+		for _, t := range set {
+			if t.Timestamp != nil && *t.Timestamp > newest {
+				newest = *t.Timestamp
+			}
 		}
 	}
 	for _, f := range fx.Funding {
@@ -187,6 +232,7 @@ func New(logger *slog.Logger, id, dir string, opts ...Option) (*Client, error) {
 		"recorded_at", fx.RecordedAt,
 		"markets", len(fx.Markets),
 		"tickers", len(fx.Tickers),
+		"bids_asks", len(fx.BidsAsks),
 		"funding_rates", len(fx.Funding),
 	)
 	return c, nil
@@ -235,11 +281,12 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 		defer close(ch)
 		tick := time.NewTicker(c.tickerInterval)
 		defer tick.Stop()
+		state := make(map[string]*domain.Ticker, len(syms))
 		for {
 			now := c.now()
 			for _, s := range syms {
 				select {
-				case ch <- c.tickerAt(s, now):
+				case ch <- c.tickerAt(state, s, now):
 				case <-ctx.Done():
 					return
 				}
@@ -282,11 +329,21 @@ func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, e
 	return ch, nil
 }
 
-// tickerAt maps the fixture for symbol, re-stamped to now.
-func (c *Client) tickerAt(symbol string, now time.Time) domain.Ticker {
+// tickerAt maps the fixture for symbol, re-stamped to now. For a venue with a
+// separate book stream it merges the two exactly as that venue's adapter does,
+// keeping the running state of each symbol in state.
+func (c *Client) tickerAt(state map[string]*domain.Ticker, symbol string, now time.Time) domain.Ticker {
 	raw := c.fx.Tickers[symbol]
 	raw.Timestamp = c.restampMillis(raw.Timestamp, now)
-	return ccxtutil.MapTicker(raw, c.id, now)
+	t := ccxtutil.MapTicker(raw, c.id, now)
+	if c.fx.BidsAsks == nil {
+		return t
+	}
+
+	ccxtutil.ApplyTickerUpdate(state, t)
+	book := c.fx.BidsAsks[symbol]
+	book.Timestamp = c.restampMillis(book.Timestamp, now)
+	return *ccxtutil.ApplyBidAskUpdate(state, ccxtutil.MapBidAsk(book, c.id, now))
 }
 
 // fundingAt maps the fixture for symbol, re-stamped to now.

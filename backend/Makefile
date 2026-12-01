@@ -1,6 +1,6 @@
 .PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
-        tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-build clean \
+        tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
         docker-build docker-build-ci-egress-probe docker-build-e2e-public \
         up down
 
@@ -75,11 +75,17 @@ vulncheck:
 test:
 	go test ./...
 
-# Calls real exchange public endpoints; requires non-US network egress
-# (Bybit/Binance geo-block US IPs, issue #4). Never run by `make test` or
-# plain `go test ./...`.
+# Calls real exchange public endpoints, REST and WebSocket, so it needs direct
+# network access to them (and non-US egress for Bybit and Binance, which
+# geo-block US IPs, issue #4). Never run by `make test` or plain `go test ./...`.
+# It rewrites a venue's recorded fixtures only when all of that venue's tests
+# pass (issues #5, #27). INTEGRATION_EXCHANGES defaults to every venue that has
+# an integration_test.go; narrow it to record or check one:
+#   make test-integration INTEGRATION_EXCHANGES=gate
+INTEGRATION_EXCHANGES ?= $(sort $(patsubst internal/exchanges/%/integration_test.go,%,$(wildcard internal/exchanges/*/integration_test.go)))
+
 test-integration:
-	go test -tags integration -v ./internal/exchanges/bybit/...
+	go test -tags integration -count=1 -v $(foreach e,$(INTEGRATION_EXCHANGES),./internal/exchanges/$(e)/...)
 
 # Process-level negative tests for e2e-public: doctored fixtures (stale feed,
 # zero bid, missing BTC, ...) must make the replay e2e fail. Builds its own
@@ -97,6 +103,7 @@ clean:
 #
 #   make e2e-public EXCHANGE=bybit              live: real exchange, needs non-US egress
 #   make e2e-public EXCHANGE=bybit MODE=replay  replay: recorded fixtures, no network
+#   make e2e-public-replay-all                  replay every venue that has a recording
 #
 # Both need redis-server in PATH and use no exchange or account credentials.
 # The replay collector is built with the e2ereplay tag into its own file, so
@@ -111,6 +118,19 @@ e2e-public-build:
 
 e2e-public: e2e-public-build
 	./$(BIN_DIR)/e2e-public -exchange $(EXCHANGE) -mode $(MODE) -bin-dir $(E2E_BIN) $(E2E_ARGS)
+
+# Replays every venue that has a recording under
+# internal/exchanges/<venue>/testdata/fixtures, so a venue joins the replay gate
+# (ci.yml) when its recording is committed, with no edit here. A venue with
+# integration tests and no recording must be listed as pending in
+# internal/e2epublic/recordings_test.go.
+E2E_REPLAY_EXCHANGES ?= $(sort $(patsubst internal/exchanges/%/testdata/fixtures/markets.json,%,$(wildcard internal/exchanges/*/testdata/fixtures/markets.json)))
+
+e2e-public-replay-all: e2e-public-build
+	@set -e; for ex in $(E2E_REPLAY_EXCHANGES); do \
+		echo "=== e2e-public replay: $$ex"; \
+		./$(BIN_DIR)/e2e-public -exchange $$ex -mode replay -bin-dir $(E2E_BIN) $(E2E_ARGS); \
+	done
 
 # ---- docker (production/CI) --------------------------------------------
 

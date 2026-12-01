@@ -28,49 +28,58 @@ func run(t *testing.T, spec Spec, ms *miniStack, rd Reader, alive func() error) 
 	return Evaluate(spec, d)
 }
 
-// The clean recording replayed through the real API handler passes every
+// Every clean recording replayed through the real API handler passes every
 // check, including the readback and the API's own quality flags.
 func TestGatherPassesCleanRecording(t *testing.T) {
-	spec := fastSpec()
-	ms := startMiniStack(t, spec, copyBaseFixtures(t))
-
-	rep := run(t, spec, ms, nil, nil)
-
-	if !rep.Passed() {
-		t.Fatalf("clean recording must pass, got %+v", rep.Violations)
-	}
-	for _, te := range rep.Tickers {
-		if te.Valid < spec.MinTickers {
-			t.Errorf("%s: %d valid observations, want >= %d", te.Symbol, te.Valid, spec.MinTickers)
-		}
-	}
-	if len(rep.Readback) != 6 {
-		t.Errorf("readback results = %d, want 3 kinds x 2 symbols", len(rep.Readback))
-	}
-	if rep.Totals.Markets != 2 || rep.Totals.FundingKnown != 2 {
-		t.Errorf("totals = %+v, want 2 markets and 2 known funding rows", rep.Totals)
-	}
-}
-
-// Each doctored recording must fail, and fail for the reason it was doctored.
-func TestGatherFailsDoctoredRecordings(t *testing.T) {
-	for _, sc := range scenarios {
-		t.Run(sc.name, func(t *testing.T) {
-			t.Parallel()
+	for _, rec := range allRecordings(t) {
+		t.Run(rec.name, func(t *testing.T) {
 			spec := fastSpec()
-			dir := copyBaseFixtures(t)
-			sc.doctor(t, dir)
-			ms := startMiniStack(t, spec, dir)
+			spec.Exchange = rec.exchange
+			ms := startMiniStack(t, spec, copyFixtureDir(t, rec.dir))
 
 			rep := run(t, spec, ms, nil, nil)
 
-			if rep.Passed() {
-				t.Fatal("doctored recording must fail")
+			if !rep.Passed() {
+				t.Fatalf("clean recording must pass, got %+v", rep.Violations)
 			}
-			if !hasKind(rep.Violations, sc.wantKind) {
-				t.Fatalf("want a %q violation, got %v", sc.wantKind, kinds(rep.Violations))
+			for _, te := range rep.Tickers {
+				if te.Valid < spec.MinTickers {
+					t.Errorf("%s: %d valid observations, want >= %d", te.Symbol, te.Valid, spec.MinTickers)
+				}
+			}
+			if len(rep.Readback) != 6 {
+				t.Errorf("readback results = %d, want 3 kinds x 2 symbols", len(rep.Readback))
+			}
+			if rep.Totals.Markets != 2 || rep.Totals.FundingKnown != 2 {
+				t.Errorf("totals = %+v, want 2 markets and 2 known funding rows", rep.Totals)
 			}
 		})
+	}
+}
+
+// Each doctored recording must fail, and fail for the reason it was doctored,
+// for every venue that has a recording.
+func TestGatherFailsDoctoredRecordings(t *testing.T) {
+	for _, rec := range allRecordings(t) {
+		for _, sc := range scenarios {
+			t.Run(rec.name+"/"+sc.name, func(t *testing.T) {
+				t.Parallel()
+				spec := fastSpec()
+				spec.Exchange = rec.exchange
+				dir := copyFixtureDir(t, rec.dir)
+				sc.doctor(t, dir)
+				ms := startMiniStack(t, spec, dir)
+
+				rep := run(t, spec, ms, nil, nil)
+
+				if rep.Passed() {
+					t.Fatal("doctored recording must fail")
+				}
+				if !hasKind(rep.Violations, sc.wantKind) {
+					t.Fatalf("want a %q violation, got %v", sc.wantKind, kinds(rep.Violations))
+				}
+			})
+		}
 	}
 }
 
