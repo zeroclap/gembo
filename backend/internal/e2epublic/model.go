@@ -106,6 +106,12 @@ type Totals struct {
 	FundingKnown     int // interval and next funding time known
 	FundingUnknown   int // interval explicitly unknown (interval_hours == 0)
 	FundingHalfKnown int // interval known but next funding time missing
+
+	// FundingUnknown split by what the market list says about the row's symbol.
+	// The rest of FundingUnknown is dated or inactive contracts.
+	FundingUnknownActive   int      // active perpetuals: a gap in interval coverage
+	FundingUnknownUnlisted int      // symbols absent from the market list
+	UnknownActiveSymbols   []string // examples of FundingUnknownActive, at most maxExamples
 }
 
 // ReadbackResult records one API-versus-store comparison.

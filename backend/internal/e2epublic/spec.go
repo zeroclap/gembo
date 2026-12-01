@@ -41,6 +41,9 @@ const (
 	// may be before the two are considered inconsistent.
 	fundingIntervalSlack = 5 * time.Minute
 
+	// maxExamples caps the symbols named as examples in the evidence.
+	maxExamples = 5
+
 	// flagBoundarySlack stops the API's stale/usable flags and our own age
 	// calculation from "disagreeing" merely because they sampled the clock a
 	// few milliseconds apart right at the threshold.

@@ -244,7 +244,7 @@ func baseValidFundingRate(now time.Time) ccxt.FundingRate {
 		Symbol:           ptrString("BTC/USDT:USDT"),
 		FundingRate:      ptrFloat(0.0001),
 		FundingTimestamp: &nextFunding,
-		Interval:         ptrString("8h"),
+		Info:             map[string]any{"fundingIntervalHour": "8"},
 	}
 }
 
@@ -265,7 +265,7 @@ func TestValidateFundingRate(t *testing.T) {
 		},
 		{
 			name:    "unknown interval",
-			mutate:  func(fr ccxt.FundingRate) ccxt.FundingRate { fr.Interval = nil; return fr },
+			mutate:  func(fr ccxt.FundingRate) ccxt.FundingRate { fr.Info = nil; return fr },
 			wantErr: "unknown funding interval",
 		},
 		{

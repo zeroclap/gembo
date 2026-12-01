@@ -22,6 +22,7 @@ import (
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
+	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
 )
@@ -104,30 +105,45 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 // TestIntegrationFetchFundingRates asserts FetchFundingRates ->
 // domain.FundingRate mapping for BTC/USDT:USDT and ETH/USDT:USDT: known
 // interval (Bybit currently reports 8h for both), next funding time in the
-// future, and a rate within a sanity bound.
+// future, and a rate within a sanity bound. It makes the call the way the
+// adapter does, for every contract: no interval a row reports may be lost, and
+// the rows left unknown are logged.
 func TestIntegrationFetchFundingRates(t *testing.T) {
 	c := newIntegrationClient(t)
 
-	rates, err := c.api.FetchFundingRates(ccxt.WithFetchFundingRatesSymbols(integrationSymbols))
+	rates, err := c.api.FetchFundingRates()
 	if err != nil {
 		t.Fatalf("FetchFundingRates: %v", err)
 	}
 
+	now := time.Now().UTC()
 	bySymbol := make(map[string]ccxt.FundingRate, len(rates.FundingRates))
+	mappedAll := make([]domain.FundingRate, 0, len(rates.FundingRates))
 	for _, fr := range rates.FundingRates {
 		if fr.Symbol != nil {
 			bySymbol[*fr.Symbol] = fr
+			mappedAll = append(mappedAll, mapFundingRate(fr, now))
 		}
+	}
+	known, unknown, unknownSymbols := venuetest.IntervalCoverage(mappedAll)
+	t.Logf("FetchFundingRates: %d rows, interval known=%d unknown=%d %v", len(mappedAll), known, unknown, unknownSymbols)
+	dropped := venuetest.DroppedIntervals(bySymbol,
+		func(raw ccxt.FundingRate) string { return venuetest.InfoValue(raw, "fundingIntervalHour") },
+		func(raw ccxt.FundingRate) domain.FundingRate { return mapFundingRate(raw, now) })
+	if len(dropped) > 0 {
+		t.Errorf("%d rows report fundingIntervalHour but map to an unknown interval: %v", len(dropped), dropped)
 	}
 
 	fixture := make(map[string]ccxt.FundingRate, len(integrationSymbols))
-	now := time.Now().UTC()
 	for _, symbol := range integrationSymbols {
 		rawRate, ok := bySymbol[symbol]
 		if !ok {
 			t.Errorf("funding rate %s: not present in FetchFundingRates response", symbol)
 			continue
 		}
+		// The recording holds the interval the adapter uses, because replay
+		// maps rows with the venue-neutral mapper.
+		rawRate = withReportedInterval(rawRate)
 		fixture[symbol] = rawRate
 
 		mapped := mapFundingRate(rawRate, now)

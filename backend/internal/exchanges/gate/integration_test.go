@@ -109,8 +109,9 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 // TestIntegrationFetchFundingRates asserts FetchFundingRates ->
 // domain.FundingRate for BTC/USDT:USDT and ETH/USDT:USDT: known interval, next
 // funding time in the future, rate within a sanity bound. It makes the call the
-// way the adapter does, for every contract, and reports how many rows have an
-// unknown interval as evidence; the baseline had none on Gate.
+// way the adapter does, for every contract: no row that reports an interval
+// (funding_interval, in seconds) may lose it in mapping, and the rows left
+// unknown are logged; the baseline had none on Gate.
 func TestIntegrationFetchFundingRates(t *testing.T) {
 	c := newIntegrationClient(t)
 
@@ -134,6 +135,12 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 	}
 	known, unknown, unknownSymbols := venuetest.IntervalCoverage(mappedAll)
 	t.Logf("FetchFundingRates: %d rows, interval known=%d unknown=%d %v", len(mappedAll), known, unknown, unknownSymbols)
+	dropped := venuetest.DroppedIntervals(bySymbol,
+		func(raw ccxt.FundingRate) string { return venuetest.InfoValue(raw, "funding_interval") },
+		func(raw ccxt.FundingRate) domain.FundingRate { return mapFundingRate(raw, now) })
+	if len(dropped) > 0 {
+		t.Errorf("%d rows report funding_interval but map to an unknown interval: %v", len(dropped), dropped)
+	}
 
 	fixture := make(map[string]ccxt.FundingRate, len(venuetest.Symbols))
 	for _, symbol := range venuetest.Symbols {

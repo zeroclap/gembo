@@ -491,3 +491,31 @@ func IntervalCoverage(rates []domain.FundingRate) (known, unknown int, unknownSy
 	sort.Strings(unknownSymbols)
 	return known, unknown, unknownSymbols
 }
+
+// InfoValue returns, as text, what the exchange sent under key in a funding
+// row's raw response, or "" if it sent nothing.
+func InfoValue(raw ccxt.FundingRate, key string) string {
+	info, _ := raw.Info.(map[string]any)
+	if v, ok := info[key]; ok && v != nil {
+		return fmt.Sprint(v)
+	}
+	return ""
+}
+
+// DroppedIntervals checks the other half of IntervalCoverage: that mapping lost
+// no interval the exchange reported. reported returns what the exchange sent
+// for a row, "" if it sent nothing. The result names, as "symbol (value)",
+// every row that has such a value and still maps to an unknown interval.
+func DroppedIntervals(rows map[string]ccxt.FundingRate,
+	reported func(ccxt.FundingRate) string,
+	mapRate func(ccxt.FundingRate) domain.FundingRate,
+) []string {
+	var dropped []string
+	for symbol, raw := range rows {
+		if value := reported(raw); value != "" && !mapRate(raw).HasKnownInterval() {
+			dropped = append(dropped, fmt.Sprintf("%s (%s)", symbol, value))
+		}
+	}
+	sort.Strings(dropped)
+	return dropped
+}

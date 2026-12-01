@@ -226,12 +226,22 @@ func (t *Totals) classifyTicker(spec Spec, tk domain.Ticker, at time.Time) {
 // returns a violation for a half-known row: an interval without a next
 // funding time is neither known nor explicitly unknown. An unknown interval
 // (interval_hours == 0) is allowed outside the required symbols, because it
-// is explicit: nothing downstream may normalize it.
-func (t *Totals) classifyFunding(f domain.FundingRate) *Violation {
+// is explicit: nothing downstream may normalize it. market is the listed
+// market for the row's symbol, nil if there is none.
+func (t *Totals) classifyFunding(f domain.FundingRate, market *domain.Market) *Violation {
 	t.Funding++
 	switch {
 	case f.IntervalHours <= 0:
 		t.FundingUnknown++
+		switch {
+		case market == nil:
+			t.FundingUnknownUnlisted++
+		case market.Active && market.MarketType == domain.MarketTypePerpetual:
+			t.FundingUnknownActive++
+			if len(t.UnknownActiveSymbols) < maxExamples {
+				t.UnknownActiveSymbols = append(t.UnknownActiveSymbols, f.Symbol)
+			}
+		}
 	case f.NextFundingTime.IsZero():
 		t.FundingHalfKnown++
 		v := violation(AreaFunding, f.Symbol, KindHalfKnown,

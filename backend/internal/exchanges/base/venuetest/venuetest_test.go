@@ -710,3 +710,22 @@ func TestIntervalCoverageCountsUnknownAsTheProductDoes(t *testing.T) {
 		t.Fatalf("known=%d unknown=%d symbols=%v", known, unknown, syms)
 	}
 }
+
+func TestDroppedIntervalsNamesOnlyReportedAndUnmapped(t *testing.T) {
+	rows := map[string]ccxt.FundingRate{
+		"READ/USDT:USDT":   {Interval: ptrString("8h"), Info: map[string]any{"interval": float64(28800)}},
+		"LOST/USDT:USDT":   {Interval: ptrString("90000000"), Info: map[string]any{"interval": float64(90000)}},
+		"SILENT/USDT:USDT": {Info: map[string]any{}},
+		"EMPTY/USDT:USDT":  {Info: map[string]any{"interval": ""}},
+		"NULL/USDT:USDT":   {Info: map[string]any{"interval": nil}},
+		"NOINFO/USDT:USDT": {},
+	}
+	got := DroppedIntervals(rows,
+		func(raw ccxt.FundingRate) string { return InfoValue(raw, "interval") },
+		func(raw ccxt.FundingRate) domain.FundingRate {
+			return ccxtutil.MapFundingRate(raw, testExchange, time.Now())
+		})
+	if want := "LOST/USDT:USDT (90000)"; strings.Join(got, ",") != want {
+		t.Fatalf("dropped = %v, want [%s]", got, want)
+	}
+}

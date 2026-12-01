@@ -297,17 +297,52 @@ func TestTotalsClassification(t *testing.T) {
 	half := known
 	half.NextFundingTime = time.Time{}
 
-	if v := tot.classifyFunding(known); v != nil {
+	perp := &domain.Market{MarketType: domain.MarketTypePerpetual, Active: true}
+	if v := tot.classifyFunding(known, perp); v != nil {
 		t.Fatalf("known row flagged: %v", v)
 	}
-	if v := tot.classifyFunding(unknown); v != nil {
+	if v := tot.classifyFunding(unknown, perp); v != nil {
 		t.Fatalf("explicitly unknown interval must be allowed outside required symbols: %v", v)
 	}
-	v := tot.classifyFunding(half)
+	v := tot.classifyFunding(half, perp)
 	if v == nil || v.Kind != KindHalfKnown || !strings.Contains(v.Detail, "8h") {
 		t.Fatalf("half-known row must be flagged, got %v", v)
 	}
 	if tot.Funding != 3 || tot.FundingKnown != 1 || tot.FundingUnknown != 1 || tot.FundingHalfKnown != 1 {
 		t.Fatalf("totals = %+v", tot)
+	}
+}
+
+func TestUnknownIntervalsAreSplitByMarket(t *testing.T) {
+	unknown := goodFundingObs(btc, t0).View.FundingRate
+	unknown.IntervalHours = 0
+
+	var tot Totals
+	for _, market := range []*domain.Market{
+		{MarketType: domain.MarketTypePerpetual, Active: true},
+		{MarketType: domain.MarketTypePerpetual, Active: false},
+		{MarketType: domain.MarketTypeFutures, Active: true},
+		nil,
+		nil,
+	} {
+		tot.classifyFunding(unknown, market)
+	}
+	if tot.FundingUnknown != 5 || tot.FundingUnknownActive != 1 || tot.FundingUnknownUnlisted != 2 ||
+		len(tot.UnknownActiveSymbols) != 1 || tot.UnknownActiveSymbols[0] != btc {
+		t.Fatalf("totals = %+v", tot)
+	}
+
+	for range maxExamples + 3 {
+		tot.classifyFunding(unknown, &domain.Market{MarketType: domain.MarketTypePerpetual, Active: true})
+	}
+	if len(tot.UnknownActiveSymbols) != maxExamples {
+		t.Errorf("examples = %d, want %d", len(tot.UnknownActiveSymbols), maxExamples)
+	}
+
+	var out strings.Builder
+	Report{Spec: testSpec(), Totals: tot}.WriteSummary(&out)
+	want := "unknown_interval by market: active_perpetual=9, e.g. " + btc
+	if !strings.Contains(out.String(), want) || !strings.Contains(out.String(), "dated_or_inactive=2 unlisted=2") {
+		t.Errorf("summary does not split the unknown rows:\n%s", out.String())
 	}
 }

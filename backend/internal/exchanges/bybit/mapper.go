@@ -19,7 +19,8 @@ func mapTicker(t ccxt.Ticker, updatedAt time.Time) domain.Ticker {
 	return ccxtutil.MapTicker(t, exchangeID, updatedAt)
 }
 
-// mapFundingRate converts a CCXT FundingRate to a domain.FundingRate.
+// mapFundingRate converts a CCXT FundingRate to a domain.FundingRate, taking
+// the funding interval from the row Bybit sent (see withReportedInterval).
 func mapFundingRate(fr ccxt.FundingRate, updatedAt time.Time) domain.FundingRate {
-	return ccxtutil.MapFundingRate(fr, exchangeID, updatedAt)
+	return ccxtutil.MapFundingRate(withReportedInterval(fr), exchangeID, updatedAt)
 }
