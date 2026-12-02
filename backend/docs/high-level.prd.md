@@ -172,7 +172,7 @@ type Ticker struct {
     High24h    decimal.Decimal `json:"high_24h"`
     Low24h     decimal.Decimal `json:"low_24h"`
     Volume24h  decimal.Decimal `json:"volume_24h"`
-    Change24h  decimal.Decimal `json:"change_24h"` // percentage
+    Change24h  decimal.NullDecimal `json:"change_24h"` // percent over a rolling 24 h; null where unverified
     UpdatedAt  time.Time       `json:"updated_at"`
 }
 ```

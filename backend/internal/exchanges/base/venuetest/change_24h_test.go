@@ -1,0 +1,48 @@
+package venuetest
+
+import (
+	"strings"
+	"testing"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+func TestCheckChange24h(t *testing.T) {
+	served := func(v string) decimal.NullDecimal {
+		return decimal.NewNullDecimal(decimal.RequireFromString(v))
+	}
+	okxInfo := map[string]any{"last": "102", "open24h": "100", "sodUtc0": "80"}
+	tests := []struct {
+		name     string
+		exchange string
+		info     map[string]any
+		change   decimal.NullDecimal
+		wantErr  string // "" means the check passes
+	}{
+		{name: "binance open and close", exchange: "binance", info: map[string]any{"o": "100", "c": "99"}, change: served("-1")},
+		{name: "bybit fraction as percent", exchange: "bybit", info: map[string]any{"price24hPcnt": "0.012489"}, change: served("1.2489")},
+		{name: "bybit fraction left as is", exchange: "bybit", info: map[string]any{"price24hPcnt": "0.012489"}, change: served("0.012489"), wantErr: "served 0.012489"},
+		{name: "gate 24h", exchange: "gate", info: map[string]any{"change_percentage": "1.0978", "change_from": "24h"}, change: served("1.0978")},
+		{name: "gate since the day start", exchange: "gate", info: map[string]any{"change_percentage": "1.0978", "change_from": "utc0"}, change: served("1.0978"), wantErr: "change_from is utc0"},
+		{name: "okx rolling open", exchange: "okx", info: okxInfo, change: served("2")},
+		{name: "okx start-of-day open", exchange: "okx", info: okxInfo, change: served("27.5"), wantErr: "served 27.5"},
+		{name: "nothing served", exchange: "okx", info: okxInfo, wantErr: "not served"},
+		{name: "field gone", exchange: "okx", info: map[string]any{"last": "102"}, change: served("2"), wantErr: `no number in "open24h"`},
+		{name: "unverified venue", exchange: "htx", info: map[string]any{}, change: served("1"), wantErr: "no verified source"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckChange24h(tt.exchange, ccxt.Ticker{Info: tt.info},
+				domain.Ticker{Symbol: "BTC/USDT:USDT", Change24h: tt.change})
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("unexpected error: %v", err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}

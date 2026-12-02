@@ -12,8 +12,8 @@
 // There is one test per CCXT call the adapter makes (FetchMarkets,
 // FetchFundingRates, FetchFundingIntervals, WatchTickers, WatchBidsAsks), each
 // asserting the raw CCXT response and its mapping to the domain model, plus one
-// on the funding rows as the adapter emits them and one on its merged Tickers
-// stream. The raw responses are recorded under testdata/fixtures/ for the
+// on the funding rows as the adapter emits them, one on the book cache the
+// adapter reads and one on its merged Tickers stream. The raw responses are recorded under testdata/fixtures/ for the
 // replay e2e (issue #7) only when the whole run passes and observed every file;
 // a failing run, or one narrowed with -run, records nothing.
 package binance
@@ -260,6 +260,12 @@ func TestIntegrationWatchTickers(t *testing.T) {
 		t.Logf("ticker stream %s: first valid update has timestamp=%v bid=%v ask=%v", symbol, raw.Timestamp != nil, raw.Bid != nil, raw.Ask != nil)
 	}
 
+	for _, raw := range obs.First {
+		if err := venuetest.CheckChange24h(exchangeID, raw, mapTicker(raw, time.Now().UTC())); err != nil {
+			t.Error(err)
+		}
+	}
+
 	recording.Add(t, "tickers.json", obs.First)
 }
 
@@ -289,11 +295,62 @@ func TestIntegrationWatchBidsAsks(t *testing.T) {
 	recording.Add(t, "bids_asks.json", obs.First)
 }
 
+// TestIntegrationBookCache asserts what the adapter relies on to read the books
+// it publishes (issue #31): while WatchBidsAsks runs, CCXT keeps each symbol's
+// latest book in exchange.bidsasks, at least as new as what the call returned.
+func TestIntegrationBookCache(t *testing.T) {
+	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
+	defer cancel()
+
+	obs := venuetest.Observe(ctx, venuetest.Symbols, 1,
+		func() (ccxt.Tickers, error) { return c.api.WatchBidsAsks() },
+		func(raw ccxt.Ticker) (string, error) {
+			mapped := mapBidAsk(raw, time.Now().UTC())
+			return mapped.Symbol, venuetest.ValidateBidAsk(raw, mapped)
+		})
+
+	for _, symbol := range venuetest.Symbols {
+		returned, ok := obs.First[symbol]
+		if !ok {
+			t.Errorf("bid/ask stream %s: no update in %s", symbol, integrationWindow)
+			continue
+		}
+		cached, ok := c.books.Load(symbol)
+		if !ok {
+			t.Errorf("book cache %s: no entry", symbol)
+			continue
+		}
+		// The adapter compares these raw fields to find a changed book.
+		entry, ok := cached.(map[string]any)
+		if !ok {
+			t.Errorf("book cache %s: entry is a %T, want map[string]any", symbol, cached)
+			continue
+		}
+		for _, key := range []string{"timestamp", "bid", "ask"} {
+			switch entry[key].(type) {
+			case int64, float64:
+			default:
+				t.Errorf("book cache %s: %q is a %T, want a number", symbol, key, entry[key])
+			}
+		}
+		raw := ccxt.NewTicker(cached)
+		mapped := mapBidAsk(raw, time.Now().UTC())
+		if err := venuetest.ValidateBidAsk(raw, mapped); err != nil {
+			t.Errorf("book cache %s: %v", symbol, err)
+		}
+		if mapped.Symbol != symbol {
+			t.Errorf("book cache %s: entry is for %q", symbol, mapped.Symbol)
+		}
+		if first := mapBidAsk(returned, time.Now().UTC()).SourceTime; mapped.SourceTime.Before(first) {
+			t.Errorf("book cache %s: source time %s is older than the returned update %s", symbol, mapped.SourceTime, first)
+		}
+	}
+}
+
 // TestIntegrationTickers asserts what the adapter emits after merging the two
-// streams. Early emissions may be partial (the baseline's first Binance ticker
-// had a price and bid=0 ask=0): they are counted as evidence for the
-// venue-quality work (#31). What must hold is that each symbol reaches complete
-// quotes, and never loses one once it has it.
+// streams: nothing for a symbol before its book (issue #31), each symbol
+// reaches complete quotes, and never loses one once it has it.
 func TestIntegrationTickers(t *testing.T) {
 	c := newIntegrationClient(t)
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
@@ -305,6 +362,9 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 	obs := venuetest.ObserveMerged(ctx, ch, venuetest.Symbols, integrationMinUpdates)
 
+	for _, err := range obs.Unquoted {
+		t.Errorf("merged ticker published without a quote: %v", err)
+	}
 	for _, err := range obs.Regressions {
 		t.Errorf("merged ticker lost a quote it had: %v", err)
 	}
@@ -312,6 +372,6 @@ func TestIntegrationTickers(t *testing.T) {
 		t.Error(msg)
 	}
 	for _, symbol := range venuetest.Symbols {
-		t.Logf("merged ticker %s: %d complete quotes, %d partial emissions before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
+		t.Logf("merged ticker %s: %d complete quotes, %d without a price before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
 	}
 }

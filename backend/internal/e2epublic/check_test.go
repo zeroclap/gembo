@@ -1,6 +1,8 @@
 package e2epublic
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +44,7 @@ func goodTickerObs(symbol string, at time.Time) TickerObs {
 		Ticker: domain.Ticker{
 			ExchangeID: "bybit", Symbol: symbol, Bid: dec("100.1"), Ask: dec("100.2"),
 			SourceTime: src, ReceivedAt: src.Add(40 * time.Millisecond),
+			Change24h: decimal.NewNullDecimal(dec("-1.25")),
 		},
 		AgeMs: 300, Valid: true, Usable: true,
 	}}
@@ -172,6 +175,16 @@ func TestCheckTicker(t *testing.T) {
 		{name: "api refuses a good quote", mutate: func(o *TickerObs) {
 			o.View.Valid, o.View.Usable = false, false
 		}, want: KindFlagMismatch},
+		// A ticker whose price stream has not reported yet has none.
+		{name: "no change_24h on one reading", mutate: func(o *TickerObs) {
+			o.View.Change24h = decimal.NullDecimal{}
+		}},
+		{name: "change_24h on the baseline's other unit", mutate: func(o *TickerObs) {
+			o.View.Change24h = decimal.NewNullDecimal(dec("370.1"))
+		}, want: KindChangeBounds},
+		{name: "change_24h implausibly negative", mutate: func(o *TickerObs) {
+			o.View.Change24h = decimal.NewNullDecimal(dec("-50.5"))
+		}, want: KindChangeBounds},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -293,6 +306,24 @@ func TestTotalsClassification(t *testing.T) {
 	}
 	if tot.Tickers != 3 || tot.TickersValid != 1 || tot.TickersStale != 1 || tot.TickersInvalid != 1 {
 		t.Fatalf("totals = %+v", tot)
+	}
+	// The ages are those of the fresh and the stale ticker, not the invalid one.
+	if want := []time.Duration{300 * time.Millisecond, time.Hour}; !slices.Equal(tot.TickerAges, want) {
+		t.Errorf("ages = %v, want %v", tot.TickerAges, want)
+	}
+	if want := map[string]int{KindBidNotPositive: 1}; !maps.Equal(tot.TickerFaults, want) {
+		t.Errorf("faults = %v, want %v", tot.TickerFaults, want)
+	}
+
+	var out strings.Builder
+	Report{Spec: spec, Totals: tot}.WriteSummary(&out)
+	for _, line := range []string{
+		"ticker age at that reading (2 valid or stale) p50=300ms p90=3600000ms p95=3600000ms p99=3600000ms max=3600000ms",
+		"invalid tickers by fault: bid_not_positive=1",
+	} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("summary lacks %q:\n%s", line, out.String())
+		}
 	}
 
 	known := goodFundingObs(btc, t0).View.FundingRate

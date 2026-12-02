@@ -5,6 +5,8 @@ import (
 	"math"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
@@ -124,6 +126,12 @@ func CheckTicker(spec Spec, o TickerObs) []Violation {
 				"API says stale=%v but age is %s against max %s", o.View.Stale, age.Round(time.Millisecond), spec.MaxTickerAge))
 		}
 	}
+	// Not part of the quote's validity: a ticker whose price stream has not
+	// reported yet has none. evaluateTickers requires it within the window.
+	if c := t.Change24h; c.Valid && c.Decimal.Abs().GreaterThan(decimal.NewFromInt(change24hBound)) {
+		vs = append(vs, violation(AreaTickers, o.Symbol, KindChangeBounds,
+			"change_24h %s exceeds the ±%d%% sanity bound", c.Decimal, change24hBound))
+	}
 	if o.View.Valid != structurallyValid {
 		vs = append(vs, violation(AreaTickers, o.Symbol, KindFlagMismatch,
 			"API says valid=%v (%q) but the quote is structurally valid=%v", o.View.Valid, o.View.InvalidReason, structurallyValid))
@@ -216,11 +224,19 @@ func CheckFunding(spec Spec, o FundingObs) []Violation {
 // classifyTicker adds one API ticker row to the exchange-wide totals.
 func (t *Totals) classifyTicker(spec Spec, tk domain.Ticker, at time.Time) {
 	t.Tickers++
-	if len(structuralTickerViolations(spec, tk.Symbol, tk, at)) > 0 {
+	if vs := structuralTickerViolations(spec, tk.Symbol, tk, at); len(vs) > 0 {
 		t.TickersInvalid++
+		if t.TickerFaults == nil {
+			t.TickerFaults = map[string]int{}
+		}
+		for _, v := range vs {
+			t.TickerFaults[v.Kind]++
+		}
 		return
 	}
-	if at.Sub(tk.SourceTime) > spec.MaxTickerAge {
+	age := at.Sub(tk.SourceTime)
+	t.TickerAges = append(t.TickerAges, age)
+	if age > spec.MaxTickerAge {
 		t.TickersStale++
 		return
 	}

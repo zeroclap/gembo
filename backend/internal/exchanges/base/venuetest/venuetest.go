@@ -533,20 +533,22 @@ func Observe(
 type MergedObservation struct {
 	// Valid counts the complete quotes per symbol.
 	Valid map[string]int
-	// Partial counts the emissions per symbol that were not yet a complete
-	// quote. A live adapter emits one after each of its streams, so the first
-	// emissions of a symbol can legitimately be price-only or book-only (the
-	// baseline's bid=0 ask=0 Binance ticker and price=0 Gate ticker, issue #1).
-	// It is evidence for the venue-quality work (#31), not a failure.
+	// Partial counts the emissions per symbol that held a book but were not yet
+	// complete: the book can arrive before the price stream.
 	Partial map[string]int
+	// Unquoted holds one error for each emission without a positive, uncrossed
+	// book before the first complete quote. An adapter publishes nothing for a
+	// symbol until its book has arrived (issue #31).
+	Unquoted []error
 	// Regressions holds one error for each emission that lost a quote the
 	// symbol had already completed. That is a merge bug, never a venue quirk.
 	Regressions []error
 }
 
 // ObserveMerged reads domain tickers from ch until every symbol in want has min
-// complete quotes or ctx ends. It also checks the merge: once a symbol has
-// produced a complete quote, no later emission may be incomplete.
+// complete quotes or ctx ends. It also checks the merge: every emission carries
+// a book, and once a symbol has produced a complete quote, no later emission
+// may be incomplete.
 func ObserveMerged(ctx context.Context, ch <-chan domain.Ticker, want []string, min int) *MergedObservation {
 	wanted := make(map[string]struct{}, len(want))
 	for _, s := range want {
@@ -572,12 +574,18 @@ func ObserveMerged(ctx context.Context, ch <-chan domain.Ticker, want []string, 
 			if _, ok := wanted[t.Symbol]; !ok {
 				continue
 			}
-			if err := ValidateMerged(t); err == nil {
+			err := ValidateMerged(t)
+			switch {
+			case err == nil:
 				obs.Valid[t.Symbol]++
-			} else if obs.Valid[t.Symbol] > 0 {
+			case obs.Valid[t.Symbol] > 0:
 				obs.Regressions = append(obs.Regressions, fmt.Errorf("after %d complete quotes: %w", obs.Valid[t.Symbol], err))
-			} else {
-				obs.Partial[t.Symbol]++
+			default:
+				if bookErr := validateBook("merged ticker", t.Symbol, t.Bid, t.Ask); bookErr != nil {
+					obs.Unquoted = append(obs.Unquoted, bookErr)
+				} else {
+					obs.Partial[t.Symbol]++
+				}
 			}
 		}
 	}

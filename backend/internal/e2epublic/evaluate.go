@@ -9,8 +9,8 @@ import (
 
 // Dist summarises a set of durations.
 type Dist struct {
-	N             int
-	P50, P95, Max time.Duration
+	N                       int
+	P50, P90, P95, P99, Max time.Duration
 }
 
 func distOf(ds []time.Duration) Dist {
@@ -29,7 +29,7 @@ func distOf(ds []time.Duration) Dist {
 		}
 		return s[i]
 	}
-	return Dist{N: len(s), P50: rank(0.50), P95: rank(0.95), Max: s[len(s)-1]}
+	return Dist{N: len(s), P50: rank(0.50), P90: rank(0.90), P95: rank(0.95), P99: rank(0.99), Max: s[len(s)-1]}
 }
 
 // MarketEvidence is what a required symbol's market looked like.
@@ -48,8 +48,8 @@ type TickerEvidence struct {
 	Invalid  int  // readings with at least one violation
 	AgeAtAPI Dist // exchange timestamp -> API reading, valid observations
 	// RecvLag is exchange timestamp -> collector receive time, over distinct
-	// valid observations. It is the measurement issue #6 asks for to settle
-	// the max-ticker-age default.
+	// valid observations: the part of a quote's age that is ours and the
+	// network's, not the venue's push cadence.
 	RecvLag Dist
 	Last    *domain.Ticker
 	OK      bool
@@ -144,7 +144,9 @@ func evaluateTickers(spec Spec, symbol string, obs []TickerObs, misses int) (Tic
 
 	seen := map[int64]bool{}
 	var ages, lags []time.Duration
+	hasChange := false
 	for i, o := range obs {
+		hasChange = hasChange || o.View.Change24h.Valid
 		ovs := CheckTicker(spec, o)
 		if i == len(obs)-1 {
 			tk := o.View.Ticker
@@ -173,6 +175,10 @@ func evaluateTickers(spec Spec, symbol string, obs []TickerObs, misses int) (Tic
 	case ev.Valid < spec.MinTickers:
 		vs = append(vs, violation(AreaTickers, symbol, KindTickerTooFew,
 			"%d distinct valid observations in the window, want at least %d", ev.Valid, spec.MinTickers))
+	}
+	if len(obs) > 0 && !hasChange {
+		vs = append(vs, violation(AreaTickers, symbol, KindChangeMissing,
+			"no change_24h served in %d readings", len(obs)))
 	}
 	ev.OK = len(vs) == 0
 	return ev, vs

@@ -96,7 +96,9 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 // Tickers starts two WebSocket subscriptions (WatchTickers for price/volume data
 // and WatchBidsAsks for bid/ask prices) and merges them into a single stream.
 // Gate.io does not return bid/ask from WatchTickers, so WatchBidsAsks is required
-// to populate the Bid and Ask fields on domain.Ticker.
+// to populate the Bid and Ask fields on domain.Ticker. A symbol is not published
+// until its book has arrived: the price stream alone is not a quote, and Gate
+// sends no book at subscribe time, only when it changes (issue #31).
 //
 // Each symbol is subscribed individually to avoid the goroutine leak inherent
 // in CCXT's FutureRace mechanism: WatchMultiple with N symbols creates N
@@ -259,8 +261,8 @@ func (c *Client) watchBidAskSymbol(ctx context.Context, symbol string, out chan<
 }
 
 // mergeTickerStreams reads from the ticker and bid/ask channels, maintains
-// in-memory state per symbol, and emits a fully-populated domain.Ticker on
-// every update from either source.
+// in-memory state per symbol, and emits a domain.Ticker on every update from
+// either source, except for a price update of a symbol that has no book yet.
 func (c *Client) mergeTickerStreams(
 	ctx context.Context,
 	tickerCh <-chan ccxt.Tickers,
@@ -286,6 +288,9 @@ func (c *Client) mergeTickerStreams(
 					continue
 				}
 				merged := applyTickerUpdate(state, dt)
+				if !ccxtutil.HasBook(*merged) {
+					continue
+				}
 				select {
 				case out <- *merged:
 				case <-ctx.Done():

@@ -35,6 +35,8 @@ const (
 	KindSourceFuture   = "source_time_in_future"
 	KindStale          = "stale"
 	KindFlagMismatch   = "api_flag_mismatch"
+	KindChangeMissing  = "change_24h_missing"
+	KindChangeBounds   = "change_24h_out_of_bounds"
 
 	KindFundingMissing  = "funding_missing"
 	KindIntervalUnknown = "interval_unknown"
@@ -98,11 +100,18 @@ type FundingObs struct {
 // Totals are exchange-wide counts read at the end of the window. They are
 // evidence, not requirements, except where noted in Evaluate.
 type Totals struct {
-	Markets          int
-	Tickers          int
-	TickersValid     int // structurally valid with a source time
-	TickersStale     int
-	TickersInvalid   int
+	Markets        int
+	Tickers        int
+	TickersValid   int // structurally valid with a source time
+	TickersStale   int
+	TickersInvalid int
+	// TickerAges are the ages of the structurally valid tickers, fresh or
+	// stale, at the reading: the measurement max_ticker_age is judged by
+	// (issue #31).
+	TickerAges []time.Duration
+	// TickerFaults counts the invalid tickers by violation kind. A ticker with
+	// two faults counts under both.
+	TickerFaults     map[string]int
 	Funding          int
 	FundingKnown     int // interval and next funding time known
 	FundingUnknown   int // interval explicitly unknown (interval_hours == 0)

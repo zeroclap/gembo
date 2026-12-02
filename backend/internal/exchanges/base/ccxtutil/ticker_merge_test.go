@@ -19,7 +19,7 @@ func TestApplyTickerUpdate_NewSymbol(t *testing.T) {
 		High24h:    decimal.NewFromFloat(43000),
 		Low24h:     decimal.NewFromFloat(41000),
 		Volume24h:  decimal.NewFromFloat(1000),
-		Change24h:  decimal.NewFromFloat(2.5),
+		Change24h:  decimal.NewNullDecimal(decimal.NewFromFloat(2.5)),
 		UpdatedAt:  now,
 	}
 
@@ -148,5 +148,22 @@ func TestMerge_AdvancesSourceAndReceiveTime(t *testing.T) {
 	})
 	if !merged.SourceTime.IsZero() {
 		t.Errorf("SourceTime = %v, want zero when the update has no timestamp", merged.SourceTime)
+	}
+}
+
+func TestHasBook(t *testing.T) {
+	one := decimal.NewFromInt(1)
+	for name, tc := range map[string]struct {
+		ticker domain.Ticker
+		want   bool
+	}{
+		"price only": {domain.Ticker{Price: one}, false},
+		"both sides": {domain.Ticker{Bid: one, Ask: one}, true},
+		"bid only":   {domain.Ticker{Bid: one}, true},
+		"ask only":   {domain.Ticker{Ask: one}, true},
+	} {
+		if got := HasBook(tc.ticker); got != tc.want {
+			t.Errorf("%s: HasBook = %v, want %v", name, got, tc.want)
+		}
 	}
 }

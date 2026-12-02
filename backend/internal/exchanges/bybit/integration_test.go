@@ -185,6 +185,11 @@ func TestIntegrationWatchTickers(t *testing.T) {
 	for _, msg := range obs.Shortfalls("ticker", integrationSymbols, integrationMinTickerUpdates, integrationWindow) {
 		t.Error(msg)
 	}
+	for _, raw := range obs.First {
+		if err := venuetest.CheckChange24h(exchangeID, raw, mapTicker(raw, time.Now().UTC())); err != nil {
+			t.Error(err)
+		}
+	}
 
 	recording.Add(t, "tickers.json", obs.First)
 }

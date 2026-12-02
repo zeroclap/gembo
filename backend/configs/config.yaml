@@ -86,8 +86,8 @@ log:
   format: "json"  # LOG_FORMAT (json|text)
 
 # Quote quality — thresholds for validating and flagging stale quotes.
-# Shared by the arbitrage worker and the API. PROVISIONAL defaults: see
-# internal/domain/quote_quality.go for the pending Bybit age measurement.
+# Shared by the arbitrage worker and the API. internal/domain/quote_quality.go
+# says why these values.
 quote_quality:
   max_ticker_age: 10s    # QUOTE_MAX_TICKER_AGE  (exchange time -> now)
   max_funding_age: 150s  # QUOTE_MAX_FUNDING_AGE (local fetch time -> now)

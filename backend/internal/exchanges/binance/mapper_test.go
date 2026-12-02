@@ -179,7 +179,7 @@ func TestApplyTickerUpdate_NewSymbol(t *testing.T) {
 		High24h:    decimal.NewFromFloat(43000),
 		Low24h:     decimal.NewFromFloat(41000),
 		Volume24h:  decimal.NewFromFloat(1000),
-		Change24h:  decimal.NewFromFloat(2.5),
+		Change24h:  decimal.NewNullDecimal(decimal.NewFromFloat(2.5)),
 		UpdatedAt:  now,
 	}
 
@@ -222,7 +222,7 @@ func TestApplyTickerUpdate_PreservesBidAsk(t *testing.T) {
 		High24h:    decimal.NewFromFloat(43000),
 		Low24h:     decimal.NewFromFloat(41000),
 		Volume24h:  decimal.NewFromFloat(1000),
-		Change24h:  decimal.NewFromFloat(2.5),
+		Change24h:  decimal.NewNullDecimal(decimal.NewFromFloat(2.5)),
 		UpdatedAt:  now,
 	}
 
@@ -318,7 +318,7 @@ func TestApplyBidAskUpdate_PreservesTickerFields(t *testing.T) {
 		High24h:    decimal.NewFromFloat(3600),
 		Low24h:     decimal.NewFromFloat(3400),
 		Volume24h:  decimal.NewFromFloat(5000),
-		Change24h:  decimal.NewFromFloat(1.5),
+		Change24h:  decimal.NewNullDecimal(decimal.NewFromFloat(1.5)),
 		UpdatedAt:  now,
 	}
 	applyTickerUpdate(state, ticker)
@@ -365,7 +365,7 @@ func TestMergeSequence_TickerThenBidAsk(t *testing.T) {
 		High24h:    decimal.NewFromFloat(43000),
 		Low24h:     decimal.NewFromFloat(41000),
 		Volume24h:  decimal.NewFromFloat(1000),
-		Change24h:  decimal.NewFromFloat(2.5),
+		Change24h:  decimal.NewNullDecimal(decimal.NewFromFloat(2.5)),
 		UpdatedAt:  now,
 	}
 
@@ -424,7 +424,7 @@ func TestMergeSequence_BidAskThenTicker(t *testing.T) {
 		High24h:    decimal.NewFromFloat(43000),
 		Low24h:     decimal.NewFromFloat(41000),
 		Volume24h:  decimal.NewFromFloat(1000),
-		Change24h:  decimal.NewFromFloat(2.5),
+		Change24h:  decimal.NewNullDecimal(decimal.NewFromFloat(2.5)),
 		UpdatedAt:  now,
 	}
 

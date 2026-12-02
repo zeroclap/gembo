@@ -805,17 +805,34 @@ func feed(ts ...domain.Ticker) <-chan domain.Ticker {
 func TestObserveMergedAcceptsPartialStartThenCompleteQuotes(t *testing.T) {
 	const btc = "BTC/USDT:USDT"
 	ch := feed(
-		merged(btc, 100, 0, 0, false),   // price stream first: no book yet (Binance's first ticker)
-		merged(btc, 100, 99, 101, true), // book arrives
+		merged(btc, 0, 99, 101, true),   // book stream first: no price yet
+		merged(btc, 100, 99, 101, true), // price arrives
 		merged(btc, 100, 99, 101, true),
 	)
 	obs := ObserveMerged(context.Background(), ch, []string{btc}, 2)
 
-	if obs.Valid[btc] != 2 || obs.Partial[btc] != 1 || len(obs.Regressions) != 0 {
-		t.Fatalf("valid=%d partial=%d regressions=%v, want 2/1/none", obs.Valid[btc], obs.Partial[btc], obs.Regressions)
+	if obs.Valid[btc] != 2 || obs.Partial[btc] != 1 || len(obs.Regressions) != 0 || len(obs.Unquoted) != 0 {
+		t.Fatalf("valid=%d partial=%d regressions=%v unquoted=%v, want 2/1/none/none", obs.Valid[btc], obs.Partial[btc], obs.Regressions, obs.Unquoted)
 	}
 	if got := obs.Shortfalls([]string{btc}, 2, time.Second); len(got) != 0 {
 		t.Fatalf("unexpected shortfall %q", got)
+	}
+}
+
+// The baseline's bid=0 ask=0 first ticker: a price published before the book.
+func TestObserveMergedFlagsAnEmissionWithoutABook(t *testing.T) {
+	const btc = "BTC/USDT:USDT"
+	ch := feed(
+		merged(btc, 100, 0, 0, false),
+		merged(btc, 100, 99, 101, true),
+	)
+	obs := ObserveMerged(context.Background(), ch, []string{btc}, 1)
+
+	if len(obs.Unquoted) != 1 || !strings.Contains(obs.Unquoted[0].Error(), "bid must be positive") {
+		t.Fatalf("unquoted = %v, want one naming the zero bid", obs.Unquoted)
+	}
+	if obs.Valid[btc] != 1 || obs.Partial[btc] != 0 {
+		t.Fatalf("valid=%d partial=%d, want 1/0", obs.Valid[btc], obs.Partial[btc])
 	}
 }
 
