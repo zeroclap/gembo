@@ -15,6 +15,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/hook"
+	"github.com/zeroclap/gembo/internal/pkg/latency"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -28,7 +29,13 @@ type Collector struct {
 	emitter      hook.Emitter
 	logger       *slog.Logger
 	marketFilter domain.MarketFilter
+
+	timings      *latency.Set // nil unless WithLatencyLog turns measurement on
+	timingsEvery time.Duration
 }
+
+// Option configures a Collector.
+type Option func(*Collector)
 
 // New creates a Collector.
 func New(
@@ -38,8 +45,9 @@ func New(
 	emitter hook.Emitter,
 	logger *slog.Logger,
 	marketFilter domain.MarketFilter,
+	opts ...Option,
 ) *Collector {
-	return &Collector{
+	c := &Collector{
 		registry:     registry,
 		store:        st,
 		redis:        rc,
@@ -47,6 +55,10 @@ func New(
 		logger:       logger,
 		marketFilter: marketFilter,
 	}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
 }
 
 // Run starts all public-data exchange pipelines and blocks until ctx is
@@ -58,6 +70,12 @@ func (c *Collector) Run(ctx context.Context) error {
 	for _, ex := range c.registry.All() {
 		ex := ex
 		g.Go(func() error { return c.runExchange(ctx, ex) })
+	}
+	if c.timings != nil {
+		g.Go(func() error {
+			c.logLatency(ctx)
+			return nil
+		})
 	}
 
 	err := g.Wait()
@@ -163,6 +181,7 @@ func (c *Collector) subscribeToTickers(ctx context.Context, ex base.Exchange, sy
 			if !ok {
 				return nil
 			}
+			start := time.Now()
 			if err := c.store.SetTicker(ctx, t); err != nil {
 				c.logger.Error("store ticker error",
 					"exchange", ex.ID(),
@@ -171,6 +190,7 @@ func (c *Collector) subscribeToTickers(ctx context.Context, ex base.Exchange, sy
 				)
 				continue
 			}
+			c.recordTicker(t, start, time.Now())
 			c.emitTicker(ctx, t)
 		}
 	}

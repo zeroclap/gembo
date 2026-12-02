@@ -14,6 +14,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/latency"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
 	arbitrageworker "github.com/zeroclap/gembo/internal/service/arbitrage-worker"
 	redistore "github.com/zeroclap/gembo/internal/store/redis"
@@ -51,10 +52,13 @@ func main() {
 	}
 
 	quality := arbitrage.WithQualityPolicy(cfg.QuoteQuality.ToDomain())
-	calc := arbitrage.NewCalculator(st, log, quality)
-	spreadCalc := arbitrage.NewSpreadCalculator(st, log, quality)
+	// The calculators read and write through timings, which is how the worker
+	// measures them (internal/service/arbitrage-worker/README.md).
+	timings := arbitrageworker.NewTimings(st, latency.IntervalFromEnv())
+	calc := arbitrage.NewCalculator(timings, log, quality)
+	spreadCalc := arbitrage.NewSpreadCalculator(timings, log, quality)
 
-	w := arbitrageworker.New(rc, calc, spreadCalc, exchangeIDs, log)
+	w := arbitrageworker.New(rc, calc, spreadCalc, exchangeIDs, log, arbitrageworker.WithTimings(timings))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

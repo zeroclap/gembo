@@ -131,6 +131,8 @@ func MapTicker(t ccxt.Ticker, exchangeID string, updatedAt time.Time) domain.Tic
 		UpdatedAt:  updatedAt,
 		SourceTime: MillisToTime(t.Timestamp),
 		ReceivedAt: updatedAt,
+
+		QuoteReceivedAt: updatedAt,
 	}
 }
 
@@ -164,6 +166,8 @@ func MapBidAsk(t ccxt.Ticker, exchangeID string, updatedAt time.Time) domain.Tic
 		UpdatedAt:  updatedAt,
 		SourceTime: MillisToTime(t.Timestamp),
 		ReceivedAt: updatedAt,
+
+		QuoteReceivedAt: updatedAt,
 	}
 }
 

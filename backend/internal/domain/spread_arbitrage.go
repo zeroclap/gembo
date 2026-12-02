@@ -22,6 +22,9 @@ type SpreadArbitrage struct {
 	BuyAsk  decimal.Decimal `json:"buy_ask"`  // ask price on buy exchange
 	SellBid decimal.Decimal `json:"sell_bid"` // bid price on sell exchange
 
+	BuyQuote  QuoteTimes `json:"buy_quote"`  // times of BuyAsk
+	SellQuote QuoteTimes `json:"sell_quote"` // times of SellBid
+
 	MidPrice  decimal.Decimal `json:"mid_price"`  // (buy_ask + sell_bid) / 2
 	SpreadPct decimal.Decimal `json:"spread_pct"` // (sell_bid - buy_ask) / mid_price * 100
 	SpreadAbs decimal.Decimal `json:"spread_abs"` // sell_bid - buy_ask

@@ -139,17 +139,20 @@ func (c *SpreadCalculator) computeSpreadPair(
 	var buyAsk, sellBid decimal.Decimal
 	var buyVolume, sellVolume decimal.Decimal
 	var buyData, sellData *exchangeData
+	var buyQuote, sellQuote domain.QuoteTimes
 
 	if spreadAB.GreaterThanOrEqual(spreadBA) {
 		buyExID, sellExID = exA, exB
 		buyAsk, sellBid = tA.Ask, tB.Bid
 		buyVolume, sellVolume = tA.Volume24h, tB.Volume24h
 		buyData, sellData = dataA, dataB
+		buyQuote, sellQuote = domain.QuoteTimesOf(tA), domain.QuoteTimesOf(tB)
 	} else {
 		buyExID, sellExID = exB, exA
 		buyAsk, sellBid = tB.Ask, tA.Bid
 		buyVolume, sellVolume = tB.Volume24h, tA.Volume24h
 		buyData, sellData = dataB, dataA
+		buyQuote, sellQuote = domain.QuoteTimesOf(tB), domain.QuoteTimesOf(tA)
 	}
 
 	spreadAbs := sellBid.Sub(buyAsk)
@@ -186,6 +189,8 @@ func (c *SpreadCalculator) computeSpreadPair(
 			SellExchangeID: sellExID,
 			BuyAsk:         buyAsk,
 			SellBid:        sellBid,
+			BuyQuote:       buyQuote,
+			SellQuote:      sellQuote,
 			MidPrice:       midPrice,
 			SpreadPct:      spreadPct,
 			SpreadAbs:      spreadAbs,
