@@ -25,8 +25,8 @@
 // tickers.json and bids_asks.json, and replay merges them with the same
 // ccxtutil.ApplyTickerUpdate and ApplyBidAskUpdate the adapters use, so the
 // merge is exercised too. A venue has either both files covering the same
-// symbols or only tickers.json. Unlike a live adapter, replay emits the merged
-// result once per tick, never the partial state between the two streams.
+// symbols or only tickers.json. Replay emits the merged result once per tick,
+// with both streams applied.
 //
 // # Time model
 //
@@ -140,9 +140,9 @@ func readJSON(path string, v any) error {
 }
 
 // checkBidsAsksCoverage requires the two streams to cover the same symbols. A
-// symbol with a price but no book (or the reverse) would replay as the partial
-// quote a live adapter only emits before its second stream delivers, which is
-// not a recording of anything the exchange served.
+// symbol with a price but no book is one a live adapter publishes nothing for,
+// and one with a book but no price would replay as the state before the price
+// stream delivers: neither is a recording of what the adapter serves.
 func (fx *Fixtures) checkBidsAsksCoverage() error {
 	for _, s := range sortedKeys(fx.Tickers) {
 		if _, ok := fx.BidsAsks[s]; !ok {

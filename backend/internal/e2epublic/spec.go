@@ -25,9 +25,8 @@ import (
 
 // Defaults for a run. The age thresholds are the product's quote-quality
 // policy (internal/domain/quote_quality.go) so the e2e judges data by the same
-// rule the API and the arbitrage worker apply. They are PROVISIONAL until the
-// Bybit age measurement requested in issue #6 is recorded; every run prints the
-// observed age distribution so that measurement accrues from live runs.
+// rule the API and the arbitrage worker apply. Every run prints the observed age
+// distributions, so a change at a venue shows against that threshold.
 const (
 	DefaultMinTickers   = 5
 	DefaultPollInterval = 200 * time.Millisecond
@@ -36,6 +35,11 @@ const (
 	// (5%). Real BTC/ETH rates are far below 1%; this only catches gross
 	// corruption such as wrong units or a misplaced decimal point.
 	fundingRateBound = 0.05
+
+	// change24hBound is a coarse sanity bound, in percent, on the 24 h change
+	// of a required symbol. BTC and ETH do not move this far in a day; the
+	// baseline's mixed-unit value of 370 does (issue #31).
+	change24hBound = 50
 
 	// fundingIntervalSlack is how far past interval_hours the next funding time
 	// may be before the two are considered inconsistent.

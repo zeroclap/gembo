@@ -149,6 +149,10 @@ Every public venue also needs an `integration_test.go` (build tag `integration`)
 
 A venue also needs an asset-class rule in `ccxtutil.AssetClassOf` (`internal/exchanges/base/ccxtutil/asset_class.go`): its contracts are paired with another venue's only when both report the same class (issue #29), so a venue without a rule, like HTX and Aster today, appears in no opportunity. Its markets integration test must call `venuetest.CheckAssetClasses` so that a category the venue adds fails there instead of silently dropping its contracts.
 
+`change_24h` is the change in percent over a rolling 24 h. It is served only for a venue listed in `change24hVenues` (`internal/exchanges/base/ccxtutil/change_24h.go`) and is null for the others, like HTX and Aster today, whose unit and window nobody has verified (issue #31). Add a venue there only after checking its values against its own candles from 24 h earlier, and add its raw fields to `venuetest.CheckChange24h`, which its tickers integration test must call.
+
+A venue with separate price and book streams (Binance, Gate) publishes nothing for a symbol until its book has arrived (`ccxtutil.HasBook`), so no ticker is ever served with `bid=ask=0`. Binance's books are read from CCXT's cache rather than from the values `WatchBidsAsks` returns, which miss a good part of the frames.
+
 It also needs a trading-status rule in `ccxtutil.TradingStatusOf` (`internal/exchanges/base/ccxtutil/trading_status.go`), read from the venue's own status and pre-market fields, never from CCXT's `active` flag, which is true for a pre-market contract on three of the four venues (issue #50). Both calculators and the open-position preflight pair only contracts that are trading and not pre-market, so a venue without a rule appears in no opportunity. Its markets integration test must call `venuetest.CheckTradingStatuses` for the same reason as the asset classes.
 
 ## Code style — TypeScript/React (frontend)

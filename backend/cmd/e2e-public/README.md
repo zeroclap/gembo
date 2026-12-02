@@ -30,7 +30,7 @@ For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
 | Area | Requirement |
 |---|---|
 | markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; amount step > 0; taker fee > 0 and maker fee non-zero (a negative maker fee is a rebate, which Gate publishes; zero is indistinguishable from missing) |
-| tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run |
+| tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run. `change_24h` (percent over a rolling 24 h) is served in at least one reading and every served value is within ±50 |
 | funding | `interval_hours` known (never guessed), next funding time known, after the time the rate was fetched and within one interval of it, fetched under `-max-funding-age` ago, rate within ±5 % |
 | readback | The market, ticker and funding the API serves equal the values the collector stored in Redis, field by field |
 
@@ -72,16 +72,19 @@ API that crashed), `2` the run could not be carried out (bad flags, binary or
 
 Every run prints `=== e2e-public evidence ===`: per-symbol results, the age of
 tickers when read, and the exchange-to-collector lag
-(`received_at - source_time`) as p50/p95/max, plus the verdict. On failure it
-also lists each violation with a count and keeps the tail of the process logs.
+(`received_at - source_time`) as p50/p95/max, plus the verdict. The exchange
+totals count every ticker the venue serves as valid, stale or invalid (by
+fault), with the p50/p90/p95/p99/max age of the valid and stale ones at that one
+reading. On failure it also lists each violation with a count and keeps the tail
+of the process logs, each line marked with `  | ` so that Cloud Logging stores it
+as text.
 The block ends with `=== end of e2e-public evidence: N lines ===`, where N is
 the number of non-blank lines from the header to the line before it. A log that
 can lose lines, such as Cloud Logging (which also keeps no blank lines), is read
 until it holds exactly N: `.github/scripts/check-e2e-evidence.sh` does that for
 the live job, and the step fails if the block never becomes whole (issue #45).
-The lag and age distributions are the measurement that issue #6 asks for to
-settle `quote_quality.max_ticker_age`, which is still the provisional product
-default (10 s); live runs accumulate it.
+The lag and age distributions are what `quote_quality.max_ticker_age` (10 s) is
+judged by; `internal/domain/quote_quality.go` says why that value.
 
 ## Modes
 
@@ -105,10 +108,11 @@ deliver prices and the top of book as separate streams (`WatchTickers` and
 `WatchBidsAsks`) and their adapters merge them, so their recordings also hold
 `bids_asks.json`, and replay merges the two with the same `ccxtutil` functions
 the adapters use. A quote's age is then the book stream's. Replay emits the
-merged result once per tick; a live adapter can also emit the partial state
-between its two streams (the baseline's first Binance ticker had `bid=0 ask=0`,
-its first Gate ticker `price=0`), which the live e2e and the integration tests
-report as evidence (`TestIntegrationTickers`) rather than hide.
+merged result once per tick. A live adapter publishes nothing for a symbol until
+its book has arrived, so every ticker it serves has a top of book; the first can
+still lack the price stream's fields (`price`, `change_24h`, volumes). Gate sends
+a book only when it changes, so a quiet contract has no ticker until then, and
+the API answers 404 for it.
 
 ### How replay serves old data as fresh
 

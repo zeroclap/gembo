@@ -127,7 +127,7 @@ func MapTicker(t ccxt.Ticker, exchangeID string, updatedAt time.Time) domain.Tic
 		High24h:    FloatToDecimal(t.High),
 		Low24h:     FloatToDecimal(t.Low),
 		Volume24h:  FloatToDecimal(t.BaseVolume),
-		Change24h:  FloatToDecimal(t.Percentage),
+		Change24h:  change24hOf(exchangeID, t.Percentage),
 		UpdatedAt:  updatedAt,
 		SourceTime: MillisToTime(t.Timestamp),
 		ReceivedAt: updatedAt,

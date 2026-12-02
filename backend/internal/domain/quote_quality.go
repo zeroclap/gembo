@@ -7,13 +7,17 @@ import (
 
 // Default quote-quality thresholds.
 //
-// PROVISIONAL: these are conservative defaults chosen before the Bybit
-// source→receive age measurement requested in issue #6 has been recorded.
-// Replace them with values derived from the measured p95/max age and record
-// the measurement here. The baseline e2e (#1, §3) saw served quotes up to
-// ~59 s old, so anything below the 60 s Redis TTL is a strict improvement.
-// Measure with: go run ./cmd/exchange-probe -ws -exchanges bybit
-// -symbols BTC/USDT:USDT,ETH/USDT:USDT -ticker-samples 200 -timeout 5m
+// DefaultMaxTickerAge was confirmed on live public data from Bybit, Binance,
+// Gate and OKX (issue #31, which holds the measurements). Binance sets its
+// floor: the all-book-tickers stream pushes a contract at most once every 5 s,
+// so even a busy contract's healthy quote is up to that old plus delivery, and a
+// lower limit would refuse good quotes. BTC and ETH on the other three are normally under 1 s old.
+// Across a whole exchange many quotes are older than the limit without anything
+// being broken: a quiet contract gets no new book (Gate sends one only when it
+// changes), so its quote ages while the connection is healthy.
+//
+// Measure with `make e2e-public EXCHANGE=<venue>`, which prints the age
+// distributions.
 //
 // Rollout: tickers written before source_time existed fail Validate until the
 // collectors rewrite them (Redis TTL is 60 s, so they age out on their own);

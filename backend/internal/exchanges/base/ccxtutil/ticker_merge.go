@@ -60,3 +60,11 @@ func ApplyBidAskUpdate(state map[string]*domain.Ticker, t domain.Ticker) *domain
 
 	return existing
 }
+
+// HasBook reports whether a merged ticker holds a top of book. A venue with
+// separate price and book streams (Binance, Gate) can deliver the price first;
+// that state would be served as bid = ask = 0, so the adapters do not publish
+// it (issue #31). A book with one empty side is the venue's own and counts.
+func HasBook(t domain.Ticker) bool {
+	return !t.Bid.IsZero() || !t.Ask.IsZero()
+}

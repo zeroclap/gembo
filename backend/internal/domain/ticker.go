@@ -16,8 +16,11 @@ type Ticker struct {
 	High24h    decimal.Decimal `json:"high_24h"`
 	Low24h     decimal.Decimal `json:"low_24h"`
 	Volume24h  decimal.Decimal `json:"volume_24h"`
-	Change24h  decimal.Decimal `json:"change_24h"` // percentage
-	UpdatedAt  time.Time       `json:"updated_at"` // duplicate of ReceivedAt, kept for API compatibility; remove once API consumers read received_at
+	// Change24h is the change in percent over a rolling 24 h window. It is null
+	// for a venue where that is not verified (ccxtutil.MapTicker) and until the
+	// venue has reported it.
+	Change24h decimal.NullDecimal `json:"change_24h"`
+	UpdatedAt time.Time           `json:"updated_at"` // duplicate of ReceivedAt, kept for API compatibility; remove once API consumers read received_at
 
 	SourceTime time.Time `json:"source_time"` // exchange-reported timestamp of the bid/ask; zero if absent
 	ReceivedAt time.Time `json:"received_at"` // local time the update was received

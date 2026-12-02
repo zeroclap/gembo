@@ -344,8 +344,8 @@ func syntheticTwoStream(t *testing.T) recording {
 	// the newest thing in this input: it replays at age zero.
 	const bookMillis = int64(1793896321000)
 	price := map[string]map[string]any{
-		btc: {"Symbol": btc, "Last": 76789.35},
-		eth: {"Symbol": eth, "Last": 2431.85},
+		btc: {"Symbol": btc, "Last": 76789.35, "Percentage": -4.8563},
+		eth: {"Symbol": eth, "Last": 2431.85, "Percentage": -6.5076},
 	}
 	book := map[string]map[string]any{
 		btc: {"Symbol": btc, "Timestamp": bookMillis, "Bid": 76789.3, "Ask": 76789.4},
@@ -453,6 +453,19 @@ var scenarios = []scenario{
 		name: "missing-amount-step", wantKind: KindAmountStep,
 		doctor: func(t *testing.T, dir string) {
 			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) { m[eth]["Precision"] = nil })
+		},
+	},
+	{
+		name: "missing-change-24h", wantKind: KindChangeMissing,
+		doctor: func(t *testing.T, dir string) {
+			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[btc]["Percentage"] = nil })
+		},
+	},
+	{
+		// The value the baseline recorded for a venue whose unit was unknown.
+		name: "mixed-unit-change-24h", wantKind: KindChangeBounds,
+		doctor: func(t *testing.T, dir string) {
+			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[eth]["Percentage"] = 370.1 })
 		},
 	},
 }

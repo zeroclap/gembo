@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -72,7 +74,11 @@ func (r Report) writeBlock(w io.Writer) {
 			ms(t.AgeAtAPI.P50), ms(t.AgeAtAPI.P95), ms(t.AgeAtAPI.Max),
 			ms(t.RecvLag.P50), ms(t.RecvLag.P95), ms(t.RecvLag.Max))
 		if t.Last != nil {
-			p("       last bid=%s ask=%s source_time=%s", t.Last.Bid, t.Last.Ask, t.Last.SourceTime.Format(time.RFC3339Nano))
+			change := "none"
+			if t.Last.Change24h.Valid {
+				change = t.Last.Change24h.Decimal.Round(3).String() + "%"
+			}
+			p("       last bid=%s ask=%s change_24h=%s source_time=%s", t.Last.Bid, t.Last.Ask, change, t.Last.SourceTime.Format(time.RFC3339Nano))
 		}
 	}
 
@@ -118,6 +124,17 @@ func (r Report) writeBlock(w io.Writer) {
 		p("  markets=%d tickers=%d (valid=%d stale=%d invalid=%d) funding=%d (known=%d unknown_interval=%d half_known=%d)",
 			t.Markets, t.Tickers, t.TickersValid, t.TickersStale, t.TickersInvalid,
 			t.Funding, t.FundingKnown, t.FundingUnknown, t.FundingHalfKnown)
+		if d := distOf(t.TickerAges); d.N > 0 {
+			p("  ticker age at that reading (%d valid or stale) p50=%s p90=%s p95=%s p99=%s max=%s",
+				d.N, ms(d.P50), ms(d.P90), ms(d.P95), ms(d.P99), ms(d.Max))
+		}
+		if len(t.TickerFaults) > 0 {
+			var faults []string
+			for _, kind := range slices.Sorted(maps.Keys(t.TickerFaults)) {
+				faults = append(faults, fmt.Sprintf("%s=%d", kind, t.TickerFaults[kind]))
+			}
+			p("  invalid tickers by fault: %s", strings.Join(faults, " "))
+		}
 		if t.FundingUnknown > 0 {
 			examples := ""
 			if len(t.UnknownActiveSymbols) > 0 {

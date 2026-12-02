@@ -96,7 +96,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&symbols, "symbols", strings.Join(e2epublic.DefaultSymbols, ","), "required symbols, comma-separated")
 	fs.DurationVar(&window, "window", 0, "how long to observe the API once it is up (default 60s live, 10s replay)")
 	fs.IntVar(&def.MinTickers, "min-tickers", def.MinTickers, "distinct valid ticker observations required per symbol")
-	fs.DurationVar(&def.MaxTickerAge, "max-ticker-age", def.MaxTickerAge, "maximum age of a ticker (exchange timestamp to now); provisional product default")
+	fs.DurationVar(&def.MaxTickerAge, "max-ticker-age", def.MaxTickerAge, "maximum age of a ticker (exchange timestamp to now)")
 	fs.DurationVar(&def.MaxFundingAge, "max-funding-age", def.MaxFundingAge, "maximum age of a funding rate (fetch time to now)")
 	fs.DurationVar(&def.PollInterval, "poll", def.PollInterval, "how often the API is read")
 	fs.StringVar(&o.binDir, "bin-dir", "bin/e2e", "directory with the built api, market-data-collector and market-data-collector-replay")

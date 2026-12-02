@@ -91,6 +91,11 @@ func TestEvaluateFailureModes(t *testing.T) {
 			o.View.Bid = decimal.Zero
 			o.View.Valid, o.View.Usable = false, false
 		}, want: "tickers/" + KindBidNotPositive},
+		{name: "change_24h never served", mutate: func(d *Data) {
+			for i := range d.Tickers[eth] {
+				d.Tickers[eth][i].View.Change24h = decimal.NullDecimal{}
+			}
+		}, want: "tickers/" + KindChangeMissing},
 		{name: "unknown funding interval", mutate: func(d *Data) {
 			d.Funding[eth][0].View.IntervalHours = 0
 		}, want: "funding/" + KindIntervalUnknown},
@@ -127,6 +132,18 @@ func TestEvaluateFailureModes(t *testing.T) {
 				t.Fatalf("want %s, got %v", tt.want, rep.Violations)
 			}
 		})
+	}
+}
+
+// The first ticker of a symbol can come from its book alone, before the price
+// stream has reported the change.
+func TestEvaluateAllowsAReadingWithoutChange24h(t *testing.T) {
+	spec := testSpec()
+	d := goodData(spec)
+	d.Tickers[btc][0].View.Change24h = decimal.NullDecimal{}
+
+	if rep := Evaluate(spec, d); !rep.Passed() {
+		t.Fatalf("want pass, got %+v", rep.Violations)
 	}
 }
 
@@ -172,7 +189,7 @@ func TestEvaluateAPIErrorCountIsReported(t *testing.T) {
 func TestDistOf(t *testing.T) {
 	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
 	d := distOf([]time.Duration{ms(50), ms(10), ms(30), ms(20), ms(40)})
-	if d.N != 5 || d.P50 != ms(30) || d.Max != ms(50) || d.P95 != ms(50) {
+	if d.N != 5 || d.P50 != ms(30) || d.P90 != ms(50) || d.P95 != ms(50) || d.P99 != ms(50) || d.Max != ms(50) {
 		t.Fatalf("dist = %+v", d)
 	}
 	if (distOf(nil) != Dist{}) {

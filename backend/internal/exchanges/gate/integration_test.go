@@ -196,6 +196,12 @@ func TestIntegrationWatchTickers(t *testing.T) {
 		t.Logf("ticker stream %s: first valid update has timestamp=%v bid=%v ask=%v", symbol, raw.Timestamp != nil, raw.Bid != nil, raw.Ask != nil)
 	}
 
+	for _, raw := range obs.First {
+		if err := venuetest.CheckChange24h(exchangeID, raw, mapTicker(raw, time.Now().UTC())); err != nil {
+			t.Error(err)
+		}
+	}
+
 	recording.Add(t, "tickers.json", obs.First)
 }
 
@@ -231,10 +237,8 @@ func TestIntegrationWatchBidsAsks(t *testing.T) {
 }
 
 // TestIntegrationTickers asserts what the adapter emits after merging the two
-// streams. Early emissions may be partial (price without a book, or the
-// reverse): they are counted as evidence for the venue-quality work (#31). What
-// must hold is that each symbol reaches complete quotes, and never loses one
-// once it has it.
+// streams: nothing for a symbol before its book (issue #31), each symbol
+// reaches complete quotes, and never loses one once it has it.
 func TestIntegrationTickers(t *testing.T) {
 	c := newIntegrationClient(t)
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
@@ -246,6 +250,9 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 	obs := venuetest.ObserveMerged(ctx, ch, venuetest.Symbols, integrationMinUpdates)
 
+	for _, err := range obs.Unquoted {
+		t.Errorf("merged ticker published without a quote: %v", err)
+	}
 	for _, err := range obs.Regressions {
 		t.Errorf("merged ticker lost a quote it had: %v", err)
 	}
@@ -253,6 +260,6 @@ func TestIntegrationTickers(t *testing.T) {
 		t.Error(msg)
 	}
 	for _, symbol := range venuetest.Symbols {
-		t.Logf("merged ticker %s: %d complete quotes, %d partial emissions before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
+		t.Logf("merged ticker %s: %d complete quotes, %d without a price before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
 	}
 }
