@@ -1,15 +1,41 @@
 package e2epublic
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strings"
 	"time"
 )
 
+const (
+	// EvidenceHeader opens the evidence block and EvidenceEndFormat closes it.
+	// The closing line carries the number of non-blank lines the block holds
+	// (header included, the closing line itself not), so a reader of a log
+	// that may have lost lines can tell a whole block from a partial one:
+	// .github/scripts/check-e2e-evidence.sh does, for the live job. Blank
+	// lines are not counted because Cloud Logging does not keep them.
+	EvidenceHeader    = "=== e2e-public evidence ==="
+	EvidenceEndFormat = "=== end of e2e-public evidence: %d lines ==="
+)
+
 // WriteSummary prints the short evidence summary: one block per check area,
-// then the verdict and, on failure, every violation with its count.
+// then the verdict and, on failure, every violation with its count, then the
+// closing line that gives the block's length (EvidenceEndFormat).
 func (r Report) WriteSummary(w io.Writer) {
+	var block bytes.Buffer
+	r.writeBlock(&block)
+	lines := 0
+	for _, l := range strings.Split(block.String(), "\n") {
+		if strings.TrimSpace(l) != "" {
+			lines++
+		}
+	}
+	_, _ = w.Write(block.Bytes())
+	_, _ = fmt.Fprintf(w, EvidenceEndFormat+"\n", lines)
+}
+
+func (r Report) writeBlock(w io.Writer) {
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format+"\n", args...) }
 	ok := func(b bool) string {
 		if b {
@@ -19,7 +45,7 @@ func (r Report) WriteSummary(w io.Writer) {
 	}
 	ms := func(d time.Duration) string { return fmt.Sprintf("%dms", d.Milliseconds()) }
 
-	p("=== e2e-public evidence ===")
+	p("%s", EvidenceHeader)
 	p("exchange=%s mode=%s commit=%s window=%s elapsed=%s polls=%d",
 		r.Spec.Exchange, r.Mode, orUnknown(r.Commit), r.Spec.Window, r.Elapsed.Round(time.Second), r.Polls)
 	p("required=%s min_tickers=%d max_ticker_age=%s max_funding_age=%s",

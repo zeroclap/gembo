@@ -57,6 +57,7 @@ on:
       - "backend/go.sum"
       - "infra/ci-egress/**"
       - ".github/workflows/e2e-live.yml"
+      - ".github/scripts/check-e2e-evidence.sh"
   workflow_dispatch:
     inputs:
       force_failure:
@@ -168,15 +169,31 @@ jobs:
           JOB: ${{ vars.CI_EGRESS_E2E_JOB_NAME }}
           STARTED: ${{ steps.run.outputs.started }}
         run: |
-          # Cloud Logging lags the job by a few seconds; wait for the verdict line.
-          for attempt in 1 2 3 4 5 6; do
+          # Cloud Logging lags the job and does not make its lines visible in
+          # order: a read that already shows the RESULT line can still lack
+          # lines before it (issue #45). So the job ends its evidence with a
+          # line that gives the block's length, and this reads until the block
+          # holds exactly that many lines (.github/scripts/check-e2e-evidence.sh).
+          complete=false
+          for attempt in $(seq 1 12); do
             gcloud logging read \
               "resource.type=cloud_run_job AND resource.labels.job_name=\"${JOB}\" AND timestamp>=\"${STARTED}\"" \
               --project "${PROJECT}" --format='value(textPayload)' --order=asc --limit=5000 >evidence.txt || true
-            grep -q '^RESULT:' evidence.txt && break
+            if bash .github/scripts/check-e2e-evidence.sh evidence.txt 2>evidence-check.txt; then
+              complete=true
+              break
+            fi
+            echo "attempt ${attempt}: $(cat evidence-check.txt)"
             sleep 10
           done
           cat evidence.txt
+          if [ "${complete}" != "true" ]; then
+            # The verdict does not depend on this (it is the job's exit status,
+            # judged below), but the evidence posted on issues must be whole.
+            echo "::error::the evidence block in the job logs is incomplete: $(cat evidence-check.txt)"
+            exit 1
+          fi
+          echo "evidence block complete"
 
       - name: Judge the run
         if: always()
@@ -209,8 +226,11 @@ jobs:
             echo "- Trigger: ${GITHUB_EVENT_NAME}"
             echo
             echo '```text'
-            if [ -s evidence.txt ]; then
-              sed -n '/=== e2e-public evidence ===/,$p' evidence.txt | tail -c 50000
+            if grep -q '^=== e2e-public evidence ===$' evidence.txt 2>/dev/null; then
+              sed -n '/^=== e2e-public evidence ===$/,$p' evidence.txt | tail -c 50000
+            elif [ -s evidence.txt ]; then
+              # The header was lost from the logs: post what there is.
+              tail -c 50000 evidence.txt
             else
               echo "(no job output was collected; see the workflow run)"
             fi
