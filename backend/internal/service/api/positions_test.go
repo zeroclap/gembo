@@ -296,7 +296,12 @@ func decodeResponse(t *testing.T, rec *httptest.ResponseRecorder) response {
 
 func TestCreatePosition_ValidRequest(t *testing.T) {
 	ps := newMockPositionStore()
-	st := &mockStore{}
+	// The size is checked against both venues' limits before it is stored
+	// (issue #48), so the markets have to be there.
+	st := newSizedStore("BTC/USDT:USDT", "61000",
+		orderRules{contractSize: "1", minAmount: "0.001", amountStep: "0.001", minCost: "5"}.market("bybit", "BTC/USDT:USDT"),
+		orderRules{contractSize: "0.01", minAmount: "0.01", amountStep: "0.01"}.market("okx", "BTC/USDT:USDT"),
+	)
 	h := newTestHandler(ps, st)
 
 	body := `{
@@ -716,6 +721,7 @@ func TestPreflightOpenPosition_SteppedPass(t *testing.T) {
 				TradingStatus: domain.TradingStatusTrading,
 				ContractSize:  decimal.NewFromInt(1),
 				MinAmount:     decimal.NewFromInt(1),
+				AmountStep:    decimal.NewFromInt(1),
 				MinCost:       decimal.NewFromInt(5),
 				MinNotional:   decimal.NewFromInt(5),
 			},
@@ -727,6 +733,7 @@ func TestPreflightOpenPosition_SteppedPass(t *testing.T) {
 				TradingStatus: domain.TradingStatusTrading,
 				ContractSize:  decimal.NewFromInt(1),
 				MinAmount:     decimal.NewFromInt(1),
+				AmountStep:    decimal.NewFromInt(1),
 				MinCost:       decimal.NewFromInt(5),
 				MinNotional:   decimal.NewFromInt(5),
 			},

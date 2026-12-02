@@ -11,6 +11,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -120,6 +121,18 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	baseQty, err := t.resolveBaseQuantity(ctx, p, longExch, shortExch)
 	if err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("resolve base quantity: %w", err))
+	}
+
+	// Refuse a size either venue would not take, before any order (issue #48). A
+	// size in money is floored to a whole number of steps on both venues first, so
+	// that both legs are opened for the same quantity.
+	limits, err := t.loadOrderLimits(ctx, p, longContractSize, shortContractSize)
+	if err != nil {
+		return t.failPosition(ctx, p, fmt.Errorf("load order limits: %w", err))
+	}
+	baseQty = ordersize.FloorToStep(baseQty, limits.floorTo(p))
+	if err := t.checkOrders(ctx, p, limits, baseQty); err != nil {
+		return t.failPosition(ctx, p, err)
 	}
 	p.RequestedBaseQty = baseQty
 

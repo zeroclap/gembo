@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"strings"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges"
+	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -174,11 +177,24 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Compute steps total.
+	// Compute steps total: ceil(requested_size / portion_size), the same figure
+	// the preflight reports.
 	var stepsTotal int
 	if portionSize.GreaterThan(decimal.Zero) {
-		// ceil(requested_size / portion_size)
-		stepsTotal = int(math.Ceil(size.Div(portionSize).InexactFloat64()))
+		stepsTotal = openSteps(size, portionSize)
+	}
+
+	// Refuse a size that either venue would not take, before anything is stored
+	// or any order is sent (issue #48). The preflight reports the same answer.
+	sizing, err := h.sizeOpen(r.Context(), req.Symbol, req.LongExchangeID, req.ShortExchangeID,
+		domain.SizeType(req.SizeType), size, portionSize, max(stepsTotal, 1))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "market_data_unavailable", "order size cannot be checked: "+err.Error())
+		return
+	}
+	if len(sizing.Violations) > 0 {
+		writeOrderSizeRejected(w, sizing.Violations)
+		return
 	}
 
 	// Snapshot the current arbitrage opportunity for this symbol pair.
@@ -550,6 +566,18 @@ func (h *Handler) handleAdjustPositionSize(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	// An increase and a reduction are orders like any other: refuse one that
+	// either venue would not take, before the first leg is sent (issue #48).
+	violations, err := h.adjustSizeViolations(r.Context(), p, deltaBaseQty)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "market_data_unavailable", "order size cannot be checked: "+err.Error())
+		return
+	}
+	if len(violations) > 0 {
+		writeOrderSizeRejected(w, violations)
+		return
+	}
+
 	longCred, err := h.userStore.GetExchangeCredentialByID(r.Context(), au.ID, p.LongCredentialID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "failed to resolve long credential")
@@ -641,6 +669,48 @@ func (h *Handler) handleAdjustPositionSize(w http.ResponseWriter, r *http.Reques
 	}
 
 	writeOK(w, p)
+}
+
+// writeOrderSizeRejected answers a size that a venue would not take, and says
+// which limit failed on which venue.
+func writeOrderSizeRejected(w http.ResponseWriter, violations []ordersize.Violation) {
+	writeErrDetails(w, http.StatusBadRequest, "order_size_rejected",
+		"order size rejected, no order was sent: "+ordersize.Describe(violations), violationItems(violations))
+}
+
+// adjustSizeViolations checks an increase or a reduction of an open position
+// against both venues' limits. The order is converted to contracts with the
+// position's contract sizes, so it is checked with them. A venue's price is only
+// needed where it states a minimum cost or notional.
+func (h *Handler) adjustSizeViolations(ctx context.Context, p *domain.Position, deltaBaseQty decimal.Decimal) ([]ordersize.Violation, error) {
+	if h.store == nil {
+		return nil, errors.New("market data store is not configured")
+	}
+	load := func(exchangeID string, contractSize decimal.Decimal) (ordersize.Leg, error) {
+		m, err := h.store.GetMarket(ctx, exchangeID, p.Symbol)
+		if err != nil {
+			return ordersize.Leg{}, fmt.Errorf("load market %s/%s: %w", exchangeID, p.Symbol, err)
+		}
+		if m == nil {
+			return ordersize.Leg{}, fmt.Errorf("market %s/%s not found", exchangeID, p.Symbol)
+		}
+		t, err := h.store.GetTicker(ctx, exchangeID, p.Symbol)
+		if err != nil {
+			return ordersize.Leg{}, fmt.Errorf("load ticker %s/%s: %w", exchangeID, p.Symbol, err)
+		}
+		m.ContractSize = contractSize
+		return ordersize.NewLeg(*m, t), nil
+	}
+
+	long, err := load(p.LongExchangeID, p.LongContractSize)
+	if err != nil {
+		return nil, err
+	}
+	short, err := load(p.ShortExchangeID, p.ShortContractSize)
+	if err != nil {
+		return nil, err
+	}
+	return ordersize.Check(deltaBaseQty, long, short), nil
 }
 
 // handleTransferMargin adjusts the isolated margin on one leg of an open position.

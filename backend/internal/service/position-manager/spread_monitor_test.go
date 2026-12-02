@@ -20,12 +20,31 @@ import (
 type mockMarketStore struct {
 	mu      sync.Mutex
 	tickers map[string]*domain.Ticker // keyed by "exchangeID:symbol"
+	markets map[string]domain.Market  // keyed by "exchangeID:symbol"
+	// fallback is the market returned for a key with none of its own, so that
+	// tests that are not about order limits need none (issue #48).
+	fallback *domain.Market
 }
 
 func newMockMarketStore() *mockMarketStore {
 	return &mockMarketStore{
 		tickers: make(map[string]*domain.Ticker),
+		markets: make(map[string]domain.Market),
 	}
+}
+
+// setMarket stores the market a venue reports for a symbol.
+func (m *mockMarketStore) setMarket(mk domain.Market) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.markets[mk.ExchangeID+":"+mk.Symbol] = mk
+}
+
+// setPrice stores a last price for a venue's symbol.
+func (m *mockMarketStore) setPrice(exchangeID, symbol string, price decimal.Decimal) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tickers[exchangeID+":"+symbol] = &domain.Ticker{ExchangeID: exchangeID, Symbol: symbol, Price: price}
 }
 
 func (m *mockMarketStore) setTicker(exchangeID, symbol string, bid, ask decimal.Decimal) {
@@ -53,7 +72,17 @@ func (m *mockMarketStore) GetTicker(_ context.Context, exchangeID, symbol string
 
 // Stub implementations for the rest of store.Store interface.
 func (m *mockMarketStore) SetMarket(context.Context, domain.Market) error { return nil }
-func (m *mockMarketStore) GetMarket(context.Context, string, string) (*domain.Market, error) {
+func (m *mockMarketStore) GetMarket(_ context.Context, exchangeID, symbol string) (*domain.Market, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if mk, ok := m.markets[exchangeID+":"+symbol]; ok {
+		return &mk, nil
+	}
+	if m.fallback != nil {
+		mk := *m.fallback
+		mk.ExchangeID, mk.Symbol = exchangeID, symbol
+		return &mk, nil
+	}
 	return nil, nil
 }
 func (m *mockMarketStore) ListMarkets(context.Context, string) ([]domain.Market, error) {

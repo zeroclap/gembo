@@ -14,10 +14,12 @@ type response struct {
 	TS    string        `json:"ts"`
 }
 
-// errorPayload carries a machine-readable code and human message.
+// errorPayload carries a machine-readable code and human message. Details, when
+// present, lists what failed item by item, in the shape the preflight uses.
 type errorPayload struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string              `json:"code"`
+	Message string              `json:"message"`
+	Details []openPreflightItem `json:"details,omitempty"`
 }
 
 // writeJSON encodes v as JSON to w with the given HTTP status code.
@@ -44,6 +46,15 @@ func writeErr(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, response{
 		Data:  nil,
 		Error: &errorPayload{Code: code, Message: message},
+		TS:    time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+// writeErrDetails writes an error response envelope that also lists what failed.
+func writeErrDetails(w http.ResponseWriter, status int, code, message string, details []openPreflightItem) {
+	writeJSON(w, status, response{
+		Data:  nil,
+		Error: &errorPayload{Code: code, Message: message, Details: details},
 		TS:    time.Now().UTC().Format(time.RFC3339),
 	})
 }

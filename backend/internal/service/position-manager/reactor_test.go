@@ -371,14 +371,24 @@ func newTestTrader(ps store.PositionStore, exchanges ...base.PrivateExchange) *T
 		Addr:        "localhost:0", // stub, won't connect
 		DialTimeout: time.Millisecond,
 	})
+	// Every market takes any order of a whole thousandth, so that tests that are
+	// not about order limits are not tripped by them (issue #48). Tests that are
+	// set their own markets.
+	ms := newMockMarketStore()
+	ms.fallback = &domain.Market{
+		ContractSize: decimal.NewFromInt(1),
+		MinAmount:    decimal.RequireFromString("0.001"),
+		AmountStep:   decimal.RequireFromString("0.001"),
+	}
 	return &Trader{
-		registry:  reg,
-		store:     ps,
-		userStore: newMockUserStore(),
-		redis:     rc,
-		logger:    logger,
-		cfg:       config.PositionManagerConfig{},
-		clients:   make(map[string]base.PrivateExchange),
+		registry:    reg,
+		store:       ps,
+		userStore:   newMockUserStore(),
+		marketStore: ms,
+		redis:       rc,
+		logger:      logger,
+		cfg:         config.PositionManagerConfig{},
+		clients:     make(map[string]base.PrivateExchange),
 	}
 }
 

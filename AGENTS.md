@@ -118,6 +118,10 @@ import (
 - Domain models (`internal/domain/`) depend only on stdlib + `shopspring/decimal`
 - JSON envelope for REST responses: `{ data, error, ts }`
 
+### Order sizing
+
+Anything that sizes a new order for a venue (position creation, the size route, `position-manager`) checks it with `internal/pkg/ordersize` first and sends nothing the check refuses (issue #48). The check names the limit that failed (`min_contracts`, `amount_step`, `min_cost`, `min_notional`, `unknown_amount_step`, `no_price`). Never round a size to make it pass. The one floor is a size given in money (`size_type: price`): it has no quantity until it is converted at a price, so each order is floored to a whole number of steps on both venues, which never trades more than was asked for. The preflight and position creation share one decision (`sizeOpen`), so `can_open` agrees with what the server does.
+
 ### Interfaces & constructors
 
 - Define interfaces at the point of use — accept interfaces, return concrete structs
