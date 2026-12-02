@@ -98,8 +98,8 @@ func TestEvidenceCheckScript(t *testing.T) {
 	failData.Markets[btc] = nil
 	fail := Evaluate(spec, failData)
 	fail.Mode = "live"
-	// A log tail has blank lines and indented lines of its own.
-	fail.LogTail = "--- collector (last 3 lines) ---\nfirst\n\n   indented\nlast\n\n--- api (last 1 lines) ---\nlisten"
+	// A log tail has blank lines, indented lines and JSON lines of its own.
+	fail.LogTail = "--- collector (last 4 lines) ---\nfirst\n\n   indented\n{\"level\":\"INFO\",\"msg\":\"started\"}\nlast\n\n--- api (last 1 lines) ---\nlisten\n"
 
 	for name, rep := range map[string]Report{"passing run": pass, "failing run": fail} {
 		var buf bytes.Buffer
@@ -159,4 +159,29 @@ func TestEvidenceCheckScript(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Cloud Logging turns a line that is a JSON object into a structured payload,
+// which the live job's text read does not return: the process logs are JSON, so
+// a failing run's block came back short of exactly those lines.
+func TestEvidenceBlockHasNoBareJSONLine(t *testing.T) {
+	failData := goodData(testSpec())
+	failData.Markets[btc] = nil
+	rep := Evaluate(testSpec(), failData) // the tail is printed for a failure only
+	rep.LogTail = "--- collector (last 2 lines) ---\n{\"msg\":\"one\"}\n  {\"msg\":\"indented\"}\n"
+	var buf bytes.Buffer
+	rep.WriteSummary(&buf)
+
+	found := 0
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "{") {
+			t.Errorf("line would be read as a structured payload: %q", line)
+		}
+		if strings.Contains(line, `"msg"`) {
+			found++
+		}
+	}
+	if found != 2 {
+		t.Errorf("the block holds %d of the 2 log lines", found)
+	}
 }

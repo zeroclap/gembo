@@ -19,6 +19,9 @@ const (
 	EvidenceEndFormat = "=== end of e2e-public evidence: %d lines ==="
 )
 
+// logTailPrefix marks a process log line inside the evidence block.
+const logTailPrefix = "  | "
+
 // WriteSummary prints the short evidence summary: one block per check area,
 // then the verdict and, on failure, every violation with its count, then the
 // closing line that gives the block's length (EvidenceEndFormat).
@@ -145,7 +148,12 @@ func (r Report) writeBlock(w io.Writer) {
 	if r.LogTail != "" {
 		p("")
 		p("process logs:")
-		p("%s", r.LogTail)
+		// The processes log JSON. Cloud Logging stores a bare JSON line as a
+		// structured payload, which the live job's text read would not return,
+		// so every line is marked as text.
+		for _, line := range strings.Split(strings.TrimRight(r.LogTail, "\n"), "\n") {
+			p("%s%s", logTailPrefix, line)
+		}
 	}
 }
 
