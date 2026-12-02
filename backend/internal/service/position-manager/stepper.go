@@ -11,6 +11,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -24,11 +25,12 @@ func isStepped(p *domain.Position) bool {
 //  2. Configure leverage on both exchanges
 //  3. Optionally check margin capital availability
 //  4. Loop over each step:
-//     a. Check price range against live tickers
-//     b. Check slippage tolerance
-//     c. Place one portion on both legs concurrently
-//     d. Accumulate fill data (VWAP entry price, total qty, cost, fees)
-//     e. Persist progress after each step
+//     a. Check the portion against both venues' order limits (issue #48)
+//     b. Check price range against live tickers
+//     c. Check slippage tolerance
+//     d. Place one portion on both legs concurrently
+//     e. Accumulate fill data (VWAP entry price, total qty, cost, fees)
+//     f. Persist progress after each step
 //  5. Finalize: mark as "open" (all steps) or "partially_open" (stopped early)
 func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) error {
 	longExch, err := t.tradingExchangeForLeg(ctx, p, "long")
@@ -78,11 +80,25 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		return t.failPosition(ctx, p, fmt.Errorf("resolve portion base quantity: %w", err))
 	}
 
+	// Refuse a size either venue would not take before the first order, not after
+	// earlier portions have filled: every portion, the last included, is planned
+	// and checked now. Each is checked again just before it is sent.
+	limits, err := t.loadOrderLimits(ctx, p, longContractSize, shortContractSize)
+	if err != nil {
+		return t.failPosition(ctx, p, fmt.Errorf("load order limits: %w", err))
+	}
+	floorTo := limits.floorTo(p)
+	plan := ordersize.Plan(totalBaseQty, portionBaseQty, p.StepsTotal, floorTo)
+	if err := t.checkOrders(ctx, p, limits, plan...); err != nil {
+		return t.failPosition(ctx, p, err)
+	}
+
 	t.logger.Info("starting stepped execution",
 		"position_id", p.ID,
 		"symbol", p.Symbol,
 		"steps_total", p.StepsTotal,
 		"portion_base_qty", portionBaseQty,
+		"order_base_qtys", plan,
 	)
 
 	// Accumulate fill data across steps for VWAP calculation.
@@ -96,17 +112,41 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		shortTotalBaseQty decimal.Decimal
 		shortTotalCost    decimal.Decimal
 		shortTotalFees    decimal.Decimal
+
+		// Why the open stopped, when it stopped on an order the venues would not take.
+		limitErr error
 	)
 
 	for step := range p.StepsTotal {
 		stepNum := step + 1
 
-		// For the last step, clamp to remaining base quantity.
+		// For the last step, clamp to remaining base quantity. Once all of it has
+		// been sent there is nothing left to order, whatever the step count says.
 		stepBaseQty := portionBaseQty
 		remainingBaseQty := totalBaseQty.Sub(longTotalBaseQty)
-		if remainingBaseQty.LessThan(stepBaseQty) && remainingBaseQty.GreaterThan(decimal.Zero) {
+		if !remainingBaseQty.IsPositive() {
+			break
+		}
+		if remainingBaseQty.LessThan(stepBaseQty) {
 			stepBaseQty = remainingBaseQty
 		}
+		// A size in money is floored to a whole number of steps on both venues.
+		stepBaseQty = ordersize.FloorToStep(stepBaseQty, floorTo)
+
+		// The portion goes out as it is or not at all (issue #48): the venues'
+		// limits and prices may have moved since the position was created.
+		if err := t.checkOrders(ctx, p, limits, stepBaseQty); err != nil {
+			limitErr = err
+			p.StopReason = domain.StopReasonOrderLimits
+			t.logger.Warn("stepped execution stopped: order size outside venue limits",
+				"position_id", p.ID,
+				"step", stepNum,
+				"base_qty", stepBaseQty,
+				"error", err,
+			)
+			break
+		}
+
 		longStepContracts := baseQtyToContracts(stepBaseQty, longContractSize)
 		shortStepContracts := baseQtyToContracts(stepBaseQty, shortContractSize)
 
@@ -266,6 +306,9 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 
 	// Finalize the position based on how many steps completed.
 	if p.StepsCompleted == 0 {
+		if limitErr != nil {
+			return t.failPosition(ctx, p, limitErr)
+		}
 		return t.failPosition(ctx, p, fmt.Errorf("stepped execution: no steps completed, stop_reason=%s", p.StopReason))
 	}
 

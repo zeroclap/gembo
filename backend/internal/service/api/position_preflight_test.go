@@ -317,7 +317,9 @@ func TestPreflightOpenPosition_PriceSized(t *testing.T) {
 }
 
 // Markets stored before the amount step was mapped, or by a venue that reports
-// none, must say that the figure is not rounded to an order size.
+// none, cannot be checked for a whole number of steps. The server would refuse
+// the size, so can_open says so too (issue #48): without a step the venue's
+// library would truncate the amount to its own, separately on each leg.
 func TestPreflightOpenPosition_UnknownAmountStep(t *testing.T) {
 	known := orderRules{contractSize: "1", minAmount: "0.001", amountStep: "0.001", minCost: "5"}
 	unknown := orderRules{contractSize: "1", minAmount: "0.001", minCost: "5"}
@@ -329,21 +331,26 @@ func TestPreflightOpenPosition_UnknownAmountStep(t *testing.T) {
 			SizeType: string(domain.SizeTypeQuantity), RequestedSize: "0.0105",
 		})
 
-	var warned []string
-	for _, w := range res.Warnings {
-		if w.Code == "unknown_amount_step" {
-			warned = append(warned, w.Exchange)
+	if got := errorItems(res, "unknown_amount_step"); !slices.Equal(got, []string{"bybit"}) {
+		t.Errorf("unknown_amount_step errors for %v, want [bybit]; errors %v", got, res.Errors)
+	}
+	if res.CanOpen {
+		t.Errorf("can_open = true; a market with no amount step cannot be checked")
+	}
+	// What the legs would need is still reported, as before.
+	wantDecimal(t, "unknown leg required base quantity", res.Short.RequiredBaseQty, "0.0105")
+	wantDecimal(t, "required_base_qty", res.RequiredBaseQty, "0.011")
+}
+
+// errorItems lists the exchanges that have an error with this code.
+func errorItems(res openPreflightResponse, code string) []string {
+	var out []string
+	for _, e := range res.Errors {
+		if e.Code == code {
+			out = append(out, e.Exchange)
 		}
 	}
-	if !slices.Equal(warned, []string{"bybit"}) {
-		t.Errorf("unknown_amount_step warnings for %v, want [bybit]", warned)
-	}
-	wantDecimal(t, "unknown leg required base quantity", res.Short.RequiredBaseQty, "0.0105")
-	// The leg whose step is known still decides what can be ordered there.
-	wantDecimal(t, "required_base_qty", res.RequiredBaseQty, "0.011")
-	if !res.CanOpen {
-		t.Errorf("can_open = false, errors %v; an unknown step is a warning only", res.Errors)
-	}
+	return out
 }
 
 // The symbol alone does not make two contracts one instrument (issue #29): ON
@@ -467,23 +474,4 @@ func TestPreflightOpenPosition_NoMinimumAmountFallsBackToStep(t *testing.T) {
 	if !res.CanOpen {
 		t.Errorf("can_open = false, errors %v", res.Errors)
 	}
-}
-
-func TestLeastCommonMultiple(t *testing.T) {
-	tests := []struct{ a, b, want string }{
-		{"0.001", "0.0001", "0.001"},
-		{"1", "10", "10"},
-		{"0.3", "0.5", "1.5"},
-		{"0.04", "0.06", "0.12"},
-		{"100", "0.5", "100"},
-		{"0.01", "0.01", "0.01"},
-		{"0", "0.01", "0.01"},
-		{"0.01", "0", "0.01"},
-		{"0", "0", "0"},
-	}
-	for _, tt := range tests {
-		wantDecimal(t, "lcm("+tt.a+", "+tt.b+")", leastCommonMultiple(dec(tt.a), dec(tt.b)), tt.want)
-	}
-	// Steps as the preflight builds them, with a positive decimal exponent.
-	wantDecimal(t, "lcm(1e2, 0.5)", leastCommonMultiple(decimal.New(1, 2), dec("0.5")), "100")
 }

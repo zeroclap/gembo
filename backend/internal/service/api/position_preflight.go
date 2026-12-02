@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/http"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 )
 
 const defaultMinContracts = 1
@@ -44,6 +44,11 @@ type openPreflightResponse struct {
 	Errors          []openPreflightItem `json:"errors"`
 	Warnings        []openPreflightItem `json:"warnings"`
 	CanOpen         bool                `json:"can_open"`
+
+	// OrderBaseQtys is the base quantity of each order the server would send for
+	// this request, in order, and so what can_open was decided on. A size in
+	// money is floored to a whole number of steps on both venues (issue #48).
+	OrderBaseQtys []decimal.Decimal `json:"order_base_qtys"`
 }
 
 type legOpenPreflight struct {
@@ -118,28 +123,19 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 
 	steps := 1
 	if portionSize.GreaterThan(decimal.Zero) {
-		steps = int(requestedSize.Div(portionSize).Ceil().IntPart())
+		steps = openSteps(requestedSize, portionSize)
 	}
 
-	baseQtyTotal, baseQtyStep, err := h.preflightBaseQuantities(ctx, req.Symbol, req.LongExchangeID, req.ShortExchangeID, sizeType, requestedSize, portionSize)
+	sizing, err := h.sizeOpen(ctx, req.Symbol, req.LongExchangeID, req.ShortExchangeID, sizeType, requestedSize, portionSize, steps)
 	if err != nil {
 		return nil, err
 	}
+	longLeg := newLegPreflight(sizing.Long, sizing.BaseQtyTotal, sizing.BaseQtyStep)
+	shortLeg := newLegPreflight(sizing.Short, sizing.BaseQtyTotal, sizing.BaseQtyStep)
 
-	longLeg, longMarket, err := h.preflightLeg(ctx, req.Symbol, req.LongExchangeID, baseQtyTotal, baseQtyStep)
-	if err != nil {
-		return nil, err
-	}
-	shortLeg, shortMarket, err := h.preflightLeg(ctx, req.Symbol, req.ShortExchangeID, baseQtyTotal, baseQtyStep)
-	if err != nil {
-		return nil, err
-	}
-
-	errs := validateInstrumentIdentity(h.identity, req.Symbol, longMarket, shortMarket)
-	errs = append(errs, validateLegOpen(longLeg)...)
-	errs = append(errs, validateLegOpen(shortLeg)...)
+	errs := validateInstrumentIdentity(h.identity, req.Symbol, sizing.Long.Market, sizing.Short.Market)
+	errs = append(errs, violationItems(sizing.Violations)...)
 	warns := warnMarginConfig(req)
-	warns = append(warns, warnUnknownAmountStep(longLeg, shortLeg)...)
 
 	res := &openPreflightResponse{
 		Symbol:          req.Symbol,
@@ -149,12 +145,13 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 		RequestedSize:   requestedSize,
 		PortionSize:     portionSize,
 		Steps:           steps,
-		BaseQtyTotal:    baseQtyTotal,
-		BaseQtyStep:     baseQtyStep,
+		BaseQtyTotal:    sizing.BaseQtyTotal,
+		BaseQtyStep:     sizing.BaseQtyStep,
+		OrderBaseQtys:   sizing.Orders,
 		RequiredBaseQty: commonOrderQty(longLeg, shortLeg),
 		Long:            *longLeg,
 		Short:           *shortLeg,
-		RulesVersion:    "market-metadata-v3",
+		RulesVersion:    "market-metadata-v4",
 		Errors:          errs,
 		Warnings:        warns,
 		CanOpen:         len(errs) == 0,
@@ -218,64 +215,110 @@ func referencePriceFromTickers(longTicker, shortTicker *domain.Ticker) decimal.D
 	}
 }
 
-func bestTickerPrice(t *domain.Ticker) decimal.Decimal {
-	if t == nil {
-		return decimal.Zero
-	}
-	if t.Price.GreaterThan(decimal.Zero) {
-		return t.Price
-	}
-	if t.Ask.GreaterThan(decimal.Zero) {
-		return t.Ask
-	}
-	if t.Bid.GreaterThan(decimal.Zero) {
-		return t.Bid
-	}
-	return decimal.Zero
+func bestTickerPrice(t *domain.Ticker) decimal.Decimal { return ordersize.PriceOf(t) }
+
+// openSizing is what the server knows about sending an open to two venues: each
+// leg's market and price, the base quantity of every order it would send, and the
+// limits those orders break.
+type openSizing struct {
+	Long, Short  ordersize.Leg
+	BaseQtyTotal decimal.Decimal // the request in base units, before any flooring
+	BaseQtyStep  decimal.Decimal // one portion of it, or all of it without portions
+	Orders       []decimal.Decimal
+	Violations   []ordersize.Violation
 }
 
-// preflightLeg sizes one leg of a position. It returns the market it read, so
-// the caller can check that the two legs are the same instrument.
-func (h *Handler) preflightLeg(
+// sizeOpen decides what an open of this size would send and whether both venues
+// take it (issue #48). The preflight reports the answer and position creation
+// enforces it, so that the two cannot disagree. position-manager checks again
+// before each order, against the market as it is then.
+func (h *Handler) sizeOpen(
 	ctx context.Context,
-	symbol, exchangeID string,
-	baseQtyTotal, baseQtyStep decimal.Decimal,
-) (*legOpenPreflight, domain.Market, error) {
+	symbol, longExchangeID, shortExchangeID string,
+	sizeType domain.SizeType,
+	requestedSize, portionSize decimal.Decimal,
+	steps int,
+) (*openSizing, error) {
+	if h.store == nil {
+		return nil, fmt.Errorf("market data store is not configured")
+	}
+	baseQtyTotal, baseQtyStep, err := h.preflightBaseQuantities(ctx, symbol, longExchangeID, shortExchangeID, sizeType, requestedSize, portionSize)
+	if err != nil {
+		return nil, err
+	}
+	long, err := h.loadOrderLeg(ctx, symbol, longExchangeID)
+	if err != nil {
+		return nil, err
+	}
+	short, err := h.loadOrderLeg(ctx, symbol, shortExchangeID)
+	if err != nil {
+		return nil, err
+	}
+
+	// A size in money has no quantity until it is converted at a price, so it is
+	// floored to a whole number of steps on both venues. A quantity is not
+	// rounded: it passes or it is refused.
+	floorTo := decimal.Zero
+	if sizeType == domain.SizeTypePrice {
+		floorTo = ordersize.CommonStep(long.Market, short.Market)
+	}
+	orders := ordersize.Plan(baseQtyTotal, baseQtyStep, steps, floorTo)
+
+	return &openSizing{
+		Long:         long,
+		Short:        short,
+		BaseQtyTotal: baseQtyTotal,
+		BaseQtyStep:  baseQtyStep,
+		Orders:       orders,
+		Violations:   ordersize.CheckPlan(orders, long, short),
+	}, nil
+}
+
+// openSteps is the number of orders an open of requestedSize goes out in, with
+// portions of portionSize: the last one takes what is left. Position creation
+// stores the same figure that the preflight reports.
+func openSteps(requestedSize, portionSize decimal.Decimal) int {
+	steps, rem := requestedSize.QuoRem(portionSize, 0)
+	if rem.IsPositive() {
+		steps = steps.Add(decimal.NewFromInt(1))
+	}
+	return int(steps.IntPart())
+}
+
+// loadOrderLeg reads one venue's market and the price its orders are valued at.
+func (h *Handler) loadOrderLeg(ctx context.Context, symbol, exchangeID string) (ordersize.Leg, error) {
 	m, err := h.store.GetMarket(ctx, exchangeID, symbol)
 	if err != nil {
-		return nil, domain.Market{}, fmt.Errorf("load market %s/%s: %w", exchangeID, symbol, err)
+		return ordersize.Leg{}, fmt.Errorf("load market %s/%s: %w", exchangeID, symbol, err)
 	}
 	if m == nil {
-		return nil, domain.Market{}, fmt.Errorf("market %s/%s not found", exchangeID, symbol)
+		return ordersize.Leg{}, fmt.Errorf("market %s/%s not found", exchangeID, symbol)
 	}
 	t, err := h.store.GetTicker(ctx, exchangeID, symbol)
 	if err != nil {
-		return nil, domain.Market{}, fmt.Errorf("load ticker %s/%s: %w", exchangeID, symbol, err)
+		return ordersize.Leg{}, fmt.Errorf("load ticker %s/%s: %w", exchangeID, symbol, err)
 	}
 	if t == nil {
-		return nil, domain.Market{}, fmt.Errorf("ticker %s/%s not found", exchangeID, symbol)
+		return ordersize.Leg{}, fmt.Errorf("ticker %s/%s not found", exchangeID, symbol)
 	}
+	leg := ordersize.NewLeg(*m, t)
+	if !leg.Price.IsPositive() {
+		return ordersize.Leg{}, fmt.Errorf("ticker %s/%s has no positive price", exchangeID, symbol)
+	}
+	return leg, nil
+}
 
-	price := bestTickerPrice(t)
-	if price.LessThanOrEqual(decimal.Zero) {
-		return nil, domain.Market{}, fmt.Errorf("ticker %s/%s has no positive price", exchangeID, symbol)
-	}
-
-	contractSize := m.ContractSize
-	if contractSize.LessThanOrEqual(decimal.Zero) {
-		contractSize = decimal.NewFromInt(1)
-	}
+// newLegPreflight describes how one leg of an open is sized.
+func newLegPreflight(leg ordersize.Leg, baseQtyTotal, baseQtyStep decimal.Decimal) *legOpenPreflight {
+	m, price := leg.Market, leg.Price
+	contractSize := ordersize.ContractSize(m)
 
 	contractsTotal := baseQtyTotal.Div(contractSize)
 	contractsStep := baseQtyStep.Div(contractSize)
 	notionalTotal := baseQtyTotal.Mul(price)
 	notionalStep := baseQtyStep.Mul(price)
 
-	minContracts := m.MinAmount
-	if !minContracts.IsPositive() {
-		// No minimum reported: one step is the smallest order there is.
-		minContracts = m.AmountStep
-	}
+	minContracts := ordersize.MinContracts(m)
 	if !minContracts.IsPositive() {
 		minContracts = decimal.NewFromInt(defaultMinContracts)
 	}
@@ -291,7 +334,7 @@ func (h *Handler) preflightLeg(
 	)
 
 	return &legOpenPreflight{
-		ExchangeID:        exchangeID,
+		ExchangeID:        m.ExchangeID,
 		Price:             price,
 		ContractSize:      contractSize,
 		MinContracts:      minContracts,
@@ -305,7 +348,40 @@ func (h *Handler) preflightLeg(
 		RequiredContracts: requiredContracts,
 		RequiredBaseQty:   requiredBaseQty,
 		RequiredNotional:  requiredNotional,
-	}, *m, nil
+	}
+}
+
+// violationItems turns the limits an order breaks into the items the preflight
+// and the error of a rejected size both report.
+func violationItems(violations []ordersize.Violation) []openPreflightItem {
+	if len(violations) == 0 {
+		return nil
+	}
+	items := make([]openPreflightItem, len(violations))
+	for i, v := range violations {
+		items[i] = openPreflightItem{
+			Code:     v.Code,
+			Exchange: v.Exchange,
+			Field:    violationField(v.Code),
+			Message:  v.Message,
+		}
+	}
+	return items
+}
+
+// violationField names the preflight leg field a limit is read against.
+func violationField(code string) string {
+	switch code {
+	case ordersize.CodeMinContracts, ordersize.CodeAmountStep:
+		return "contracts_step"
+	case ordersize.CodeMinCost, ordersize.CodeMinNotional:
+		return "notional_step"
+	case ordersize.CodeUnknownAmountStep:
+		return "amount_step"
+	case ordersize.CodeNoPrice:
+		return "price"
+	}
+	return ""
 }
 
 // validateInstrumentIdentity rejects a position whose two legs are not verified
@@ -314,8 +390,8 @@ func (h *Handler) preflightLeg(
 // is a stock on Bybit and a coin on Binance) pass every other check here, and a
 // contract that is settling or pre-market passes them too (issue #50).
 //
-// The check is advisory, like the rest of the preflight: creating a position
-// does not run it (issue #48).
+// The check is still advisory: creating a position does not run it. The size
+// limits are not (issue #48); see sizeOpen.
 func validateInstrumentIdentity(rules arbitrage.IdentityRules, symbol string, long, short domain.Market) []openPreflightItem {
 	reason, detail := rules.Verify(long, short)
 	switch reason {
@@ -358,57 +434,6 @@ func warnMarginConfig(req preflightOpenRequest) []openPreflightItem {
 	}
 
 	return warns
-}
-
-// warnUnknownAmountStep reports the legs whose required quantity could not be
-// rounded to an order size.
-func warnUnknownAmountStep(legs ...*legOpenPreflight) []openPreflightItem {
-	var warns []openPreflightItem
-	for _, leg := range legs {
-		if leg.AmountStep.IsPositive() {
-			continue
-		}
-		warns = append(warns, openPreflightItem{
-			Code:     "unknown_amount_step",
-			Exchange: leg.ExchangeID,
-			Field:    "amount_step",
-			Message:  fmt.Sprintf("%s market metadata has no amount step; the required quantity is not rounded to an order size", leg.ExchangeID),
-		})
-	}
-	return warns
-}
-
-func validateLegOpen(leg *legOpenPreflight) []openPreflightItem {
-	errOut := make([]openPreflightItem, 0, 4)
-
-	if leg.ContractsStep.LessThan(leg.MinContracts) {
-		errOut = append(errOut, openPreflightItem{
-			Code:     "min_contracts",
-			Exchange: leg.ExchangeID,
-			Field:    "contracts_step",
-			Message:  fmt.Sprintf("step contracts %s is below minimum %s", leg.ContractsStep, leg.MinContracts),
-		})
-	}
-
-	if leg.MinCost.GreaterThan(decimal.Zero) && leg.NotionalStep.LessThan(leg.MinCost) {
-		errOut = append(errOut, openPreflightItem{
-			Code:     "min_cost",
-			Exchange: leg.ExchangeID,
-			Field:    "notional_step",
-			Message:  fmt.Sprintf("step notional %s is below minimum cost %s", leg.NotionalStep, leg.MinCost),
-		})
-	}
-
-	if leg.MinNotional.GreaterThan(decimal.Zero) && leg.NotionalStep.LessThan(leg.MinNotional) {
-		errOut = append(errOut, openPreflightItem{
-			Code:     "min_notional",
-			Exchange: leg.ExchangeID,
-			Field:    "notional_step",
-			Message:  fmt.Sprintf("step notional %s is below minimum notional %s", leg.NotionalStep, leg.MinNotional),
-		})
-	}
-
-	return errOut
 }
 
 // deriveOrderPlanForLeg returns the smallest order on one market that is at or
@@ -457,7 +482,7 @@ func deriveOrderPlanForLeg(
 // be an order size on each. A leg with no known step adds no rounding.
 func commonOrderQty(long, short *legOpenPreflight) decimal.Decimal {
 	qty := decimal.Max(long.RequiredBaseQty, short.RequiredBaseQty)
-	baseStep := leastCommonMultiple(
+	baseStep := ordersize.LeastCommonMultiple(
 		long.AmountStep.Mul(long.ContractSize),
 		short.AmountStep.Mul(short.ContractSize),
 	)
@@ -477,20 +502,4 @@ func ceilToStep(num, den, step decimal.Decimal) decimal.Decimal {
 		steps = steps.Add(decimal.NewFromInt(1))
 	}
 	return steps.Mul(step)
-}
-
-// leastCommonMultiple returns the smallest positive number that is a whole
-// multiple of both a and b. An argument that is not positive is ignored.
-func leastCommonMultiple(a, b decimal.Decimal) decimal.Decimal {
-	if !a.IsPositive() {
-		return b
-	}
-	if !b.IsPositive() {
-		return a
-	}
-	// Scaled by the finer of the two exponents, both are integers.
-	exp := min(a.Exponent(), b.Exponent())
-	x, y := a.Shift(-exp).BigInt(), b.Shift(-exp).BigInt()
-	lcm := new(big.Int).Quo(x, new(big.Int).GCD(nil, nil, x, y))
-	return decimal.NewFromBigInt(lcm.Mul(lcm, y), exp)
 }
