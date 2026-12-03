@@ -100,7 +100,7 @@ sequenceDiagram
     A->>C: chan domain.Ticker (buffer 256)
     C->>R: MULTI: SET ticker (TTL 60 s), SADD tickers, PUBLISH ticker:updates
     R-->>W: Pub/Sub message
-    Note over W: starts 2 s timer if idle;<br/>later messages join the same recompute
+    Note over W: starts 2 s timer if idle,<br/>later messages join the same recompute
     Note over S: quiet or stalled → Discard,<br/>start a new session, resubscribe
 ```
 
