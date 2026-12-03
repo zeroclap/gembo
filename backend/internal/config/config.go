@@ -65,9 +65,9 @@ type SecurityConfig struct {
 
 // AuthConfig holds authentication settings.
 type AuthConfig struct {
-	// JWTSecret is the HMAC secret used to sign and verify JWT tokens. It
-	// defaults to a development value that only GEMBO_ENV=dev accepts; set it
-	// with AUTH_JWT_SECRET.
+	// JWTSecret is the HMAC secret used to sign and verify JWT tokens. It has
+	// no default: set it with AUTH_JWT_SECRET. Without one, GEMBO_ENV=dev uses
+	// a random secret per run (SetEphemeralJWTSecret).
 	JWTSecret string        `yaml:"jwt_secret"`
 	TokenTTL  time.Duration `yaml:"token_ttl"`
 }
@@ -155,8 +155,7 @@ func defaults() Config {
 	return Config{
 		Env: EnvProd,
 		Auth: AuthConfig{
-			JWTSecret: devJWTSecret,
-			TokenTTL:  24 * time.Hour,
+			TokenTTL: 24 * time.Hour,
 		},
 		Server: ServerConfig{
 			Host:         "0.0.0.0",

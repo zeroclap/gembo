@@ -43,6 +43,10 @@ func (h *Handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
 				return nil, jwt.ErrSignatureInvalid
 			}
+			// jwt accepts an empty HMAC key, which anyone can sign with.
+			if h.jwtSecret == "" {
+				return nil, jwt.ErrTokenUnverifiable
+			}
 			return []byte(h.jwtSecret), nil
 		}, jwt.WithValidMethods([]string{"HS256"}))
 		if err != nil || !token.Valid {

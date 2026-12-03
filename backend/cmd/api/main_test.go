@@ -29,7 +29,7 @@ func TestRefusesToStart(t *testing.T) {
 		{"unset environment is prod", map[string]string{"GEMBO_ENV": "", "AUTH_JWT_SECRET": ""}, "AUTH_JWT_SECRET"},
 		{"no JWT secret", map[string]string{"AUTH_JWT_SECRET": ""}, "AUTH_JWT_SECRET"},
 		{"no JWT secret in ci", map[string]string{"GEMBO_ENV": "ci", "AUTH_JWT_SECRET": ""}, "AUTH_JWT_SECRET"},
-		{"development JWT secret", map[string]string{"AUTH_JWT_SECRET": "gembo-dev-secret-change-in-production"}, "AUTH_JWT_SECRET"},
+		{"published JWT secret", map[string]string{"AUTH_JWT_SECRET": "gembo-dev-secret-change-in-production"}, "AUTH_JWT_SECRET"},
 		{"short JWT secret", map[string]string{"AUTH_JWT_SECRET": "short"}, "AUTH_JWT_SECRET"},
 		{"no credential key", map[string]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64": ""}, "CREDENTIALS_ENCRYPTION_KEY_BASE64"},
 		{"unusable credential key", map[string]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64": "c2hvcnQ="}, "CREDENTIALS_ENCRYPTION_KEY_BASE64"},
@@ -51,8 +51,13 @@ func TestStarts(t *testing.T) {
 		startuptest.Starts(t, complete, ready)
 	})
 
+	dev := map[string]string{"GEMBO_ENV": "dev", "SERVER_HOST": "127.0.0.1", "SERVER_PORT": "0"}
 	t.Run("dev needs no secrets", func(t *testing.T) {
-		startuptest.Starts(t, map[string]string{"GEMBO_ENV": "dev", "SERVER_HOST": "127.0.0.1", "SERVER_PORT": "0"}, ready)
+		startuptest.Starts(t, dev, ready)
+	})
+
+	t.Run("dev without a JWT secret makes its own", func(t *testing.T) {
+		startuptest.Starts(t, dev, "using a random secret")
 	})
 }
 

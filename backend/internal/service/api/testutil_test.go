@@ -12,7 +12,10 @@ import (
 const testJWTSecret = "test-secret"
 
 // testToken returns a signed JWT token suitable for use in tests.
-func testToken() string {
+func testToken() string { return tokenSignedWith(testJWTSecret) }
+
+// tokenSignedWith returns an unexpired JWT token signed with secret.
+func tokenSignedWith(secret string) string {
 	claims := jwt.MapClaims{
 		"sub":   "test-user-id",
 		"email": "test@example.com",
@@ -20,9 +23,9 @@ func testToken() string {
 		"iat":   time.Now().Unix(),
 	}
 	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	signed, err := t.SignedString([]byte(testJWTSecret))
+	signed, err := t.SignedString([]byte(secret))
 	if err != nil {
-		panic("testToken: " + err.Error())
+		panic("tokenSignedWith: " + err.Error())
 	}
 	return signed
 }

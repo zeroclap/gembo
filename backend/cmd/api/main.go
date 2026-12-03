@@ -42,6 +42,9 @@ func main() {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}
+	if cfg.SetEphemeralJWTSecret() {
+		log.Warn("AUTH_JWT_SECRET is not set: using a random secret, so logins end when the api stops")
+	}
 
 	rc := goredis.NewClient(&goredis.Options{
 		Addr:     cfg.Redis.Addr,
