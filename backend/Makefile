@@ -1,6 +1,7 @@
 .PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
         tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
+        reconnect-check \
         docker-build docker-build-ci-egress-probe docker-build-e2e-public \
         up down
 
@@ -74,6 +75,19 @@ vulncheck:
 
 test:
 	go test ./...
+
+# Live check of the ticker streams through repeated outages, under the race
+# detector (see cmd/reconnect-check/README.md). Takes about 4 minutes, needs
+# direct egress to the exchanges (non-US for Bybit and Binance) and cgo. Run it
+# before accepting a CCXT release. exitcode=0 leaves the verdict to the command:
+# it judges the race reports itself and exits non-zero on the ones that count.
+RECONNECT_EXCHANGES ?= binance,bybit,gate,okx
+reconnect-check:
+	@mkdir -p $(BIN_DIR)
+	rm -f $(BIN_DIR)/reconnect-race.*
+	CGO_ENABLED=1 go build -race -o $(BIN_DIR)/reconnect-check ./cmd/reconnect-check
+	GORACE="halt_on_error=0 exitcode=0 log_path=$(CURDIR)/$(BIN_DIR)/reconnect-race" \
+		./$(BIN_DIR)/reconnect-check -exchanges $(RECONNECT_EXCHANGES)
 
 # Calls real exchange public endpoints, REST and WebSocket, so it needs direct
 # network access to them (and non-US egress for Bybit and Binance, which

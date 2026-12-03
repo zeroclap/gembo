@@ -57,7 +57,7 @@ func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
 func newIntegrationClient(t *testing.T) *Client {
 	t.Helper()
 	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	t.Cleanup(c.closeAll)
+	t.Cleanup(func() { c.api.Close() })
 	return c
 }
 

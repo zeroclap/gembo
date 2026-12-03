@@ -303,8 +303,14 @@ func TestIntegrationBookCache(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
 	defer cancel()
 
+	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+		t.Fatalf("load markets: not loaded in %s", integrationWindow)
+	}
+	session := c.openBookSession()
+	t.Cleanup(session.Close)
+
 	obs := venuetest.Observe(ctx, venuetest.Symbols, 1,
-		func() (ccxt.Tickers, error) { return c.api.WatchBidsAsks() },
+		session.Streams[0].Watch,
 		func(raw ccxt.Ticker) (string, error) {
 			mapped := mapBidAsk(raw, time.Now().UTC())
 			return mapped.Symbol, venuetest.ValidateBidAsk(raw, mapped)

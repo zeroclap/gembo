@@ -12,6 +12,7 @@ import (
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
 
 const (
@@ -33,8 +34,9 @@ const (
 
 // Client is the OKX exchange adapter.
 type Client struct {
-	api    *ccxtpro.Okx
-	logger *slog.Logger
+	api     *ccxtpro.Okx // REST and trading; each public WebSocket session gets its own instance
+	markets ccxtutil.MarketLoader
+	logger  *slog.Logger
 
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
@@ -44,12 +46,8 @@ type Client struct {
 	secret     string
 	passphrase string
 
-	// mu guards tickerAPIs and closed.
-	mu sync.Mutex
-	// tickerAPIs are the extra CCXT instances, each with its own WebSocket
-	// connection, for symbols beyond the first connection's share.
-	tickerAPIs []*ccxtpro.Okx
-	closed     bool
+	wsTiming  wsfeed.Timing      // zero: the defaults, except in tests
+	configure func(*ccxtpro.Okx) // applied to every new instance, in tests
 }
 
 // New creates a new OKX client.
@@ -87,38 +85,11 @@ func (c *Client) newAPI() *ccxtpro.Okx {
 	if c.passphrase != "" {
 		apiCfg["password"] = c.passphrase
 	}
-	return ccxtpro.NewOkx(apiCfg)
-}
-
-// addTickerAPI opens one more instance for ticker subscriptions. It returns nil
-// once the client is closed.
-func (c *Client) addTickerAPI() *ccxtpro.Okx {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return nil
+	api := ccxtpro.NewOkx(apiCfg)
+	if c.configure != nil {
+		c.configure(api)
 	}
-	api := c.newAPI()
-	c.tickerAPIs = append(c.tickerAPIs, api)
 	return api
-}
-
-// closeAll shuts down every WebSocket connection the client opened.
-func (c *Client) closeAll() {
-	c.mu.Lock()
-	c.closed = true
-	apis := append([]*ccxtpro.Okx{c.api}, c.tickerAPIs...)
-	c.mu.Unlock()
-
-	var wg sync.WaitGroup
-	for _, api := range apis {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			api.Close()
-		}()
-	}
-	wg.Wait()
 }
 
 // ID satisfies exchange.Exchange.
@@ -131,7 +102,7 @@ func (c *Client) Run(ctx context.Context) error {
 	// Close WebSockets with a timeout to prevent hanging
 	done := make(chan struct{})
 	go func() {
-		c.closeAll()
+		c.api.Close()
 		close(done)
 	}()
 
@@ -164,7 +135,9 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 // Tickers starts WebSocket subscriptions and returns a channel of domain.Ticker.
 // Each symbol is subscribed individually. Symbols are spread over as many
 // WebSocket connections as OKX's per-connection request limit requires (see
-// maxSymbolsPerConn).
+// maxSymbolsPerConn), each kept by wsfeed, which replaces it, CCXT instance and
+// all, when it fails or stops delivering.
+// The channel is closed when ctx is cancelled.
 func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.Ticker, error) {
 	if len(symbols) == 0 {
 		return nil, fmt.Errorf("okx: no symbols provided for ticker subscription")
@@ -176,31 +149,34 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 
 	go func() {
 		defer close(ch)
-		var wg sync.WaitGroup
-		defer wg.Wait()
-		for i, shard := range shardSymbols(symbols, maxSymbolsPerConn) {
-			api := c.api
-			if i > 0 {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(connStagger):
-				}
-				if api = c.addTickerAPI(); api == nil {
-					return
-				}
-			}
-			for _, sym := range shard {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					c.watchTickerSymbol(ctx, api, sym, ch)
-				}()
-			}
-		}
+		c.watch(ctx, symbols, ch)
 	}()
 
 	return ch, nil
+}
+
+// watch runs one feed for each connection's share of symbols until ctx is
+// cancelled.
+func (c *Client) watch(ctx context.Context, symbols []string, out chan<- domain.Ticker) {
+	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+		return
+	}
+	var wg sync.WaitGroup
+	for i, shard := range shardSymbols(symbols, maxSymbolsPerConn) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Duration(i) * connStagger):
+			}
+			wsfeed.Run(ctx, c.logger.With("connection", i), c.wsTiming, func() wsfeed.Session {
+				return c.openSession(shard, out)
+			})
+		}()
+	}
+	wg.Wait()
 }
 
 // shardSymbols splits symbols, in order, into groups of at most size.
@@ -216,53 +192,38 @@ func shardSymbols(symbols []string, size int) [][]string {
 	return shards
 }
 
-func (c *Client) watchTickerSymbol(ctx context.Context, api *ccxtpro.Okx, symbol string, ch chan<- domain.Ticker) {
-	backoff := ccxtutil.InitialBackoff
+// openSession subscribes symbols on a fresh CCXT instance. The markets must
+// have been loaded.
+func (c *Client) openSession(symbols []string, out chan<- domain.Ticker) wsfeed.Session {
+	api := c.newAPI()
+	api.SetMarketsFromExchange(&c.api.BaseExchange)
 
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		tickers, err := ccxtutil.WatchWithContext(ctx, func() (ccxt.Tickers, error) {
-			return api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if ccxtutil.IsRetryable(err) {
-				c.logger.Warn("watch tickers error, retrying",
-					"error", err,
-					"backoff", backoff,
-				)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(backoff):
-				}
-				backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
-				continue
-			}
-			c.logger.Error("watch tickers fatal error", "error", err)
-			return
-		}
-
-		backoff = ccxtutil.InitialBackoff
+	deliver := func(ctx context.Context, tickers ccxt.Tickers) {
 		now := time.Now().UTC()
-
 		for _, t := range tickers.Tickers {
 			dt := mapTicker(t, now)
 			if dt.Symbol == "" {
 				continue
 			}
 			select {
-			case ch <- dt:
+			case out <- dt:
 			case <-ctx.Done():
 				return
 			}
 		}
 	}
+
+	streams := make([]wsfeed.Stream, 0, len(symbols))
+	for _, symbol := range symbols {
+		streams = append(streams, wsfeed.Stream{
+			Name: "tickers " + symbol,
+			Watch: func() (ccxt.Tickers, error) {
+				return api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
+			},
+			Deliver: deliver,
+		})
+	}
+	return wsfeed.NewSession(&api.BaseExchange, streams)
 }
 
 // FundingRates periodically polls OKX for perpetual funding rates.
@@ -271,6 +232,10 @@ func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, e
 
 	go func() {
 		defer close(ch)
+
+		if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+			return
+		}
 
 		ticker := time.NewTicker(c.fundingPollInterval)
 		defer ticker.Stop()

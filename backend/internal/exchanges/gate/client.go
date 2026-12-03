@@ -12,6 +12,7 @@ import (
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
 
 const (
@@ -23,11 +24,15 @@ const (
 
 // Client is the Gate.io exchange adapter.
 type Client struct {
-	api    *ccxtpro.Gate
-	logger *slog.Logger
+	api     *ccxtpro.Gate // REST calls; each WebSocket session gets its own instance
+	markets ccxtutil.MarketLoader
+	logger  *slog.Logger
 
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
+
+	wsTiming  wsfeed.Timing       // zero: the defaults, except in tests
+	configure func(*ccxtpro.Gate) // applied to every new instance, in tests
 }
 
 // New creates a new Gate.io client.
@@ -40,7 +45,13 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	for _, o := range opts {
 		o(c)
 	}
+	c.api = c.newAPI()
 
+	return c
+}
+
+// newAPI builds a CCXT Gate instance from the client's configuration.
+func (c *Client) newAPI() *ccxtpro.Gate {
 	apiCfg := map[string]interface{}{
 		"options": map[string]any{
 			"defaultType": "swap",
@@ -49,9 +60,11 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 			},
 		},
 	}
-	c.api = ccxtpro.NewGate(apiCfg)
-
-	return c
+	api := ccxtpro.NewGate(apiCfg)
+	if c.configure != nil {
+		c.configure(api)
+	}
+	return api
 }
 
 // ID satisfies exchange.Exchange.
@@ -106,6 +119,9 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 // FutureRace creates 1 goroutine that resolves immediately — zero leak.
 // All subscriptions share the same WebSocket connection regardless of batch size.
 //
+// The connection is kept by wsfeed, which replaces it, CCXT instance and all,
+// when it fails or stops delivering.
+//
 // The returned channel is closed when ctx is cancelled.
 func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.Ticker, error) {
 	if len(symbols) == 0 {
@@ -123,22 +139,10 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 	go func() {
 		defer close(ch)
 
-		var wg sync.WaitGroup
-		wg.Add(2)
-
 		go func() {
-			defer wg.Done()
-			c.watchTickersLoop(ctx, symbols, tickerCh)
-		}()
-		go func() {
-			defer wg.Done()
-			c.watchBidsAsksLoop(ctx, symbols, bidAskCh)
-		}()
-
-		go func() {
-			wg.Wait()
-			close(tickerCh)
-			close(bidAskCh)
+			defer close(tickerCh)
+			defer close(bidAskCh)
+			c.watch(ctx, symbols, tickerCh, bidAskCh)
 		}()
 
 		c.mergeTickerStreams(ctx, tickerCh, bidAskCh, ch)
@@ -147,117 +151,51 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 	return ch, nil
 }
 
-// watchTickersLoop subscribes to tickers one symbol at a time. Each symbol
-// runs its own WatchTickers retry loop concurrently. All share the same
-// underlying WebSocket connection.
-func (c *Client) watchTickersLoop(ctx context.Context, symbols []string, out chan<- ccxt.Tickers) {
+// watch runs one feed for each settlement currency, which Gate serves from its
+// own URL, until ctx is cancelled.
+func (c *Client) watch(ctx context.Context, symbols []string, tickers, bidsAsks chan<- ccxt.Tickers) {
+	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+		return
+	}
 	var wg sync.WaitGroup
-	for _, sym := range symbols {
+	for _, group := range ccxtutil.BySettle(symbols) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c.watchTickerSymbol(ctx, sym, out)
+			wsfeed.Run(ctx, c.logger, c.wsTiming, func() wsfeed.Session {
+				return c.openSession(group, tickers, bidsAsks)
+			})
 		}()
 	}
 	wg.Wait()
 }
 
-func (c *Client) watchTickerSymbol(ctx context.Context, symbol string, out chan<- ccxt.Tickers) {
-	backoff := ccxtutil.InitialBackoff
+// openSession subscribes symbols on a fresh CCXT instance. The markets must
+// have been loaded.
+func (c *Client) openSession(symbols []string, tickers, bidsAsks chan<- ccxt.Tickers) wsfeed.Session {
+	api := c.newAPI()
+	api.SetMarketsFromExchange(&c.api.BaseExchange)
 
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		tickers, err := ccxtutil.WatchWithContext(ctx, func() (ccxt.Tickers, error) {
-			return c.api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if ccxtutil.IsRetryable(err) {
-				c.logger.Warn("watch tickers error, retrying",
-					"error", err,
-					"backoff", backoff,
-				)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(backoff):
-				}
-				backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
-				continue
-			}
-			c.logger.Error("watch tickers fatal error", "error", err)
-			return
-		}
-
-		backoff = ccxtutil.InitialBackoff
-
-		select {
-		case out <- tickers:
-		case <-ctx.Done():
-			return
-		}
+	streams := make([]wsfeed.Stream, 0, 2*len(symbols))
+	for _, symbol := range symbols {
+		streams = append(streams,
+			wsfeed.Stream{
+				Name: "tickers " + symbol,
+				Watch: func() (ccxt.Tickers, error) {
+					return api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
+				},
+				Deliver: wsfeed.To(tickers),
+			},
+			wsfeed.Stream{
+				Name: "bids/asks " + symbol,
+				Watch: func() (ccxt.Tickers, error) {
+					return api.WatchBidsAsks(ccxt.WithWatchBidsAsksSymbols([]string{symbol}))
+				},
+				Deliver: wsfeed.To(bidsAsks),
+			},
+		)
 	}
-}
-
-// watchBidsAsksLoop subscribes to bid/ask data one symbol at a time. Each
-// symbol runs its own WatchBidsAsks retry loop concurrently.
-func (c *Client) watchBidsAsksLoop(ctx context.Context, symbols []string, out chan<- ccxt.Tickers) {
-	var wg sync.WaitGroup
-	for _, sym := range symbols {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c.watchBidAskSymbol(ctx, sym, out)
-		}()
-	}
-	wg.Wait()
-}
-
-func (c *Client) watchBidAskSymbol(ctx context.Context, symbol string, out chan<- ccxt.Tickers) {
-	backoff := ccxtutil.InitialBackoff
-
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		tickers, err := ccxtutil.WatchWithContext(ctx, func() (ccxt.Tickers, error) {
-			return c.api.WatchBidsAsks(ccxt.WithWatchBidsAsksSymbols([]string{symbol}))
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if ccxtutil.IsRetryable(err) {
-				c.logger.Warn("watch bids/asks error, retrying",
-					"error", err,
-					"backoff", backoff,
-				)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(backoff):
-				}
-				backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
-				continue
-			}
-			c.logger.Error("watch bids/asks fatal error", "error", err)
-			return
-		}
-
-		backoff = ccxtutil.InitialBackoff
-
-		select {
-		case out <- tickers:
-		case <-ctx.Done():
-			return
-		}
-	}
+	return wsfeed.NewSession(&api.BaseExchange, streams)
 }
 
 // mergeTickerStreams reads from the ticker and bid/ask channels, maintains
@@ -327,6 +265,10 @@ func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, e
 
 	go func() {
 		defer close(ch)
+
+		if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+			return
+		}
 
 		ticker := time.NewTicker(c.fundingPollInterval)
 		defer ticker.Stop()

@@ -4,7 +4,7 @@
 
 Gembo is a cryptocurrency exchange monitoring platform. Monorepo with two components:
 
-- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `exchange-probe`, `e2e-public`, `create-user`, and `ccxt-raw-positions`.
+- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `exchange-probe`, `e2e-public`, `reconnect-check`, `create-user`, and `ccxt-raw-positions`.
 - **Frontend** (`frontend/`): TypeScript, Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui v4. Dashboards for tickers and exchange data.
 
 Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only) and watches positions via WebSocket.
@@ -38,6 +38,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e (issue #7): starts Redis + collector + API with no credentials and checks what the API serves. Default `MODE=live` (non-US egress); `MODE=replay` uses the recorded fixtures. Needs `redis-server`. See `backend/cmd/e2e-public/README.md` |
 | `make e2e-public-replay-all` | Replay e2e for every venue that has a recording under `internal/exchanges/<venue>/testdata/fixtures` (what CI runs) |
 | `make test-e2e` | Process-level negative tests for `e2e-public`: doctored fixtures must fail, for every venue with a recording (`-tags e2e`; needs `redis-server`) |
+| `make reconnect-check` | Live ticker streams through repeated forced outages under the race detector (issues #40, #42); about 4 minutes, needs direct egress and cgo. Required before a CCXT upgrade is accepted. `RECONNECT_EXCHANGES=gate` narrows it. See `backend/cmd/reconnect-check/README.md` |
 | `make lint` | Run `golangci-lint run ./...` (default config, no `.golangci.yml`) |
 | `make vet` | Run `go vet ./...` |
 | `make vulncheck` | Run govulncheck (pinned version, needs network); exits non-zero on any reachable vulnerability. Required in CI |
@@ -52,7 +53,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make docker-build-e2e-public` | Build the `e2e-public` image (e2e command + collector + API + `redis-server`) used only by the live e2e job on the non-US egress runner (`.github/workflows/e2e-live.yml`, issue #7) |
 | `make docker-up` / `docker-down` | Full stack via docker-compose |
 
-The CLI tools `exchange-probe`, `e2e-public`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except two. `exchange-probe` has a container image (`make docker-build-ci-egress-probe`) and `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), each solely so the non-US egress CI jobs (`infra/ci-egress/`) can run them as Cloud Run Jobs. None runs as a long-lived service.
+The CLI tools `exchange-probe`, `e2e-public`, `reconnect-check`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except three. `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image. `exchange-probe` has a container image (`make docker-build-ci-egress-probe`) and `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), each solely so the non-US egress CI jobs (`infra/ci-egress/`) can run them as Cloud Run Jobs. None runs as a long-lived service.
 
 The replay collector that `make e2e-public MODE=replay` uses is built with the `e2ereplay` build tag (`internal/exchanges/replay_on.go`) and exists only as `bin/e2e/market-data-collector-replay`. No production build, `make build` target or Docker image may include it; do not add that tag anywhere else.
 
@@ -77,7 +78,7 @@ No test framework is configured in the frontend.
 
 ### Project layout
 
-- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `create-user/`, `ccxt-raw-positions/`
+- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `reconnect-check/`, `create-user/`, `ccxt-raw-positions/`
 - `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo`
@@ -140,6 +141,16 @@ Anything that sizes a new order for a venue (position creation, the size route, 
 - Pure `net/http` with `http.ServeMux` (Go 1.22+ method-based routing). No framework.
 - Build flags: `-trimpath -ldflags="-s -w"`
 - Redis keys namespaced via `pkg/rediskey`: `gembo:<exchange>:<type>:<symbol>`
+
+### Public WebSocket streams
+
+CCXT's Go client does not recover a broken connection reliably and races on its own state (issues #40, #42), so the Bybit, Binance, Gate and OKX adapters follow these rules (HTX does not yet):
+
+- Subscriptions run under `internal/exchanges/base/wsfeed`. A session is one fresh CCXT instance (`wsfeed.NewSession`); a failed, quiet or stalled one is thrown away with the calls blocked on it, never reconnected. Do not call a public `Watch*` on the adapter's long-lived instance, and do not call `Close` on a session instance (`wsfeed.Discard` releases it).
+- One instance holds one WebSocket URL. Split symbols by URL (`ccxtutil.BySettle`, OKX's shards, Binance's price and book streams).
+- Markets are loaded once, with `ccxtutil.MarketLoader`, before anything runs concurrently, and shared with each session instance by `SetMarketsFromExchange`.
+
+A CCXT version bump is accepted only under the rule in `backend/cmd/reconnect-check/README.md`.
 
 ### Adding a new exchange
 

@@ -6,6 +6,11 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
+
+	"github.com/zeroclap/gembo/internal/domain"
 )
 
 func TestShardSymbols(t *testing.T) {
@@ -57,23 +62,25 @@ func TestShardSizeLeavesRoomToResubscribe(t *testing.T) {
 	}
 }
 
-func TestTickerConnectionsAreTrackedUntilClose(t *testing.T) {
+// OKX's subscribe limit is per connection, so each shard's session must be an
+// instance of its own, and a new one every time it is opened.
+func TestEachSessionHasItsOwnInstance(t *testing.T) {
 	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var built []*ccxtpro.Okx
+	c.configure = func(api *ccxtpro.Okx) { built = append(built, api) }
+	id, symbol := "BTC-USDT-SWAP", "BTC/USDT:USDT"
+	c.api.SetMarkets(ccxt.MarketInterfacesToList([]ccxt.MarketInterface{{Id: &id, Symbol: &symbol}}), nil)
 
-	first, second := c.addTickerAPI(), c.addTickerAPI()
-	if first == nil || second == nil {
-		t.Fatal("addTickerAPI returned nil before close")
-	}
-	if first == c.api || second == c.api || first == second {
-		t.Error("each extra connection must be its own CCXT instance")
-	}
-	if len(c.tickerAPIs) != 2 {
-		t.Errorf("tracked %d extra connections, want 2", len(c.tickerAPIs))
+	out := make(chan domain.Ticker)
+	for range 2 {
+		session := c.openSession([]string{symbol}, out)
+		if len(session.Streams) != 1 {
+			t.Fatalf("streams = %d, want 1", len(session.Streams))
+		}
+		session.Close()
 	}
 
-	c.closeAll()
-
-	if api := c.addTickerAPI(); api != nil {
-		t.Error("addTickerAPI opened a connection after close, which nothing would shut down")
+	if len(built) != 2 || built[0] == built[1] || built[0] == c.api || built[1] == c.api {
+		t.Errorf("sessions built %d instances of their own, want 2", len(built))
 	}
 }
