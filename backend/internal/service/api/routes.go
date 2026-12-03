@@ -72,6 +72,7 @@ func WithIdentityRules(r arbitrage.IdentityRules) HandlerOption {
 }
 
 // WithJWTSecret sets the HMAC secret used to sign and verify JWT tokens.
+// A handler without one accepts no token.
 func WithJWTSecret(secret string) HandlerOption {
 	return func(h *Handler) { h.jwtSecret = secret }
 }

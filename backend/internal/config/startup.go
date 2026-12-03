@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 
@@ -19,10 +20,12 @@ const (
 	EnvProd Env = "prod" // production, and what an unset GEMBO_ENV means
 )
 
-// The values this repository publishes for local development. Only EnvDev
+// Values this repository has published, so anyone knows them. Only EnvDev
 // accepts them.
 const (
-	devJWTSecret        = "gembo-dev-secret-change-in-production"
+	// publishedJWTSecret was once the default. Nothing uses it; it is kept to
+	// be refused.
+	publishedJWTSecret  = "gembo-dev-secret-change-in-production"
 	devDatabasePassword = "gembo" // deployments/docker-compose.yml
 )
 
@@ -64,6 +67,19 @@ func (c *Config) CheckStartup(needs Needs) error {
 	return nil
 }
 
+// SetEphemeralJWTSecret gives an EnvDev configuration without a JWT secret a
+// random one, which lasts as long as the process, and reports whether it did.
+// Elsewhere a missing secret stays missing, for CheckStartup to refuse.
+func (c *Config) SetEphemeralJWTSecret() bool {
+	if c.Env != EnvDev || c.Auth.JWTSecret != "" {
+		return false
+	}
+	secret := make([]byte, minJWTSecretBytes)
+	rand.Read(secret) // never returns an error
+	c.Auth.JWTSecret = string(secret)
+	return true
+}
+
 // storedCredentials is what CheckStoredCredentials reads from the database.
 type storedCredentials interface {
 	CountUnencryptedExchangeCredentials(ctx context.Context) (int, error)
@@ -95,8 +111,8 @@ func (c *Config) refusal(err error) error {
 
 func checkJWTSecret(secret string) error {
 	switch {
-	case secret == "" || secret == devJWTSecret:
-		return errors.New("AUTH_JWT_SECRET is not set, or has the development value")
+	case secret == "" || secret == publishedJWTSecret:
+		return errors.New("AUTH_JWT_SECRET is not set, or has the published value")
 	case len(secret) < minJWTSecretBytes:
 		return fmt.Errorf("AUTH_JWT_SECRET is shorter than %d bytes", minJWTSecretBytes)
 	}

@@ -37,7 +37,7 @@ func TestCheckStartup(t *testing.T) {
 		{"complete", func(*Config) {}, nil},
 		{"no database configured", func(c *Config) { c.Database.URL = "" }, nil},
 		{"no JWT secret", func(c *Config) { c.Auth.JWTSecret = "" }, []string{"AUTH_JWT_SECRET"}},
-		{"default JWT secret", func(c *Config) { c.Auth.JWTSecret = defaults().Auth.JWTSecret }, []string{"AUTH_JWT_SECRET"}},
+		{"published JWT secret", func(c *Config) { c.Auth.JWTSecret = publishedJWTSecret }, []string{"AUTH_JWT_SECRET"}},
 		{"31-byte JWT secret", func(c *Config) { c.Auth.JWTSecret = strings.Repeat("k", 31) }, []string{"AUTH_JWT_SECRET"}},
 		{"32-byte JWT secret", func(c *Config) { c.Auth.JWTSecret = strings.Repeat("k", 32) }, nil},
 		{
@@ -102,7 +102,7 @@ func TestCheckStartup(t *testing.T) {
 }
 
 func TestCheckStartupHoldsABinaryOnlyToWhatItUses(t *testing.T) {
-	// Nothing is configured beyond the published development values.
+	// No secret is configured, and the database password is the published one.
 	cfg := defaults()
 	cfg.Database.URL = "postgres://gembo:gembo@localhost/gembo"
 
@@ -177,6 +177,51 @@ func TestLoadEnvironment(t *testing.T) {
 			t.Errorf("GEMBO_ENV=%q: Env = %q, want %q (the file must not set it)", set, cfg.Env, want)
 		}
 	}
+}
+
+func TestLoadHasNoDefaultJWTSecret(t *testing.T) {
+	t.Setenv("AUTH_JWT_SECRET", "")
+	for _, env := range []string{"", "dev", "ci", "prod"} {
+		t.Setenv("GEMBO_ENV", env)
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Auth.JWTSecret != "" {
+			t.Errorf("GEMBO_ENV=%q: JWT secret = %q, want none", env, cfg.Auth.JWTSecret)
+		}
+	}
+}
+
+func TestSetEphemeralJWTSecret(t *testing.T) {
+	t.Run("dev without one gets its own", func(t *testing.T) {
+		first, second := Config{Env: EnvDev}, Config{Env: EnvDev}
+		if !first.SetEphemeralJWTSecret() || !second.SetEphemeralJWTSecret() {
+			t.Fatal("SetEphemeralJWTSecret = false, want true")
+		}
+		if n := len(first.Auth.JWTSecret); n < minJWTSecretBytes {
+			t.Errorf("secret is %d bytes, want at least %d", n, minJWTSecretBytes)
+		}
+		if first.Auth.JWTSecret == second.Auth.JWTSecret {
+			t.Error("two runs got the same secret")
+		}
+	})
+
+	t.Run("a configured one is kept", func(t *testing.T) {
+		cfg := Config{Env: EnvDev, Auth: AuthConfig{JWTSecret: testJWTSecret}}
+		if cfg.SetEphemeralJWTSecret() || cfg.Auth.JWTSecret != testJWTSecret {
+			t.Errorf("secret = %q, want it unchanged", cfg.Auth.JWTSecret)
+		}
+	})
+
+	t.Run("only dev gets one", func(t *testing.T) {
+		for _, env := range []Env{EnvCI, EnvProd, "", "staging"} {
+			cfg := Config{Env: env}
+			if cfg.SetEphemeralJWTSecret() || cfg.Auth.JWTSecret != "" {
+				t.Errorf("GEMBO_ENV=%q got a secret", env)
+			}
+		}
+	})
 }
 
 type fakeCredentials struct {

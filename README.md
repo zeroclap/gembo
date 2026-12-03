@@ -45,7 +45,7 @@ Prerequisites: Go 1.26+, Redis 7+, Docker (optional).
 cd backend
 cp .env.example .env
 export GEMBO_ENV=dev                             # local development only; unset means prod
-export AUTH_JWT_SECRET=$(openssl rand -hex 32)   # never rely on the built-in default
+export AUTH_JWT_SECRET=$(openssl rand -hex 32)   # optional in dev; without it logins end when the api stops
 make build                         # market-data-collector, account-data-collector, api, arbitrage-worker, position-manager
 make run-market-data-collector     # public data only, no credentials
 make run-arbitrage-worker
@@ -62,9 +62,11 @@ Bybit and Binance block US IP addresses.
 
 | Binary | Refuses when |
 |---|---|
-| `api` | `AUTH_JWT_SECRET` is unset, the development value or under 32 bytes |
+| `api` | `AUTH_JWT_SECRET` is unset, under 32 bytes, or the default this repository once shipped |
 | `api`, `account-data-collector`, `position-manager` | `CREDENTIALS_ENCRYPTION_KEY_BASE64` is unset or unusable, `DATABASE_URL` has the development password, or a stored exchange credential is not encrypted |
 | all five service binaries | `GEMBO_ENV` is any other value |
+
+`AUTH_JWT_SECRET` has no default. In `dev`, an `api` without it signs logins with a random secret of its own.
 
 The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` itself. The operator tools (`create-user` and the others above) do not check it.
 
