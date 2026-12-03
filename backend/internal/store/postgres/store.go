@@ -63,6 +63,9 @@ func (s *Store) RunMigrations() error {
 	if err != nil {
 		return fmt.Errorf("migrations db driver: %w", err)
 	}
+	// The driver holds a connection of its own until it is closed, and Close
+	// on the store would wait for it forever.
+	defer func() { _ = dbDriver.Close() }()
 
 	m, err := migrate.NewWithInstance("iofs", srcDriver, "postgres", dbDriver)
 	if err != nil {
