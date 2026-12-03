@@ -1,6 +1,8 @@
 # gembo configuration example
 # Copy to configs/config.yaml and edit as needed.
 # All values can also be overridden via environment variables (see .env.example).
+# GEMBO_ENV (dev | ci | prod, unset = prod) cannot be set here. Outside dev the
+# binaries refuse to start without their secrets.
 
 server:
   host: "0.0.0.0"       # SERVER_HOST
@@ -20,6 +22,7 @@ database:
 
 # Security settings.
 # credentials_encryption_key_base64 must be a base64-encoded 32-byte key.
+# Required outside GEMBO_ENV=dev.
 # Env override: CREDENTIALS_ENCRYPTION_KEY_BASE64
 security:
   credentials_encryption_key_base64: ""

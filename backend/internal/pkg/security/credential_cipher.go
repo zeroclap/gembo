@@ -10,7 +10,8 @@ import (
 	"strings"
 )
 
-const encryptedPrefix = "enc:v1:"
+// EncryptedPrefix starts every value Encrypt returns.
+const EncryptedPrefix = "enc:v1:"
 
 // CredentialCipher encrypts and decrypts sensitive credential fields.
 type CredentialCipher struct {
@@ -41,7 +42,7 @@ func NewCredentialCipherFromBase64(encodedKey string) (*CredentialCipher, error)
 
 // IsEncrypted reports whether the value matches the encrypted value prefix.
 func (c *CredentialCipher) IsEncrypted(v string) bool {
-	return strings.HasPrefix(v, encryptedPrefix)
+	return strings.HasPrefix(v, EncryptedPrefix)
 }
 
 // Encrypt returns an encrypted representation of plain text.
@@ -60,7 +61,7 @@ func (c *CredentialCipher) Encrypt(plain string) (string, error) {
 
 	sealed := c.aead.Seal(nil, nonce, []byte(plain), nil)
 	combined := append(nonce, sealed...)
-	return encryptedPrefix + base64.StdEncoding.EncodeToString(combined), nil
+	return EncryptedPrefix + base64.StdEncoding.EncodeToString(combined), nil
 }
 
 // Decrypt returns plain text from an encrypted value.
@@ -72,7 +73,7 @@ func (c *CredentialCipher) Decrypt(value string) (string, error) {
 		return value, nil
 	}
 
-	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(value, encryptedPrefix))
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(value, EncryptedPrefix))
 	if err != nil {
 		return "", fmt.Errorf("decode ciphertext: %w", err)
 	}

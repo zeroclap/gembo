@@ -1,0 +1,126 @@
+package config
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/zeroclap/gembo/internal/pkg/security"
+)
+
+// Env says where a binary runs. Only GEMBO_ENV sets it.
+type Env string
+
+const (
+	EnvDev  Env = "dev"  // local development: development values are accepted
+	EnvCI   Env = "ci"   // automated runs, held to the same checks as prod
+	EnvProd Env = "prod" // production, and what an unset GEMBO_ENV means
+)
+
+// The values this repository publishes for local development. Only EnvDev
+// accepts them.
+const (
+	devJWTSecret        = "gembo-dev-secret-change-in-production"
+	devDatabasePassword = "gembo" // deployments/docker-compose.yml
+)
+
+// minJWTSecretBytes is the smallest key HS256 should be used with (RFC 7518).
+const minJWTSecretBytes = 32
+
+// Needs says which sensitive settings a binary uses. It is held only to those.
+type Needs struct {
+	JWTSecret     bool // signs and verifies login tokens
+	Database      bool // connects to PostgreSQL when database.url is set
+	CredentialKey bool // reads or writes exchange credentials
+}
+
+// CheckStartup returns why a binary with these needs must not start, naming
+// every setting at fault and never its value. Call it before connecting to
+// anything.
+func (c *Config) CheckStartup(needs Needs) error {
+	switch c.Env {
+	case EnvDev:
+		return nil
+	case EnvCI, EnvProd:
+	default:
+		return fmt.Errorf("GEMBO_ENV must be %s, %s or %s, not %q", EnvDev, EnvCI, EnvProd, c.Env)
+	}
+
+	var errs []error
+	if needs.JWTSecret {
+		errs = append(errs, checkJWTSecret(c.Auth.JWTSecret))
+	}
+	if needs.Database && c.Database.URL != "" {
+		errs = append(errs, checkDatabaseURL(c.Database.URL))
+	}
+	if needs.CredentialKey {
+		errs = append(errs, checkCredentialKey(c.Security.CredentialsEncryptionKeyBase64))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return c.refusal(err)
+	}
+	return nil
+}
+
+// storedCredentials is what CheckStoredCredentials reads from the database.
+type storedCredentials interface {
+	CountUnencryptedExchangeCredentials(ctx context.Context) (int, error)
+}
+
+// CheckStoredCredentials returns an error when, outside EnvDev, the database
+// holds an exchange credential that is not encrypted, or cannot be asked. Call
+// it after the migrations.
+func (c *Config) CheckStoredCredentials(ctx context.Context, db storedCredentials) error {
+	if c.Env == EnvDev {
+		return nil
+	}
+	n, err := db.CountUnencryptedExchangeCredentials(ctx)
+	if err != nil {
+		return fmt.Errorf("check stored exchange credentials: %w", err)
+	}
+	if n > 0 {
+		return c.refusal(fmt.Errorf("exchange_credentials has %d row(s) not encrypted (%s): "+
+			"delete them, or save them again through a dev api that has CREDENTIALS_ENCRYPTION_KEY_BASE64",
+			n, security.EncryptedPrefix))
+	}
+	return nil
+}
+
+// refusal says which environment an unsafe setting was found in.
+func (c *Config) refusal(err error) error {
+	return fmt.Errorf("unsafe with GEMBO_ENV=%s (%s is for local development only): %w", c.Env, EnvDev, err)
+}
+
+func checkJWTSecret(secret string) error {
+	switch {
+	case secret == "" || secret == devJWTSecret:
+		return errors.New("AUTH_JWT_SECRET is not set, or has the development value")
+	case len(secret) < minJWTSecretBytes:
+		return fmt.Errorf("AUTH_JWT_SECRET is shorter than %d bytes", minJWTSecretBytes)
+	}
+	return nil
+}
+
+func checkDatabaseURL(url string) error {
+	parsed, err := pgconn.ParseConfig(url)
+	if err != nil {
+		// Not wrapped: the parser quotes the URL, which holds the password.
+		return errors.New("DATABASE_URL cannot be parsed")
+	}
+	if parsed.Password == devDatabasePassword {
+		return errors.New("DATABASE_URL has the development password")
+	}
+	return nil
+}
+
+func checkCredentialKey(key string) error {
+	if key == "" {
+		return errors.New("CREDENTIALS_ENCRYPTION_KEY_BASE64 is not set")
+	}
+	if _, err := security.NewCredentialCipherFromBase64(key); err != nil {
+		return fmt.Errorf("CREDENTIALS_ENCRYPTION_KEY_BASE64: %w", err)
+	}
+	return nil
+}

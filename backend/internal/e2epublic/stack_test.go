@@ -16,11 +16,11 @@ func TestChildEnvInheritsNoCredentials(t *testing.T) {
 		"BYBIT_API_KEY=real-key", "BYBIT_API_SECRET=real-secret", "OKX_API_PASSPHRASE=real-pass",
 		"DATABASE_URL=postgres://prod/db", "CREDENTIALS_ENCRYPTION_KEY_BASE64=abc",
 		"AUTH_JWT_SECRET=operator-secret", "REDIS_ADDR=prod-redis:6379", "REDIS_PASSWORD=pw",
-		"EXCHANGES=okx,binance", "CONFIG_PATH=/etc/prod.yaml", "SERVER_PORT=1",
+		"EXCHANGES=okx,binance", "CONFIG_PATH=/etc/prod.yaml", "SERVER_PORT=1", "GEMBO_ENV=dev",
 	}
 	cfg := StackConfig{Exchange: "bybit", Policy: DefaultSpec("bybit").Policy()}
 
-	env := ChildEnv(parent, cfg, "127.0.0.1:7000", "127.0.0.1", 7001, 7002, "ephemeral", "/abs/config.yaml")
+	env := ChildEnv(parent, cfg, "127.0.0.1:7000", "127.0.0.1", 7001, 7002, "ephemeral", "ephemeral-key", "/abs/config.yaml")
 
 	got := map[string]string{}
 	for _, kv := range env {
@@ -31,7 +31,7 @@ func TestChildEnvInheritsNoCredentials(t *testing.T) {
 		got[k] = v
 	}
 	for _, leaked := range []string{"BYBIT_API_KEY", "BYBIT_API_SECRET", "OKX_API_PASSPHRASE", "DATABASE_URL",
-		"CREDENTIALS_ENCRYPTION_KEY_BASE64", "REDIS_PASSWORD"} {
+		"REDIS_PASSWORD"} {
 		if _, ok := got[leaked]; ok {
 			t.Errorf("%s leaked into the child environment", leaked)
 		}
@@ -39,6 +39,7 @@ func TestChildEnvInheritsNoCredentials(t *testing.T) {
 	want := map[string]string{
 		"EXCHANGES": "bybit", "REDIS_ADDR": "127.0.0.1:7000", "SERVER_HOST": "127.0.0.1", "SERVER_PORT": "7001",
 		"PPROF_ADDR": "127.0.0.1:7002", "AUTH_JWT_SECRET": "ephemeral", "CONFIG_PATH": "/abs/config.yaml",
+		"GEMBO_ENV": "ci", "CREDENTIALS_ENCRYPTION_KEY_BASE64": "ephemeral-key",
 		"PATH": "/usr/bin", "HOME": "/home/op", "HTTPS_PROXY": "http://proxy:3128",
 		"QUOTE_MAX_TICKER_AGE": "10s", "QUOTE_MAX_FUNDING_AGE": "2m30s", "QUOTE_MAX_FUTURE_SKEW": "2s",
 	}
