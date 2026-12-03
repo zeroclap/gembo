@@ -40,6 +40,11 @@ func main() {
 
 	log := logger.New(cfg.Log)
 
+	if err := cfg.CheckStartup(config.Needs{Database: true, CredentialKey: true}); err != nil {
+		log.Error("refusing to start", "error", err)
+		os.Exit(1)
+	}
+
 	rc := goredis.NewClient(&goredis.Options{
 		Addr:     cfg.Redis.Addr,
 		Password: cfg.Redis.Password,
@@ -79,6 +84,10 @@ func main() {
 
 	if err := ps.RunMigrations(); err != nil {
 		log.Error("postgres migrations", "error", err)
+		os.Exit(1)
+	}
+	if err := cfg.CheckStoredCredentials(ctx, ps); err != nil {
+		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}
 	log.Info("postgres connected and migrated")

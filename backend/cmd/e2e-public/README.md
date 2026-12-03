@@ -17,7 +17,8 @@ credentials, no Postgres, and no `.env`.
 ## What it does
 
 1. Starts a throwaway `redis-server` plus the real `market-data-collector` and
-   `api` binaries on loopback ports, with a random `AUTH_JWT_SECRET` per run.
+   `api` binaries on loopback ports with `GEMBO_ENV=ci`, and a random
+   `AUTH_JWT_SECRET` and credential key per run.
 2. Mints a JWT with that secret (the API runs without Postgres, so there is no
    login) and polls the API for a bounded window (`-window`, default 60 s live,
    10 s replay).
@@ -149,8 +150,10 @@ makes the replay collector exit; it never falls back to live data.
   operator's shell never reach them (`TestChildEnvInheritsNoCredentials`).
 * They run in an empty temporary working directory, so `godotenv.Load()` cannot
   pick up a developer's `.env`.
-* The JWT secret is random per run, never printed, and the API is not started
-  with a database, so there is nothing to log in to.
+* The JWT secret and the credential key are random per run, never printed, and
+  the API is not started with a database, so there is nothing to log in to.
+* `GEMBO_ENV=ci` applies the production startup checks, so a passing run also
+  shows that the collector and the API start when fully configured.
 
 ## Tests
 

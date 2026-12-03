@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/security"
 )
 
 func (s *Store) encryptCredentialValue(value string) (string, error) {
@@ -183,6 +184,24 @@ func (s *Store) ListExchangeCredentials(ctx context.Context) ([]domain.ExchangeC
 		return []domain.ExchangeCredential{}, nil
 	}
 	return creds, nil
+}
+
+// CountUnencryptedExchangeCredentials returns how many exchange credentials,
+// across users, have a key, secret or passphrase stored as given.
+func (s *Store) CountUnencryptedExchangeCredentials(ctx context.Context) (int, error) {
+	// An empty or null field holds nothing: Encrypt leaves it empty.
+	const q = `
+		SELECT count(*)
+		FROM exchange_credentials
+		WHERE (api_key <> '' AND NOT starts_with(api_key, $1))
+			OR (api_secret <> '' AND NOT starts_with(api_secret, $1))
+			OR (passphrase <> '' AND NOT starts_with(passphrase, $1))`
+
+	var n int
+	if err := s.pool.QueryRow(ctx, q, security.EncryptedPrefix).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count unencrypted exchange credentials: %w", err)
+	}
+	return n, nil
 }
 
 // GetExchangeCredentialByID returns a credential by id scoped to a user.

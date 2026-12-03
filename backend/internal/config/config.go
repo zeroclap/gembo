@@ -15,6 +15,9 @@ import (
 
 // Config is the top-level configuration for gembo.
 type Config struct {
+	// Env is not read from YAML: configs/config.yaml is committed and copied
+	// into every image, so it must not be able to relax the startup checks.
+	Env             Env                   `yaml:"-"`
 	Server          ServerConfig          `yaml:"server"`
 	Redis           RedisConfig           `yaml:"redis"`
 	Database        DatabaseConfig        `yaml:"database"`
@@ -62,8 +65,9 @@ type SecurityConfig struct {
 
 // AuthConfig holds authentication settings.
 type AuthConfig struct {
-	// JWTSecret is the HMAC secret used to sign and verify JWT tokens.
-	// Defaults to a static dev value; always override in production via AUTH_JWT_SECRET.
+	// JWTSecret is the HMAC secret used to sign and verify JWT tokens. It
+	// defaults to a development value that only GEMBO_ENV=dev accepts; set it
+	// with AUTH_JWT_SECRET.
 	JWTSecret string        `yaml:"jwt_secret"`
 	TokenTTL  time.Duration `yaml:"token_ttl"`
 }
@@ -149,8 +153,9 @@ type LogConfig struct {
 // defaults returns a Config populated with sensible defaults.
 func defaults() Config {
 	return Config{
+		Env: EnvProd,
 		Auth: AuthConfig{
-			JWTSecret: "gembo-dev-secret-change-in-production",
+			JWTSecret: devJWTSecret,
 			TokenTTL:  24 * time.Hour,
 		},
 		Server: ServerConfig{
@@ -214,6 +219,9 @@ func Load(path string) (*Config, error) {
 
 // applyEnv overlays environment variables onto cfg.
 func applyEnv(cfg *Config) {
+	if v := os.Getenv("GEMBO_ENV"); v != "" {
+		cfg.Env = Env(v)
+	}
 	if v := os.Getenv("SERVER_HOST"); v != "" {
 		cfg.Server.Host = v
 	}

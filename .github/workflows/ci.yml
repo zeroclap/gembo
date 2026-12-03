@@ -36,6 +36,20 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # A throwaway database for the tests that need PostgreSQL; they skip
+    # without GEMBO_TEST_DATABASE_URL.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-throwaway
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -54,6 +68,8 @@ jobs:
         run: go vet ./...
       - name: go test -race
         working-directory: backend
+        env:
+          GEMBO_TEST_DATABASE_URL: postgres://postgres:ci-throwaway@localhost:5432/postgres?sslmode=disable
         run: go test -race ./...
       - name: reconnect reproduction (without -race)
         working-directory: backend
@@ -83,8 +99,8 @@ jobs:
   # Deterministic end-to-end check of the public market-data pipeline (issue
   # #7): real redis-server, market-data-collector and api, fed from the fixtures
   # recorded by the integration tests instead of the network. No exchange or
-  # account credentials, no Postgres, a random JWT secret per run. It replays
-  # every venue that has a recording (issue #27: a venue joins when its
+  # account credentials, no Postgres, random secrets per run, GEMBO_ENV=ci. It
+  # replays every venue that has a recording (issue #27: a venue joins when its
   # recording is committed; see e2e-public-replay-all in the Makefile). The job
   # name still says Bybit only so that a branch protection rule requiring this
   # check keeps matching. The live counterpart runs on the non-US egress job

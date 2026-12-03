@@ -3,8 +3,8 @@
 // funding rates) correct and fresh right now, as served by gembo?
 //
 // It starts Redis, market-data-collector and api with no exchange or account
-// credentials and no Postgres, with a random ephemeral AUTH_JWT_SECRET. It
-// lets data flow for a bounded window and checks what the API serves. See
+// credentials and no Postgres, with GEMBO_ENV=ci and random ephemeral secrets.
+// It lets data flow for a bounded window and checks what the API serves. See
 // `e2e-public -h`, README.md next to this file, and `make e2e-public`.
 package main
 
@@ -31,7 +31,7 @@ var commit = "unknown"
 const usageText = `e2e-public: is the exchange's public perpetual market data correct and fresh right now?
 
 Starts Redis, market-data-collector and api (no exchange or account
-credentials, no Postgres, a random AUTH_JWT_SECRET per run), lets data flow for
+credentials, no Postgres, GEMBO_ENV=ci, random secrets per run), lets data flow for
 a bounded window, and checks what the API serves:
 
   markets   each required symbol is present, an active perpetual, with contract

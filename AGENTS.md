@@ -58,6 +58,8 @@ The CLI tools `exchange-probe`, `e2e-public`, `reconnect-check`, `private-smoke`
 
 The replay collector that `make e2e-public MODE=replay` uses is built with the `e2ereplay` build tag (`internal/exchanges/replay_on.go`) and exists only as `bin/e2e/market-data-collector-replay`. No production build, `make build` target or Docker image may include it; do not add that tag anywhere else.
 
+Tests that need PostgreSQL skip unless `GEMBO_TEST_DATABASE_URL` is set to a `postgres://` URL on a server where they may create and drop databases. CI sets it. For a throwaway server: `docker run --rm -p 5432:5432 -e POSTGRES_PASSWORD=throwaway postgres:17-alpine`.
+
 **Running a single test:**
 ```bash
 go test -run TestFunctionName ./internal/path/to/package/...
@@ -207,6 +209,7 @@ Flat config (`eslint.config.mjs`): `eslint-config-next/core-web-vitals` + `eslin
 ## Security
 
 - Never commit secrets, API keys, or credentials
+- `GEMBO_ENV` (`dev` | `ci` | `prod`, unset means `prod`) is read from the environment only. Every service binary calls `config.CheckStartup` before it connects to anything, naming in `config.Needs` what it uses; one that reads the database also calls `CheckStoredCredentials` after the migrations. A new secret gets its check there, with a refusal test for each binary that uses it (`internal/pkg/startuptest`). Only `dev` accepts development values
 - `configs/config.yaml` is committed and holds non-secret defaults only. Exchange API credentials are **DB-only**, stored in the `exchange_credentials` table (encrypted at rest via `security.credentials_encryption_key_base64` / `CREDENTIALS_ENCRYPTION_KEY_BASE64`) — never in `.env` or `config.yaml`. See `backend/.env.example`. The one exception is `private-smoke`, which has no database: the CI job passes it the test accounts' keys from Secret Manager as environment variables.
 - Use `joho/godotenv` for `.env` loading in development
 - This repository is public. In issues, PRs, comments, commit messages, and files, reference only this repository's issues, PRs, files, and CI runs; never mention or link to private repositories, external automation, or their run logs

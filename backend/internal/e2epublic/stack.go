@@ -3,6 +3,7 @@ package e2epublic
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -110,9 +111,11 @@ func filterEnv(parent []string) []string {
 
 // ChildEnv builds the environment of the collector and API from scratch: the
 // passthrough variables of parent plus the explicit settings below. Nothing
-// else is inherited.
-func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPort, pprofPort int, jwtSecret, configPath string) []string {
+// else is inherited. GEMBO_ENV=ci holds the processes to the same startup
+// checks as production, so a run also shows that they start when configured.
+func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPort, pprofPort int, jwtSecret, credentialKey, configPath string) []string {
 	return append(filterEnv(parent),
+		"GEMBO_ENV=ci",
 		"EXCHANGES="+cfg.Exchange,
 		"CONFIG_PATH="+configPath,
 		"REDIS_ADDR="+redisAddr,
@@ -120,6 +123,7 @@ func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPo
 		"SERVER_PORT="+strconv.Itoa(apiPort),
 		"PPROF_ADDR="+net.JoinHostPort(apiHost, strconv.Itoa(pprofPort)),
 		"AUTH_JWT_SECRET="+jwtSecret,
+		"CREDENTIALS_ENCRYPTION_KEY_BASE64="+credentialKey,
 		"LOG_LEVEL=info",
 		"LOG_FORMAT=json",
 		"QUOTE_MAX_TICKER_AGE="+cfg.Policy.MaxTickerAge.String(),
@@ -129,8 +133,8 @@ func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPo
 }
 
 // StartStack starts Redis, the collector and the API on loopback ports, with
-// an ephemeral random JWT secret, and waits until the API answers. The caller
-// must Stop it.
+// an ephemeral random JWT secret and credential key, and waits until the API
+// answers. The caller must Stop it.
 func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if cfg.Mode != ModeLive && cfg.Mode != ModeReplay {
 		return nil, fmt.Errorf("e2e start stack: unknown mode %q", cfg.Mode)
@@ -209,6 +213,10 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if err != nil {
 		return fail(err)
 	}
+	credentialKey, err := randomBase64(32)
+	if err != nil {
+		return fail(err)
+	}
 
 	redisProc, err := startProc("redis", redisPath, []string{
 		"--port", strconv.Itoa(redisPort), "--bind", "127.0.0.1",
@@ -229,7 +237,7 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		return fail(fmt.Errorf("e2e start stack: redis did not become ready: %w\n%s", err, redisProc.tail.String()))
 	}
 
-	env := ChildEnv(cfg.ParentEnv, cfg, redisAddr, "127.0.0.1", apiPort, pprofPort, secret, configPath)
+	env := ChildEnv(cfg.ParentEnv, cfg, redisAddr, "127.0.0.1", apiPort, pprofPort, secret, credentialKey, configPath)
 	collectorEnv := env
 	if cfg.Mode == ModeReplay {
 		collectorEnv = append(append([]string(nil), env...), "GEMBO_E2E_REPLAY_DIR="+fixtures)
@@ -311,11 +319,21 @@ func (s *Stack) Stop() {
 }
 
 func randomHex(n int) (string, error) {
+	b, err := randomBytes(n)
+	return hex.EncodeToString(b), err
+}
+
+func randomBase64(n int) (string, error) {
+	b, err := randomBytes(n)
+	return base64.StdEncoding.EncodeToString(b), err
+}
+
+func randomBytes(n int) ([]byte, error) {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("e2e random secret: %w", err)
+		return nil, fmt.Errorf("e2e random secret: %w", err)
 	}
-	return hex.EncodeToString(b), nil
+	return b, nil
 }
 
 // freePort asks the kernel for an unused loopback port. There is a small

@@ -40,6 +40,11 @@ func main() {
 
 	log := logger.New(cfg.Log)
 
+	if err := cfg.CheckStartup(config.Needs{}); err != nil {
+		log.Error("refusing to start", "error", err)
+		os.Exit(1)
+	}
+
 	rc := goredis.NewClient(&goredis.Options{
 		Addr:     cfg.Redis.Addr,
 		Password: cfg.Redis.Password,
