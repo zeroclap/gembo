@@ -1,0 +1,218 @@
+# Who can get at the private CI's keys, logs and network (issue #72). Offline:
+# the provider is mocked, so this needs no credentials and changes nothing.
+#
+#   terraform init -backend=false && terraform test
+
+mock_provider "google" {}
+
+# Values the cloud would assign, fixed so that the assertions can tell the two
+# accounts apart.
+override_resource {
+  target = google_service_account.workflow
+  values = {
+    email = "ci-private-workflow@test-project.iam.gserviceaccount.com"
+    name  = "projects/test-project/serviceAccounts/ci-private-workflow@test-project.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
+  target = google_service_account.job
+  values = {
+    email = "ci-private-job@test-project.iam.gserviceaccount.com"
+    name  = "projects/test-project/serviceAccounts/ci-private-job@test-project.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
+  target = google_iam_workload_identity_pool.github
+  values = {
+    name = "projects/1/locations/global/workloadIdentityPools/ci-private"
+  }
+}
+
+override_resource {
+  target = google_compute_address.egress
+  values = {
+    address   = "203.0.113.10"
+    self_link = "projects/test-project/regions/europe-west1/addresses/ci-private-egress"
+  }
+}
+
+override_resource {
+  target = google_compute_subnetwork.ci_private
+  values = {
+    id = "projects/test-project/regions/europe-west1/subnetworks/ci-private"
+  }
+}
+
+override_resource {
+  target = google_logging_project_bucket_config.ci_private
+  values = {
+    id = "projects/test-project/locations/europe-west1/buckets/ci-private"
+  }
+}
+
+variables {
+  project_id = "test-project"
+  image      = "example.invalid/private-smoke:test"
+}
+
+run "only_an_approved_job_or_the_workflow_on_main_gets_in" {
+  command = apply
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository_id == \"1444947199\" && assertion.repository == \"zeroclap/gembo\" && ((has(assertion.environment) && assertion.environment == \"ci-private\") || (assertion.ref == \"refs/heads/main\" && assertion.workflow_ref == \"zeroclap/gembo/.github/workflows/ci-private.yml@refs/heads/main\"))"
+    error_message = "A run that is neither approved nor ci-private.yml on main could get the workflow account."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.wif_binding.service_account_id == google_service_account.workflow.name && google_service_account_iam_member.wif_binding.member == "principalSet://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/ci-private/attribute.repository/zeroclap/gembo"
+    error_message = "GitHub must get the workflow account, through the private CI's own pool."
+  }
+}
+
+run "workflow_account_is_held_to_its_own_job_repository_and_job_account" {
+  command = apply
+
+  assert {
+    condition     = google_cloud_run_v2_job_iam_member.workflow_run_developer.name == "ci-private" && google_cloud_run_v2_job_iam_member.workflow_run_developer.role == "roles/run.developer" && google_cloud_run_v2_job_iam_member.workflow_run_developer.member == "serviceAccount:ci-private-workflow@test-project.iam.gserviceaccount.com"
+    error_message = "run.developer belongs to the workflow account, on the private job."
+  }
+
+  assert {
+    condition     = google_artifact_registry_repository.ci_private.repository_id == "ci-private" && google_artifact_registry_repository_iam_member.workflow_writer.repository == google_artifact_registry_repository.ci_private.name && google_artifact_registry_repository_iam_member.workflow_writer.role == "roles/artifactregistry.writer"
+    error_message = "The workflow account pushes to the private CI's own repository."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.workflow_acts_as_job.service_account_id == google_service_account.job.name && google_service_account_iam_member.workflow_acts_as_job.role == "roles/iam.serviceAccountUser" && google_service_account_iam_member.workflow_acts_as_job.member == "serviceAccount:ci-private-workflow@test-project.iam.gserviceaccount.com"
+    error_message = "The workflow account acts as the job account only."
+  }
+}
+
+run "only_the_job_account_reads_the_keys" {
+  command = apply
+
+  assert {
+    condition = toset([for s in google_secret_manager_secret.key : s.secret_id]) == toset([
+      "ci-private-binance-api-key",
+      "ci-private-binance-api-secret",
+      "ci-private-bybit-api-key",
+      "ci-private-bybit-api-secret",
+      "ci-private-okx-api-key",
+      "ci-private-okx-api-passphrase",
+      "ci-private-okx-api-secret",
+    ])
+    error_message = "There must be one secret for each of the seven keys."
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret_iam_member.job_reads_key) == 7 && alltrue([for m in google_secret_manager_secret_iam_member.job_reads_key : m.role == "roles/secretmanager.secretAccessor" && m.member == "serviceAccount:ci-private-job@test-project.iam.gserviceaccount.com"])
+    error_message = "Every secret is readable by the job account, and only by it."
+  }
+}
+
+run "no_key_is_mounted_until_a_venue_is_listed" {
+  command = apply
+
+  assert {
+    condition     = length(google_cloud_run_v2_job.ci_private.template[0].template[0].containers[0].env) == 0
+    error_message = "A secret has no value until the owner adds one, so the job must not refer to it yet."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].containers[0].args == tolist(["-expect-ip=203.0.113.10"])
+    error_message = "The job must check that it leaves from the reserved address."
+  }
+}
+
+run "listed_venues_get_their_own_keys_only" {
+  command = apply
+
+  variables {
+    venues = ["bybit", "okx"]
+  }
+
+  assert {
+    condition = tomap({ for e in google_cloud_run_v2_job.ci_private.template[0].template[0].containers[0].env : e.name => e.value_source[0].secret_key_ref[0].secret }) == tomap({
+      CI_BYBIT_API_KEY      = "ci-private-bybit-api-key"
+      CI_BYBIT_API_SECRET   = "ci-private-bybit-api-secret"
+      CI_OKX_API_KEY        = "ci-private-okx-api-key"
+      CI_OKX_API_SECRET     = "ci-private-okx-api-secret"
+      CI_OKX_API_PASSPHRASE = "ci-private-okx-api-passphrase"
+    })
+    error_message = "Each listed venue's variables must come from its own secrets, and no others are mounted."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].containers[0].args == tolist(["-expect-ip=203.0.113.10", "-exchanges=bybit,okx"])
+    error_message = "The job must check the address and read the listed venues."
+  }
+}
+
+run "unknown_venue_is_refused" {
+  command = plan
+
+  variables {
+    venues = ["gate"]
+  }
+
+  expect_failures = [var.venues]
+}
+
+run "venue_listed_twice_is_refused" {
+  command = plan
+
+  variables {
+    venues = ["bybit", "bybit"]
+  }
+
+  expect_failures = [var.venues]
+}
+
+run "job_leaves_only_from_the_reserved_address" {
+  command = apply
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].vpc_access[0].egress == "ALL_TRAFFIC" && google_cloud_run_v2_job.ci_private.template[0].template[0].vpc_access[0].network_interfaces[0].subnetwork == google_compute_subnetwork.ci_private.id
+    error_message = "All of the job's traffic must go into its own subnet."
+  }
+
+  assert {
+    condition     = google_compute_router_nat.ci_private.nat_ip_allocate_option == "MANUAL_ONLY" && google_compute_router_nat.ci_private.nat_ips == toset([google_compute_address.egress.self_link]) && one(google_compute_router_nat.ci_private.subnetwork).name == google_compute_subnetwork.ci_private.id
+    error_message = "The subnet must leave through the reserved address and no other."
+  }
+}
+
+run "job_runs_as_its_own_account_and_is_not_retried" {
+  command = apply
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].service_account == "ci-private-job@test-project.iam.gserviceaccount.com"
+    error_message = "Only the job account can read the keys, so the job must run as it."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].task_count == 1 && google_cloud_run_v2_job.ci_private.template[0].template[0].max_retries == 0
+    error_message = "A second task or a retry would act twice on the same accounts."
+  }
+}
+
+run "job_logs_go_to_their_own_bucket_alone" {
+  command = apply
+
+  assert {
+    condition     = google_logging_project_sink.ci_private.filter == "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"ci-private\"" && google_logging_project_sink.ci_private.destination == "logging.googleapis.com/projects/test-project/locations/europe-west1/buckets/ci-private"
+    error_message = "The job's logs must be routed to its own bucket."
+  }
+
+  assert {
+    condition     = google_logging_project_exclusion.ci_private.filter == google_logging_project_sink.ci_private.filter
+    error_message = "Whatever goes to the private bucket must be kept out of _Default."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.name == "ci-private"
+    error_message = "The log filter names the job; they must match."
+  }
+}

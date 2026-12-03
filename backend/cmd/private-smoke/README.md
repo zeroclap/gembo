@@ -10,7 +10,7 @@ place, change or cancel anything.
 
 ```
 private-smoke [-exchanges bybit,binance,okx] [-symbol BTC/USDT:USDT]
-              [-timeout 1m] [-expect-ip ADDRESS] [-ip-url URL]
+              [-timeout 1m] [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
 ```
 
 Build the image with `make docker-build-private-smoke` (from `backend/`).
@@ -39,10 +39,14 @@ binance credentials fail
 
 | Line | `fail` means |
 |---|---|
-| `egress_ip` | Only with `-expect-ip`. The public IP is another one, or could not be read. Nothing else runs, so no key is used. |
+| `egress_ip` | Only with `-expect-ip`. For all of `-ip-wait`, the public IP was another one or could not be read. Nothing else runs, so no key is used. |
 | `<venue> credentials` | A variable is missing or empty. The venue is not called. |
 | `<venue> balance` | The balance read returned an error or overran `-timeout`. |
 | `<venue> position` | The same, for the position read of `-symbol`. No open position is a normal answer. |
+
+The egress check keeps asking until it sees the expected address, because a
+job behind a VPC network can start before it can reach anything. No key is used
+before then.
 
 Exit code: 0 when every line says `ok`, 1 when any says `fail`, 2 for a bad
 command line.

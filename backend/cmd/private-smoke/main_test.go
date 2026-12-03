@@ -253,8 +253,7 @@ func TestRunEgressIP(t *testing.T) {
 				opened = true
 				return fakeReader{}, nil
 			}
-			o := testOptions("bybit")
-			o.expectIP, o.ipURL = net.ParseIP(expected), srv.URL
+			o := egressOptions(expected, srv.URL, 200*time.Millisecond)
 
 			var out strings.Builder
 			passed := run(context.Background(), o, lookup(allKeys()), open, &out)
@@ -273,6 +272,54 @@ func TestRunEgressIP(t *testing.T) {
 	}
 }
 
+// egressOptions checks the egress address with pauses short enough for a test.
+func egressOptions(ip, url string, wait time.Duration) options {
+	o := testOptions("bybit")
+	o.expectIP, o.ipURL = net.ParseIP(ip), url
+	o.ipWait, o.ipAttempt, o.ipPause = wait, time.Second, 5*time.Millisecond
+	return o
+}
+
+// A job's network can come up after the job has started, so the check keeps
+// asking: a request that hangs, an error and another address are all passed
+// over, and the keys are used once the expected address is seen.
+func TestRunWaitsForTheEgressIP(t *testing.T) {
+	const expected = "203.0.113.7"
+	release := make(chan struct{})
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch asked.Add(1) {
+		case 1:
+			<-release
+		case 2:
+			w.WriteHeader(http.StatusBadGateway)
+		case 3:
+			_, _ = io.WriteString(w, "203.0.113.8")
+		default:
+			_, _ = io.WriteString(w, expected)
+		}
+	}))
+	defer srv.Close()
+	defer close(release) // before Close, which waits for the hanging request
+
+	open := func(domain.ExchangeCredential) (reader, error) {
+		if n := asked.Load(); n < 4 {
+			t.Errorf("key used after %d answers, before the expected address", n)
+		}
+		return fakeReader{}, nil
+	}
+	o := egressOptions(expected, srv.URL, 30*time.Second)
+	o.ipAttempt = 100 * time.Millisecond
+
+	var out strings.Builder
+	if !run(context.Background(), o, lookup(allKeys()), open, &out) {
+		t.Error("run failed")
+	}
+	if want := "egress_ip ok\nbybit balance ok\nbybit position ok\n"; out.String() != want {
+		t.Errorf("output %q, want %q", out.String(), want)
+	}
+}
+
 func TestParseFlags(t *testing.T) {
 	o, err := parseFlags(nil, io.Discard)
 	if err != nil {
@@ -282,12 +329,15 @@ func TestParseFlags(t *testing.T) {
 		o.symbol != defaultSymbol || o.timeout != defaultTimeout || o.expectIP != nil {
 		t.Errorf("defaults: %+v", o)
 	}
+	if o.ipWait != defaultIPWait || o.ipAttempt != defaultIPAttempt || o.ipPause != defaultIPPause {
+		t.Errorf("egress check defaults: %+v", o)
+	}
 
-	o, err = parseFlags([]string{"-exchanges", " okx ,bybit", "-expect-ip", "203.0.113.7"}, io.Discard)
+	o, err = parseFlags([]string{"-exchanges", " okx ,bybit", "-expect-ip", "203.0.113.7", "-ip-wait", "5s"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(o.exchanges, []string{"okx", "bybit"}) || !o.expectIP.Equal(net.ParseIP("203.0.113.7")) {
+	if !slices.Equal(o.exchanges, []string{"okx", "bybit"}) || !o.expectIP.Equal(net.ParseIP("203.0.113.7")) || o.ipWait != 5*time.Second {
 		t.Errorf("flags: %+v", o)
 	}
 

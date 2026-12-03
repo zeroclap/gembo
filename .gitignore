@@ -40,7 +40,7 @@ backend/account-data-collector
 backend/arbitrage-worker
 backend/position-manager
 
-# Terraform (infra/ci-egress)
+# Terraform (infra/)
 **/.terraform/
 *.tfstate
 *.tfstate.*
