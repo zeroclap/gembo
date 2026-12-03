@@ -2,7 +2,7 @@
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
         tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
         reconnect-check \
-        docker-build docker-build-ci-egress-probe docker-build-e2e-public \
+        docker-build docker-build-ci-egress-probe docker-build-e2e-public docker-build-private-smoke \
         up down
 
 BIN_DIR  := bin
@@ -164,6 +164,11 @@ docker-build-ci-egress-probe:
 # .github/workflows/e2e-live.yml). Not part of docker-build/docker-up.
 docker-build-e2e-public:
 	docker build --platform=linux/amd64 -f deployments/Dockerfile --target e2e-public --build-arg COMMIT=$(COMMIT) -t gembo-e2e-public:latest .
+
+# The read-only check of the CI test accounts (issue #72, see
+# cmd/private-smoke/README.md). Not part of docker-build/docker-up.
+docker-build-private-smoke:
+	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-smoke -t gembo-private-smoke:latest .
 
 # ---- dev: full stack (infra + services) --------------------------------
 

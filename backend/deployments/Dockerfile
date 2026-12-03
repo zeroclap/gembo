@@ -57,6 +57,12 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags="-s -w" -o /out/exchange-probe ./cmd/exchange-probe
 
+# private-smoke (issue #72) is the read-only check of the CI test accounts.
+FROM deps AS build-private-smoke
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags="-s -w" -o /out/private-smoke ./cmd/private-smoke
+
 # e2e-public (issue #7) runs the real collector and API with a throwaway Redis
 # against the live exchange, so it needs all three binaries. The replay
 # collector (build tag e2ereplay) is deliberately never built here: nothing in
@@ -104,6 +110,12 @@ FROM gcr.io/distroless/static-debian12 AS exchange-probe
 COPY --from=build-exchange-probe /out/exchange-probe /exchange-probe
 COPY configs/config.yaml /configs/config.yaml
 ENTRYPOINT ["/exchange-probe"]
+
+# Reads the CI test accounts (issue #72). Its keys arrive as environment
+# variables when it runs; the image holds none, and no config file.
+FROM gcr.io/distroless/static-debian12:nonroot AS private-smoke
+COPY --from=build-private-smoke /out/private-smoke /private-smoke
+ENTRYPOINT ["/private-smoke"]
 
 # Runs as the live e2e job on the non-US egress runner (issue #7). It starts
 # its own throwaway Redis, so the image carries redis-server. No exchange or

@@ -1,0 +1,64 @@
+# private-smoke
+
+The read-only check of the CI test accounts (issue #72): it reads each venue's
+balance and one position, and prints only `ok` or `fail`.
+
+It uses the same adapter constructor and reads as Gembo's services. It cannot
+place, change or cancel anything.
+
+## Use
+
+```
+private-smoke [-exchanges bybit,binance,okx] [-symbol BTC/USDT:USDT]
+              [-timeout 1m] [-expect-ip ADDRESS] [-ip-url URL]
+```
+
+Build the image with `make docker-build-private-smoke` (from `backend/`).
+
+Keys come from these environment variables, set by the job from its secrets.
+No `.env` or config file is read, and the image holds no key.
+
+| Venue | Variables |
+|---|---|
+| bybit | `CI_BYBIT_API_KEY`, `CI_BYBIT_API_SECRET` |
+| binance | `CI_BINANCE_API_KEY`, `CI_BINANCE_API_SECRET` |
+| okx | `CI_OKX_API_KEY`, `CI_OKX_API_SECRET`, `CI_OKX_API_PASSPHRASE` |
+
+Only the CI sub-accounts' keys (issue #72) go in these variables.
+
+## Output
+
+One line per check:
+
+```
+egress_ip ok
+bybit balance ok
+bybit position ok
+binance credentials fail
+```
+
+| Line | `fail` means |
+|---|---|
+| `egress_ip` | Only with `-expect-ip`. The public IP is another one, or could not be read. Nothing else runs, so no key is used. |
+| `<venue> credentials` | A variable is missing or empty. The venue is not called. |
+| `<venue> balance` | The balance read returned an error or overran `-timeout`. |
+| `<venue> position` | The same, for the position read of `-symbol`. No open position is a normal answer. |
+
+Exit code: 0 when every line says `ok`, 1 when any says `fail`, 2 for a bad
+command line.
+
+A `fail` gives no reason, on purpose: venue errors can carry account data.
+Anything the libraries print or log is discarded. A crash of the Go runtime
+itself would still write a stack trace to stderr, so whatever runs this should
+copy only the lines above into a public log.
+
+A `balance fail` points at the key, its permissions, its IP allowlist or the
+network. A `balance ok` with a `position fail` points at the position read.
+
+## Known failures
+
+Issue #41 found, without calling a venue, that two position reads fail on
+working accounts. Until they are fixed, expect:
+
+- `binance position fail`, whatever the account holds;
+- `okx position fail` on an account with no position in `-symbol`.
