@@ -98,8 +98,11 @@ jobs:
         if: always() && steps.execute.outputs.execution != ''
         run: |
           set -euo pipefail
+          # The runner may read the ci-egress log bucket only, so the bucket
+          # and view have to be named (infra/ci-egress/main.tf).
           gcloud logging read \
             "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=\"${{ steps.execute.outputs.execution }}\"" \
             --project "${{ vars.CI_EGRESS_PROJECT_ID }}" \
+            --bucket=ci-egress --location="${{ vars.CI_EGRESS_REGION }}" --view=_AllLogs \
             --format='value(textPayload)' \
             --order=asc
