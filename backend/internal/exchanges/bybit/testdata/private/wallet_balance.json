@@ -1,0 +1,43 @@
+{
+  "retCode": 0,
+  "retMsg": "OK",
+  "result": {
+    "list": [
+      {
+        "accountType": "UNIFIED",
+        "totalEquity": "200",
+        "totalWalletBalance": "200",
+        "totalMarginBalance": "200",
+        "totalAvailableBalance": "150",
+        "totalInitialMargin": "50",
+        "totalMaintenanceMargin": "0",
+        "totalPerpUPL": "0",
+        "accountIMRate": "0.25",
+        "accountMMRate": "0",
+        "coin": [
+          {
+            "coin": "USDT",
+            "equity": "200",
+            "walletBalance": "200",
+            "usdValue": "200",
+            "locked": "0",
+            "totalOrderIM": "0",
+            "totalPositionIM": "50",
+            "totalPositionMM": "0",
+            "unrealisedPnl": "0",
+            "cumRealisedPnl": "0",
+            "accruedInterest": "0",
+            "borrowAmount": "0",
+            "availableToWithdraw": "",
+            "availableToBorrow": "",
+            "bonus": "0",
+            "collateralSwitch": true,
+            "marginCollateral": true
+          }
+        ]
+      }
+    ]
+  },
+  "retExtInfo": {},
+  "time": 1700000000000
+}

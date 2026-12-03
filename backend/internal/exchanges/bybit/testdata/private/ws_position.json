@@ -1,0 +1,29 @@
+{
+  "id": "1",
+  "topic": "position",
+  "creationTime": 1700000000000,
+  "data": [
+    {
+      "positionIdx": 0,
+      "riskId": 1,
+      "symbol": "BTCUSDT",
+      "side": "Sell",
+      "size": "0.004",
+      "positionValue": "950",
+      "tradeMode": 0,
+      "positionStatus": "Normal",
+      "adlRankIndicator": 2,
+      "leverage": "2",
+      "markPrice": "95200",
+      "liqPrice": "141000",
+      "positionIM": "475.5",
+      "positionMM": "4.7",
+      "unrealisedPnl": "-2",
+      "cumRealisedPnl": "-0.5",
+      "createdTime": "1700000000000",
+      "updatedTime": "1700000000000",
+      "entryPrice": "95000",
+      "category": "linear"
+    }
+  ]
+}

@@ -59,6 +59,10 @@ jobs:
         working-directory: backend
         # Excluded from the -race run: it provokes CCXT's own teardown races.
         run: go test -count=1 -run TestTickersResumeAfterRepeatedOutages ./internal/exchanges/gate/
+      - name: private position streams (without -race)
+        working-directory: backend
+        # Excluded from the -race run: CCXT's WebSocket client races on its own state.
+        run: go test -count=1 -run PositionStream ./internal/exchanges/bybit/ ./internal/exchanges/binance/ ./internal/exchanges/okx/
       - name: go mod tidy check
         working-directory: backend
         run: |

@@ -1,0 +1,23 @@
+{
+  "code": "0",
+  "msg": "",
+  "data": [
+    {
+      "totalEq": "200",
+      "adjEq": "",
+      "uTime": "1700000000000",
+      "details": [
+        {
+          "ccy": "USDT",
+          "eq": "200",
+          "cashBal": "200",
+          "availBal": "150",
+          "availEq": "150",
+          "frozenBal": "50",
+          "ordFrozen": "0",
+          "uTime": "1700000000000"
+        }
+      ]
+    }
+  ]
+}

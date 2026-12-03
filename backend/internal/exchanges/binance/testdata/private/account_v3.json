@@ -1,0 +1,23 @@
+{
+  "totalWalletBalance": "200",
+  "totalMarginBalance": "200",
+  "availableBalance": "150",
+  "assets": [
+    {
+      "asset": "USDT",
+      "walletBalance": "200",
+      "unrealizedProfit": "0",
+      "marginBalance": "200",
+      "maintMargin": "0",
+      "initialMargin": "50",
+      "positionInitialMargin": "50",
+      "openOrderInitialMargin": "0",
+      "crossWalletBalance": "200",
+      "crossUnPnl": "0",
+      "availableBalance": "150",
+      "maxWithdrawAmount": "150",
+      "updateTime": 1700000000000
+    }
+  ],
+  "positions": []
+}

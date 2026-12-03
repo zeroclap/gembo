@@ -1,0 +1,10 @@
+{
+  "retCode": 0,
+  "retMsg": "OK",
+  "result": {
+    "orderId": "1700000000000000001",
+    "orderLinkId": ""
+  },
+  "retExtInfo": {},
+  "time": 1700000000000
+}

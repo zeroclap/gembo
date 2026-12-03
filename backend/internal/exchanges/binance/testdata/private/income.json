@@ -1,0 +1,12 @@
+[
+  {
+    "symbol": "BTCUSDT",
+    "incomeType": "FUNDING_FEE",
+    "income": "-0.09500000",
+    "asset": "USDT",
+    "info": "FUNDING_FEE",
+    "time": 1700000000000,
+    "tranId": 9689322392,
+    "tradeId": ""
+  }
+]

@@ -1,0 +1,33 @@
+{
+  "retCode": 0,
+  "retMsg": "OK",
+  "result": {
+    "category": "linear",
+    "nextPageCursor": "",
+    "list": [
+      {
+        "positionIdx": 0,
+        "riskId": 1,
+        "symbol": "BTCUSDT",
+        "side": "Sell",
+        "size": "0.010",
+        "avgPrice": "95000",
+        "positionValue": "950",
+        "tradeMode": 0,
+        "positionStatus": "Normal",
+        "adlRankIndicator": 2,
+        "leverage": "2",
+        "markPrice": "95100",
+        "liqPrice": "141000",
+        "positionIM": "475.5",
+        "positionMM": "4.7",
+        "unrealisedPnl": "-1",
+        "cumRealisedPnl": "-0.5",
+        "createdTime": "1700000000000",
+        "updatedTime": "1700000000000"
+      }
+    ]
+  },
+  "retExtInfo": {},
+  "time": 1700000000000
+}

@@ -1,0 +1,25 @@
+{
+  "retCode": 0,
+  "retMsg": "OK",
+  "result": {
+    "category": "linear",
+    "nextPageCursor": "",
+    "list": [
+      {
+        "symbol": "BTCUSDT",
+        "execId": "exec-paid",
+        "execType": "Funding",
+        "side": "Sell",
+        "execPrice": "95000",
+        "execQty": "0.010",
+        "execValue": "950",
+        "execFee": "0.095",
+        "feeRate": "0.0001",
+        "execTime": "1700000000000",
+        "feeCurrency": ""
+      }
+    ]
+  },
+  "retExtInfo": {},
+  "time": 1700000000000
+}

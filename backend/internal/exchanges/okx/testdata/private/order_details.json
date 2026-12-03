@@ -1,0 +1,32 @@
+{
+  "code": "0",
+  "msg": "",
+  "data": [
+    {
+      "instId": "BTC-USDT-SWAP",
+      "instType": "SWAP",
+      "ordId": "1700000000000000001",
+      "clOrdId": "",
+      "ordType": "market",
+      "side": "buy",
+      "posSide": "net",
+      "tdMode": "cross",
+      "sz": "0.01",
+      "px": "",
+      "accFillSz": "0.01",
+      "avgPx": "95000.5",
+      "fillPx": "95000.5",
+      "fillSz": "0.01",
+      "state": "filled",
+      "fee": "-0.00475",
+      "feeCcy": "USDT",
+      "lever": "2",
+      "pnl": "0",
+      "reduceOnly": "false",
+      "category": "normal",
+      "ccy": "",
+      "cTime": "1700000000000",
+      "uTime": "1700000000000"
+    }
+  ]
+}

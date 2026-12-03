@@ -1,0 +1,10 @@
+{
+  "retCode": 0,
+  "retMsg": "OK",
+  "result": {
+    "unifiedMarginStatus": 5,
+    "marginMode": "ISOLATED_MARGIN"
+  },
+  "retExtInfo": {},
+  "time": 1700000000000
+}

@@ -1,0 +1,30 @@
+{
+  "arg": {
+    "channel": "positions",
+    "instType": "ANY",
+    "uid": "1"
+  },
+  "data": [
+    {
+      "instType": "SWAP",
+      "instId": "BTC-USDT-SWAP",
+      "mgnMode": "isolated",
+      "posSide": "net",
+      "pos": "0",
+      "avgPx": "95000",
+      "markPx": "95100",
+      "liqPx": "141000",
+      "lever": "2",
+      "upl": "-0.01",
+      "notionalUsd": "9.51",
+      "margin": "4.75",
+      "mmr": "0.04",
+      "imr": "",
+      "mgnRatio": "100",
+      "ccy": "USDT",
+      "adl": "1",
+      "cTime": "1700000000000",
+      "uTime": "1700000000000"
+    }
+  ]
+}

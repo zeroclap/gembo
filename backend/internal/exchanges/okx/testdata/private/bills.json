@@ -1,0 +1,23 @@
+{
+  "code": "0",
+  "msg": "",
+  "data": [
+    {
+      "billId": "700000000000000001",
+      "instType": "SWAP",
+      "instId": "BTC-USDT-SWAP",
+      "ccy": "USDT",
+      "type": "8",
+      "subType": "173",
+      "pnl": "-0.095",
+      "fee": "0",
+      "balChg": "-0.095",
+      "bal": "200",
+      "sz": "0.01",
+      "mgnMode": "isolated",
+      "ordId": "",
+      "execType": "",
+      "ts": "1700000000000"
+    }
+  ]
+}
