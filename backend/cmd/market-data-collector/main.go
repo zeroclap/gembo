@@ -18,6 +18,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/pkg/hook"
 	"github.com/zeroclap/gembo/internal/pkg/hook/bullmq"
+	"github.com/zeroclap/gembo/internal/pkg/latency"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
 	marketdatacollector "github.com/zeroclap/gembo/internal/service/market-data-collector"
 	redistore "github.com/zeroclap/gembo/internal/store/redis"
@@ -71,7 +72,8 @@ func main() {
 		)
 	}
 
-	c := marketdatacollector.New(reg, st, rc, emitter, log, mf.ToDomain())
+	c := marketdatacollector.New(reg, st, rc, emitter, log, mf.ToDomain(),
+		marketdatacollector.WithLatencyLog(latency.IntervalFromEnv()))
 
 	pprofAddr := os.Getenv("PPROF_ADDR")
 	if pprofAddr == "" {

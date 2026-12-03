@@ -285,6 +285,9 @@ func buildLeg(
 		MakerFeePct:     fees.Maker.Mul(dec100),
 		TakerFeePct:     fees.Taker.Mul(dec100),
 		ContractSize:    market.ContractSize,
+
+		Quote:            domain.QuoteTimesOf(ticker),
+		FundingFetchedAt: fr.FetchedAt,
 	}
 }
 

@@ -167,3 +167,31 @@ func TestHasBook(t *testing.T) {
 		}
 	}
 }
+
+// A price update must not make a quote look newly received: that is what tells
+// the time a book took to arrive from the time of the last price (issue #33).
+func TestMergeKeepsTheReceiveTimeWithItsQuote(t *testing.T) {
+	state := make(map[string]*domain.Ticker)
+	bookAt := time.Now().UTC()
+	priceAt := bookAt.Add(3 * time.Second)
+
+	book := domain.Ticker{
+		Symbol: "BTC/USDT:USDT", Bid: decimal.NewFromInt(1), Ask: decimal.NewFromInt(2),
+		SourceTime: bookAt.Add(-time.Second), ReceivedAt: bookAt, QuoteReceivedAt: bookAt,
+	}
+	ApplyBidAskUpdate(state, book)
+
+	merged := ApplyTickerUpdate(state, domain.Ticker{
+		Symbol: "BTC/USDT:USDT", Price: decimal.NewFromInt(3),
+		SourceTime: priceAt, ReceivedAt: priceAt, QuoteReceivedAt: priceAt,
+	})
+	if !merged.ReceivedAt.Equal(priceAt) || !merged.QuoteReceivedAt.Equal(bookAt) {
+		t.Fatalf("after a price update received=%s quote_received=%s, want %s and %s",
+			merged.ReceivedAt, merged.QuoteReceivedAt, priceAt, bookAt)
+	}
+
+	book.ReceivedAt, book.QuoteReceivedAt = priceAt.Add(time.Second), priceAt.Add(time.Second)
+	if merged = ApplyBidAskUpdate(state, book); !merged.QuoteReceivedAt.Equal(book.QuoteReceivedAt) {
+		t.Fatalf("after a book update quote_received=%s, want %s", merged.QuoteReceivedAt, book.QuoteReceivedAt)
+	}
+}

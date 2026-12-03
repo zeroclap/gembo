@@ -19,7 +19,20 @@ type Arbitrage struct {
 	Funding *FundingArbitrage `json:"funding,omitempty"`
 	Spread  *SpreadArbitrage  `json:"spread,omitempty"`
 
-	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedAt time.Time `json:"updated_at"` // when the recompute that built it started
+}
+
+// QuoteTimes says when the quote behind one side of an opportunity was made and
+// when it reached Gembo. UpdatedAt alone does not: an opportunity computed now
+// can be built on a quote that is several seconds old.
+type QuoteTimes struct {
+	SourceTime time.Time `json:"source_time"` // exchange-reported time of the bid/ask
+	ReceivedAt time.Time `json:"received_at"` // local time that bid/ask was received
+}
+
+// QuoteTimesOf returns the times of the bid/ask held by t.
+func QuoteTimesOf(t Ticker) QuoteTimes {
+	return QuoteTimes{SourceTime: t.SourceTime, ReceivedAt: t.QuoteReceivedAt}
 }
 
 // FundingArbitrage holds funding-rate-specific data for an arbitrage opportunity.
@@ -64,6 +77,9 @@ type ArbitrageLeg struct {
 	MakerFeePct     decimal.Decimal `json:"maker_fee_pct"`
 	TakerFeePct     decimal.Decimal `json:"taker_fee_pct"`
 	ContractSize    decimal.Decimal `json:"contract_size"` // smallest tradeable unit in base currency
+
+	Quote            QuoteTimes `json:"quote"`              // times of Bid and Ask
+	FundingFetchedAt time.Time  `json:"funding_fetched_at"` // local time FundingRate was polled
 }
 
 // ArbitrageFees contains fee estimates for entering and exiting an arbitrage position.

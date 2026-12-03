@@ -62,11 +62,11 @@ This is a summary of the report on #1.
 
 ## Then: correct cross-exchange observation ([#9](https://github.com/zeroclap/gembo/issues/9))
 
-**Outcome:** funding and spread opportunities between Bybit and one or two more venues are **correct**: instrument identity is verified, funding intervals are normalized correctly, contract sizes and fees are applied, and invalid or stale quotes are excluded. They are also **timely**: exchange-to-opportunity latency is measured against an agreed budget.
+**Outcome:** funding and spread opportunities between Bybit and one or two more venues are **correct**: instrument identity is verified, funding intervals are normalized correctly, contract sizes and fees are applied, and invalid or stale quotes are excluded. They are also **timely**: exchange-to-opportunity latency is measured and broken down by stage.
 
-**Scope:** CCXT upgrade tested on all enabled venues (fixes OKX WS), instrument-identity checks, funding normalization, venue data-quality fixes, a measured arbitrage-recompute latency improvement, probe coverage, and per-venue integration and e2e suites.
+**Scope:** CCXT upgrade tested on all enabled venues (fixes OKX WS), instrument-identity checks, funding normalization, venue data-quality fixes, exchange-to-opportunity latency measurement, probe coverage, and per-venue integration and e2e suites.
 
-**Acceptance:** no opportunity is produced from an unverified pair or from an unknown funding interval. Latency percentiles are published, with a budget that the owner agrees to.
+**Acceptance:** no opportunity is produced from an unverified pair or from an unknown funding interval. Latency percentiles are published, broken down by stage. There is no latency budget for now (owner decision 2026-12-02); a latency target gets its own issue.
 
 **Non-goals:** account data, execution, and UI.
 

@@ -24,4 +24,9 @@ type Ticker struct {
 
 	SourceTime time.Time `json:"source_time"` // exchange-reported timestamp of the bid/ask; zero if absent
 	ReceivedAt time.Time `json:"received_at"` // local time the update was received
+	// QuoteReceivedAt is the local time the bid/ask currently held was received.
+	// It differs from ReceivedAt on a venue with separate price and book streams
+	// (Binance, Gate), where a price update advances ReceivedAt and leaves the
+	// quote as it was.
+	QuoteReceivedAt time.Time `json:"quote_received_at"`
 }
