@@ -1,9 +1,9 @@
 variable "project_id" {
   description = <<-EOT
-    Non-production GCP project dedicated to the CI egress runner. It must
-    have billing enabled and hold no exchange or account credentials, and no
-    production data. Created by the owner (see issue #4); not provisioned by
-    this configuration.
+    Non-production GCP project for CI. It must have billing enabled and hold
+    no production data or credentials. It is shared with the private CI, which
+    keeps test-account trading keys in it (issue #72). Created by the owner
+    (see issue #4); not provisioned by this configuration.
   EOT
   type        = string
 }

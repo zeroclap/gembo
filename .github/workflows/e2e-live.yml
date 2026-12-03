@@ -166,6 +166,7 @@ jobs:
         if: always() && steps.run.outputs.started != ''
         env:
           PROJECT: ${{ vars.CI_EGRESS_PROJECT_ID }}
+          REGION: ${{ vars.CI_EGRESS_REGION }}
           JOB: ${{ vars.CI_EGRESS_E2E_JOB_NAME }}
           STARTED: ${{ steps.run.outputs.started }}
         run: |
@@ -174,11 +175,14 @@ jobs:
           # lines before it (issue #45). So the job ends its evidence with a
           # line that gives the block's length, and this reads until the block
           # holds exactly that many lines (.github/scripts/check-e2e-evidence.sh).
+          # The runner may read the ci-egress log bucket only, so the bucket
+          # and view have to be named (infra/ci-egress/main.tf).
           complete=false
           for attempt in $(seq 1 12); do
             gcloud logging read \
               "resource.type=cloud_run_job AND resource.labels.job_name=\"${JOB}\" AND timestamp>=\"${STARTED}\"" \
-              --project "${PROJECT}" --format='value(textPayload)' --order=asc --limit=5000 >evidence.txt || true
+              --project "${PROJECT}" --bucket=ci-egress --location="${REGION}" --view=_AllLogs \
+              --format='value(textPayload)' --order=asc --limit=5000 >evidence.txt || true
             if bash .github/scripts/check-e2e-evidence.sh evidence.txt 2>evidence-check.txt; then
               complete=true
               break

@@ -11,6 +11,11 @@
 # Run to execute the job, then reads back its logs. The job itself carries no
 # exchange or account credentials and no production access — only public
 # internet egress from a non-US region.
+#
+# The project is shared with the private CI (issue #72), which keeps trading
+# keys for test accounts in it. So no grant here reaches the project as a
+# whole: the runner reaches its own two jobs, its own image repository and its
+# own logs, and only a workflow on main can become the runner.
 
 locals {
   # Workload Identity Federation subject/condition inputs. GitHub's OIDC
@@ -19,7 +24,11 @@ locals {
   # GitHub refuses to mint one for a job that requests `id-token: write`
   # under a fork-triggered `pull_request` run (not `pull_request_target`).
   # The attribute condition below is defense in depth on top of that.
-  wif_attribute_condition = "assertion.repository_owner == \"${var.github_repository_owner}\" && assertion.repository == \"${var.github_repository}\""
+  #
+  # The ref check is the only thing on the GCP side that keeps another branch
+  # out. The "ci-egress" GitHub Environment admits main alone, but a workflow
+  # on any branch of this repository can simply not use that environment.
+  wif_attribute_condition = "assertion.repository_owner == \"${var.github_repository_owner}\" && assertion.repository == \"${var.github_repository}\" && assertion.ref == \"refs/heads/main\""
 }
 
 resource "google_project_service" "run" {
@@ -82,8 +91,8 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.ref"        = "assertion.ref"
   }
 
-  # Restricts token exchange to this repository, regardless of what other
-  # repositories might later be added to the same GCP project.
+  # Restricts token exchange to main of this repository, regardless of what
+  # other repositories might later be added to the same GCP project.
   attribute_condition = local.wif_attribute_condition
 
   oidc {
@@ -91,25 +100,66 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   }
 }
 
-# Lets only this repository's workflow runs impersonate the runner service
-# account — no GitHub Actions secret ever holds a GCP key.
+# Lets only this repository's workflow runs on main (see the provider's
+# condition above) impersonate the runner service account — no GitHub Actions
+# secret ever holds a GCP key.
 resource "google_service_account_iam_member" "wif_binding" {
   service_account_id = google_service_account.runner.name
   role               = "roles/iam.workloadIdentityUser"
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repository}"
 }
 
-# Only what's needed to kick off and read back one job execution.
-resource "google_project_iam_member" "runner_run_developer" {
-  project = var.project_id
-  role    = "roles/run.developer"
-  member  = "serviceAccount:${google_service_account.runner.email}"
+# Update, execute and read back its own two jobs, and no other job in the
+# project.
+resource "google_cloud_run_v2_job_iam_member" "runner_run_developer" {
+  for_each = {
+    probe = google_cloud_run_v2_job.ci_egress_probe.name
+    e2e   = google_cloud_run_v2_job.e2e_public.name
+  }
+
+  project  = var.project_id
+  location = var.region
+  name     = each.value
+  role     = "roles/run.developer"
+  member   = "serviceAccount:${google_service_account.runner.email}"
 }
 
-resource "google_project_iam_member" "runner_logs_viewer" {
+# ---- Logs ---------------------------------------------------------------------
+#
+# The two jobs' logs are also routed to a bucket of their own, and the runner
+# may read that bucket only. A grant on the project's logs would cover every
+# other job's too. The workflows must name the bucket and view when they read.
+
+resource "google_logging_project_bucket_config" "ci_egress" {
+  project        = var.project_id
+  location       = var.region
+  bucket_id      = "ci-egress"
+  retention_days = 30
+  description    = "Logs of the two ci-egress Cloud Run jobs, and nothing else (issue #72)."
+}
+
+resource "google_logging_project_sink" "ci_egress" {
+  project     = var.project_id
+  name        = "ci-egress-jobs"
+  destination = "logging.googleapis.com/${google_logging_project_bucket_config.ci_egress.id}"
+
+  # Jobs are named one by one: a pattern could pick up another configuration's
+  # job and hand its logs to this runner.
+  filter = "resource.type=\"cloud_run_job\" AND (resource.labels.job_name=\"${google_cloud_run_v2_job.ci_egress_probe.name}\" OR resource.labels.job_name=\"${google_cloud_run_v2_job.e2e_public.name}\")"
+
+  unique_writer_identity = true
+}
+
+resource "google_project_iam_member" "runner_logs_accessor" {
   project = var.project_id
-  role    = "roles/logging.viewer"
+  role    = "roles/logging.viewAccessor"
   member  = "serviceAccount:${google_service_account.runner.email}"
+
+  # Without the condition this role reads every view in the project.
+  condition {
+    title      = "ci-egress-logs-only"
+    expression = "resource.name == \"projects/${var.project_id}/locations/${var.region}/buckets/${google_logging_project_bucket_config.ci_egress.bucket_id}/views/_AllLogs\""
+  }
 }
 
 resource "google_cloud_run_v2_job" "ci_egress_probe" {
@@ -203,8 +253,9 @@ resource "google_cloud_run_v2_job" "e2e_public" {
   }
 
   lifecycle {
-    # Do not let a later `terraform apply` revert the image the workflow set.
-    ignore_changes = [template[0].template[0].containers[0].image]
+    # Do not let a later `terraform apply` revert what the workflow's
+    # `gcloud run jobs update` set: the image, and gcloud's own name and version.
+    ignore_changes = [template[0].template[0].containers[0].image, client, client_version]
   }
 
   depends_on = [google_project_service.run]

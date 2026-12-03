@@ -26,8 +26,10 @@ credentials — only public internet egress.
 
 - An Artifact Registry Docker repository (`ci-egress`) for the `exchange-probe`
   image (`backend/deployments/Dockerfile`, target `exchange-probe`).
-- A service account (`ci-egress-runner`) with only `roles/run.developer` and
-  `roles/logging.viewer` in the project — it cannot touch anything else.
+- A service account (`ci-egress-runner`) with nothing granted on the project
+  as a whole except a conditional read of its own logs; see "Sharing the
+  project with the private CI" below.
+- A log bucket (`ci-egress`) and a sink that routes the two jobs' logs to it.
 - A Workload Identity Federation pool and provider for GitHub's OIDC issuer,
   scoped by an attribute condition to `github_repository_owner`/
   `github_repository` (default `zeroclap`/`zeroclap/gembo`). No GCP key is
@@ -54,8 +56,12 @@ Two independent controls, either of which would be sufficient on its own:
    server-side — belt and suspenders, not reliance on the `if:` alone.
 3. The Workload Identity Federation provider's `attribute_condition` only
    accepts tokens whose `repository_owner`/`repository` claims match this
-   repository, regardless of what else might later be federated into the
-   same project.
+   repository and whose `ref` is `refs/heads/main`, regardless of what else
+   might later be federated into the same project.
+
+The first two stop forks. Only the third stops another branch of this
+repository: a workflow there can leave out `environment: ci-egress`, so
+neither the `if:` nor the environment applies to it.
 
 ## Cost estimate
 
@@ -69,6 +75,8 @@ per vCPU-second/memory-second of execution only, nothing between runs).
   under $1/month.
 - Artifact Registry: one small (<50 MB) image, a few cents/month for storage.
 - Workload Identity Federation and IAM: no cost.
+- Logging: the jobs' logs are stored in the `ci-egress` bucket as well as in
+  `_Default`, kept 30 days. A few MB a month, far inside the free allowance.
 - `google_project_service` enablement: no cost by itself.
 
 ## Owner actions (not done by this configuration)
@@ -243,8 +251,7 @@ worth reviewing:
   (Cloud Run requires `actAs` on a job's service account to update the job).
 
 The workflow only runs from `main`, behind the `ci-egress` environment, and the
-service account still has no exchange or account credentials and no other
-project access.
+service account can still read no secret and reach nothing else in the project.
 
 Owner actions, after the steps above (this configuration is **written, not
 applied**; `terraform fmt -check` passes, but `terraform validate` and
@@ -285,6 +292,78 @@ images and an environment policy that admits PR branches, which gives PR code
 owner decision, so the live e2e runs after merge instead (push to `main` and
 manual dispatch; the daily schedule was disabled), and the deterministic replay
 e2e gates every PR in `ci.yml`.
+
+## Sharing the project with the private CI (issue #72)
+
+The private CI uses this project too, and keeps trading keys for test accounts
+in its Secret Manager. So the public CI's runner is held to its own resources:
+
+| What `ci-egress-runner` can reach | Granted on |
+|---|---|
+| Update, execute and read Cloud Run jobs (`roles/run.developer`) | `ci-egress-probe` and `ci-egress-e2e-public` |
+| Read logs (`roles/logging.viewAccessor`) | the `ci-egress` bucket's `_AllLogs` view |
+| Push images (`roles/artifactregistry.writer`) | the `ci-egress` repository |
+| Act as a service account (`roles/iam.serviceAccountUser`) | itself |
+
+Only a workflow of this repository running on `main` can become that account.
+
+A grant added here later belongs on a resource, not on the project. A job
+added here whose logs a workflow reads also has to be named in the sink filter.
+The jobs' logs still reach `_Default`, where you read them as before.
+
+### Applying the change from project-wide roles
+
+Needed once, for a project applied before this change. The grants and the
+workflows' log reads change together, so apply from the branch that carries the
+change and merge straight after. In between, a run on the old `main` cannot
+read its logs.
+
+1. From `infra/ci-egress/`, plan with the same variables as before:
+
+   ```bash
+   terraform plan -out=ci-egress.tfplan
+   ```
+
+   Expect **5 to add, 1 to change, 2 to destroy**: two per-job grants, the log
+   bucket, the sink and the conditional log grant are added; the provider's
+   condition changes; the two project-wide grants are destroyed. Stop if the
+   plan shows anything else.
+
+2. Apply it, then merge:
+
+   ```bash
+   terraform apply ci-egress.tfplan
+   ```
+
+3. The merge starts both workflows. IAM changes and a new sink can take a few
+   minutes to take effect, so re-run one that started too early:
+
+   ```bash
+   gh workflow run ci-egress.yml --repo zeroclap/gembo
+   ```
+
+   ```bash
+   gh workflow run e2e-live.yml --repo zeroclap/gembo
+   ```
+
+4. Check what the runner holds on the project. The one line expected is
+   `roles/logging.viewAccessor` with the condition `ci-egress-logs-only`:
+
+   ```bash
+   gcloud projects get-iam-policy PROJECT_ID --flatten="bindings[].members" --filter="bindings.members:ci-egress-runner" --format="table(bindings.role,bindings.condition.title)"
+   ```
+
+5. Check that the provider's condition now names `refs/heads/main`:
+
+   ```bash
+   gcloud iam workload-identity-pools providers describe github --workload-identity-pool=github-actions --location=global --project=PROJECT_ID --format="value(attributeCondition)"
+   ```
+
+The per-job grant has not run against GCP yet. Google lists the permissions for
+reading executions and operations in `roles/run.developer`, but does not say
+that a grant on the job alone covers them. If a step fails with
+`PERMISSION_DENIED`, record the permission it names on #72. To go back, apply
+from the commit before this change and revert the merge.
 
 ## Acceptance criteria from issue #4
 
