@@ -5,7 +5,7 @@ Operator tool for cross-exchange crypto perpetual-futures arbitrage (funding-rat
 > [!WARNING]
 > **Not production-ready.** Baseline (2026-11-04, [#1](https://github.com/zeroclap/gembo/issues/1)): arbitrage output is not yet trustworthy, there is no CI, and `position-manager` can place **real market orders** without dry-run, kill switch, or notional caps. Do not run it with real exchange credentials.
 
-**➡️ Direction and current priorities: [ROADMAP.md](ROADMAP.md)** (status: proposed, awaiting owner approval in #1). Work is tracked in [GitHub issues](https://github.com/zeroclap/gembo/issues) and [milestones](https://github.com/zeroclap/gembo/milestones).
+**➡️ Direction and current priorities: [ROADMAP.md](ROADMAP.md)** (now: trading on test accounts and production on demand, #64). Work is tracked in [GitHub issues](https://github.com/zeroclap/gembo/issues) and [milestones](https://github.com/zeroclap/gembo/milestones).
 
 ## Monorepo structure
 
