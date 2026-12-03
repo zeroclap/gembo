@@ -1,7 +1,7 @@
 # Gembo roadmap
 
-> **Status: PROPOSED.** Waiting for owner approval in [#1](https://github.com/zeroclap/gembo/issues/1). Nothing here authorizes implementation, deployment, private-account access, or trading.
-> The evidence is in the baseline report on #1. Task details and decisions live in the linked issues, not in this file.
+> **Status:** M1 and [#9](https://github.com/zeroclap/gembo/issues/9) are done. The owner approved the Now and Next work in [#64](https://github.com/zeroclap/gembo/issues/64) on 2026-12-03. Nothing here authorizes deployment, private-account access, or trading beyond what the owner approves issue by issue.
+> The baseline evidence is in the report on [#1](https://github.com/zeroclap/gembo/issues/1). Task details and decisions live in the linked issues, not in this file.
 
 ## Product direction (proposed)
 
@@ -32,54 +32,74 @@ This is a summary of the report on #1.
   - Lint shows 45 issues, govulncheck shows 4 vulnerabilities, `go.mod` is not tidy, the Dockerfile targets binaries that don't exist, and the frontend type check fails.
 - **Never exercised:** private account data, the position manager (which places real market orders), and Postgres. CI, a dry-run mode, a kill switch, and notional caps do not exist.
 
-## Now and Next: milestone M1, first operator outcome
+## Done: M1, trustworthy read-only Bybit market data ([milestone](https://github.com/zeroclap/gembo/milestone/1))
 
-**[M1: Trustworthy read-only Bybit market data](https://github.com/zeroclap/gembo/milestone/1)**
+`make e2e-public EXCHANGE=bybit` gives a verified answer to *"is Gembo's Bybit perpetual market data correct and fresh right now?"*. The same check gates relevant PRs, runs on a schedule and reports failures as issues. Issues #2–#8, closed 2026-11-30.
 
-**Outcome:** with one command, an operator gets a verified answer to *"is Gembo's Bybit perpetual market data (markets, top-of-book tickers, funding rates) correct and fresh right now?"*. The same check gates relevant PRs and runs on a schedule. Failures are reported as GitHub issues.
+## Done: correct cross-exchange observation ([#9](https://github.com/zeroclap/gembo/issues/9))
 
-**Why Bybit:** in the baseline, Bybit had complete ticker data (0 zero quotes out of 786) and BTC/ETH funding with a known 8 h interval. It has the deepest existing adapter, including trading for later stages, and it streams over WebSocket. The downside is that it geo-blocks US CI runners, so CI needs non-US egress (#4). The alternative is Gate, which is reachable from US runners but has no private adapter and returned zero-price tickers in the baseline. **The owner decides.**
+Funding and spread opportunities between Bybit, Binance, OKX and Gate pair only verified instruments with known funding intervals and usable quotes. Exchange-to-opportunity latency is measured by stage (#33). Closed 2026-12-03. The HTX funding gap (#43) stays open on its own.
 
-**Ordered backlog:**
+## Now: M2, trade on test accounts, verified in CI ([#64](https://github.com/zeroclap/gembo/issues/64), [milestone](https://github.com/zeroclap/gembo/milestone/2))
 
-| # | Issue | Depends on |
-|---|---|---|
-| 1 | #2 CI quality gate (build, vet, `test -race`, tidy, new-only lint; frontend lint + tsc when `frontend/**` changes) | none |
-| 2 | #3 Reconcile `AGENTS.md`, Makefile, and Dockerfile with the actual binaries | #2 |
-| 3 | #4 Non-US egress CI runner on GCP (Terraform, ephemeral, no credentials, no fork PRs) | #2, owner GCP project |
-| 4 | #5 Bybit public API integration tests, one per CCXT call, asserting raw → domain mapping | #4 (for CI) |
-| 5 | #6 Keep exchange timestamps; validate and flag stale tickers and funding | #2 |
-| 6 | #7 Bybit e2e: live + deterministic replay, operator command `make e2e-public EXCHANGE=bybit` | #4, #5, #6 |
-| 7 | #8 Go 1.26 toolchain and vulnerable module patches (CCXT stays pinned) | #2, #5, #7 |
+**Outcome:** CI opens a minimum-size funding or spread position across two venues on dedicated test accounts, watches it, closes it, confirms both venues end flat, and checks its net P&L against the venues' records. Limits apply at each venue and in Gembo.
 
-**Acceptance criteria (milestone):**
+**Scope:**
 
-- `make e2e-public EXCHANGE=bybit` exits non-zero on missing, stale, invalid, or unknown data. It requires `BTC/USDT:USDT` and `ETH/USDT:USDT`, a minimum number of valid observations in a bounded window, exchange timestamps, freshness under a measured threshold, and funding with a known interval and next-funding time. A negative test with a stale feed proves that it fails.
-- The replay e2e runs on every code PR. The live e2e and integration tests run on PRs that touch exchange, collector, or store code or `go.mod`, and on a schedule. A scheduled failure opens or updates an issue.
-- Nothing in this path uses exchange or account credentials. The e2e uses an ephemeral random API secret.
+- **Safety:**
+  - refuse to start with unsafe security configuration
+  - one guard for every order: mode `off | dry_run | live`, a kill switch, caps, and a switch per automatic path
+  - client order IDs
+  - the spread auto-close fixes (#60, #61)
+  - an account position stream that replaces failed sessions.
+- **Verification:**
+  - test sub-accounts at Bybit, Binance and OKX, with trading-only keys allowed only from a fixed CI IP
+  - a CI runner in GCP that holds the keys
+  - private integration tests, one per CCXT call
+  - a private e2e.
+- **Results:** fills, fees and net P&L per position, against the expected P&L, reconciled with each venue's ledger and account equity.
+- **Operator:** a minimal `gembo` CLI for positions, halt and P&L.
 
-**Non-goals:** other exchanges, cross-exchange arbitrage, private or account data, trading, UI, production deployment, and a CLI redesign.
+**Acceptance:**
 
-## Then: correct cross-exchange observation ([#9](https://github.com/zeroclap/gembo/issues/9))
+- `make e2e-private` passes on each pair of the three venues:
+  - open, close, and both venues flat
+  - net P&L matches the venues' ledgers
+  - a cap refuses an order
+  - the kill switch refuses an open but not a close
+  - `dry_run` sends nothing.
+- It runs daily and on `main`, and on same-repo PRs that touch private code once the owner approves.
 
-**Outcome:** funding and spread opportunities between Bybit and one or two more venues are **correct**: instrument identity is verified, funding intervals are normalized correctly, contract sizes and fees are applied, and invalid or stale quotes are excluded. They are also **timely**: exchange-to-opportunity latency is measured and broken down by stage.
+**Non-goals:** production, trading on Gate, HTX or Aster, venue demo or testnet accounts, and UI.
 
-**Scope:** CCXT upgrade tested on all enabled venues (fixes OKX WS), instrument-identity checks, funding normalization, venue data-quality fixes, exchange-to-opportunity latency measurement, probe coverage, and per-venue integration and e2e suites.
+**Dependencies:** the owner sets up and funds the test accounts and applies the CI Terraform (#72).
 
-**Acceptance:** no opportunity is produced from an unverified pair or from an unknown funding interval. Latency percentiles are published, broken down by stage. There is no latency budget for now (owner decision 2026-12-02); a latency target gets its own issue.
+## Next: M3, production on demand ([#64](https://github.com/zeroclap/gembo/issues/64), [milestone](https://github.com/zeroclap/gembo/milestone/3))
 
-**Non-goals:** account data, execution, and UI.
+**Outcome:** the owner starts production when working and stops it afterwards. `gembo env up` starts it, reconciles, and reports what happened while it was down. `gembo env down` refuses while anything is open. It costs little while stopped.
 
-**Dependencies:** M1 is done, and the owner approves this as the goal and picks the venues. Child issues will be filed then, using evidence from M1.
+**Scope:**
+
+- a separate GCP project with one VM: Docker Compose, images pinned by digest, a fixed IP for the venues' allowlists, no public ports, access through IAP
+- Postgres on Neon's free tier
+- versioned releases and backups
+- alerts
+- a first-live checklist the owner runs.
+
+**Acceptance:**
+
+- An `up` and `down` cycle works on the production project.
+- The owner completes the first-live checklist, and the first live position closes with net P&L that matches the venues.
+
+**Non-goals:** 24/7 operation, holding positions while production is down (to revisit before holding funding positions across sessions), and withdrawals or transfers.
+
+**Dependencies:** M2 is done, and the owner applies the Terraform and creates the production keys.
 
 ## Later: each item needs its own owner decision ([#10](https://github.com/zeroclap/gembo/issues/10))
 
 **Scope:**
 
-- **Production isolation on GCP:** project, Terraform, Workload Identity Federation, Secret Manager, beta Postgres, observability, runbook.
-- **Private read-only account data:** read-only keys only.
-- **Execution:** needs dry-run, kill switch, notional caps, client order IDs, a refusal to start with unsafe auth configuration, and reconciled e2e evidence. The position manager exists but stays disabled until then.
-- **Single `gembo` operator CLI.**
+- **Single `gembo` operator CLI**, beyond the minimal one in #64.
 - **UI unfreeze.**
 - **PRD replacement.**
 
@@ -87,19 +107,18 @@ This is a summary of the report on #1.
 
 **Non-goals:** anything not approved.
 
-**Dependencies:** #9 for anything that touches opportunities or execution.
+**Dependencies:** #64 for anything that places orders.
 
-## Forecast: M1 only
+## Forecast: M2 and M3
 
 | | |
 |---|---|
-| **Scope** | 7 issues (#2–#8) |
-| **Engineering effort** | P50 8 / P90 15 engineer-days, AI-assisted. Breakdown: CI 0.5–1.5, drift 0.5–1, egress 1.5–3, integration tests 1.5–3, timestamps 1–2.5, e2e 2–3, toolchain 0.5–1 |
-| **Owner and external wait** | GCP project and billing, a Terraform apply, the exchange choice, and review of about 7 PRs. Not estimable by us; typically the largest share of calendar time |
-| **Calendar** | P50 3 weeks / P90 6 weeks, if the owner responds within 2 working days |
-| **Confidence** | Low–medium. There is no delivery history in this repo, so these figures are uncalibrated. Recalibrate after #2 and #4 close |
-| **Evidence** | Baseline on #1: the build and unit tests are green, and the Bybit public pipeline works from non-US egress. Defects sit in the data-validation, dependency, and CI layers, not in the core design |
-| **Main risks** | Bybit API or CCXT behaving differently under strict assertions, the GCP runner setup, and owner availability |
+| **Scope** | M2: 13 issues. M3: 5 issues (#64) |
+| **Engineering effort** | M2: P50 6 / P90 12 working days. M3: P50 4 / P90 8, after M2 |
+| **Owner and external wait** | Sub-accounts and verification at three venues, funding, keys, two Terraform applies, the `ci-private` GitHub Environment, and PR reviews. We cannot estimate it |
+| **Confidence** | Low. The order paths have never run against a venue (#41), and venue ledgers are new ground. Recalibrate after the first private integration run (#73) |
+| **Evidence** | M1 was forecast at P50 3 weeks and took 26 days. #9's 12 child issues were filed on 2026-11-30 and closed by 2026-12-03 while unblocked |
+| **Main risks** | Venue onboarding and key restrictions, drift in CCXT's private calls, and P&L differences between Gembo and the venues' ledgers |
 
 ## Review cadence
 
