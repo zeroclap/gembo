@@ -193,3 +193,28 @@ func TestIntegrationWatchTickers(t *testing.T) {
 
 	recording.Add(t, "tickers.json", obs.First)
 }
+
+// TestIntegrationTickers asserts the adapter's own subscription against the
+// real venue: markets loaded once, a session instance sharing them, and a
+// complete quote for each symbol, never losing one once it has it.
+func TestIntegrationTickers(t *testing.T) {
+	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
+	defer cancel()
+
+	ch, err := c.Tickers(ctx, integrationSymbols)
+	if err != nil {
+		t.Fatalf("Tickers: %v", err)
+	}
+	obs := venuetest.ObserveMerged(ctx, ch, integrationSymbols, integrationMinTickerUpdates)
+
+	for _, err := range obs.Unquoted {
+		t.Errorf("ticker published without a quote: %v", err)
+	}
+	for _, err := range obs.Regressions {
+		t.Errorf("ticker lost a quote it had: %v", err)
+	}
+	for _, msg := range obs.Shortfalls(integrationSymbols, integrationMinTickerUpdates, integrationWindow) {
+		t.Error(msg)
+	}
+}

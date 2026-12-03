@@ -12,6 +12,7 @@ import (
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
 
 const (
@@ -23,18 +24,22 @@ const (
 
 // Client is the Bybit exchange adapter.
 type Client struct {
-	api    *ccxtpro.Bybit
-	logger *slog.Logger
+	api     *ccxtpro.Bybit // REST and trading; each public WebSocket session gets its own instance
+	markets ccxtutil.MarketLoader
+	logger  *slog.Logger
 
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
+
+	wsTiming  wsfeed.Timing        // zero: the defaults, except in tests
+	configure func(*ccxtpro.Bybit) // applied to every new instance, in tests
 
 	// Credentials for authenticated trading methods.
 	apiKey string
 	secret string
 }
 
-// New creates a new Bybit client. opts is passed directly to the CCXT constructor.
+// New creates a new Bybit client.
 func New(logger *slog.Logger, opts ...Option) *Client {
 	c := &Client{
 		logger:              logger.With("exchange", exchangeID),
@@ -44,7 +49,13 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	for _, o := range opts {
 		o(c)
 	}
+	c.api = c.newAPI()
 
+	return c
+}
+
+// newAPI builds a CCXT Bybit instance from the client's configuration.
+func (c *Client) newAPI() *ccxtpro.Bybit {
 	apiCfg := map[string]interface{}{
 		"options": map[string]any{
 			"defaultType": "swap",
@@ -60,9 +71,11 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	if c.secret != "" {
 		apiCfg["secret"] = c.secret
 	}
-	c.api = ccxtpro.NewBybit(apiCfg)
-
-	return c
+	api := ccxtpro.NewBybit(apiCfg)
+	if c.configure != nil {
+		c.configure(api)
+	}
+	return api
 }
 
 // ID satisfies exchange.Exchange.
@@ -111,7 +124,8 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 // Tickers starts WebSocket subscriptions and returns a channel that emits
 // domain.Ticker on every update. Each symbol is subscribed individually to
 // avoid the goroutine leak in CCXT's FutureRace mechanism. All subscriptions
-// share the same underlying WebSocket connection.
+// share the same underlying WebSocket connection, which wsfeed replaces, CCXT
+// instance and all, when it fails or stops delivering.
 // The channel is closed when ctx is cancelled.
 func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.Ticker, error) {
 	if len(symbols) == 0 {
@@ -124,68 +138,62 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 
 	go func() {
 		defer close(ch)
-		var wg sync.WaitGroup
-		for _, sym := range symbols {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				c.watchTickerSymbol(ctx, sym, ch)
-			}()
-		}
-		wg.Wait()
+		c.watch(ctx, symbols, ch)
 	}()
 
 	return ch, nil
 }
 
-func (c *Client) watchTickerSymbol(ctx context.Context, symbol string, ch chan<- domain.Ticker) {
-	backoff := ccxtutil.InitialBackoff
+// watch runs one feed for each settlement currency until ctx is cancelled.
+func (c *Client) watch(ctx context.Context, symbols []string, out chan<- domain.Ticker) {
+	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+		return
+	}
+	var wg sync.WaitGroup
+	for _, group := range ccxtutil.BySettle(symbols) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			wsfeed.Run(ctx, c.logger, c.wsTiming, func() wsfeed.Session {
+				return c.openSession(group, out)
+			})
+		}()
+	}
+	wg.Wait()
+}
 
-	for {
-		if ctx.Err() != nil {
-			return
-		}
+// openSession subscribes symbols on a fresh CCXT instance. The markets must
+// have been loaded.
+func (c *Client) openSession(symbols []string, out chan<- domain.Ticker) wsfeed.Session {
+	api := c.newAPI()
+	api.SetMarketsFromExchange(&c.api.BaseExchange)
 
-		tickers, err := ccxtutil.WatchWithContext(ctx, func() (ccxt.Tickers, error) {
-			return c.api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				c.logger.Info("ticker subscription stopped", "reason", ctx.Err())
-				return
-			}
-			if ccxtutil.IsRetryable(err) {
-				c.logger.Warn("watch tickers error, retrying",
-					"error", err,
-					"backoff", backoff,
-				)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(backoff):
-				}
-				backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
-				continue
-			}
-			c.logger.Error("watch tickers fatal error", "error", err)
-			return
-		}
-
-		backoff = ccxtutil.InitialBackoff
+	deliver := func(ctx context.Context, tickers ccxt.Tickers) {
 		now := time.Now().UTC()
-
 		for _, t := range tickers.Tickers {
 			dt := mapTicker(t, now)
 			if dt.Symbol == "" {
 				continue
 			}
 			select {
-			case ch <- dt:
+			case out <- dt:
 			case <-ctx.Done():
 				return
 			}
 		}
 	}
+
+	streams := make([]wsfeed.Stream, 0, len(symbols))
+	for _, symbol := range symbols {
+		streams = append(streams, wsfeed.Stream{
+			Name: "tickers " + symbol,
+			Watch: func() (ccxt.Tickers, error) {
+				return api.WatchTickers(ccxt.WithWatchTickersSymbols([]string{symbol}))
+			},
+			Deliver: deliver,
+		})
+	}
+	return wsfeed.NewSession(&api.BaseExchange, streams)
 }
 
 // FundingRates periodically polls Bybit for perpetual funding rates and
@@ -196,6 +204,10 @@ func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, e
 
 	go func() {
 		defer close(ch)
+
+		if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+			return
+		}
 
 		ticker := time.NewTicker(c.fundingPollInterval)
 		defer ticker.Stop()

@@ -1,0 +1,89 @@
+package ccxtutil
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+)
+
+// MarketLoader loads one CCXT instance's markets, once. Left to itself CCXT
+// loads them in whichever call comes first, and calls running together race on
+// them (issue #42). It also marks a failed first load as done, after which
+// every call works without markets, so a load that returns none is forced.
+type MarketLoader struct {
+	mu     sync.Mutex
+	loaded bool
+}
+
+// LoadMarketsFunc is a CCXT instance's LoadMarkets method.
+type LoadMarketsFunc func(params ...any) (map[string]ccxt.MarketInterface, error)
+
+// Load returns nil once load has returned markets, in this call or an earlier one.
+func (l *MarketLoader) Load(load LoadMarketsFunc) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.loaded {
+		return nil
+	}
+	markets, err := load()
+	if err == nil && len(markets) == 0 {
+		markets, err = load(true)
+	}
+	if err != nil {
+		return fmt.Errorf("load markets: %w", err)
+	}
+	if len(markets) == 0 {
+		return errors.New("load markets: none returned")
+	}
+	l.loaded = true
+	return nil
+}
+
+// Wait calls Load until it succeeds, backing off between attempts. It reports
+// false once ctx is done.
+func (l *MarketLoader) Wait(ctx context.Context, logger *slog.Logger, load LoadMarketsFunc) bool {
+	backoff := InitialBackoff
+	for ctx.Err() == nil {
+		_, err := WatchWithContext(ctx, func() (struct{}, error) {
+			return struct{}{}, l.Load(load)
+		})
+		if err == nil {
+			return true
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		logger.Warn("load markets error, retrying", "error", err, "backoff", backoff)
+		select {
+		case <-ctx.Done():
+		case <-time.After(backoff):
+		}
+		backoff = NextBackoff(backoff, MaxBackoff)
+	}
+	return false
+}
+
+// BySettle splits unified symbols into groups that settle in the same currency,
+// in order of first appearance. A venue serves each of those from one WebSocket
+// URL, and a CCXT instance must not hold two (issue #42).
+func BySettle(symbols []string) [][]string {
+	var groups [][]string
+	index := make(map[string]int)
+	for _, symbol := range symbols {
+		_, settle, _ := strings.Cut(symbol, ":")
+		i, ok := index[settle]
+		if !ok {
+			i = len(groups)
+			index[settle] = i
+			groups = append(groups, nil)
+		}
+		groups[i] = append(groups[i], symbol)
+	}
+	return groups
+}

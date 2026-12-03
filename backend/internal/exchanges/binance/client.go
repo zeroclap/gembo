@@ -5,12 +5,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
 
 const (
@@ -37,6 +39,20 @@ type bookCache interface {
 	Load(symbol any) (any, bool)
 }
 
+// liveBooks is the book cache of the current book session. An earlier session's
+// cache is no longer updated, so it is not read.
+type liveBooks struct {
+	cache atomic.Pointer[ccxt.TickerCache]
+}
+
+func (b *liveBooks) Load(symbol any) (any, bool) {
+	cache := b.cache.Load()
+	if cache == nil {
+		return nil, false
+	}
+	return cache.Load(symbol)
+}
+
 // bookFields are the raw fields of a cached book that tell it from the last one
 // published. Decoding every symbol on every sweep costs far more than
 // comparing them: most books have not changed.
@@ -46,9 +62,11 @@ type bookFields struct {
 
 // Client is the Binance exchange adapter.
 type Client struct {
-	api     *ccxtpro.Binance
+	api     *ccxtpro.Binance // REST and trading; each public WebSocket session gets its own instance
+	markets ccxtutil.MarketLoader
 	funding fundingAPI // api, except in tests
-	books   bookCache  // api.Bidsasks, except in tests
+	books   bookCache  // live, except in tests
+	live    *liveBooks
 	logger  *slog.Logger
 
 	fundingPollInterval time.Duration
@@ -57,6 +75,9 @@ type Client struct {
 	// Credentials for authenticated trading methods.
 	apiKey string
 	secret string
+
+	wsTiming  wsfeed.Timing          // zero: the defaults, except in tests
+	configure func(*ccxtpro.Binance) // applied to every new instance, in tests
 }
 
 // New creates a new Binance client.
@@ -69,7 +90,16 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	for _, o := range opts {
 		o(c)
 	}
+	c.api = c.newAPI()
+	c.funding = c.api
+	c.live = &liveBooks{}
+	c.books = c.live
 
+	return c
+}
+
+// newAPI builds a CCXT Binance instance from the client's configuration.
+func (c *Client) newAPI() *ccxtpro.Binance {
 	apiCfg := map[string]interface{}{
 		"options": map[string]any{
 			"defaultType": "swap",
@@ -84,11 +114,11 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	if c.secret != "" {
 		apiCfg["secret"] = c.secret
 	}
-	c.api = ccxtpro.NewBinance(apiCfg)
-	c.funding = c.api
-	c.books = c.api.Bidsasks
-
-	return c
+	api := ccxtpro.NewBinance(apiCfg)
+	if c.configure != nil {
+		c.configure(api)
+	}
+	return api
 }
 
 // ID satisfies exchange.Exchange.
@@ -149,6 +179,10 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 // frame does reach CCXT's cache first, so the books are read from there, every
 // bookSweepInterval; WatchBidsAsks only keeps the subscription alive.
 //
+// Binance serves the two streams from different URLs, so each has its own CCXT
+// instance, which wsfeed replaces when its connection fails or stops
+// delivering.
+//
 // The returned channel is closed when ctx is cancelled.
 func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.Ticker, error) {
 	if len(symbols) == 0 {
@@ -179,90 +213,55 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 	return ch, nil
 }
 
-// watchTickersLoop subscribes to the Binance all-tickers aggregate stream
-// (!miniTicker@arr) via WatchTickers with nil symbols. This creates a single
-// messageHash and avoids the FutureRace goroutine leak.
+// watchTickersLoop keeps the Binance all-tickers aggregate stream
+// (!miniTicker@arr), WatchTickers with nil symbols, running until ctx is
+// cancelled. This creates a single messageHash and avoids the FutureRace
+// goroutine leak.
 func (c *Client) watchTickersLoop(ctx context.Context, out chan<- ccxt.Tickers) {
-	backoff := ccxtutil.InitialBackoff
-
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		tickers, err := ccxtutil.WatchWithContext(ctx, func() (ccxt.Tickers, error) {
-			return c.api.WatchTickers()
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if ccxtutil.IsRetryable(err) {
-				c.logger.Warn("watch tickers error, retrying",
-					"error", err,
-					"backoff", backoff,
-				)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(backoff):
-				}
-				backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
-				continue
-			}
-			c.logger.Error("watch tickers fatal error", "error", err)
-			return
-		}
-
-		backoff = ccxtutil.InitialBackoff
-
-		select {
-		case out <- tickers:
-		case <-ctx.Done():
-			return
-		}
+	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+		return
 	}
+	wsfeed.Run(ctx, c.logger, c.wsTiming, func() wsfeed.Session { return c.openTickerSession(out) })
 }
 
-// watchBidsAsksLoop subscribes to the Binance all-book-tickers aggregate stream
-// (!bookTicker) via WatchBidsAsks with nil symbols. This creates a single
-// messageHash and avoids the FutureRace goroutine leak. The returned values are
-// dropped: the books are read from CCXT's cache (see Tickers), and calling it
-// again after an error is what resubscribes.
+// watchBidsAsksLoop keeps the Binance all-book-tickers aggregate stream
+// (!bookTicker), WatchBidsAsks with nil symbols, running until ctx is
+// cancelled.
 func (c *Client) watchBidsAsksLoop(ctx context.Context) {
-	backoff := ccxtutil.InitialBackoff
-
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		_, err := ccxtutil.WatchWithContext(ctx, func() (ccxt.Tickers, error) {
-			return c.api.WatchBidsAsks()
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			if ccxtutil.IsRetryable(err) {
-				c.logger.Warn("watch bids/asks error, retrying",
-					"error", err,
-					"backoff", backoff,
-				)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(backoff):
-				}
-				backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
-				continue
-			}
-			c.logger.Error("watch bids/asks fatal error", "error", err)
-			return
-		}
-
-		backoff = ccxtutil.InitialBackoff
+	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+		return
 	}
+	wsfeed.Run(ctx, c.logger, c.wsTiming, c.openBookSession)
+}
+
+// newSessionAPI builds an instance for one WebSocket session. The markets must
+// have been loaded.
+func (c *Client) newSessionAPI() *ccxtpro.Binance {
+	api := c.newAPI()
+	api.SetMarketsFromExchange(&c.api.BaseExchange)
+	return api
+}
+
+func (c *Client) openTickerSession(out chan<- ccxt.Tickers) wsfeed.Session {
+	api := c.newSessionAPI()
+	return wsfeed.NewSession(&api.BaseExchange, []wsfeed.Stream{{
+		Name:    "tickers all",
+		Watch:   func() (ccxt.Tickers, error) { return api.WatchTickers() },
+		Deliver: wsfeed.To(out),
+	}})
+}
+
+// openBookSession subscribes to the books and points c.books at this session's
+// cache. The values WatchBidsAsks returns are dropped: the books are read from
+// the cache (see Tickers).
+func (c *Client) openBookSession() wsfeed.Session {
+	api := c.newSessionAPI()
+	c.live.cache.Store(api.Bidsasks)
+	return wsfeed.NewSession(&api.BaseExchange, []wsfeed.Stream{{
+		Name:    "bids/asks all",
+		Watch:   func() (ccxt.Tickers, error) { return api.WatchBidsAsks() },
+		Deliver: func(context.Context, ccxt.Tickers) {},
+	}})
 }
 
 // mergeTickerStreams joins the price updates from tickerCh with the books read
@@ -374,6 +373,10 @@ func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, e
 
 	go func() {
 		defer close(ch)
+
+		if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+			return
+		}
 
 		ticker := time.NewTicker(c.fundingPollInterval)
 		defer ticker.Stop()

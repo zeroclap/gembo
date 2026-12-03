@@ -1,0 +1,88 @@
+# reconnect-check
+
+Runs the Binance, Bybit, Gate and OKX adapters on live public data, cuts their
+connections five times, and checks that the ticker streams come back (issue
+#40). HTX is not covered: its adapter still shares one CCXT instance. Built with the race detector, it also checks CCXT for the data races that
+crashed the collector (issue #42).
+
+```bash
+make reconnect-check                          # all four venues
+make reconnect-check RECONNECT_EXCHANGES=gate # one venue
+```
+
+It takes about 4 minutes and needs direct egress to the exchanges (non-US for
+Bybit and Binance), cgo, and no API keys. Without a Linux toolchain, run it in
+the `golang` image on a copy of `backend/`.
+
+An offline version of the same failure, against a local fake of Gate's
+WebSocket, runs with the unit tests:
+`go test -run TestTickersResumeAfterRepeatedOutages ./internal/exchanges/gate/`.
+
+## What it does
+
+1. Subscribes to every USDT perpetual of each venue, with the market and funding
+   polls running alongside, as the collector does. All traffic goes through a
+   local CONNECT proxy.
+2. Watches for 30 s (the *baseline*), then 45 s more with nothing wrong (the
+   *control* window).
+3. Five times, at 0, 12, 20, 45 and 58 s, closes every tunnel and refuses new
+   ones for 5 s.
+4. Watches for 60 s after the last outage ends.
+
+A venue with separate price and book streams (Binance, Gate) is judged on both.
+
+## What fails it
+
+- A **busy** stream (30 or more updates in the baseline and again in the control
+  window) that does not deliver within 60 s of the last outage. A contract can
+  go quiet that long with nothing wrong, such as a stock contract whose market
+  closes: look at the names, and run again before concluding.
+- Of all streams heard from in the baseline, the share heard from in the 60 s
+  after the outages being more than 5 points below the share heard from in the
+  45 s control window. The 15 s difference is the allowance to reconnect and
+  subscribe again. This covers the quiet contracts, which cannot be judged one
+  by one, and the Binance books, pushed at most once in 5 s and so never busy.
+- A race report on CCXT's market loading (`LoadMarkets`, `SetMarkets`) or
+  reconnect backoff (`CalculateWsBackoffDelay`), or one whose racing access is
+  in this repository. Other reports are listed, not failed.
+- A crash.
+
+## Accepting a CCXT release
+
+CCXT is pinned in `go.mod` and moves only as follows:
+
+1. Bump `github.com/ccxt/ccxt/go/v4` on a branch.
+2. Pass `make test`, `make test-integration`, `make e2e-public-replay-all` and
+   `make e2e-public EXCHANGE=<venue> MODE=live` for each venue.
+3. Run `make reconnect-check`. A crash or a failed race rule rejects the
+   release, and so does a failed stream rule on Binance, Bybit or OKX. Gate does
+   not pass every time yet: compare its result with *Known shortfall*.
+4. Compare the listed race reports with the ones recorded below. Read any new
+   pair before accepting: a map in it can crash the collector.
+5. Record the release and the result here.
+
+| CCXT | Checked | Result |
+|---|---|---|
+| 4.5.92 | 2026-12-03 | Pinned. No crash and no race report that fails the rule; the reports below remain. Binance, Bybit and OKX pass. Gate does not, see *Known shortfall* |
+| 4.5.93 to 4.5.95 | not run | Crashed the collector with `concurrent map` errors on the earlier adapters (issue #42). Not checked on these |
+
+Race reports left on 4.5.92, all inside CCXT's connection teardown (timers,
+close and error fields, no maps):
+
+- `(*Client).ClearConnectionTimeout` and `(*Client).Reset`
+- `(*Client).Close` and `(*WSClient).handleMessages`
+- `(*Client).OnClose` and `(*Client).SetError`
+- `(*Client).Reset` and `(*Client).SetConnectionTimeout`
+- `(*Client).Reset` and `(*WSClient).SetPingInterval`
+
+### Known shortfall: Gate
+
+Gate carries 2,098 subscriptions on one connection and acknowledges them in
+about 6.5 s, none refused. Still, one busy book was not back within 60 s: 1 of
+115 with the race detector, 1 of 300 without it
+(`go run ./cmd/reconnect-check -exchanges gate`), a different contract each
+time. Whether such a contract went quiet or lost its subscription is not known.
+If a busy stream does lose it, the collector logs `streams stalled` after 5
+minutes of silence and replaces the session, at most once in 30 minutes.
+With the race detector the share of price streams heard from also fell more
+than the rule allows (89.3% to 79.5%); without it, it did not (95.3% to 98.1%).
