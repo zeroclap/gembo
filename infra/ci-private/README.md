@@ -4,7 +4,9 @@ A Cloud Run Job that holds the keys of the CI test accounts and reaches the
 venues from one fixed address. Today it runs the read-only check,
 [`private-smoke`](../../backend/cmd/private-smoke/README.md).
 
-**Written, not applied.** The owner applies it. No workflow uses it yet.
+The owner applies it.
+[`ci-private.yml`](../../.github/workflows/ci-private.yml) runs it: see
+[The workflow](#the-workflow).
 
 ## What it creates
 
@@ -253,7 +255,8 @@ Read the lines with the command from step 4.
 
 ### 7. Set the repository variables
 
-These are identifiers, not secrets. The workflow, when it exists, reads them.
+These are identifiers, not secrets. The workflow reads them, and skips its jobs
+while `CI_PRIVATE_VENUES` is empty.
 
 ```bash
 gh variable set CI_PRIVATE_WORKLOAD_IDENTITY_PROVIDER --repo zeroclap/gembo --body "$(terraform output -raw workload_identity_provider)"
@@ -280,21 +283,49 @@ gh variable set CI_PRIVATE_VENUES --repo zeroclap/gembo --body "$(terraform outp
 - **Change the configuration:** run `terraform init -backend=false && terraform test`
   first. The tests are offline and hold the controls above. CI does not run them.
 
-## For the workflow
+## The workflow
 
-Not written yet. This configuration assumes:
+[`ci-private.yml`](../../.github/workflows/ci-private.yml) builds the image from
+the commit under test, pushes it, sets it on the job and runs the job.
 
-- It is `.github/workflows/ci-private.yml`. Under another name it gets in only
-  through the environment.
+| Run | Approval |
+|---|---|
+| Push to `main`, daily at 04:23 UTC, manual run on `main` | none |
+| Same-repository PR that touches private code (below), manual run from another branch | the `ci-private` environment |
+| Fork PR | never runs |
+
+Private code, for pull requests: `exchanges/factory.go`, every adapter's
+`trading.go`, `exchanges/okx/signing.go`, the commands and services of
+`account-data-collector` and `position-manager`, the `private-smoke` command,
+`go.mod`, `go.sum` and the workflow itself. Add the order guard of issue #66
+when it exists. Today the image runs `private-smoke` only, so a pass says nothing about
+a change to the collector or the position manager.
+
+- **Approve** only code you would give the test keys to. Agents never approve.
+- **A run that waits for approval can hold the others back.** All runs share one
+  concurrency group, so that one runs at a time. Approve or reject it. Waiting
+  runs are kept, not replaced (`queue: max`).
+- **The verdict** is the execution's exit status. The public log says no more.
+  Read the job's lines with the command of step 4, with a longer `--freshness`
+  for an older run.
+- **A failed daily run** opens, or comments on, one issue labelled
+  `private-ci-failure`. Other failed runs only show as failed.
+- **Known failures:** until the two position reads
+  [fail no more](../../backend/cmd/private-smoke/README.md#known-failures),
+  every run fails.
+
+Keep these when changing it:
+
+- The file keeps its name. Under another it gets in only through the
+  environment.
 - A run that needs approval declares `environment: ci-private`. A run on `main`
   that needs none declares no environment.
-- One run at a time, through one `concurrency` group with
-  `cancel-in-progress: false`. Cloud Run itself allows overlapping executions.
-- It sets the job's image before every execution. It does not override the job's
-  arguments, which carry the address check.
-- The verdict is the execution's exit status. The workflow account cannot read
-  the job's logs; a grant would let a workflow copy account data into a public
-  log.
+- One concurrency group, with `cancel-in-progress: false`. Cloud Run itself
+  allows overlapping executions.
+- It sets the job's image before every execution. It does not override the
+  job's arguments, which carry the address check.
+- The workflow account gets no grant on the job's logs: a workflow could then
+  copy account data into a public log.
 - Postgres and Redis for the private tests (issue #73) go inside the image, as
   `redis-server` does for `e2e-public`. The job has 2 vCPU and 2 GiB.
 - A run that places orders finishes and flattens well inside
@@ -320,7 +351,6 @@ while no run is using the gateway.
 
 ## Not here yet
 
-- The workflow, including the issue it opens when a scheduled run fails.
 - Postgres and Redis in the image, with an encryption key and JWT secret made
   new for each run (issue #73).
 - The `ci` cap profile, which needs the guard of issue #66. Nothing here may
