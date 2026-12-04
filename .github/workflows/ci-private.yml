@@ -1,0 +1,112 @@
+name: Private CI (test accounts)
+
+# Runs the private-test image on the Cloud Run Job that holds the keys of the CI
+# test accounts (issue #72, infra/ci-private/README.md). Today the image is
+# private-smoke: it reads each venue's balance and one position, and places
+# nothing.
+#
+# Nothing starts by itself: there is no schedule and no run on push, by the
+# owner's choice. A run is one of:
+#   - started by hand on main: no approval;
+#   - a same-repository pull request labelled private-ci, or started by hand
+#     from another branch: through the ci-private environment, which the owner
+#     approves. Approving a run lets that commit's code use the test keys.
+# GCP lets in nothing but this file on main and the environment's jobs. Fork
+# pull requests never run.
+#
+# A pull request does not ask by itself: a run that waits for approval holds
+# the concurrency group, so it would hold back every run after it.
+#
+# The public log shows whether the execution passed, and nothing the job read.
+# The account this workflow acts as cannot read the job's logs, and must not be
+# given that.
+#
+# The name of this file is part of what GCP checks (infra/ci-private/main.tf).
+
+on:
+  # Only when labelled private-ci: see above.
+  pull_request:
+    types: [labeled]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+env:
+  REGION: ${{ vars.CI_PRIVATE_REGION }}
+  JOB: ${{ vars.CI_PRIVATE_JOB_NAME }}
+
+# Two jobs with the same steps. Only the second names an environment, because a
+# required reviewer applies to every job that names it.
+jobs:
+  on-main:
+    name: Private tests (main)
+    # Skipped while no venue's keys are listed as stored.
+    if: vars.CI_PRIVATE_VENUES != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    # One run at a time, because the accounts are shared, and because the job's
+    # image is set before each execution. queue: max keeps every waiting run.
+    concurrency: &one-at-a-time
+      group: ci-private
+      cancel-in-progress: false
+      queue: max
+    steps: &steps
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      # Built before signing in, so that the build sees no cloud credential.
+      - name: Build the image from this commit
+        run: make -C backend docker-build-private-smoke
+
+      - name: Authenticate to GCP (Workload Identity Federation)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.CI_PRIVATE_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CI_PRIVATE_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          project_id: ${{ vars.CI_PRIVATE_PROJECT_ID }}
+
+      - name: Push the image and point the job at it
+        env:
+          IMAGE: ${{ vars.CI_PRIVATE_IMAGE_REPO }}/private-smoke:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker tag gembo-private-smoke:latest "${IMAGE}"
+          docker push "${IMAGE}"
+          gcloud run jobs update "${JOB}" --region "${REGION}" --image "${IMAGE}" --quiet
+
+      # The exit status is the verdict. No --args: the job's own arguments carry
+      # the check of its address.
+      - name: Run the job
+        run: |
+          if ! gcloud run jobs execute "${JOB}" --region "${REGION}" --wait; then
+            echo "::error::the private job did not pass. Its lines are in the private log bucket: infra/ci-private/README.md, step 4."
+            exit 1
+          fi
+
+  approved:
+    name: Private tests (approved)
+    if: |
+      vars.CI_PRIVATE_VENUES != '' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.label.name == 'private-ci' &&
+        github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))
+    environment: ci-private
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    concurrency: *one-at-a-time
+    steps: *steps

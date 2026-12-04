@@ -4,7 +4,9 @@ A Cloud Run Job that holds the keys of the CI test accounts and reaches the
 venues from one fixed address. Today it runs the read-only check,
 [`private-smoke`](../../backend/cmd/private-smoke/README.md).
 
-**Written, not applied.** The owner applies it. No workflow uses it yet.
+The owner applies it.
+[`ci-private.yml`](../../.github/workflows/ci-private.yml) runs it, only when
+someone asks: see [The workflow](#the-workflow).
 
 ## What it creates
 
@@ -253,7 +255,8 @@ Read the lines with the command from step 4.
 
 ### 7. Set the repository variables
 
-These are identifiers, not secrets. The workflow, when it exists, reads them.
+These are identifiers, not secrets. The workflow reads them, and skips its jobs
+while `CI_PRIVATE_VENUES` is empty.
 
 ```bash
 gh variable set CI_PRIVATE_WORKLOAD_IDENTITY_PROVIDER --repo zeroclap/gembo --body "$(terraform output -raw workload_identity_provider)"
@@ -280,21 +283,65 @@ gh variable set CI_PRIVATE_VENUES --repo zeroclap/gembo --body "$(terraform outp
 - **Change the configuration:** run `terraform init -backend=false && terraform test`
   first. The tests are offline and hold the controls above. CI does not run them.
 
-## For the workflow
+## The workflow
 
-Not written yet. This configuration assumes:
+[`ci-private.yml`](../../.github/workflows/ci-private.yml) builds the image from
+the commit under test, pushes it, sets it on the job and runs the job.
 
-- It is `.github/workflows/ci-private.yml`. Under another name it gets in only
-  through the environment.
+Nothing starts by itself: there is no schedule and no run on push.
+
+| Run | Approval |
+|---|---|
+| Manual run on `main` | none |
+| Manual run from another branch, same-repository PR labelled `private-ci` | the `ci-private` environment |
+| Fork PR | never runs |
+
+Start a run on `main`:
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main
+```
+
+**A pull request does not ask by itself.** Label it when you are ready to
+approve its run:
+
+```bash
+gh label create private-ci --repo zeroclap/gembo --description "Run the private tests, after approval" --force
+```
+
+```bash
+gh pr edit NUMBER --repo zeroclap/gembo --add-label private-ci
+```
+
+A later push starts nothing: remove the label and add it again. Label a pull
+request that touches private code: an adapter's `trading.go` or signing,
+`exchanges/factory.go`, `account-data-collector`, `position-manager`,
+`private-smoke`, the order guard of issue #66 when it exists, a CCXT upgrade,
+or the workflow. Today the image runs `private-smoke` only, so a pass says
+nothing about a change to the collector or the position manager.
+
+- **Approve** only code you would give the test keys to. Agents never approve.
+- **Do not leave a run waiting for approval.** All runs share one concurrency
+  group, so that one runs at a time, and a waiting run already holds it: every
+  later run queues behind it, those on `main` included. Approve or reject it.
+  Queued runs are kept, not replaced (`queue: max`).
+- **The verdict** is the execution's exit status. The public log says no more.
+  Read the job's lines with the command of step 4, with a longer `--freshness`
+  for an older run.
+- **A failed run** only shows as failed. Nothing opens an issue.
+
+Keep these when changing it:
+
+- The file keeps its name. Under another it gets in only through the
+  environment.
 - A run that needs approval declares `environment: ci-private`. A run on `main`
   that needs none declares no environment.
-- One run at a time, through one `concurrency` group with
-  `cancel-in-progress: false`. Cloud Run itself allows overlapping executions.
-- It sets the job's image before every execution. It does not override the job's
-  arguments, which carry the address check.
-- The verdict is the execution's exit status. The workflow account cannot read
-  the job's logs; a grant would let a workflow copy account data into a public
-  log.
+- One concurrency group, with `cancel-in-progress: false`. Cloud Run itself
+  allows overlapping executions.
+- It sets the job's image before every execution. It does not override the
+  job's arguments, which carry the address check.
+- The workflow account gets no grant on the job's logs: a workflow could then
+  copy account data into a public log.
 - Postgres and Redis for the private tests (issue #73) go inside the image, as
   `redis-server` does for `e2e-public`. The job has 2 vCPU and 2 GiB.
 - A run that places orders finishes and flattens well inside
@@ -320,7 +367,6 @@ while no run is using the gateway.
 
 ## Not here yet
 
-- The workflow, including the issue it opens when a scheduled run fails.
 - Postgres and Redis in the image, with an encryption key and JWT secret made
   new for each run (issue #73).
 - The `ci` cap profile, which needs the guard of issue #66. Nothing here may

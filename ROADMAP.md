@@ -68,7 +68,7 @@ Funding and spread opportunities between Bybit, Binance, OKX and Gate pair only 
   - a cap refuses an order
   - the kill switch refuses an open but not a close
   - `dry_run` sends nothing.
-- It runs daily and on `main`, and on same-repo PRs that touch private code once the owner approves.
+- It runs when started by hand on `main`, and on a same-repo PR labelled for it once the owner approves. Nothing runs on a schedule or on push.
 
 **Non-goals:** production, trading on Gate, HTX or Aster, venue demo or testnet accounts, and UI.
 
