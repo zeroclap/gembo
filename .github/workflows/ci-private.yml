@@ -7,10 +7,13 @@ name: Private CI (test accounts)
 #
 # GCP lets in two kinds of run, and no other:
 #   - this file on main (push, daily, manual): no approval;
-#   - same-repository pull requests that touch private code, and manual runs
-#     from other branches: through the ci-private environment, which the owner
+#   - same-repository pull requests labelled private-ci, and manual runs from
+#     other branches: through the ci-private environment, which the owner
 #     approves. Approving a run lets that commit's code use the test keys.
 # Fork pull requests never run.
+#
+# A pull request does not ask by itself: a run that waits for approval holds
+# the concurrency group, so it would hold back the runs on main.
 #
 # The public log shows whether the execution passed, and nothing the job read.
 # The account this workflow acts as cannot read the job's logs, and must not be
@@ -23,21 +26,9 @@ on:
     branches: [main]
   schedule:
     - cron: "23 4 * * *"
+  # Only when labelled private-ci: see above.
   pull_request:
-    # The private code. The same list is in infra/ci-private/README.md.
-    paths:
-      - "backend/internal/exchanges/factory.go"
-      - "backend/internal/exchanges/*/trading.go"
-      - "backend/internal/exchanges/okx/signing.go"
-      - "backend/internal/service/account-data-collector/**"
-      - "backend/internal/service/position-manager/**"
-      - "backend/cmd/account-data-collector/**"
-      - "backend/cmd/position-manager/**"
-      - "backend/cmd/private-smoke/**"
-      # A CCXT upgrade can break request signing, which no public test sees.
-      - "backend/go.mod"
-      - "backend/go.sum"
-      - ".github/workflows/ci-private.yml"
+    types: [labeled]
   workflow_dispatch: {}
 
 permissions:
@@ -138,6 +129,7 @@ jobs:
     if: |
       vars.CI_PRIVATE_VENUES != '' &&
       ((github.event_name == 'pull_request' &&
+        github.event.label.name == 'private-ci' &&
         github.event.pull_request.head.repo.full_name == github.repository) ||
        (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))
     environment: ci-private

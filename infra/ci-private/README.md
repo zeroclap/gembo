@@ -291,19 +291,31 @@ the commit under test, pushes it, sets it on the job and runs the job.
 | Run | Approval |
 |---|---|
 | Push to `main`, daily at 04:23 UTC, manual run on `main` | none |
-| Same-repository PR that touches private code (below), manual run from another branch | the `ci-private` environment |
+| Same-repository PR labelled `private-ci`, manual run from another branch | the `ci-private` environment |
 | Fork PR | never runs |
 
-Private code, for pull requests: `exchanges/factory.go`, every adapter's
-`trading.go`, `exchanges/okx/signing.go`, the commands and services of
-`account-data-collector` and `position-manager`, the `private-smoke` command,
-`go.mod`, `go.sum` and the workflow itself. Add the order guard of issue #66
-when it exists. Today the image runs `private-smoke` only, so a pass says nothing about
-a change to the collector or the position manager.
+**A pull request does not ask by itself.** Label it when you are ready to
+approve its run:
+
+```bash
+gh label create private-ci --repo zeroclap/gembo --description "Run the private tests, after approval" --force
+```
+
+```bash
+gh pr edit NUMBER --repo zeroclap/gembo --add-label private-ci
+```
+
+A later push starts nothing: remove the label and add it again. Label a pull
+request that touches private code: an adapter's `trading.go` or signing,
+`exchanges/factory.go`, `account-data-collector`, `position-manager`,
+`private-smoke`, the order guard of issue #66 when it exists, a CCXT upgrade,
+or the workflow. Today the image runs `private-smoke` only, so a pass says
+nothing about a change to the collector or the position manager.
 
 - **Approve** only code you would give the test keys to. Agents never approve.
-- **A run that waits for approval can hold the others back.** All runs share one
-  concurrency group, so that one runs at a time. Approve or reject it. Waiting
+- **Do not leave a run waiting for approval.** All runs share one concurrency
+  group, so that one runs at a time, and a waiting run already holds it: the
+  daily run and the runs on `main` queue behind it. Approve or reject it. Queued
   runs are kept, not replaced (`queue: max`).
 - **The verdict** is the execution's exit status. The public log says no more.
   Read the job's lines with the command of step 4, with a longer `--freshness`
