@@ -14,8 +14,8 @@
 #
 # The project is shared with the private CI (issue #72), which keeps trading
 # keys for test accounts in it. So no grant here reaches the project as a
-# whole: the runner reaches its own two jobs, its own image repository and its
-# own logs, and only a workflow on main can become the runner.
+# whole: the runner reaches its own job, its own image repository and its own
+# logs, and only a workflow on main can become the runner.
 
 locals {
   # Workload Identity Federation subject/condition inputs. GitHub's OIDC
@@ -49,15 +49,42 @@ resource "google_project_service" "artifactregistry" {
   disable_on_destroy = false
 }
 
-# Holds the exchange-probe image used by the Cloud Run Job. Nothing else is
-# pushed here.
+# Holds the images of the live e2e job, one per commit it ran on. Nothing else
+# is pushed here.
 resource "google_artifact_registry_repository" "ci_egress" {
   project       = var.project_id
   location      = var.region
   repository_id = "ci-egress"
   format        = "DOCKER"
-  description   = "exchange-probe image for the non-US egress CI job (issue #4)."
+  description   = "Per-commit e2e-public images for the live e2e job (issue #7)."
   labels        = var.labels
+
+  # A version that a KEEP rule matches stays whatever the DELETE rules say. So
+  # the ten newest e2e-public images stay, and other versions go when they are
+  # untagged for a day or older than 30 days.
+  cleanup_policies {
+    id     = "keep-recent"
+    action = "KEEP"
+    most_recent_versions {
+      package_name_prefixes = ["e2e-public"]
+      keep_count            = 10
+    }
+  }
+  cleanup_policies {
+    id     = "delete-untagged"
+    action = "DELETE"
+    condition {
+      tag_state  = "UNTAGGED"
+      older_than = "86400s" # 1 day
+    }
+  }
+  cleanup_policies {
+    id     = "delete-old"
+    action = "DELETE"
+    condition {
+      older_than = "2592000s" # 30 days
+    }
+  }
 
   depends_on = [google_project_service.artifactregistry]
 }
@@ -67,7 +94,7 @@ resource "google_artifact_registry_repository" "ci_egress" {
 resource "google_service_account" "runner" {
   project      = var.project_id
   account_id   = "ci-egress-runner"
-  display_name = "CI egress probe runner (issue #4)"
+  display_name = "CI egress runner (issue #4)"
 }
 
 resource "google_iam_workload_identity_pool" "github" {
@@ -109,12 +136,11 @@ resource "google_service_account_iam_member" "wif_binding" {
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repository}"
 }
 
-# Update, execute and read back its own two jobs, and no other job in the
-# project.
+# Update, execute and read back its own job, and no other job in the project.
 resource "google_cloud_run_v2_job_iam_member" "runner_run_developer" {
+  # Keyed, so that a grant on another job does not move this one's address.
   for_each = {
-    probe = google_cloud_run_v2_job.ci_egress_probe.name
-    e2e   = google_cloud_run_v2_job.e2e_public.name
+    e2e = google_cloud_run_v2_job.e2e_public.name
   }
 
   project  = var.project_id
@@ -126,16 +152,16 @@ resource "google_cloud_run_v2_job_iam_member" "runner_run_developer" {
 
 # ---- Logs ---------------------------------------------------------------------
 #
-# The two jobs' logs are also routed to a bucket of their own, and the runner
-# may read that bucket only. A grant on the project's logs would cover every
-# other job's too. The workflows must name the bucket and view when they read.
+# The job's logs are also routed to a bucket of their own, and the runner may
+# read that bucket only. A grant on the project's logs would cover every other
+# job's too. The workflow must name the bucket and view when it reads.
 
 resource "google_logging_project_bucket_config" "ci_egress" {
   project        = var.project_id
   location       = var.region
   bucket_id      = "ci-egress"
   retention_days = 30
-  description    = "Logs of the two ci-egress Cloud Run jobs, and nothing else (issue #72)."
+  description    = "Logs of the ci-egress Cloud Run job, and nothing else (issue #72)."
 }
 
 resource "google_logging_project_sink" "ci_egress" {
@@ -145,7 +171,7 @@ resource "google_logging_project_sink" "ci_egress" {
 
   # Jobs are named one by one: a pattern could pick up another configuration's
   # job and hand its logs to this runner.
-  filter = "resource.type=\"cloud_run_job\" AND (resource.labels.job_name=\"${google_cloud_run_v2_job.ci_egress_probe.name}\" OR resource.labels.job_name=\"${google_cloud_run_v2_job.e2e_public.name}\")"
+  filter = "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"${google_cloud_run_v2_job.e2e_public.name}\""
 
   unique_writer_identity = true
 }
@@ -162,50 +188,16 @@ resource "google_project_iam_member" "runner_logs_accessor" {
   }
 }
 
-resource "google_cloud_run_v2_job" "ci_egress_probe" {
-  project  = var.project_id
-  name     = "ci-egress-probe"
-  location = var.region
-  labels   = var.labels
-
-  # This job is disposable CI infra recreated on every image/config change
-  # (see README: "gone after job finishes"); it holds no state worth
-  # protecting, so don't block replacement on accidental-deletion guards.
-  deletion_protection = false
-
-  template {
-    template {
-      service_account = google_service_account.runner.email
-      timeout         = "${var.job_timeout_seconds}s"
-      max_retries     = 0
-
-      containers {
-        image = var.runner_image
-        args  = var.probe_args
-
-        resources {
-          limits = {
-            cpu    = "1"
-            memory = "512Mi"
-          }
-        }
-      }
-    }
-  }
-
-  depends_on = [google_project_service.run]
-}
-
 # ---- Live public-data e2e (issue #7) -----------------------------------------
 #
-# A second Cloud Run Job, in the same non-US region and as the same service
-# account, that runs `e2e-public -mode live`: a throwaway Redis plus the real
-# collector and API against the real Bybit public endpoints, no credentials.
+# A Cloud Run Job in a non-US region that runs `e2e-public -mode live`: a
+# throwaway Redis plus the real collector and API against one venue's real
+# public endpoints, no credentials.
 #
 # The e2e-live workflow builds one image per commit, pushes it to the registry
 # above, points this job at it, and executes it, so the run judges exactly the
-# commit that triggered it. That needs two permissions beyond the probe job:
-# push to this one repository, and act as the runner service account (Cloud Run
+# commit that triggered it. Besides run.developer on the job, that needs push to
+# this one repository, and acting as the runner service account (Cloud Run
 # requires actAs on the job's service account to update the job).
 
 resource "google_artifact_registry_repository_iam_member" "runner_writer" {
@@ -228,7 +220,8 @@ resource "google_cloud_run_v2_job" "e2e_public" {
   location = var.region
   labels   = var.labels
 
-  # Disposable CI infra, like the probe job above.
+  # Disposable CI infra: it holds no state worth protecting, so don't block
+  # replacement on accidental-deletion guards.
   deletion_protection = false
 
   template {

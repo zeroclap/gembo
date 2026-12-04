@@ -26,30 +26,6 @@ variable "github_repository_owner" {
   default     = "zeroclap"
 }
 
-variable "runner_image" {
-  description = <<-EOT
-    Container image for the ephemeral probe job, built from
-    backend/deployments/Dockerfile (target: exchange-probe) and pushed to the
-    Artifact Registry repository this configuration creates. Supply the full
-    tag (e.g. REGION-docker.pkg.dev/PROJECT/ci-egress/exchange-probe:TAG)
-    after the first image push; Cloud Run Jobs cannot be created without a
-    resolvable image.
-  EOT
-  type        = string
-}
-
-variable "probe_args" {
-  description = "Arguments passed to exchange-probe inside the Cloud Run Job."
-  type        = list(string)
-  default     = ["-exchanges", "bybit", "-symbols", "BTC/USDT:USDT,ETH/USDT:USDT", "-ws"]
-}
-
-variable "job_timeout_seconds" {
-  description = "Hard timeout for a single probe job execution."
-  type        = number
-  default     = 300
-}
-
 variable "labels" {
   description = "Common resource labels."
   type        = map(string)
