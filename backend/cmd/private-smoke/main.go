@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,17 @@ const (
 	defaultSymbol    = "BTC/USDT:USDT"
 	defaultTimeout   = time.Minute
 	defaultIPURL     = "https://ifconfig.co/ip"
+
+	// A Cloud Run job whose traffic goes through a VPC network can start a
+	// minute or more before it can reach anything, so the egress check waits.
+	defaultIPWait = 3 * time.Minute
+	// defaultIPAttempt bounds one request, so that a connection that hangs
+	// does not use up the wait.
+	defaultIPAttempt = 10 * time.Second
+	// The pause between attempts grows from the first value to the last, so
+	// that the IP service is not hammered.
+	defaultIPPause = time.Second
+	maxIPPause     = 15 * time.Second
 )
 
 // keyVars names the environment variables that hold one venue's key.
@@ -57,6 +69,9 @@ type options struct {
 	timeout   time.Duration
 	expectIP  net.IP // nil skips the egress check
 	ipURL     string
+	ipWait    time.Duration // how long to wait for expectIP
+	ipAttempt time.Duration // time limit for one request to ipURL
+	ipPause   time.Duration // pause after the first request that fails
 }
 
 func main() {
@@ -88,7 +103,7 @@ func realMain(args []string, getenv func(string) string, open opener) int {
 // parseFlags reads the command line, writing any complaint to errOut.
 func parseFlags(args []string, errOut io.Writer) (options, error) {
 	var (
-		o              options
+		o              = options{ipAttempt: defaultIPAttempt, ipPause: defaultIPPause}
 		list, expectIP string
 	)
 	fs := flag.NewFlagSet("private-smoke", flag.ContinueOnError)
@@ -98,6 +113,7 @@ func parseFlags(args []string, errOut io.Writer) (options, error) {
 	fs.DurationVar(&o.timeout, "timeout", defaultTimeout, "time limit for each check")
 	fs.StringVar(&expectIP, "expect-ip", "", "public IP the requests must leave from; without the flag it is not checked")
 	fs.StringVar(&o.ipURL, "ip-url", defaultIPURL, "URL that answers with the caller's public IP as plain text")
+	fs.DurationVar(&o.ipWait, "ip-wait", defaultIPWait, "how long to keep asking for the -expect-ip address")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -162,8 +178,8 @@ func run(ctx context.Context, o options, getenv func(string) string, open opener
 	}
 
 	if o.expectIP != nil {
-		ok := succeeds(ctx, o.timeout, func(ctx context.Context) error {
-			return checkEgressIP(ctx, o.ipURL, o.expectIP)
+		ok := succeeds(ctx, o.ipWait, func(ctx context.Context) error {
+			return waitForEgressIP(ctx, o)
 		})
 		report("egress_ip", ok)
 		if !ok {
@@ -241,6 +257,25 @@ func succeeds(ctx context.Context, timeout time.Duration, fn func(context.Contex
 		return ok
 	case <-ctx.Done():
 		return false
+	}
+}
+
+// waitForEgressIP asks until this process is seen at the expected address, or
+// ctx ends. Every other answer is asked again: before the job's network is up,
+// neither an error nor another address says what it will be.
+func waitForEgressIP(ctx context.Context, o options) error {
+	for pause := o.ipPause; ; pause = min(time.Duration(float64(pause)*math.Phi), maxIPPause) {
+		attempt, cancel := context.WithTimeout(ctx, o.ipAttempt)
+		err := checkEgressIP(attempt, o.ipURL, o.expectIP)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause):
+		}
 	}
 }
 
