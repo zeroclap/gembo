@@ -329,9 +329,6 @@ nothing about a change to the collector or the position manager.
   Read the job's lines with the command of step 4, with a longer `--freshness`
   for an older run.
 - **A failed run** only shows as failed. Nothing opens an issue.
-- **Known failures:** until the two position reads
-  [fail no more](../../backend/cmd/private-smoke/README.md#known-failures),
-  every run fails.
 
 Keep these when changing it:
 
