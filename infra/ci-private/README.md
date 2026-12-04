@@ -249,9 +249,7 @@ terraform apply ci-private.tfplan
 gcloud run jobs execute ci-private --region=europe-west1 --project="$PROJECT_ID" --wait
 ```
 
-Read the lines with the command from step 4. Two `position fail` lines are
-expected for now: see
-[Known failures](../../backend/cmd/private-smoke/README.md#known-failures).
+Read the lines with the command from step 4.
 
 ### 7. Set the repository variables
 

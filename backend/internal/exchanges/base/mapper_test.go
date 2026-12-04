@@ -127,3 +127,37 @@ func TestMapFundingHistory_Empty(t *testing.T) {
 		t.Errorf("MapFundingHistory(nil) = %+v, want no entries", got)
 	}
 }
+
+func TestSinglePosition(t *testing.T) {
+	row := func(side string, contracts float64) ccxt.Position {
+		return ccxt.Position{Side: &side, Contracts: &contracts}
+	}
+	for name, tc := range map[string]struct {
+		rows      []ccxt.Position
+		contracts string // "" means no position
+		wantErr   bool
+	}{
+		"no entry":            {},
+		"flat entry":          {rows: []ccxt.Position{row("long", 0)}},
+		"entry without size":  {rows: []ccxt.Position{{}}},
+		"open":                {rows: []ccxt.Position{row("short", 2)}, contracts: "2"},
+		"open after flat":     {rows: []ccxt.Position{row("long", 0), row("short", 3)}, contracts: "3"},
+		"long and short open": {rows: []ccxt.Position{row("long", 1), row("short", 1)}, wantErr: true},
+	} {
+		got, err := base.SinglePosition(tc.rows)
+		switch {
+		case tc.wantErr:
+			if err == nil || got != nil {
+				t.Errorf("%s: got %+v, %v; want an error", name, got, err)
+			}
+		case err != nil:
+			t.Errorf("%s: %v", name, err)
+		case tc.contracts == "":
+			if got != nil {
+				t.Errorf("%s: got %+v, want no position", name, got)
+			}
+		case got == nil || got.Contracts.String() != tc.contracts:
+			t.Errorf("%s: got %+v, want %s contracts", name, got, tc.contracts)
+		}
+	}
+}

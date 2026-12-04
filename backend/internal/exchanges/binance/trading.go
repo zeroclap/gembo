@@ -83,13 +83,14 @@ func (c *Client) FetchOrder(ctx context.Context, orderID, symbol string) (*domai
 
 // FetchPosition returns the current position for a symbol, or nil if none is open.
 func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.ExchangePosition, error) {
-	pos, err := c.api.FetchPosition(symbol)
+	// Not CCXT's FetchPosition, which Binance supports for options only.
+	positions, err := c.api.FetchPositions(ccxt.WithFetchPositionsSymbols([]string{symbol}))
 	if err != nil {
 		return nil, fmt.Errorf("binance fetch position %s: %w", symbol, err)
 	}
-	ep := base.MapPosition(pos)
-	if ep.Contracts.IsZero() {
-		return nil, nil
+	ep, err := base.SinglePosition(positions)
+	if err != nil {
+		return nil, fmt.Errorf("binance fetch position %s: %w", symbol, err)
 	}
 	return ep, nil
 }

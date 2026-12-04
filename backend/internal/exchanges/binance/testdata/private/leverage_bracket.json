@@ -1,0 +1,28 @@
+[
+  {
+    "symbol": "BTCUSDT",
+    "brackets": [
+      {
+        "bracket": 1,
+        "initialLeverage": 125,
+        "notionalCap": 50000,
+        "notionalFloor": 0,
+        "maintMarginRatio": 0.004,
+        "cum": 0
+      }
+    ]
+  },
+  {
+    "symbol": "ETHUSDT",
+    "brackets": [
+      {
+        "bracket": 1,
+        "initialLeverage": 125,
+        "notionalCap": 50000,
+        "notionalFloor": 0,
+        "maintMarginRatio": 0.004,
+        "cum": 0
+      }
+    ]
+  }
+]
