@@ -86,6 +86,10 @@ func (c *Client) newAPI() *ccxtpro.Okx {
 		apiCfg["password"] = c.passphrase
 	}
 	api := ccxtpro.NewOkx(apiCfg)
+	if c.apiKey != "" {
+		// Only a keyed instance signs requests (see textHeaders).
+		api.DerivedExchange = textHeaders{api}
+	}
 	if c.configure != nil {
 		c.configure(api)
 	}
