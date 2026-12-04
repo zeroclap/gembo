@@ -8,6 +8,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 func tradingClientKey(userID, credentialID string) string {
@@ -29,8 +30,9 @@ func (t *Trader) tradingExchangeForLeg(ctx context.Context, p *domain.Position, 
 		exchangeID = p.ShortExchangeID
 	}
 
+	// A registered client goes behind the guard like any other.
 	if existing, err := t.registry.Get(exchangeID); err == nil {
-		return existing, nil
+		return orderguard.Wrap(existing, t.guard), nil
 	}
 
 	cacheKey := tradingClientKey(p.UserID, credentialID)
@@ -58,7 +60,7 @@ func (t *Trader) tradingExchangeForLeg(ctx context.Context, p *domain.Position, 
 		slog.String("exchange", cred.ExchangeID),
 	)
 
-	client, err := exchanges.NewPrivateExchangeFromCredential(logger, *cred)
+	client, err := exchanges.NewPrivateExchangeFromCredential(logger, *cred, t.guard)
 	if err != nil {
 		return nil, err
 	}

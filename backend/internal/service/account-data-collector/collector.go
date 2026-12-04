@@ -92,7 +92,7 @@ func (c *Collector) loadCredentialExchanges(ctx context.Context) ([]credentialEx
 
 	clients := make([]credentialExchange, 0, len(creds))
 	for _, cred := range creds {
-		ex, err := exchanges.NewPrivateExchangeFromCredential(c.logger, cred)
+		ex, err := exchanges.NewPrivateExchangeFromCredential(c.logger, cred, nil) // reads only
 		if err != nil {
 			c.logger.Warn("skip unsupported credential",
 				"credential_id", cred.ID,

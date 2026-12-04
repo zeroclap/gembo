@@ -1,10 +1,12 @@
 // Command position-manager is the position execution engine for Gembo. It
 // subscribes to Redis Pub/Sub signals from the API, executes market orders on
-// exchanges, monitors open positions, and tracks funding payments.
+// exchanges, monitors open positions, and tracks funding payments. It is the
+// only process that sends orders, each through internal/pkg/orderguard.
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,6 +17,7 @@ import (
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/pkg/security"
 	positionmanager "github.com/zeroclap/gembo/internal/service/position-manager"
 	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
@@ -38,6 +41,11 @@ func main() {
 	log := logger.New(cfg.Log)
 
 	if err := cfg.CheckStartup(config.Needs{Database: true, CredentialKey: true}); err != nil {
+		log.Error("refusing to start", "error", err)
+		os.Exit(1)
+	}
+	guardSettings, err := orderguard.SettingsFrom(cfg)
+	if err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}
@@ -85,9 +93,35 @@ func main() {
 
 	marketStore := redistore.New(rc)
 
+	// Published so that the api shows what is enforced here, not what the api's
+	// own configuration says.
+	published, err := json.Marshal(guardSettings)
+	if err == nil {
+		err = ps.SaveOrderGuardSettings(ctx, published)
+	}
+	if err != nil {
+		log.Error("publish order guard settings", "error", err)
+		os.Exit(1)
+	}
+	guard := orderguard.New(guardSettings, ps, ps, marketStore,
+		orderguard.WithMaxPriceAge(cfg.QuoteQuality.ToDomain().MaxTickerAge),
+		orderguard.WithLogger(log),
+	)
+	log.Info("order guard", "mode", guardSettings.Mode,
+		"auto_close", guardSettings.Automatic.AutoClose,
+		"rebalance", guardSettings.Automatic.Rebalance,
+		"spread_monitor", guardSettings.Automatic.SpreadMonitor,
+		"reconcile", guardSettings.Automatic.Reconcile,
+	)
+	if missing := orderguard.MissingCaps(guardSettings.Caps); len(missing) > 0 {
+		log.Warn("order guard: nothing that opens or increases exposure is allowed, caps are not set",
+			"env", cfg.Env, "missing", missing)
+	}
+
 	t := positionmanager.New(reg, ps, rc, log, cfg.PositionManager,
 		positionmanager.WithMarketStore(marketStore),
 		positionmanager.WithUserStore(ps),
+		positionmanager.WithGuard(guard),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

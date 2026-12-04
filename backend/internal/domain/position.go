@@ -49,6 +49,7 @@ const (
 	StopReasonSlippage      StopReason = "slippage"       // spread exceeded slippage tolerance
 	StopReasonStepFailed    StopReason = "step_failed"    // a portion order failed on one or both legs
 	StopReasonOrderLimits   StopReason = "order_limits"   // a portion was below a venue minimum or off its amount step; not sent
+	StopReasonOrderGuard    StopReason = "order_guard"    // the order guard refused a portion (mode, kill switch or a cap); not sent
 )
 
 // Position represents an open or historical arbitrage position consisting of

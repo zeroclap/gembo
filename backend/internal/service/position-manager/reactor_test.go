@@ -258,6 +258,7 @@ var _ store.UserStore = (*mockUserStore)(nil)
 type mockTradingExchange struct {
 	id              string
 	createdOrders   []mockOrderCall
+	marginCalls     []string // SetMarginMode and TransferIsolatedMargin
 	fetchedPosition *base.ExchangePosition
 	fundingHistory  []base.FundingHistoryEntry
 	lastOrderAmount float64 // track last order amount for FetchOrder
@@ -347,10 +348,16 @@ func (m *mockTradingExchange) FundingHistory(_ context.Context) (<-chan []base.F
 	close(ch)
 	return ch, nil
 }
-func (m *mockTradingExchange) SetMarginMode(_ context.Context, _, _ string, _ int) error {
+func (m *mockTradingExchange) SetMarginMode(_ context.Context, _, mode string, leverage int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.marginCalls = append(m.marginCalls, fmt.Sprintf("set %s %d", mode, leverage))
 	return nil
 }
-func (m *mockTradingExchange) TransferIsolatedMargin(_ context.Context, _ string, _ domain.PositionSide, _ float64) error {
+func (m *mockTradingExchange) TransferIsolatedMargin(_ context.Context, _ string, side domain.PositionSide, amount float64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.marginCalls = append(m.marginCalls, fmt.Sprintf("transfer %s %g", side, amount))
 	return nil
 }
 func (m *mockTradingExchange) HasCredentials() bool { return true }
@@ -380,16 +387,19 @@ func newTestTrader(ps store.PositionStore, exchanges ...base.PrivateExchange) *T
 		MinAmount:    decimal.RequireFromString("0.001"),
 		AmountStep:   decimal.RequireFromString("0.001"),
 	}
-	return &Trader{
+	tr := &Trader{
 		registry:    reg,
 		store:       ps,
 		userStore:   newMockUserStore(),
 		marketStore: ms,
 		redis:       rc,
 		logger:      logger,
-		cfg:         config.PositionManagerConfig{},
+		cfg:         config.PositionManagerConfig{Leverage: 1},
 		clients:     make(map[string]base.PrivateExchange),
 	}
+	// Tests that are about the order guard set their own (issue #66).
+	setGuard(tr, openSettings())
+	return tr
 }
 
 func dec(v string) decimal.Decimal {

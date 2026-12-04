@@ -22,6 +22,7 @@ import (
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 type checkResult struct {
@@ -195,7 +196,8 @@ func runChecks(
 	}
 	if withPrivate {
 		if px, ok := ex.(base.PrivateExchange); ok {
-			results = append(results, checkPrivate(px, id, symbols, timeout)...)
+			// The probe only reads: with no order guard the client sends nothing.
+			results = append(results, checkPrivate(orderguard.Wrap(px, nil), id, symbols, timeout)...)
 		} else {
 			results = append(results, checkResult{
 				name:   "private",

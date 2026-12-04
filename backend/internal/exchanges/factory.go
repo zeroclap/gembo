@@ -16,6 +16,7 @@ import (
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
 	htxex "github.com/zeroclap/gembo/internal/exchanges/htx"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 // BuildPublicRegistry constructs a base.Registry populated with all enabled
@@ -56,9 +57,21 @@ func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry
 	return reg
 }
 
-// NewPrivateExchangeFromCredential constructs a PrivateExchange adapter from a
-// stored credential. Returns an error for unsupported or misconfigured exchanges.
-func NewPrivateExchangeFromCredential(logger *slog.Logger, cred domain.ExchangeCredential) (base.PrivateExchange, error) {
+// NewPrivateExchangeFromCredential constructs a PrivateExchange from a stored
+// credential, behind the order guard (issue #66): every order and margin call
+// goes through guard. A process that only reads passes nil, and its client
+// sends nothing. Returns an error for unsupported or misconfigured exchanges.
+func NewPrivateExchangeFromCredential(logger *slog.Logger, cred domain.ExchangeCredential, guard *orderguard.Guard) (base.PrivateExchange, error) {
+	adapter, err := newPrivateAdapter(logger, cred)
+	if err != nil {
+		return nil, err
+	}
+	return orderguard.Wrap(adapter, guard), nil
+}
+
+// newPrivateAdapter is the unguarded adapter. Only
+// NewPrivateExchangeFromCredential calls it.
+func newPrivateAdapter(logger *slog.Logger, cred domain.ExchangeCredential) (base.PrivateExchange, error) {
 	switch cred.ExchangeID {
 	case "binance":
 		return binanceex.New(logger,

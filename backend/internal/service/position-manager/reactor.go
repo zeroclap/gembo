@@ -12,6 +12,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -70,6 +71,9 @@ func (t *Trader) runPositionReactor(ctx context.Context) error {
 // Events that arrive during the reaction simply buffer in the Redis pubsub
 // channel and are drained afterward.
 func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.ExchangePositionEvent) error {
+	t.reactMu.Lock()
+	defer t.reactMu.Unlock()
+
 	filter := domain.PositionFilter{Symbol: event.Symbol}
 	if event.UserID != "" {
 		filter.UserID = event.UserID
@@ -87,6 +91,11 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 
 	for i := range positions {
 		p := &positions[i]
+
+		// A size change is running: its own fills are not a partial close.
+		if _, held := t.held.Load(p.ID); held {
+			continue
+		}
 
 		// Determine which leg this event belongs to.
 		leg := t.matchLeg(p, event)
@@ -126,7 +135,8 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 				"closed_leg", leg,
 				"symbol", p.Symbol,
 			)
-			t.autoCloseRemainingLeg(context.Background(), p, leg)
+			// WithoutCancel keeps the paths ctx came from, which the guard reads.
+			t.autoCloseRemainingLeg(context.WithoutCancel(ctx), p, leg)
 
 		case reactorActionRebalance:
 			t.logger.Warn("reactor: leg partially closed, rebalancing other leg",
@@ -135,7 +145,7 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 				"symbol", p.Symbol,
 				"remaining_contracts", event.Contracts,
 			)
-			t.rebalanceOtherLeg(context.Background(), p, leg, event.Contracts)
+			t.rebalanceOtherLeg(context.WithoutCancel(ctx), p, leg, event.Contracts)
 		}
 	}
 
@@ -264,6 +274,7 @@ func (t *Trader) detectAction(p *domain.Position, event *domain.ExchangePosition
 // closed externally (manually on exchange UI, or liquidated). It places a market
 // order to close the remaining leg and updates the position to closed.
 func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, closedLeg string) {
+	ctx = orderguard.WithPath(ctx, orderguard.PathAutoClose)
 	logger := t.logger.With(
 		slog.String("position_id", p.ID),
 		slog.String("symbol", p.Symbol),
@@ -299,6 +310,12 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 	remainLeg := "short"
 	if closedLeg == "short" {
 		remainLeg = "long"
+	}
+	// Refused, the position stays open: the other leg is still at the venue.
+	if err := t.guard.AllowReduce(ctx); err != nil {
+		t.recordRefusal(ctx, p, fmt.Sprintf("auto-close of the %s leg", remainLeg), err,
+			orderIntent(p, remainLeg, "close", remainQty))
+		return
 	}
 	exch, err := t.tradingExchangeForLeg(ctx, p, remainLeg)
 	if err != nil {
@@ -375,12 +392,14 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 		"avg_price", order.AveragePrice,
 		"filled_qty", order.FilledQty,
 	)
+	t.recordRealized(ctx, p, remainLeg, legEntryPrice(p, remainLeg), t.fillOf(ctx, exch, p.Symbol, order))
 
 	t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger)
 }
 
 // rebalanceOtherLeg reduces the other leg to match a partial close on one leg.
 func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, changedLeg string, remainingContracts decimal.Decimal) {
+	ctx = orderguard.WithPath(ctx, orderguard.PathRebalance)
 	logger := t.logger.With(
 		slog.String("position_id", p.ID),
 		slog.String("symbol", p.Symbol),
@@ -444,6 +463,14 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 
 	otherDeltaContracts := baseQtyToContracts(baseDelta, otherContractSize)
 
+	// Refused, the recorded quantities stay as they are.
+	if err := t.guard.AllowReduce(ctx); err != nil {
+		reduced := otherLeg(changedLeg)
+		t.recordRefusal(ctx, p, fmt.Sprintf("rebalance of the %s leg by %s contracts", reduced, otherDeltaContracts), err,
+			orderIntent(p, reduced, "close", otherDeltaContracts))
+		return
+	}
+
 	logger.Info("reactor: placing rebalance order",
 		"exchange", exch.ID(),
 		"side", otherSide,
@@ -467,6 +494,9 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 		logger.Error("reactor: rebalance order failed", "error", err)
 		return
 	}
+
+	t.recordRealized(ctx, p, otherLeg(changedLeg), legEntryPrice(p, otherLeg(changedLeg)),
+		t.fillOf(ctx, exch, p.Symbol, order))
 
 	// Record the rebalance order.
 	orderRec := &domain.ExchangeOrder{
@@ -521,6 +551,7 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 	}
 
 	p.Status = domain.PositionStatusPartiallyOpen
+	clearGuardNote(p)
 	if err := t.store.UpdatePosition(ctx, p); err != nil {
 		logger.Error("reactor: update position after rebalance", "error", err)
 		return
@@ -542,6 +573,7 @@ func (t *Trader) closePosition(ctx context.Context, p *domain.Position, reason d
 	p.Status = domain.PositionStatusClosed
 	p.ClosedAt = &now
 	p.CloseReason = reason
+	clearGuardNote(p)
 
 	// Compute final funding P&L.
 	fundingPnL, err := t.store.SumFundingPnL(ctx, p.UserID, p.ID)

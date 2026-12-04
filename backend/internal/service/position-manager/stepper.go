@@ -22,15 +22,17 @@ func isStepped(p *domain.Position) bool {
 
 // executeSteppedOpen handles the full open flow for a stepped position:
 //  1. Validate and transition to "opening"
-//  2. Configure leverage on both exchanges
-//  3. Optionally check margin capital availability
+//  2. Optionally check margin capital availability
+//  3. Size and check every portion, ask the order guard for the whole plan,
+//     then configure leverage on both exchanges
 //  4. Loop over each step:
 //     a. Check the portion against both venues' order limits (issue #48)
 //     b. Check price range against live tickers
 //     c. Check slippage tolerance
-//     d. Place one portion on both legs concurrently
-//     e. Accumulate fill data (VWAP entry price, total qty, cost, fees)
-//     f. Persist progress after each step
+//     d. Ask the order guard again: the kill switch or a price may have changed
+//     e. Place one portion on both legs concurrently
+//     f. Accumulate fill data (VWAP entry price, total qty, cost, fees)
+//     g. Persist progress after each step
 //  5. Finalize: mark as "open" (all steps) or "partially_open" (stopped early)
 func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) error {
 	longExch, err := t.tradingExchangeForLeg(ctx, p, "long")
@@ -40,14 +42,6 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 	shortExch, err := t.tradingExchangeForLeg(ctx, p, "short")
 	if err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("short exchange: %w", err))
-	}
-
-	// Configure leverage using per-position value.
-	if err := t.configureExchangeWithLeverage(ctx, longExch, p.Symbol, p.Leverage); err != nil {
-		return t.failPosition(ctx, p, fmt.Errorf("configure long exchange: %w", err))
-	}
-	if err := t.configureExchangeWithLeverage(ctx, shortExch, p.Symbol, p.Leverage); err != nil {
-		return t.failPosition(ctx, p, fmt.Errorf("configure short exchange: %w", err))
 	}
 
 	// Optional margin capital check before starting.
@@ -93,6 +87,20 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		return t.failPosition(ctx, p, err)
 	}
 
+	// The guard decides the whole plan, and the margin settings, before anything
+	// is sent to either venue.
+	approved, err := t.approveOpen(ctx, p, true, plan...)
+	if err != nil {
+		return t.refuseOpen(ctx, p, err, plan...)
+	}
+	leverage := t.resolveLeverage(p)
+	if err := t.configureExchangeWithLeverage(approved, longExch, p.Symbol, leverage); err != nil {
+		return t.failPosition(ctx, p, fmt.Errorf("configure long exchange: %w", err))
+	}
+	if err := t.configureExchangeWithLeverage(approved, shortExch, p.Symbol, leverage); err != nil {
+		return t.failPosition(ctx, p, fmt.Errorf("configure short exchange: %w", err))
+	}
+
 	t.logger.Info("starting stepped execution",
 		"position_id", p.ID,
 		"symbol", p.Symbol,
@@ -113,8 +121,8 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		shortTotalCost    decimal.Decimal
 		shortTotalFees    decimal.Decimal
 
-		// Why the open stopped, when it stopped on an order the venues would not take.
-		limitErr error
+		// Why the open stopped, when it stopped on an order that was not sent.
+		limitErr, guardErr error
 	)
 
 	for step := range p.StepsTotal {
@@ -172,6 +180,19 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 			break
 		}
 
+		// Both legs of the portion are approved or neither is.
+		stepCtx, err := t.approveOpen(ctx, p, false, stepBaseQty)
+		if err != nil {
+			guardErr = fmt.Errorf("step %d not sent: %w", stepNum, err)
+			p.StopReason = domain.StopReasonOrderGuard
+			t.logger.Warn("stepped execution stopped by the order guard",
+				"position_id", p.ID,
+				"step", stepNum,
+				"error", err,
+			)
+			break
+		}
+
 		// Create order records for this step.
 		longOrder := &domain.ExchangeOrder{
 			UserID:     p.UserID,
@@ -216,7 +237,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 
 		g.Go(func() error {
 			filled, err := t.placeAndPoll(
-				ctx,
+				stepCtx,
 				longExch,
 				p.Symbol,
 				domain.OrderSideBuy,
@@ -231,7 +252,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 
 		g.Go(func() error {
 			filled, err := t.placeAndPoll(
-				ctx,
+				stepCtx,
 				shortExch,
 				p.Symbol,
 				domain.OrderSideSell,
@@ -309,11 +330,17 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		if limitErr != nil {
 			return t.failPosition(ctx, p, limitErr)
 		}
+		if guardErr != nil {
+			return t.failPosition(ctx, p, guardErr)
+		}
 		return t.failPosition(ctx, p, fmt.Errorf("stepped execution: no steps completed, stop_reason=%s", p.StopReason))
 	}
 
 	now := time.Now().UTC()
 	p.OpenedAt = &now
+	if guardErr != nil {
+		p.ErrorMessage = guardErr.Error()
+	}
 
 	if p.StepsCompleted == p.StepsTotal {
 		p.Status = domain.PositionStatusOpen

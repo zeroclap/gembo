@@ -10,6 +10,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
@@ -205,6 +206,14 @@ func (m *SpreadMonitor) checkTimeouts(ctx context.Context, userID string) {
 // triggerClose initiates position closure by transitioning to closing status
 // and signaling the executor via Redis PubSub.
 func (m *SpreadMonitor) triggerClose(ctx context.Context, p *domain.Position, reason domain.CloseReason) {
+	// Asked before the position is marked closing, so that a refusal leaves it
+	// open rather than bouncing it on every ticker.
+	ctx = orderguard.WithPath(ctx, orderguard.PathSpreadMonitor)
+	if err := m.trader.guard.AllowReduce(ctx); err != nil {
+		m.trader.recordRefusal(ctx, p, fmt.Sprintf("spread monitor close (%s)", reason), err, closeIntents(p)...)
+		return
+	}
+
 	p.Status = domain.PositionStatusClosing
 	p.CloseReason = reason
 

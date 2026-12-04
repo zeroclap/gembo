@@ -34,7 +34,16 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 
 // writeOK writes a successful response envelope.
 func writeOK(w http.ResponseWriter, data interface{}) {
-	writeJSON(w, http.StatusOK, response{
+	writeData(w, http.StatusOK, data)
+}
+
+// writeAccepted answers a request that another process will carry out.
+func writeAccepted(w http.ResponseWriter, data interface{}) {
+	writeData(w, http.StatusAccepted, data)
+}
+
+func writeData(w http.ResponseWriter, status int, data interface{}) {
+	writeJSON(w, status, response{
 		Data:  data,
 		Error: nil,
 		TS:    time.Now().UTC().Format(time.RFC3339),
