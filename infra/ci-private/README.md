@@ -5,8 +5,8 @@ venues from one fixed address. Today it runs the read-only check,
 [`private-smoke`](../../backend/cmd/private-smoke/README.md).
 
 The owner applies it.
-[`ci-private.yml`](../../.github/workflows/ci-private.yml) runs it: see
-[The workflow](#the-workflow).
+[`ci-private.yml`](../../.github/workflows/ci-private.yml) runs it, only when
+someone asks: see [The workflow](#the-workflow).
 
 ## What it creates
 
@@ -288,11 +288,19 @@ gh variable set CI_PRIVATE_VENUES --repo zeroclap/gembo --body "$(terraform outp
 [`ci-private.yml`](../../.github/workflows/ci-private.yml) builds the image from
 the commit under test, pushes it, sets it on the job and runs the job.
 
+Nothing starts by itself: there is no schedule and no run on push.
+
 | Run | Approval |
 |---|---|
-| Push to `main`, daily at 04:23 UTC, manual run on `main` | none |
-| Same-repository PR labelled `private-ci`, manual run from another branch | the `ci-private` environment |
+| Manual run on `main` | none |
+| Manual run from another branch, same-repository PR labelled `private-ci` | the `ci-private` environment |
 | Fork PR | never runs |
+
+Start a run on `main`:
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main
+```
 
 **A pull request does not ask by itself.** Label it when you are ready to
 approve its run:
@@ -314,14 +322,13 @@ nothing about a change to the collector or the position manager.
 
 - **Approve** only code you would give the test keys to. Agents never approve.
 - **Do not leave a run waiting for approval.** All runs share one concurrency
-  group, so that one runs at a time, and a waiting run already holds it: the
-  daily run and the runs on `main` queue behind it. Approve or reject it. Queued
-  runs are kept, not replaced (`queue: max`).
+  group, so that one runs at a time, and a waiting run already holds it: every
+  later run queues behind it, those on `main` included. Approve or reject it.
+  Queued runs are kept, not replaced (`queue: max`).
 - **The verdict** is the execution's exit status. The public log says no more.
   Read the job's lines with the command of step 4, with a longer `--freshness`
   for an older run.
-- **A failed daily run** opens, or comments on, one issue labelled
-  `private-ci-failure`. Other failed runs only show as failed.
+- **A failed run** only shows as failed. Nothing opens an issue.
 - **Known failures:** until the two position reads
   [fail no more](../../backend/cmd/private-smoke/README.md#known-failures),
   every run fails.
