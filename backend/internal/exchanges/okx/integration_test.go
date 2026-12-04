@@ -10,7 +10,8 @@
 // There is one test per CCXT call the adapter makes for public data
 // (FetchMarkets, FetchFundingRates, WatchTickers), each asserting the raw CCXT
 // response and its mapping to the domain model, and one on the adapter's own
-// Tickers stream for every contract, which needs more than one connection.
+// Tickers stream for every contract, which needs more than one connection. One
+// more sends a signed request with a made-up key.
 // OKX's ticker channel carries the whole quote, so it is a one-stream venue,
 // like Bybit. The raw responses are
 // recorded under testdata/fixtures/ for the replay e2e (issue #7) only when the
@@ -23,6 +24,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +61,23 @@ func newIntegrationClient(t *testing.T) *Client {
 	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(func() { c.api.Close() })
 	return c
+}
+
+// TestIntegrationSignedRequest sends the adapter's balance read to OKX with a
+// made-up key (issue #72). OKX reads the timestamp before it looks the key up:
+// "API key doesn't exist" (50119) says it could read ours, and one it cannot
+// read answers 50112. No account is involved.
+func TestIntegrationSignedRequest(t *testing.T) {
+	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)),
+		WithAPIKey("00000000-0000-0000-0000-000000000000"),
+		WithSecret("00000000000000000000000000000000"),
+		WithPassphrase("made-up"))
+	t.Cleanup(func() { c.api.Close() })
+
+	_, err := c.FetchBalance(context.Background())
+	if err == nil || !strings.Contains(err.Error(), `"code":"50119"`) {
+		t.Fatalf("FetchBalance with a made-up key: %v, want OKX code 50119", err)
+	}
 }
 
 // TestIntegrationFetchMarkets asserts FetchMarkets -> domain.Market for
