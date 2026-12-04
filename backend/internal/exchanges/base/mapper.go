@@ -1,6 +1,7 @@
 package base
 
 import (
+	"errors"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -28,6 +29,26 @@ func MapPosition(p ccxt.Position) *ExchangePosition {
 		Collateral:        ccxtutil.FloatToDecimal(p.Collateral),
 		AdlQuantile:       ccxtutil.InfoAdlQuantile(p.Info),
 	}
+}
+
+// SinglePosition returns the open position among the entries a venue lists for
+// one symbol, or nil if none is open. With nothing open a venue lists no entry
+// or one of zero contracts. Two open entries are a long and a short side by
+// side (hedge mode), which Gembo does not trade: that is an error, so that no
+// caller acts on one leg and misses the other.
+func SinglePosition(positions []ccxt.Position) (*ExchangePosition, error) {
+	var open *ExchangePosition
+	for _, p := range positions {
+		ep := MapPosition(p)
+		if ep.Contracts.IsZero() {
+			continue
+		}
+		if open != nil {
+			return nil, errors.New("more than one open position")
+		}
+		open = ep
+	}
+	return open, nil
 }
 
 // MapBalances converts CCXT Balances to a slice of base.Balance.

@@ -1,0 +1,24 @@
+# privatetest
+
+Runs a private adapter against canned venue replies, with no credentials and no
+network. The tests are `private_test.go` in the adapter's package.
+
+- `Venue.Install` replaces the HTTP transport of the CCXT instance. URLs stay
+  the venue's own, because CCXT picks some error codes by URL. A request with no
+  reply fails the test and is sent nowhere. CCXT keeps its HTTP client private,
+  so `Install` reaches it by reflection and fails the test if a CCXT upgrade
+  moves it.
+- Markets are loaded by CCXT from the raw records in the adapter's recorded
+  `testdata/fixtures/markets.json`.
+
+## Reply files
+
+`testdata/private/` in each adapter's package. **They are not recordings.** The
+values are invented. A test that passes on them says nothing about what the
+venue really sends; [`private-smoke`](../../../../cmd/private-smoke/README.md)
+reads the real accounts.
+
+| File | Shape checked against the venue's documentation |
+|---|---|
+| OKX `positions.json` | yes |
+| Binance `position_risk.json`, `leverage_bracket.json` | no: written from the fields CCXT's parser reads |

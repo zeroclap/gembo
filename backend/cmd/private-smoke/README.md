@@ -58,11 +58,3 @@ copy only the lines above into a public log.
 
 A `balance fail` points at the key, its permissions, its IP allowlist or the
 network. A `balance ok` with a `position fail` points at the position read.
-
-## Known failures
-
-Issue #41 found, without calling a venue, that two position reads fail on
-working accounts. Until they are fixed, expect:
-
-- `binance position fail`, whatever the account holds;
-- `okx position fail` on an account with no position in `-symbol`.
