@@ -20,6 +20,9 @@ All in the non-production project that [ci-egress](../ci-egress/README.md) uses:
 | Artifact Registry repository `ci-private` | private-test images |
 | Log bucket, sink and `_Default` exclusion | the job's logs, kept apart |
 
+It also removes one grant: `roles/editor` from the project's default compute
+service account.
+
 ## Who can reach the keys
 
 | Who | What it can do |
@@ -37,13 +40,16 @@ So what protects the keys is the way into `ci-private-workflow`. It opens for:
 
 The repository is matched by name and by numeric ID. A fork PR gets no token.
 
+GCP gives a project's default compute service account `roles/editor` unless told
+not to. The role cannot read a secret, but it can create a job that runs as
+`ci-private-job`, so this configuration removes it. If the role is granted
+again, the next `terraform plan` proposes removing it. `terraform destroy` does
+not give it back.
+
 Outside this configuration:
 
 - Repository admins can change the environment's rules. That includes anything
   that uses the owner's `gh` login. Agents never approve a deployment.
-- GCP gives a project's default compute service account `roles/editor` unless
-  told not to. The role cannot read a secret, but it can create a job that runs
-  as `ci-private-job`. Step 2 removes it.
 - The venues limit what a key can do: no withdrawal or transfer permission,
   this address only, and a small balance.
 
@@ -82,18 +88,29 @@ gh api repos/zeroclap/gembo/environments/ci-private --jq '{can_admins_bypass, re
 Expect `can_admins_bypass` false and your login. Do not delete the environment,
 or remove its reviewer, while the provider exists.
 
-### 2. Take Editor away from the default compute account
+### 2. Check what runs as the default compute account
+
+Step 3 takes `roles/editor` away from
+`NUMBER-compute@developer.gserviceaccount.com`. Terraform does not check who
+depends on it, so look first:
 
 ```bash
-gcloud projects get-iam-policy "$PROJECT_ID" --flatten="bindings[].members" --filter="bindings.role=roles/editor" --format="value(bindings.members)"
+gcloud run jobs list --project="$PROJECT_ID" --format="table(metadata.name, spec.template.spec.template.spec.serviceAccountName)"
 ```
-
-If that lists `NUMBER-compute@developer.gserviceaccount.com`, check that nothing
-runs as it, then remove the role (put the number in):
 
 ```bash
-gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:NUMBER-compute@developer.gserviceaccount.com" --role=roles/editor
+gcloud run services list --project="$PROJECT_ID" --format="table(metadata.name, spec.template.spec.serviceAccountName)"
 ```
+
+```bash
+gcloud compute instances list --project="$PROJECT_ID" --format="table(name, serviceAccounts[].email)"
+```
+
+If gcloud says the Compute Engine API is not enabled, answer no: there are no
+instances, and step 3 enables it. No line should show an address ending in
+`-compute@developer.gserviceaccount.com`. If one does, stop and give that
+workload an account of its own first. Cloud Build can use the account too; this
+repository does not use Cloud Build.
 
 ### 3. Apply
 
@@ -124,7 +141,9 @@ printf 'project_id = "%s"\nimage      = "%s"\nvenues     = []\n' "$PROJECT_ID" "
 ```
 
 Then plan, read the plan and apply. It only adds resources: stop if it would
-change or destroy one.
+change or destroy one. One of the additions takes something away:
+`google_project_iam_member_remove.default_compute_editor` removes Editor from
+the default compute account.
 
 ```bash
 terraform plan -out=ci-private.tfplan
@@ -136,6 +155,16 @@ terraform apply ci-private.tfplan
 
 An apply that fails on a permission just after an API or account was created
 usually passes a minute later.
+
+Check that the role is gone. This should list no address ending in
+`-compute@developer.gserviceaccount.com`:
+
+```bash
+gcloud projects get-iam-policy "$PROJECT_ID" --flatten="bindings[].members" --filter="bindings.role=roles/editor" --format="value(bindings.members)"
+```
+
+GCP can grant the role a little after the API is enabled, so after the removal.
+If it is listed, plan and apply again.
 
 ### 4. Check the address, before any key exists
 

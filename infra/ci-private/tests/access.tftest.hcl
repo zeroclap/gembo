@@ -7,6 +7,13 @@ mock_provider "google" {}
 
 # Values the cloud would assign, fixed so that the assertions can tell the two
 # accounts apart.
+override_data {
+  target = data.google_project.this
+  values = {
+    number = "123456789012"
+  }
+}
+
 override_resource {
   target = google_service_account.workflow
   values = {
@@ -109,6 +116,15 @@ run "only_the_job_account_reads_the_keys" {
   assert {
     condition     = length(google_secret_manager_secret_iam_member.job_reads_key) == 7 && alltrue([for m in google_secret_manager_secret_iam_member.job_reads_key : m.role == "roles/secretmanager.secretAccessor" && m.member == "serviceAccount:ci-private-job@test-project.iam.gserviceaccount.com"])
     error_message = "Every secret is readable by the job account, and only by it."
+  }
+}
+
+run "default_compute_account_loses_editor" {
+  command = apply
+
+  assert {
+    condition     = google_project_iam_member_remove.default_compute_editor.project == "test-project" && google_project_iam_member_remove.default_compute_editor.role == "roles/editor" && google_project_iam_member_remove.default_compute_editor.member == "serviceAccount:123456789012-compute@developer.gserviceaccount.com"
+    error_message = "With Editor, the default compute account could create a job that runs as the key reader."
   }
 }
 
