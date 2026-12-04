@@ -2,7 +2,7 @@
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
         tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
         reconnect-check \
-        docker-build docker-build-ci-egress-probe docker-build-e2e-public docker-build-private-smoke \
+        docker-build docker-build-e2e-public docker-build-private-smoke \
         up down
 
 BIN_DIR  := bin
@@ -154,11 +154,6 @@ docker-build:
 	docker build -f deployments/Dockerfile --target api                    -t gembo-api:latest .
 	docker build -f deployments/Dockerfile --target arbitrage-worker       -t gembo-arbitrage-worker:latest .
 	docker build -f deployments/Dockerfile --target position-manager       -t gembo-position-manager:latest .
-
-# Used only by the non-US egress CI job (infra/ci-egress/, issue #4), which
-# runs exchange-probe as a Cloud Run Job. Not part of docker-build/docker-up.
-docker-build-ci-egress-probe:
-	docker build --platform=linux/amd64 -f deployments/Dockerfile --target exchange-probe -t gembo-exchange-probe:latest .
 
 # Used only by the live e2e job on the non-US egress runner (issue #7,
 # .github/workflows/e2e-live.yml). Not part of docker-build/docker-up.

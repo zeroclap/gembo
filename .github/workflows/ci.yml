@@ -19,6 +19,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
     steps:
       - name: Checkout
@@ -27,12 +28,27 @@ jobs:
         id: filter
         uses: dorny/paths-filter@15192bc058cc28a13dbf6cde61f19e18988b7af6 # v3
         with:
+          # backend: .github is in it because the workflows decide what runs and
+          # a backend test reads .github/scripts.
           filters: |
+            backend:
+              - 'backend/**'
+              - '.github/**'
             frontend:
               - 'frontend/**'
 
+  # This job is main's required check, and GitHub counts a skipped job as
+  # passed. So it is skipped only for a pull request whose filter ran and found
+  # no backend change. A failed filter runs it, and so does every push to main.
+  # The e2e-replay job below follows the same rule.
   backend:
     name: Backend (build, vet, test, tidy, lint)
+    needs: changes
+    if: &backend-changed |
+      !cancelled() &&
+      (github.event_name != 'pull_request' ||
+       needs.changes.result != 'success' ||
+       needs.changes.outputs.backend == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -56,10 +72,22 @@ jobs:
         with:
           fetch-depth: 0
       - name: Set up Go
+        id: go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          cache: false
+      # Not setup-go's own cache: its key is the same for every job, so the
+      # first job to finish would decide what all of them restore, and this one
+      # needs the -race build of ccxt.
+      - name: Cache Go modules and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-backend-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum') }}
+          restore-keys: go-backend-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
       - name: go build
         working-directory: backend
         run: go build ./...
@@ -107,6 +135,8 @@ jobs:
   # (e2e-live.yml).
   e2e-replay:
     name: E2E replay (Bybit public data, recorded fixtures)
+    needs: changes
+    if: *backend-changed
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -114,10 +144,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Set up Go
+        id: go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          cache: false
+      # A cache of its own: see the backend job.
+      - name: Cache Go modules and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-e2e-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum') }}
+          restore-keys: go-e2e-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
       - name: Install redis-server
         run: |
           command -v redis-server >/dev/null || {

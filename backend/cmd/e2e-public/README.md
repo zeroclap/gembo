@@ -212,16 +212,16 @@ so.
 ## CI
 
 * `ci.yml` (`e2e-replay`) runs `make e2e-public-replay-all` (every venue with a
-  recording) and `make test-e2e` on every PR and push to `main`, on a hosted
-  runner. It also compiles the `integration`-tagged tests, which nothing else
-  builds.
+  recording) and `make test-e2e` on a hosted runner, on every push to `main` and
+  on every PR that changes `backend/` or `.github/`. It also compiles the
+  `integration`-tagged tests, which nothing else builds.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
-  (`infra/ci-egress/`), built from the commit under test, once per venue
-  (Bybit, OKX, Gate, Binance, one after the other), on push to `main` for code the
-  e2e covers and on manual dispatch. There is no schedule. A failed run
-  dispatched with `report_issue=true` opens or updates an issue labelled
-  `e2e-live-failure` with the evidence, one issue per venue. It does not run on
-  PRs; see `infra/ci-egress/README.md`.
+  (`infra/ci-egress/`), on push to `main` for code the e2e covers and on manual
+  dispatch. One image is built from the commit under test and then run once per
+  venue (Bybit, OKX, Gate, Binance, one after the other). There is no schedule.
+  A failed run dispatched with `report_issue=true` opens or updates an issue
+  labelled `e2e-live-failure` with the evidence, one issue per venue. It does not
+  run on PRs; see `infra/ci-egress/README.md`.
 
 ## Not covered
 

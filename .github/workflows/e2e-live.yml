@@ -1,9 +1,10 @@
 name: E2E live (public data, non-US egress)
 
 # Live public-data e2e (issues #7, #27, #28), one leg per venue (the matrix below).
-# Bybit and Binance geo-block US IPs, so, like ci-egress.yml, this runs the
-# check in an ephemeral Cloud Run Job in a non-US region, authenticated from a
-# GitHub-hosted runner via Workload Identity Federation (no long-lived key).
+# Bybit and Binance geo-block US IPs and GitHub-hosted runners are in the US, so
+# the check runs in an ephemeral Cloud Run Job in a non-US region (issue #4,
+# infra/ci-egress/), started from the runner via Workload Identity Federation
+# (no long-lived key).
 # The job carries no exchange or account
 # credentials: it starts a throwaway Redis plus the real market-data-collector
 # and api, observes the venue's real public endpoints for a bounded window, and
@@ -15,27 +16,36 @@ name: E2E live (public data, non-US egress)
 # overlapping legs would mix evidence. A venue that fails does not stop the
 # others (fail-fast is off), and each failure is its own issue.
 #
-# Each run builds an image from the commit being tested, pushes it, points the
-# job at it and executes it, so the verdict is about exactly that commit.
+# The `build` job builds the image of the commit being tested and pushes it,
+# once for all venues; a re-run finds it in the registry and builds nothing.
+# Each leg points the job at that commit's image before executing it, so the
+# verdict is about exactly that commit, also when one leg is re-run after a
+# newer commit has run. Layers are kept in the GitHub Actions cache, so ccxt is
+# compiled again only when go.mod or go.sum change or the cache was evicted.
 #
 # Triggers: push to main (touching code the e2e covers) and manual dispatch.
 # There is no schedule (disabled by the owner); to bring it back, add a
 # `schedule:` trigger and `github.event_name == 'schedule' ||` to the failure
 # issue step's condition below.
 #
-# It does NOT run on pull requests: like ci-egress.yml, the job lives behind
-# the main-only "ci-egress" environment and executes a prebuilt image, so PR
-# code cannot be run live without per-PR images and a relaxed environment
-# policy. That is an owner decision; see infra/ci-egress/README.md. The
-# deterministic replay e2e runs on every PR in ci.yml.
+# It does NOT run on pull requests: the job lives behind the main-only
+# "ci-egress" environment and executes a prebuilt image, so PR code cannot be
+# run live without per-PR images and a relaxed environment policy. That is an
+# owner decision; see infra/ci-egress/README.md. The deterministic replay e2e
+# runs on pull requests in ci.yml.
 #
 # A failed manual run dispatched with report_issue=true opens, or comments on,
-# a GitHub issue labelled "e2e-live-failure" with the evidence summary.
+# a GitHub issue labelled "e2e-live-failure" with the evidence summary. A failed
+# build is not reported that way: the venues do not run.
 #
-# Requires, in addition to what ci-egress.yml needs (infra/ci-egress/README.md):
-#   - `terraform apply` of the e2e job and its IAM bindings (issue #7 changes).
-#   - Two more variables scoped to the "ci-egress" environment:
-#     CI_EGRESS_E2E_JOB_NAME and CI_EGRESS_E2E_IMAGE_REPO (terraform outputs).
+# Requires, set by the owner after `terraform apply` (infra/ci-egress/README.md):
+#   - A "ci-egress" GitHub Environment restricted to the main branch.
+#   - Variables scoped to that environment: CI_EGRESS_WORKLOAD_IDENTITY_PROVIDER,
+#     CI_EGRESS_SERVICE_ACCOUNT, CI_EGRESS_PROJECT_ID, CI_EGRESS_REGION,
+#     CI_EGRESS_E2E_JOB_NAME and CI_EGRESS_E2E_IMAGE_REPO.
+#   - One repository variable, CI_EGRESS_READY=true, so that the workflow skips
+#     cleanly before setup is finished. It cannot be an environment variable: a
+#     job's `if:` does not see those.
 
 on:
   push:
@@ -53,6 +63,7 @@ on:
       - "backend/cmd/api/**"
       - "backend/configs/config.yaml"
       - "backend/deployments/Dockerfile"
+      - "backend/.dockerignore"
       - "backend/go.mod"
       - "backend/go.sum"
       - "infra/ci-egress/**"
@@ -78,8 +89,75 @@ permissions:
   contents: read
 
 jobs:
+  build:
+    name: Build and push the e2e image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Skip cleanly until the owner has finished the Terraform apply, and never
+    # run from anything but main: the ci-egress environment only admits main.
+    # The e2e-live job needs this one, so it skips with it.
+    if: |
+      vars.CI_EGRESS_READY == 'true' &&
+      github.ref == 'refs/heads/main'
+    environment: ci-egress
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Authenticate to GCP (Workload Identity Federation)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.CI_EGRESS_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.CI_EGRESS_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          project_id: ${{ vars.CI_EGRESS_PROJECT_ID }}
+
+      - name: Look for this commit's image in the registry
+        id: image
+        env:
+          REGION: ${{ vars.CI_EGRESS_REGION }}
+          IMAGE: ${{ vars.CI_EGRESS_E2E_IMAGE_REPO }}/e2e-public:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          echo "commit=${GITHUB_SHA:0:12}" >>"$GITHUB_OUTPUT"
+          # Any failure to read it means build: a real registry problem then
+          # fails the push.
+          if docker manifest inspect "${IMAGE}" >/dev/null 2>&1; then
+            echo "already pushed: ${IMAGE}"
+            echo "exists=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.image.outputs.exists != 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push the e2e image for this commit
+        if: steps.image.outputs.exists != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: backend
+          file: backend/deployments/Dockerfile
+          target: e2e-public
+          platforms: linux/amd64
+          build-args: COMMIT=${{ steps.image.outputs.commit }}
+          tags: ${{ vars.CI_EGRESS_E2E_IMAGE_REPO }}/e2e-public:${{ github.sha }}
+          push: true
+          # One version in the registry per push. With provenance it would be an
+          # index and two untagged manifests.
+          provenance: false
+          cache-from: type=gha,scope=e2e-public
+          cache-to: type=gha,scope=e2e-public,mode=max,ignore-error=true
+
   e2e-live:
     name: ${{ matrix.exchange }} public e2e (Cloud Run Job, non-US)
+    needs: build
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -87,12 +165,6 @@ jobs:
         exchange: [bybit, okx, gate, binance]
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Skip cleanly until the owner has finished the Terraform apply
-    # (CI_EGRESS_READY is a plain repo variable; see ci-egress.yml for why), and
-    # never run from anything but main: the ci-egress environment only admits main.
-    if: |
-      vars.CI_EGRESS_READY == 'true' &&
-      github.ref == 'refs/heads/main'
     environment: ci-egress
     permissions:
       contents: read
@@ -113,27 +185,12 @@ jobs:
         with:
           project_id: ${{ vars.CI_EGRESS_PROJECT_ID }}
 
-      - name: Build and push the e2e image for this commit
-        id: image
-        env:
-          REGION: ${{ vars.CI_EGRESS_REGION }}
-          IMAGE_REPO: ${{ vars.CI_EGRESS_E2E_IMAGE_REPO }}
-        run: |
-          set -euo pipefail
-          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          image="${IMAGE_REPO}/e2e-public:${GITHUB_SHA}"
-          docker build --platform=linux/amd64 \
-            -f backend/deployments/Dockerfile --target e2e-public \
-            --build-arg "COMMIT=${GITHUB_SHA:0:12}" \
-            -t "${image}" backend
-          docker push "${image}"
-          echo "image=${image}" >>"$GITHUB_OUTPUT"
-
-      - name: Point the job at that image
+      - name: Point the job at this commit's image
         env:
           REGION: ${{ vars.CI_EGRESS_REGION }}
           JOB: ${{ vars.CI_EGRESS_E2E_JOB_NAME }}
-          IMAGE: ${{ steps.image.outputs.image }}
+          # The tag the build job pushed.
+          IMAGE: ${{ vars.CI_EGRESS_E2E_IMAGE_REPO }}/e2e-public:${{ github.sha }}
         run: |
           set -euo pipefail
           gcloud run jobs update "${JOB}" --region "${REGION}" --image "${IMAGE}" --quiet

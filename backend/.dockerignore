@@ -1,0 +1,8 @@
+# The build context of deployments/Dockerfile. No image needs these, and a change
+# to anything left in the context invalidates every compile stage.
+bin/
+**/testdata/
+**/*_test.go
+**/*.md
+**/.env
+**/.env.*

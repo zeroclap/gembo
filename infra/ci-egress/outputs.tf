@@ -8,18 +8,8 @@ output "service_account_email" {
   value       = google_service_account.runner.email
 }
 
-output "cloud_run_job_name" {
-  description = "Cloud Run Job name the workflow executes."
-  value       = google_cloud_run_v2_job.ci_egress_probe.name
-}
-
 output "region" {
   value = var.region
-}
-
-output "artifact_registry_repository" {
-  description = "Push the exchange-probe image here before the first apply (runner_image must resolve)."
-  value       = google_artifact_registry_repository.ci_egress.name
 }
 
 output "e2e_cloud_run_job_name" {
