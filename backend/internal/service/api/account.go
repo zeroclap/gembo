@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 )
@@ -13,6 +14,47 @@ var exchangePassphraseRequired = map[string]bool{
 	"bybit":   false,
 	"gate":    false,
 	"okx":     true,
+}
+
+// keyMask stands for the hidden part of an api_key. No venue issues a key with
+// an asterisk, so a request holding one is never taken as a new key.
+const keyMask = "********"
+
+// exchangeCredentialView is a credential as the API serves it. A secret goes in
+// and never comes out: there is no field for api_secret or passphrase, and
+// api_key is masked.
+type exchangeCredentialView struct {
+	ID         string    `json:"id"`
+	UserID     string    `json:"user_id"`
+	ExchangeID string    `json:"exchange_id"`
+	Title      string    `json:"title"`
+	APIKey     string    `json:"api_key"`
+	IsDefault  bool      `json:"is_default"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+func viewCredential(c domain.ExchangeCredential) exchangeCredentialView {
+	return exchangeCredentialView{
+		ID:         c.ID,
+		UserID:     c.UserID,
+		ExchangeID: c.ExchangeID,
+		Title:      c.Title,
+		APIKey:     maskAPIKey(c.APIKey),
+		IsDefault:  c.IsDefault,
+		CreatedAt:  c.CreatedAt,
+		UpdatedAt:  c.UpdatedAt,
+	}
+}
+
+// maskAPIKey keeps the last four characters, to tell two keys apart, and shows
+// nothing of a key too short to spare them.
+func maskAPIKey(key string) string {
+	r := []rune(key)
+	if len(r) < 12 {
+		return keyMask
+	}
+	return keyMask + string(r[len(r)-4:])
 }
 
 func (h *Handler) requireUserStore(w http.ResponseWriter) bool {
@@ -71,7 +113,11 @@ func (h *Handler) handleListExchangeCredentials(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	writeOK(w, creds)
+	views := make([]exchangeCredentialView, 0, len(creds))
+	for _, c := range creds {
+		views = append(views, viewCredential(c))
+	}
+	writeOK(w, views)
 }
 
 type upsertExchangeCredentialRequest struct {
@@ -83,12 +129,17 @@ type upsertExchangeCredentialRequest struct {
 	IsDefault  bool   `json:"is_default"`
 }
 
-func validateCredentialRequest(req upsertExchangeCredentialRequest) (upsertExchangeCredentialRequest, string) {
+// validateCredentialRequest normalizes req and says what is wrong with it. An
+// update passes the stored credential, whose values fill what req leaves out.
+func validateCredentialRequest(req upsertExchangeCredentialRequest, stored *domain.ExchangeCredential) (upsertExchangeCredentialRequest, string) {
 	req.ExchangeID = strings.ToLower(strings.TrimSpace(req.ExchangeID))
 	req.Title = strings.TrimSpace(req.Title)
 	req.APIKey = strings.TrimSpace(req.APIKey)
 	req.APISecret = strings.TrimSpace(req.APISecret)
 	req.Passphrase = strings.TrimSpace(req.Passphrase)
+	if stored != nil {
+		req = keepStoredValues(req, *stored)
+	}
 
 	hasPassphrase, ok := exchangePassphraseRequired[req.ExchangeID]
 	if !ok {
@@ -99,6 +150,9 @@ func validateCredentialRequest(req upsertExchangeCredentialRequest) (upsertExcha
 	}
 	if req.APIKey == "" {
 		return req, "api_key is required"
+	}
+	if strings.Contains(req.APIKey, "*") {
+		return req, "api_key is masked: send the whole key, or on an update leave it empty"
 	}
 	if req.APISecret == "" {
 		return req, "api_secret is required"
@@ -111,6 +165,26 @@ func validateCredentialRequest(req upsertExchangeCredentialRequest) (upsertExcha
 	}
 
 	return req, ""
+}
+
+// keepStoredValues fills the fields an update leaves empty, and an api_key sent
+// back as it was served, from the stored credential. Another exchange or another
+// key takes nothing over: its secret and passphrase have to be sent with it.
+func keepStoredValues(req upsertExchangeCredentialRequest, stored domain.ExchangeCredential) upsertExchangeCredentialRequest {
+	if req.ExchangeID != stored.ExchangeID {
+		return req
+	}
+	if req.APIKey != "" && req.APIKey != stored.APIKey && req.APIKey != maskAPIKey(stored.APIKey) {
+		return req
+	}
+	req.APIKey = stored.APIKey
+	if req.APISecret == "" {
+		req.APISecret = stored.APISecret
+	}
+	if req.Passphrase == "" {
+		req.Passphrase = stored.Passphrase
+	}
+	return req
 }
 
 func (h *Handler) handleCreateExchangeCredential(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +203,7 @@ func (h *Handler) handleCreateExchangeCredential(w http.ResponseWriter, r *http.
 		return
 	}
 
-	normalized, msg := validateCredentialRequest(req)
+	normalized, msg := validateCredentialRequest(req, nil)
 	if msg != "" {
 		writeErr(w, http.StatusBadRequest, "invalid_credential", msg)
 		return
@@ -150,7 +224,7 @@ func (h *Handler) handleCreateExchangeCredential(w http.ResponseWriter, r *http.
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, response{Data: cred, Error: nil, TS: nowTS()})
+	writeData(w, http.StatusCreated, viewCredential(*cred))
 }
 
 func (h *Handler) handleUpdateExchangeCredential(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +249,17 @@ func (h *Handler) handleUpdateExchangeCredential(w http.ResponseWriter, r *http.
 		return
 	}
 
-	normalized, msg := validateCredentialRequest(req)
+	stored, err := h.userStore.GetExchangeCredentialByID(r.Context(), au.ID, credentialID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to load credential")
+		return
+	}
+	if stored == nil {
+		writeErr(w, http.StatusNotFound, "not_found", "credential not found")
+		return
+	}
+
+	normalized, msg := validateCredentialRequest(req, stored)
 	if msg != "" {
 		writeErr(w, http.StatusBadRequest, "invalid_credential", msg)
 		return
@@ -202,7 +286,7 @@ func (h *Handler) handleUpdateExchangeCredential(w http.ResponseWriter, r *http.
 		return
 	}
 
-	writeOK(w, cred)
+	writeOK(w, viewCredential(*cred))
 }
 
 func (h *Handler) handleDeleteExchangeCredential(w http.ResponseWriter, r *http.Request) {
