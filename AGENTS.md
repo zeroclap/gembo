@@ -81,7 +81,7 @@ No test framework is configured in the frontend.
 ### Project layout
 
 - `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `reconnect-check/`, `private-smoke/`, `create-user/`, `ccxt-raw-positions/`
-- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`)
+- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo`
 
@@ -124,6 +124,18 @@ import (
 ### Order sizing
 
 Anything that sizes a new order for a venue (position creation, the size route, `position-manager`) checks it with `internal/pkg/ordersize` first and sends nothing the check refuses (issue #48). The check names the limit that failed (`min_contracts`, `amount_step`, `min_cost`, `min_notional`, `unknown_amount_step`, `no_price`). Never round a size to make it pass. The one floor is a size given in money (`size_type: price`): it has no quantity until it is converted at a price, so each order is floored to a whole number of steps on both venues, which never trades more than was asked for. The preflight and position creation share one decision (`sizeOpen`), so `can_open` agrees with what the server does.
+
+### Order guard
+
+Every order and margin call passes `internal/pkg/orderguard` before anything is sent (issue #66); its package doc says what each rule does and what the caps measure.
+
+- `position-manager` is the one process that sends them. The API validates and signals it.
+- A private client comes from `exchanges.NewPrivateExchangeFromCredential`, which puts the guard around it. A process that only reads passes a nil guard. Do not build a private adapter anywhere else.
+- Say what sends a call with `orderguard.WithPath`. A new automatic path gets its own `Path` and switch, off by default. A call that names no path is refused.
+- Anything that opens or increases exposure asks `Guard.Approve` for every leg it is about to send, in one request and before the first is sent, so that a pair goes whole or not at all. A reduce-only close asks `AllowReduce` first for the same reason. Neither the kill switch nor a cap ever holds back a close.
+- A refusal is not a venue's failure: record it on the position and leave the position as the venue has it.
+- A new order path gets a row in `orderPaths` (`internal/service/position-manager/order_guard_test.go`), which runs it under every mode, the kill switch and its switches.
+- A missing cap refuses; it never means "no limit".
 
 ### Interfaces & constructors
 

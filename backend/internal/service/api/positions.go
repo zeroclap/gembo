@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
-	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
@@ -606,69 +604,12 @@ func (h *Handler) handleAdjustPositionSize(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	longEx, err := exchanges.NewPrivateExchangeFromCredential(slog.Default(), *longCred)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "unsupported_exchange", err.Error())
-		return
-	}
-	shortEx, err := exchanges.NewPrivateExchangeFromCredential(slog.Default(), *shortCred)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "unsupported_exchange", err.Error())
-		return
-	}
-
-	longContracts := deltaBaseQty.Div(p.LongContractSize)
-	shortContracts := deltaBaseQty.Div(p.ShortContractSize)
-	longContractsF64, _ := longContracts.Float64()
-	shortContractsF64, _ := shortContracts.Float64()
-
-	if longContractsF64 <= 0 || shortContractsF64 <= 0 {
-		writeErr(w, http.StatusBadRequest, "invalid_contract_amount", "calculated contract amount must be positive on both legs")
-		return
-	}
-
-	if req.Action == "increase" {
-		if _, err := longEx.CreateMarketOrder(r.Context(), p.Symbol, domain.OrderSideBuy, longContractsF64); err != nil {
-			writeErr(w, http.StatusBadGateway, "exchange_error", "long leg increase failed: "+err.Error())
-			return
-		}
-		if _, err := shortEx.CreateMarketOrder(r.Context(), p.Symbol, domain.OrderSideSell, shortContractsF64); err != nil {
-			_, _ = longEx.CloseMarketOrder(r.Context(), p.Symbol, domain.OrderSideSell, longContractsF64)
-			writeErr(w, http.StatusBadGateway, "exchange_error", "short leg increase failed: "+err.Error())
-			return
-		}
-		p.RequestedBaseQty = p.RequestedBaseQty.Add(deltaBaseQty)
-		if p.SizeType == domain.SizeTypeQuantity {
-			p.RequestedSize = p.RequestedSize.Add(deltaBaseQty)
-		}
-	} else {
-		if _, err := longEx.CloseMarketOrder(r.Context(), p.Symbol, domain.OrderSideSell, longContractsF64); err != nil {
-			writeErr(w, http.StatusBadGateway, "exchange_error", "long leg reduce failed: "+err.Error())
-			return
-		}
-		if _, err := shortEx.CloseMarketOrder(r.Context(), p.Symbol, domain.OrderSideBuy, shortContractsF64); err != nil {
-			_, _ = longEx.CreateMarketOrder(r.Context(), p.Symbol, domain.OrderSideBuy, longContractsF64)
-			writeErr(w, http.StatusBadGateway, "exchange_error", "short leg reduce failed: "+err.Error())
-			return
-		}
-		p.RequestedBaseQty = p.RequestedBaseQty.Sub(deltaBaseQty)
-		if p.RequestedBaseQty.LessThan(decimal.Zero) {
-			p.RequestedBaseQty = decimal.Zero
-		}
-		if p.SizeType == domain.SizeTypeQuantity {
-			p.RequestedSize = p.RequestedSize.Sub(deltaBaseQty)
-			if p.RequestedSize.LessThan(decimal.Zero) {
-				p.RequestedSize = decimal.Zero
-			}
-		}
-	}
-
-	if err := h.positionStore.UpdatePosition(r.Context(), p); err != nil {
-		writeErr(w, http.StatusInternalServerError, "update_failed", err.Error())
-		return
-	}
-
-	writeOK(w, p)
+	// position-manager, the one process that sends orders, makes the change.
+	h.signalPositionManager(w, r, rediskey.UserPositionResize(au.ID), domain.PositionSizeSignal{
+		PositionID:   p.ID,
+		Action:       req.Action,
+		DeltaBaseQty: deltaBaseQty,
+	}, p)
 }
 
 // writeOrderSizeRejected answers a size that a venue would not take, and says
@@ -767,15 +708,12 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 
 	// Resolve the credential and exchange for the chosen leg.
 	var exchangeID, credentialID string
-	var side domain.PositionSide
 	if req.Leg == "long" {
 		exchangeID = p.LongExchangeID
 		credentialID = p.LongCredentialID
-		side = domain.PositionSideLong
 	} else {
 		exchangeID = p.ShortExchangeID
 		credentialID = p.ShortCredentialID
-		side = domain.PositionSideShort
 	}
 
 	cred, err := h.userStore.GetExchangeCredentialByID(r.Context(), au.ID, credentialID)
@@ -792,19 +730,11 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ex, err := exchanges.NewPrivateExchangeFromCredential(slog.Default(), *cred)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "unsupported_exchange", err.Error())
-		return
-	}
-
-	amountF64, _ := amount.Float64()
-	if err := ex.TransferIsolatedMargin(r.Context(), p.Symbol, side, amountF64); err != nil {
-		writeErr(w, http.StatusBadGateway, "exchange_error", err.Error())
-		return
-	}
-
-	writeOK(w, p)
+	h.signalPositionManager(w, r, rediskey.UserPositionMargin(au.ID), domain.PositionMarginSignal{
+		PositionID: p.ID,
+		Leg:        req.Leg,
+		Amount:     amount,
+	}, p)
 }
 
 // snapshotArbitrage looks up the current FundingArbitrage opportunity for the given

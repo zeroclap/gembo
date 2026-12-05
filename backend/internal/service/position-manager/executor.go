@@ -2,6 +2,7 @@ package positionmanager
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
@@ -22,6 +24,8 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 	pubsub := t.redis.PSubscribe(ctx,
 		rediskey.UserPositionPendingPattern(),
 		rediskey.UserPositionClosingPattern(),
+		rediskey.UserPositionResizePattern(),
+		rediskey.UserPositionMarginPattern(),
 	)
 	defer pubsub.Close()
 
@@ -56,6 +60,30 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 				if err := t.executeClose(ctx, userID, positionID); err != nil {
 					t.logger.Error("execute close failed", "position_id", positionID, "error", err)
 				}
+
+			case rediskey.UserPositionResize(userID):
+				var sig domain.PositionSizeSignal
+				if err := json.Unmarshal([]byte(msg.Payload), &sig); err != nil {
+					t.logger.Warn("received invalid size signal", "error", err)
+					continue
+				}
+				t.logger.Info("received size signal", "position_id", sig.PositionID,
+					"action", sig.Action, "delta_base_qty", sig.DeltaBaseQty)
+				if err := t.executeResize(ctx, userID, sig); err != nil {
+					t.logger.Error("execute size change failed", "position_id", sig.PositionID, "error", err)
+				}
+
+			case rediskey.UserPositionMargin(userID):
+				var sig domain.PositionMarginSignal
+				if err := json.Unmarshal([]byte(msg.Payload), &sig); err != nil {
+					t.logger.Warn("received invalid margin signal", "error", err)
+					continue
+				}
+				t.logger.Info("received margin signal", "position_id", sig.PositionID,
+					"leg", sig.Leg, "amount", sig.Amount)
+				if err := t.executeMargin(ctx, userID, sig); err != nil {
+					t.logger.Error("execute margin transfer failed", "position_id", sig.PositionID, "error", err)
+				}
 			}
 		}
 	}
@@ -63,11 +91,13 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 
 // executeOpen handles the full open flow for a position:
 //  1. Fetch position from PG and validate status
-//  2. Set margin mode (with leverage) on both exchanges
-//  3. Place market orders on both legs concurrently
-//  4. Poll orders until filled
-//  5. Update position with fill details and transition to "open"
+//  2. Size the legs, check the venues' limits and ask the order guard
+//  3. Set margin mode (with leverage) on both exchanges
+//  4. Place market orders on both legs concurrently
+//  5. Poll orders until filled
+//  6. Update position with fill details and transition to "open"
 func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) error {
+	ctx = orderguard.WithPath(ctx, orderguard.PathOperator)
 	p, err := t.store.GetPosition(ctx, userID, positionID)
 	if err != nil {
 		return fmt.Errorf("get position: %w", err)
@@ -101,16 +131,6 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 		return t.failPosition(ctx, p, fmt.Errorf("short exchange: %w", err))
 	}
 
-	// Configure leverage and margin mode on both exchanges.
-	// Use per-position leverage when set, falling back to global config.
-	leverage := t.resolveLeverage(p)
-	if err := t.configureExchangeWithLeverage(ctx, longExch, p.Symbol, leverage); err != nil {
-		return t.failPosition(ctx, p, fmt.Errorf("configure long exchange: %w", err))
-	}
-	if err := t.configureExchangeWithLeverage(ctx, shortExch, p.Symbol, leverage); err != nil {
-		return t.failPosition(ctx, p, fmt.Errorf("configure short exchange: %w", err))
-	}
-
 	longContractSize, shortContractSize, err := t.resolveLegContractSizes(ctx, p)
 	if err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("resolve contract sizes: %w", err))
@@ -140,6 +160,23 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	shortContracts := baseQtyToContracts(baseQty, shortContractSize)
 	if longContracts.LessThanOrEqual(decimal.Zero) || shortContracts.LessThanOrEqual(decimal.Zero) {
 		return t.failPosition(ctx, p, fmt.Errorf("resolved non-positive contracts: long=%s short=%s", longContracts, shortContracts))
+	}
+
+	// The guard decides both legs, and their margin settings, before anything is
+	// sent to either venue.
+	ctx, err = t.approveOpen(ctx, p, true, baseQty)
+	if err != nil {
+		return t.refuseOpen(ctx, p, err, baseQty)
+	}
+
+	// Configure leverage and margin mode on both exchanges.
+	// Use per-position leverage when set, falling back to global config.
+	leverage := t.resolveLeverage(p)
+	if err := t.configureExchangeWithLeverage(ctx, longExch, p.Symbol, leverage); err != nil {
+		return t.failPosition(ctx, p, fmt.Errorf("configure long exchange: %w", err))
+	}
+	if err := t.configureExchangeWithLeverage(ctx, shortExch, p.Symbol, leverage); err != nil {
+		return t.failPosition(ctx, p, fmt.Errorf("configure short exchange: %w", err))
 	}
 
 	if err := t.store.UpdatePosition(ctx, p); err != nil {
@@ -267,8 +304,9 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 
 // executeClose handles the full close flow for a position:
 //  1. Fetch position and validate status
-//  2. Place close orders on both legs concurrently
-//  3. Update position with exit details and transition to "closed"
+//  2. Ask the order guard; refused, the position goes back to open
+//  3. Place close orders on both legs concurrently
+//  4. Update position with exit details and transition to "closed"
 func (t *Trader) executeClose(ctx context.Context, userID, positionID string) error {
 	p, err := t.store.GetPosition(ctx, userID, positionID)
 	if err != nil {
@@ -281,6 +319,13 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 		t.logger.Warn("position not closing, skipping",
 			"position_id", positionID, "status", p.Status)
 		return nil
+	}
+
+	// A close the guard refuses is not a venue's failure: the position is still
+	// open, and both legs are decided together.
+	ctx = orderguard.WithPath(ctx, closePath(p.CloseReason))
+	if err := t.guard.AllowReduce(ctx); err != nil {
+		return t.refuseClose(ctx, p, err)
 	}
 
 	longExch, err := t.tradingExchangeForLeg(ctx, p, "long")
@@ -387,8 +432,17 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 		return nil
 	})
 
-	if err := g.Wait(); err != nil {
-		return t.failPosition(ctx, p, err)
+	waitErr := g.Wait()
+	// Count what filled even when the other leg failed. A leg that was already
+	// closed at the venue has no price here.
+	if longResult != nil {
+		t.recordRealized(ctx, p, "long", p.LongEntryPrice, longResult)
+	}
+	if shortResult != nil {
+		t.recordRealized(ctx, p, "short", p.ShortEntryPrice, shortResult)
+	}
+	if waitErr != nil {
+		return t.failPosition(ctx, p, waitErr)
 	}
 
 	// Update position with exit details.
@@ -400,6 +454,7 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 	p.LongCloseFees = longResult.FeeCost
 	p.ShortExitPrice = shortResult.AveragePrice
 	p.ShortCloseFees = shortResult.FeeCost
+	clearGuardNote(p)
 
 	// Compute final funding P&L.
 	fundingPnL, err := t.store.SumFundingPnL(ctx, p.UserID, p.ID)
@@ -592,14 +647,14 @@ func (t *Trader) attemptRollback(
 	// If long leg filled but short didn't, close the long.
 	if longFilled && !shortFilled {
 		t.logger.Warn("rolling back long leg", "position_id", p.ID)
-		t.rollbackOrder(ctx, longExch, p.Symbol, domain.OrderSideSell, longResult.FilledQty.InexactFloat64(), p.ID)
+		t.rollbackOrder(ctx, p, "long", longExch, longResult.AveragePrice, longResult.FilledQty.InexactFloat64())
 		return
 	}
 
 	// If short leg filled but long didn't, close the short.
 	if shortFilled && !longFilled {
 		t.logger.Warn("rolling back short leg", "position_id", p.ID)
-		t.rollbackOrder(ctx, shortExch, p.Symbol, domain.OrderSideBuy, shortResult.FilledQty.InexactFloat64(), p.ID)
+		t.rollbackOrder(ctx, p, "short", shortExch, shortResult.AveragePrice, shortResult.FilledQty.InexactFloat64())
 		return
 	}
 
@@ -612,18 +667,25 @@ func (t *Trader) attemptRollback(
 	}
 }
 
-// rollbackOrder places a reduce-only close order to unwind a single leg.
-func (t *Trader) rollbackOrder(ctx context.Context, exch base.PrivateExchange, symbol string, side domain.OrderSide, qty float64, positionID string) {
+// rollbackOrder places a reduce-only close order to unwind a single leg that was
+// opened at entry.
+func (t *Trader) rollbackOrder(ctx context.Context, p *domain.Position, leg string, exch base.PrivateExchange, entry decimal.Decimal, qty float64) {
 	if qty <= 0 {
 		return
 	}
-	if _, err := exch.CloseMarketOrder(ctx, symbol, side, qty); err != nil {
-		if !isPositionAlreadyClosed(err) {
-			t.logger.Error("rollback order failed", "position_id", positionID, "exchange", exch.ID(), "error", err)
-		}
-	} else {
-		t.logger.Info("rollback order succeeded", "position_id", positionID, "exchange", exch.ID())
+	side := domain.OrderSideSell
+	if leg == "short" {
+		side = domain.OrderSideBuy
 	}
+	order, err := exch.CloseMarketOrder(ctx, p.Symbol, side, qty)
+	if err != nil {
+		if !isPositionAlreadyClosed(err) {
+			t.logger.Error("rollback order failed", "position_id", p.ID, "exchange", exch.ID(), "error", err)
+		}
+		return
+	}
+	t.logger.Info("rollback order succeeded", "position_id", p.ID, "exchange", exch.ID())
+	t.recordRealized(ctx, p, leg, entry, t.fillOf(ctx, exch, p.Symbol, order))
 }
 
 // rollbackOrphanedLegs is the fallback when neither goroutine captured a fill
@@ -655,13 +717,13 @@ func (t *Trader) rollbackOrphanedLegs(
 	if longHas && !shortHas {
 		t.logger.Warn("rollback: orphaned long leg found, closing",
 			"position_id", p.ID, "contracts", longPos.Contracts)
-		t.rollbackOrder(ctx, longExch, p.Symbol, domain.OrderSideSell, longPos.Contracts.InexactFloat64(), p.ID)
+		t.rollbackOrder(ctx, p, "long", longExch, longPos.EntryPrice, longPos.Contracts.InexactFloat64())
 	}
 
 	if shortHas && !longHas {
 		t.logger.Warn("rollback: orphaned short leg found, closing",
 			"position_id", p.ID, "contracts", shortPos.Contracts)
-		t.rollbackOrder(ctx, shortExch, p.Symbol, domain.OrderSideBuy, shortPos.Contracts.InexactFloat64(), p.ID)
+		t.rollbackOrder(ctx, p, "short", shortExch, shortPos.EntryPrice, shortPos.Contracts.InexactFloat64())
 	}
 
 	if longHas && shortHas {

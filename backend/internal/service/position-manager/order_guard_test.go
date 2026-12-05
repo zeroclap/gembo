@@ -1,0 +1,701 @@
+package positionmanager
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+)
+
+// These tests are for issue #66: every path that sends an order or a margin call
+// goes through the order guard.
+
+// venues is the two fake venues of a test.
+type venues struct{ bybit, okx *mockTradingExchange }
+
+func newVenues() venues {
+	return venues{bybit: &mockTradingExchange{id: "bybit"}, okx: &mockTradingExchange{id: "okx"}}
+}
+
+// received is what reached either venue.
+func (v venues) received() []string {
+	var out []string
+	for _, m := range []*mockTradingExchange{v.bybit, v.okx} {
+		m.mu.Lock()
+		for _, o := range m.createdOrders {
+			out = append(out, m.id+" "+string(o.side))
+		}
+		for _, c := range m.marginCalls {
+			out = append(out, m.id+" "+c)
+		}
+		m.mu.Unlock()
+	}
+	return out
+}
+
+// guardedTrader sets the margin mode, so that opening sends margin settings too.
+func guardedTrader(ps *mockPositionStore, v venues, settings orderguard.Settings) (*Trader, *guardState) {
+	tr := newTestTrader(ps, v.bybit, v.okx)
+	tr.cfg.MarginMode = "isolated"
+	return tr, setGuard(tr, settings)
+}
+
+// heldPosition is open, with 0.1 on each leg.
+func heldPosition(status domain.PositionStatus) *domain.Position {
+	p := newOpenPosition()
+	p.Status = status
+	p.LongContractSize, p.ShortContractSize = dec("1"), dec("1")
+	p.LongFilledBaseQty, p.ShortFilledBaseQty = dec("0.1"), dec("0.1")
+	p.RequestedBaseQty = dec("0.1")
+	return p
+}
+
+// stuckOpening has been "opening" for long enough for reconciliation to act.
+func stuckOpening() *domain.Position {
+	return &domain.Position{
+		ID: "stuck", UserID: "test-user-id", Symbol: limitsSymbol, Status: domain.PositionStatusOpening,
+		LongExchangeID: "bybit", ShortExchangeID: "okx",
+		CreatedAt: time.Now().Add(-10 * time.Minute),
+	}
+}
+
+func venueHolds(contracts string) *base.ExchangePosition {
+	return &base.ExchangePosition{Symbol: limitsSymbol, Contracts: dec(contracts), EntryPrice: dec("50000")}
+}
+
+func eventOn(exchangeID, contracts string) *domain.ExchangePositionEvent {
+	return &domain.ExchangePositionEvent{
+		ExchangeID: exchangeID, Symbol: limitsSymbol, Contracts: dec(contracts), UserID: "test-user-id",
+	}
+}
+
+// orderPath is one way an order or a margin call comes to be sent.
+type orderPath struct {
+	name string
+	// increases is that it opens or increases exposure, so the kill switch and
+	// the caps hold it back.
+	increases bool
+	// switches are the automatic paths it needs.
+	switches []orderguard.Path
+	// records is that dry_run writes down the orders it would have sent.
+	records bool
+	// silent is that a refusal leaves nothing on the position.
+	silent bool
+	setup  func(v venues) *domain.Position
+	run    func(t *testing.T, tr *Trader, p *domain.Position)
+}
+
+func resize(action string) func(*testing.T, *Trader, *domain.Position) {
+	return func(_ *testing.T, tr *Trader, p *domain.Position) {
+		_ = tr.executeResize(context.Background(), p.UserID, domain.PositionSizeSignal{
+			PositionID: p.ID, Action: action, DeltaBaseQty: dec("0.05"),
+		})
+	}
+}
+
+var orderPaths = []orderPath{
+	{
+		name: "open", increases: true, records: true,
+		setup: func(venues) *domain.Position {
+			return pendingPosition("open", domain.SizeTypeQuantity, "0.01", "", 0)
+		},
+		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
+			_ = tr.executeOpen(context.Background(), p.UserID, p.ID)
+		},
+	},
+	{
+		name: "stepped open", increases: true, records: true,
+		setup: func(venues) *domain.Position {
+			return pendingPosition("stepped", domain.SizeTypeQuantity, "0.02", "0.01", 2)
+		},
+		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
+			_ = tr.executeOpen(context.Background(), p.UserID, p.ID)
+		},
+	},
+	{
+		name: "close", records: true,
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusClosing) },
+		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
+			_ = tr.executeClose(context.Background(), p.UserID, p.ID)
+		},
+	},
+	{
+		name: "rollback of a half-filled open", silent: true,
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpening) },
+		run: func(t *testing.T, tr *Trader, p *domain.Position) {
+			ctx := operatorCtx()
+			long, err := tr.tradingExchangeForLeg(ctx, p, "long")
+			if err != nil {
+				t.Fatal(err)
+			}
+			short, err := tr.tradingExchangeForLeg(ctx, p, "short")
+			if err != nil {
+				t.Fatal(err)
+			}
+			filled := &domain.ExchangeOrder{Status: "closed", FilledQty: dec("0.1"), AveragePrice: dec("50000")}
+			tr.attemptRollback(ctx, p, long, short, filled, nil)
+		},
+	},
+	{
+		name: "auto-close", records: true, switches: []orderguard.Path{orderguard.PathAutoClose},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
+			_ = tr.handlePositionEvent(context.Background(), eventOn("bybit", "0"))
+		},
+	},
+	{
+		name: "rebalance", records: true, switches: []orderguard.Path{orderguard.PathRebalance},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
+			_ = tr.handlePositionEvent(context.Background(), eventOn("bybit", "0.05"))
+		},
+	},
+	{
+		name: "spread monitor", records: true, switches: []orderguard.Path{orderguard.PathSpreadMonitor},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
+			newSpreadMonitor(tr, tr.marketStore).triggerClose(context.Background(), p, domain.CloseReasonStopLoss)
+			// What the executor does with the signal; it skips a position that
+			// the monitor did not mark closing.
+			_ = tr.executeClose(context.Background(), p.UserID, p.ID)
+		},
+	},
+	{
+		name: "reconcile auto-close", records: true,
+		switches: []orderguard.Path{orderguard.PathReconcile, orderguard.PathAutoClose},
+		setup: func(v venues) *domain.Position {
+			v.bybit.fetchedPosition, v.okx.fetchedPosition = venueHolds("0"), venueHolds("0.1")
+			return heldPosition(domain.PositionStatusOpen)
+		},
+		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
+			_ = tr.reconcileOpenPositions(context.Background())
+		},
+	},
+	{
+		name: "reconcile rollback of a lone leg", records: true,
+		switches: []orderguard.Path{orderguard.PathReconcile},
+		setup: func(v venues) *domain.Position {
+			v.bybit.fetchedPosition = venueHolds("0.1")
+			return stuckOpening()
+		},
+		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
+			_ = tr.recoverStuckOpening(context.Background())
+		},
+	},
+	{
+		name: "reconcile of unequal legs", increases: true, records: true,
+		switches: []orderguard.Path{orderguard.PathReconcile},
+		setup: func(v venues) *domain.Position {
+			v.bybit.fetchedPosition, v.okx.fetchedPosition = venueHolds("0.1"), venueHolds("0.07")
+			return stuckOpening()
+		},
+		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
+			_ = tr.recoverStuckOpening(context.Background())
+		},
+	},
+	{
+		name: "reconcile of a stuck close", records: true,
+		switches: []orderguard.Path{orderguard.PathReconcile},
+		setup:    func(venues) *domain.Position { return heldPosition(domain.PositionStatusClosing) },
+		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
+			_ = tr.recoverStuckClosing(context.Background())
+		},
+	},
+	{
+		name: "size increase", increases: true, records: true,
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		run:   resize(domain.SizeActionIncrease),
+	},
+	{
+		name: "size reduce", records: true,
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		run:   resize(domain.SizeActionReduce),
+	},
+	{
+		name:  "margin transfer",
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
+			_ = tr.executeMargin(context.Background(), p.UserID, domain.PositionMarginSignal{
+				PositionID: p.ID, Leg: "long", Amount: dec("5"),
+			})
+		},
+	},
+}
+
+type outcome struct {
+	received []string
+	position domain.Position
+	dryRuns  int
+}
+
+// runPath runs one order path under the guard settings.
+func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted bool) outcome {
+	t.Helper()
+	ps, v := newMockPositionStore(), newVenues()
+	p := path.setup(v)
+	ps.positions[p.ID] = p
+	tr, state := guardedTrader(ps, v, settings)
+	if halted {
+		state.kill = domain.KillSwitch{Halted: true, Reason: "test", Since: time.Now()}
+	}
+	path.run(t, tr, p)
+
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	out := outcome{received: v.received(), position: *ps.positions[p.ID]}
+	for _, o := range ps.orders {
+		if o.Status == dryRunStatus {
+			out.dryRuns++
+		}
+	}
+	return out
+}
+
+// Without this, the tests below could pass because a path never sends anything.
+func TestEveryOrderPathSendsWhenAllowed(t *testing.T) {
+	for _, path := range orderPaths {
+		t.Run(path.name, func(t *testing.T) {
+			got := runPath(t, path, openSettings(), false)
+			if len(got.received) == 0 {
+				t.Fatalf("nothing reached a venue; position says %q", got.position.ErrorMessage)
+			}
+			if strings.Contains(got.position.ErrorMessage, guardNote) {
+				t.Errorf("position says %q", got.position.ErrorMessage)
+			}
+		})
+	}
+}
+
+func TestDryRunSendsNothingOnAnyPath(t *testing.T) {
+	settings := openSettings()
+	settings.Mode = orderguard.ModeDryRun
+	for _, path := range orderPaths {
+		t.Run(path.name, func(t *testing.T) {
+			got := runPath(t, path, settings, false)
+			if len(got.received) != 0 {
+				t.Errorf("the venues received %v", got.received)
+			}
+			if path.records && got.dryRuns == 0 {
+				t.Error("nothing records what would have been sent")
+			}
+			if !path.silent && !strings.Contains(got.position.ErrorMessage, string(orderguard.RuleDryRun)) {
+				t.Errorf("position says %q, want the dry_run refusal", got.position.ErrorMessage)
+			}
+		})
+	}
+}
+
+func TestModeOffSendsNothingOnAnyPath(t *testing.T) {
+	settings := openSettings()
+	settings.Mode = orderguard.ModeOff
+	for _, path := range orderPaths {
+		t.Run(path.name, func(t *testing.T) {
+			got := runPath(t, path, settings, false)
+			if len(got.received) != 0 {
+				t.Errorf("the venues received %v", got.received)
+			}
+			if got.dryRuns != 0 {
+				t.Errorf("%d dry-run records in mode off", got.dryRuns)
+			}
+			if !path.silent && !strings.Contains(got.position.ErrorMessage, string(orderguard.RuleModeOff)) {
+				t.Errorf("position says %q, want the mode_off refusal", got.position.ErrorMessage)
+			}
+		})
+	}
+}
+
+func TestNoGuardSendsNothingOnAnyPath(t *testing.T) {
+	for _, path := range orderPaths {
+		t.Run(path.name, func(t *testing.T) {
+			ps, v := newMockPositionStore(), newVenues()
+			p := path.setup(v)
+			ps.positions[p.ID] = p
+			tr, _ := guardedTrader(ps, v, openSettings())
+			tr.guard = nil
+			path.run(t, tr, p)
+			if got := v.received(); len(got) != 0 {
+				t.Errorf("the venues received %v", got)
+			}
+		})
+	}
+}
+
+func TestKillSwitchStopsIncreasesAndLetsClosesThroughOnEveryPath(t *testing.T) {
+	for _, path := range orderPaths {
+		t.Run(path.name, func(t *testing.T) {
+			got := runPath(t, path, openSettings(), true)
+			if !path.increases {
+				if len(got.received) == 0 {
+					t.Errorf("nothing sent; position says %q", got.position.ErrorMessage)
+				}
+				return
+			}
+			if len(got.received) != 0 {
+				t.Errorf("the venues received %v", got.received)
+			}
+			if !strings.Contains(got.position.ErrorMessage, string(orderguard.RuleKillSwitch)) {
+				t.Errorf("position says %q, want the kill switch", got.position.ErrorMessage)
+			}
+		})
+	}
+}
+
+func TestEachAutomaticSwitchStopsItsPath(t *testing.T) {
+	for _, path := range orderPaths {
+		for _, off := range path.switches {
+			t.Run(path.name+" without "+string(off), func(t *testing.T) {
+				settings := openSettings()
+				switch off {
+				case orderguard.PathAutoClose:
+					settings.Automatic.AutoClose = false
+				case orderguard.PathRebalance:
+					settings.Automatic.Rebalance = false
+				case orderguard.PathSpreadMonitor:
+					settings.Automatic.SpreadMonitor = false
+				case orderguard.PathReconcile:
+					settings.Automatic.Reconcile = false
+				}
+				got := runPath(t, path, settings, false)
+				if len(got.received) != 0 {
+					t.Errorf("the venues received %v", got.received)
+				}
+				if !strings.Contains(got.position.ErrorMessage, string(orderguard.RulePathOff)) {
+					t.Errorf("position says %q, want path_off", got.position.ErrorMessage)
+				}
+			})
+		}
+	}
+}
+
+// With every automatic switch off, what an operator asks for still goes.
+func TestOperatorPathsNeedNoSwitch(t *testing.T) {
+	settings := openSettings()
+	settings.Automatic.AutoClose, settings.Automatic.Rebalance = false, false
+	settings.Automatic.SpreadMonitor, settings.Automatic.Reconcile = false, false
+	for _, path := range orderPaths {
+		if len(path.switches) > 0 {
+			continue
+		}
+		t.Run(path.name, func(t *testing.T) {
+			if got := runPath(t, path, settings, false); len(got.received) == 0 {
+				t.Errorf("nothing sent; position says %q", got.position.ErrorMessage)
+			}
+		})
+	}
+}
+
+// The short leg alone is over the order cap. Neither leg is sent.
+func TestARefusalOfOneLegLeavesBothUntouched(t *testing.T) {
+	settings := openSettings()
+	settings.Caps.MaxOrderNotional = dec("600")
+	ps, v := newMockPositionStore(), newVenues()
+	p := pendingPosition("over", domain.SizeTypeQuantity, "0.01", "", 0)
+	ps.positions[p.ID] = p
+	tr, _ := guardedTrader(ps, v, settings)
+	ms := newMockMarketStore()
+	ms.setMarket(domain.Market{ExchangeID: "bybit", Symbol: limitsSymbol, ContractSize: dec("1"), AmountStep: dec("0.001")})
+	ms.setMarket(domain.Market{ExchangeID: "okx", Symbol: limitsSymbol, ContractSize: dec("1"), AmountStep: dec("0.001")})
+	ms.setPrice("bybit", limitsSymbol, dec("50000")) // 500
+	ms.setPrice("okx", limitsSymbol, dec("70000"))   // 700
+	tr.marketStore = ms
+
+	err := tr.executeOpen(context.Background(), p.UserID, p.ID)
+
+	if _, ok := orderguard.AsRefusal(err); !ok {
+		t.Errorf("err %v, want the guard's refusal", err)
+	}
+	if got := v.received(); len(got) != 0 {
+		t.Errorf("the venues received %v", got)
+	}
+	got := ps.positions[p.ID]
+	if got.Status != domain.PositionStatusFailed {
+		t.Errorf("status %s, want failed", got.Status)
+	}
+	for _, want := range []string{string(orderguard.RuleOrderNotional), "okx", "700", "600"} {
+		if !strings.Contains(got.ErrorMessage, want) {
+			t.Errorf("position says %q, which does not mention %q", got.ErrorMessage, want)
+		}
+	}
+	if len(ps.orders) != 0 {
+		t.Errorf("%d order records written, want none", len(ps.orders))
+	}
+}
+
+func TestARefusedIncreaseIsRecordedAndChangesNothing(t *testing.T) {
+	settings := openSettings()
+	settings.Caps.MaxLegNotional = dec("6000") // 0.1 held is 5000; 0.05 more is 7500
+	ps, v := newMockPositionStore(), newVenues()
+	p := heldPosition(domain.PositionStatusOpen)
+	ps.positions[p.ID] = p
+	tr, _ := guardedTrader(ps, v, settings)
+
+	err := tr.executeResize(context.Background(), p.UserID, domain.PositionSizeSignal{
+		PositionID: p.ID, Action: domain.SizeActionIncrease, DeltaBaseQty: dec("0.05"),
+	})
+
+	if _, ok := orderguard.AsRefusal(err); !ok {
+		t.Errorf("err %v, want a refusal", err)
+	}
+	if got := v.received(); len(got) != 0 {
+		t.Errorf("the venues received %v", got)
+	}
+	got := ps.positions[p.ID]
+	if got.Status != domain.PositionStatusOpen || !got.LongFilledQty.Equal(dec("0.1")) ||
+		!got.RequestedBaseQty.Equal(dec("0.1")) {
+		t.Errorf("position changed: status %s, long %s, requested %s", got.Status, got.LongFilledQty, got.RequestedBaseQty)
+	}
+	if !strings.Contains(got.ErrorMessage, string(orderguard.RuleLegNotional)) {
+		t.Errorf("position says %q", got.ErrorMessage)
+	}
+}
+
+// A refused close leaves the position open, to be closed again once allowed.
+func TestARefusedCloseLeavesThePositionOpen(t *testing.T) {
+	settings := openSettings()
+	settings.Mode = orderguard.ModeOff
+	ps, v := newMockPositionStore(), newVenues()
+	p := heldPosition(domain.PositionStatusClosing)
+	ps.positions[p.ID] = p
+	tr, _ := guardedTrader(ps, v, settings)
+
+	if err := tr.executeClose(context.Background(), p.UserID, p.ID); err == nil {
+		t.Fatal("expected a refusal")
+	}
+	if got := ps.positions[p.ID]; got.Status != domain.PositionStatusOpen || got.CloseReason != "" {
+		t.Errorf("status %s, close reason %q; want open and none", got.Status, got.CloseReason)
+	}
+
+	setGuard(tr, openSettings())
+	ps.positions[p.ID].Status = domain.PositionStatusClosing
+	if err := tr.executeClose(context.Background(), p.UserID, p.ID); err != nil {
+		t.Fatalf("close once allowed: %v", err)
+	}
+	if got := ps.positions[p.ID]; got.Status != domain.PositionStatusClosed || got.ErrorMessage != "" {
+		t.Errorf("status %s, message %q; want closed and none", got.Status, got.ErrorMessage)
+	}
+}
+
+// An automatic path asks again on every event; the position is written once.
+func TestARepeatedRefusalIsRecordedOnce(t *testing.T) {
+	settings := openSettings()
+	settings.Mode = orderguard.ModeDryRun
+	ps, v := newMockPositionStore(), newVenues()
+	p := heldPosition(domain.PositionStatusOpen)
+	ps.positions[p.ID] = p
+	tr, _ := guardedTrader(ps, v, settings)
+	monitor := newSpreadMonitor(tr, tr.marketStore)
+
+	for range 3 {
+		monitor.triggerClose(context.Background(), p, domain.CloseReasonStopLoss)
+	}
+
+	if len(ps.orders) != 2 {
+		t.Errorf("%d order records, want one per leg", len(ps.orders))
+	}
+	if p.Status != domain.PositionStatusOpen {
+		t.Errorf("status %s, want open", p.Status)
+	}
+}
+
+// Losing closes set the kill switch, which then refuses the next open.
+func TestALosingCloseSetsTheKillSwitch(t *testing.T) {
+	settings := openSettings()
+	settings.Caps.MaxDailyRealizedLoss = dec("10")
+	ps, v := newMockPositionStore(), newVenues()
+	p := heldPosition(domain.PositionStatusClosing)
+	p.LongEntryPrice = dec("51000") // filled at 50000: 100 lost on 0.1
+	ps.positions[p.ID] = p
+	tr, state := guardedTrader(ps, v, settings)
+
+	if err := tr.executeClose(context.Background(), p.UserID, p.ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	// The short sold at 50100 and bought back at 50000: 10 won.
+	sum := dec("0")
+	for _, r := range state.realized {
+		sum = sum.Add(r.PnL)
+	}
+	if !sum.Equal(dec("-90")) {
+		t.Errorf("realized P&L %s, want -90", sum)
+	}
+	if !state.kill.Halted {
+		t.Fatal("the kill switch is not set")
+	}
+
+	next := pendingPosition("next", domain.SizeTypeQuantity, "0.01", "", 0)
+	ps.positions[next.ID] = next
+	before := len(v.received())
+	err := tr.executeOpen(context.Background(), next.UserID, next.ID)
+	if err == nil || !strings.Contains(err.Error(), string(orderguard.RuleKillSwitch)) {
+		t.Errorf("err %v, want the kill switch", err)
+	}
+	if got := v.received(); len(got) != before {
+		t.Errorf("the venues received %v", got[before:])
+	}
+}
+
+// beforeOrderExchange runs a hook before an order that opens.
+type beforeOrderExchange struct {
+	*mockTradingExchange
+	beforeCreate func() error
+}
+
+func (h beforeOrderExchange) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+	if err := h.beforeCreate(); err != nil {
+		return nil, err
+	}
+	return h.mockTradingExchange.CreateMarketOrder(ctx, symbol, side, amount)
+}
+
+// The kill switch set between two portions stops the second.
+func TestSteppedOpenAsksAgainBeforeEachPortion(t *testing.T) {
+	ps, v := newMockPositionStore(), newVenues()
+	p := pendingPosition("halted-midway", domain.SizeTypeQuantity, "0.02", "0.01", 2)
+	ps.positions[p.ID] = p
+	var state *guardState
+	long := beforeOrderExchange{v.bybit, func() error {
+		return state.SetKillSwitch(context.Background(), true, "operator")
+	}}
+	tr := newTestTrader(ps, long, v.okx)
+	state = setGuard(tr, openSettings())
+
+	if err := tr.executeOpen(context.Background(), p.UserID, p.ID); err != nil {
+		t.Fatalf("executeOpen: %v", err)
+	}
+
+	wantAmounts(t, "bybit", v.bybit.orderAmounts(), 0.01)
+	wantAmounts(t, "okx", v.okx.orderAmounts(), 0.01)
+	got := ps.positions[p.ID]
+	if got.Status != domain.PositionStatusOpen || got.StepsCompleted != 1 || got.StopReason != domain.StopReasonOrderGuard {
+		t.Errorf("status %s, steps %d, stop reason %s", got.Status, got.StepsCompleted, got.StopReason)
+	}
+	if !strings.Contains(got.ErrorMessage, string(orderguard.RuleKillSwitch)) {
+		t.Errorf("position says %q", got.ErrorMessage)
+	}
+}
+
+func TestSizeChangeMovesBothLegs(t *testing.T) {
+	tests := []struct {
+		action, wantQty string
+		sides           []string
+	}{
+		{domain.SizeActionIncrease, "0.15", []string{"bybit buy", "okx sell"}},
+		{domain.SizeActionReduce, "0.05", []string{"bybit sell", "okx buy"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.action, func(t *testing.T) {
+			ps, v := newMockPositionStore(), newVenues()
+			p := heldPosition(domain.PositionStatusOpen)
+			ps.positions[p.ID] = p
+			tr, state := guardedTrader(ps, v, openSettings())
+
+			resize(tt.action)(t, tr, p)
+
+			if got := v.received(); !slices.Equal(got, tt.sides) {
+				t.Errorf("the venues received %v, want %v", got, tt.sides)
+			}
+			got := ps.positions[p.ID]
+			for name, q := range map[string]string{
+				"long": got.LongFilledQty.String(), "short": got.ShortFilledQty.String(),
+				"long base": got.LongFilledBaseQty.String(), "requested": got.RequestedBaseQty.String(),
+			} {
+				if q != tt.wantQty {
+					t.Errorf("%s quantity %s, want %s", name, q, tt.wantQty)
+				}
+			}
+			if len(ps.orders) != 2 {
+				t.Errorf("%d order records, want 2", len(ps.orders))
+			}
+			// Only a reduction realizes anything.
+			if want := map[string]int{domain.SizeActionReduce: 2}[tt.action]; len(state.realized) != want {
+				t.Errorf("%d realized P&L entries, want %d", len(state.realized), want)
+			}
+		})
+	}
+}
+
+// The short order is never accepted, so the long one is put back.
+func TestSizeIncreaseWithAFailedLegIsUndone(t *testing.T) {
+	ps, v := newMockPositionStore(), newVenues()
+	p := heldPosition(domain.PositionStatusOpen)
+	ps.positions[p.ID] = p
+	short := beforeOrderExchange{v.okx, func() error { return errors.New("insufficient margin") }}
+	tr := newTestTrader(ps, v.bybit, short)
+
+	resize(domain.SizeActionIncrease)(t, tr, p)
+
+	if got, want := v.received(), []string{"bybit buy", "bybit sell"}; !slices.Equal(got, want) {
+		t.Errorf("the venues received %v, want %v", got, want)
+	}
+	got := ps.positions[p.ID]
+	if !got.LongFilledQty.Equal(dec("0.1")) || !got.ShortFilledQty.Equal(dec("0.1")) {
+		t.Errorf("legs %s and %s, want 0.1 each", got.LongFilledQty, got.ShortFilledQty)
+	}
+	for _, want := range []string{"insufficient margin", "the long leg was put back"} {
+		if !strings.Contains(got.ErrorMessage, want) {
+			t.Errorf("position says %q, which does not mention %q", got.ErrorMessage, want)
+		}
+	}
+}
+
+// While a size change is out, its own fills are not a partial close.
+func TestTheReactorLeavesAHeldPositionAlone(t *testing.T) {
+	ps, v := newMockPositionStore(), newVenues()
+	p := heldPosition(domain.PositionStatusOpen)
+	ps.positions[p.ID] = p
+	tr, _ := guardedTrader(ps, v, openSettings())
+
+	release := tr.holdPosition(p.ID)
+	if err := tr.handlePositionEvent(context.Background(), eventOn("bybit", "0.05")); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.received(); len(got) != 0 {
+		t.Errorf("held: the venues received %v", got)
+	}
+	release()
+	if err := tr.handlePositionEvent(context.Background(), eventOn("bybit", "0.05")); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.received(); len(got) != 1 {
+		t.Errorf("released: the venues received %v, want the rebalance", got)
+	}
+}
+
+// With auto-close off, the records keep both legs, and the flat one is refused
+// by the venue as already closed when an operator then closes the position.
+func TestCloseAfterARefusedAutoClose(t *testing.T) {
+	settings := openSettings()
+	settings.Automatic.AutoClose = false
+	ps, v := newMockPositionStore(), newVenues()
+	p := heldPosition(domain.PositionStatusOpen)
+	ps.positions[p.ID] = p
+	flat := &mockReconcileAlreadyClosedExchange{
+		mockReconcileExchange: mockReconcileExchange{mockTradingExchange: mockTradingExchange{id: "bybit"}},
+	}
+	tr := newTestTrader(ps, flat, v.okx)
+	setGuard(tr, settings)
+
+	if err := tr.handlePositionEvent(context.Background(), eventOn("bybit", "0")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ps.positions[p.ID]; got.Status != domain.PositionStatusOpen || len(v.received()) != 0 {
+		t.Fatalf("status %s, venues %v", got.Status, v.received())
+	}
+
+	ps.positions[p.ID].Status = domain.PositionStatusClosing
+	if err := tr.executeClose(context.Background(), p.UserID, p.ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if received, want := v.received(), []string{"okx buy"}; !slices.Equal(received, want) {
+		t.Errorf("the venues received %v, want %v", received, want)
+	}
+	if got := ps.positions[p.ID]; got.Status != domain.PositionStatusClosed {
+		t.Errorf("status %s, want closed", got.Status)
+	}
+}

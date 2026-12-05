@@ -15,6 +15,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -32,6 +33,13 @@ type Trader struct {
 	logger        *slog.Logger
 	cfg           config.PositionManagerConfig
 	spreadMonitor *SpreadMonitor
+	// guard decides every order and margin call (issue #66). Nil sends nothing.
+	guard *orderguard.Guard
+
+	// reactMu is held while the reactor handles an event, and held lists the
+	// positions it leaves alone; see holdPosition.
+	reactMu sync.Mutex
+	held    sync.Map
 
 	clientMu sync.RWMutex
 	clients  map[string]base.PrivateExchange
@@ -43,6 +51,11 @@ type Option func(*Trader)
 // WithMarketStore sets the market data store (Redis) for the spread monitor.
 func WithMarketStore(st store.Store) Option {
 	return func(t *Trader) { t.marketStore = st }
+}
+
+// WithGuard sets the order guard. Without one nothing is sent.
+func WithGuard(g *orderguard.Guard) Option {
+	return func(t *Trader) { t.guard = g }
 }
 
 // WithUserStore sets the user store used for runtime credential resolution.

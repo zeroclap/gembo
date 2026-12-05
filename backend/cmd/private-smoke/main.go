@@ -160,9 +160,10 @@ func silence() error {
 	return nil
 }
 
-// openAdapter builds the adapter the way Gembo's services do.
+// openAdapter builds the adapter the way Gembo's services do. It has no order
+// guard, so it sends nothing.
 func openAdapter(cred domain.ExchangeCredential) (reader, error) {
-	return exchanges.NewPrivateExchangeFromCredential(slog.New(slog.DiscardHandler), cred)
+	return exchanges.NewPrivateExchangeFromCredential(slog.New(slog.DiscardHandler), cred, nil)
 }
 
 // run prints one line per check and reports whether every line said ok. A line

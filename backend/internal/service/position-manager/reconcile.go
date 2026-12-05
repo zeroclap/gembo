@@ -10,6 +10,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -57,6 +58,7 @@ func (t *Trader) reconcileOnStartup(ctx context.Context) error {
 // partial close, state changes) is processed through the existing reactor
 // logic to maintain consistency.
 func (t *Trader) reconcileOpenPositions(ctx context.Context) error {
+	ctx = orderguard.WithPath(ctx, orderguard.PathReconcile)
 	positions, err := t.store.ListPositions(ctx, domain.PositionFilter{
 		Status: []domain.PositionStatus{
 			domain.PositionStatusOpen,
@@ -207,6 +209,7 @@ func (t *Trader) fetchLegState(
 // Positions newer than stuckOpeningThreshold are skipped — they may still be
 // actively handled by the executor.
 func (t *Trader) recoverStuckOpening(ctx context.Context) error {
+	ctx = orderguard.WithPath(ctx, orderguard.PathReconcile)
 	positions, err := t.store.ListPositions(ctx, domain.PositionFilter{
 		Status: []domain.PositionStatus{domain.PositionStatusOpening},
 	})
@@ -285,11 +288,24 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 				"long_base_qty", longBaseQty,
 				"short_base_qty", shortBaseQty,
 			)
-			t.rollbackLeg(ctx, shortExch, p.Symbol, domain.OrderSideBuy, shortPos.Contracts, logger)
-			t.shortReopenToBase(ctx, shortExch, p.Symbol, longBaseQty, shortContractSize, logger)
-			refetched, ferr := shortExch.FetchPosition(ctx, p.Symbol)
-			if ferr == nil && refetched != nil {
-				shortPos = refetched
+			// The reopening is approved before the short is closed, so that a
+			// refusal leaves the short as it is rather than gone.
+			p.ShortContractSize = shortContractSize
+			reopen := &resizeLeg{name: "short", contracts: baseQtyToContracts(longBaseQty, shortContractSize)}
+			approved, err := t.guard.Approve(ctx, t.increaseRequest(p, reopen))
+			if err != nil {
+				// The position is still completed below, with what the venues
+				// hold, so that it can be closed.
+				t.recordRefusal(ctx, p, "normalizing the unequal short leg", err,
+					orderIntent(p, "short", "close", shortPos.Contracts),
+					orderIntent(p, "short", "open", reopen.contracts))
+			} else {
+				t.rollbackLeg(approved, p, "short", shortExch, shortPos.EntryPrice, shortPos.Contracts, logger)
+				t.shortReopenToBase(approved, shortExch, p.Symbol, longBaseQty, shortContractSize, logger)
+				refetched, ferr := shortExch.FetchPosition(ctx, p.Symbol)
+				if ferr == nil && refetched != nil {
+					shortPos = refetched
+				}
 			}
 		}
 		logger.Info("reconcile: both legs present on exchanges, completing opening",
@@ -302,14 +318,22 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 		// Only long leg filled — rollback.
 		logger.Warn("reconcile: only long leg present, rolling back",
 			"long_contracts", longPos.Contracts)
-		t.rollbackLeg(ctx, longExch, p.Symbol, domain.OrderSideSell, longPos.Contracts, logger)
+		p.LongContractSize = longContractSize
+		if !t.allowRollback(ctx, p, "long", longPos.Contracts) {
+			return
+		}
+		t.rollbackLeg(ctx, p, "long", longExch, longPos.EntryPrice, longPos.Contracts, logger)
 		t.failPosition(ctx, p, fmt.Errorf("reconcile opening: only long leg filled, rolled back"))
 
 	case shortHas:
 		// Only short leg filled — rollback.
 		logger.Warn("reconcile: only short leg present, rolling back",
 			"short_contracts", shortPos.Contracts)
-		t.rollbackLeg(ctx, shortExch, p.Symbol, domain.OrderSideBuy, shortPos.Contracts, logger)
+		p.ShortContractSize = shortContractSize
+		if !t.allowRollback(ctx, p, "short", shortPos.Contracts) {
+			return
+		}
+		t.rollbackLeg(ctx, p, "short", shortExch, shortPos.EntryPrice, shortPos.Contracts, logger)
 		t.failPosition(ctx, p, fmt.Errorf("reconcile opening: only short leg filled, rolled back"))
 
 	default:
@@ -365,17 +389,35 @@ func (t *Trader) completeStuckOpening(
 	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
 }
 
+// allowRollback asks the guard before a lone leg is unwound. Refused, the
+// position stays "opening", for the next start to try again: the venue still
+// holds the leg.
+func (t *Trader) allowRollback(ctx context.Context, p *domain.Position, leg string, contracts decimal.Decimal) bool {
+	err := t.guard.AllowReduce(ctx)
+	if err == nil {
+		return true
+	}
+	t.recordRefusal(ctx, p, fmt.Sprintf("rollback of the lone %s leg (close it at the venue, or restart once it is allowed)", leg),
+		err, orderIntent(p, leg, "close", contracts))
+	return false
+}
+
 // rollbackLeg places a reduce-only close order to unwind a single leg that
 // was filled during a stuck opening. Best-effort — logs errors but doesn't
 // propagate them (the position will be marked as failed regardless).
 func (t *Trader) rollbackLeg(
 	ctx context.Context,
+	p *domain.Position,
+	leg string,
 	exch base.PrivateExchange,
-	symbol string,
-	side domain.OrderSide,
+	entry decimal.Decimal,
 	contracts decimal.Decimal,
 	logger *slog.Logger,
 ) {
+	side := domain.OrderSideSell
+	if leg == "short" {
+		side = domain.OrderSideBuy
+	}
 	qty := contracts.InexactFloat64()
 	if qty <= 0 {
 		return
@@ -387,12 +429,15 @@ func (t *Trader) rollbackLeg(
 		"qty", qty,
 	)
 
-	if _, err := exch.CloseMarketOrder(ctx, symbol, side, qty); err != nil {
+	order, err := exch.CloseMarketOrder(ctx, p.Symbol, side, qty)
+	if err != nil {
 		if !isPositionAlreadyClosed(err) {
 			logger.Error("reconcile: rollback order failed",
 				"exchange", exch.ID(), "error", err)
 		}
+		return
 	}
+	t.recordRealized(ctx, p, leg, entry, t.fillOf(ctx, exch, p.Symbol, order))
 }
 
 func (t *Trader) shortReopenToBase(
@@ -420,6 +465,7 @@ func (t *Trader) shortReopenToBase(
 // the close flow. executeClose is idempotent — it handles legs that are
 // already closed on the exchange via ErrPositionAlreadyClosed.
 func (t *Trader) recoverStuckClosing(ctx context.Context) error {
+	ctx = orderguard.WithPath(ctx, orderguard.PathReconcile)
 	positions, err := t.store.ListPositions(ctx, domain.PositionFilter{
 		Status: []domain.PositionStatus{domain.PositionStatusClosing},
 	})

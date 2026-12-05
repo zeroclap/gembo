@@ -18,7 +18,7 @@ func TestNewTradingExchangeFromCredential_Binance(t *testing.T) {
 		APISecret:  "secret",
 	}
 
-	exch, err := exchanges.NewPrivateExchangeFromCredential(logger, cred)
+	exch, err := exchanges.NewPrivateExchangeFromCredential(logger, cred, nil)
 	if err != nil {
 		t.Fatalf("NewPrivateExchangeFromCredential() error = %v", err)
 	}

@@ -84,6 +84,29 @@ trader:
   margin_mode: "isolated"     # isolated | cross
   funding_check_interval: 5m
 
+# Order guard — checked by position-manager before every order and margin call
+# (internal/pkg/orderguard).
+order_guard:
+  mode: "off"            # ORDER_GUARD_MODE: off | dry_run | live
+  # Paths that send orders with nobody asking. Each is off unless switched on.
+  automatic:
+    auto_close: false     # ORDER_GUARD_AUTO_CLOSE
+    rebalance: false      # ORDER_GUARD_REBALANCE
+    spread_monitor: false # ORDER_GUARD_SPREAD_MONITOR
+    reconcile: false      # ORDER_GUARD_RECONCILE
+  # One profile per GEMBO_ENV, in USDT. A cap that is zero or missing refuses
+  # every order that opens or increases exposure; it never means "no limit".
+  caps:
+    # Confirmed by the owner for the CI test accounts (issue #66).
+    ci:
+      max_order_notional_usd: "10"
+      max_leg_notional_usd: "15"
+      max_leverage: 2
+      max_daily_realized_loss_usd: "10"
+      max_venue_gross_notional_usd: "20"
+      max_open_positions: 2
+    # prod has no profile yet, so it opens nothing. An unset GEMBO_ENV is prod.
+
 log:
   level: "info"   # LOG_LEVEL  (debug|info|warn|error)
   format: "json"  # LOG_FORMAT (json|text)

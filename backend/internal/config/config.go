@@ -8,9 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeroclap/gembo/internal/domain"
-
+	"github.com/shopspring/decimal"
 	"gopkg.in/yaml.v3"
+
+	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // Config is the top-level configuration for gembo.
@@ -29,6 +30,39 @@ type Config struct {
 	PositionManager PositionManagerConfig `yaml:"trader"`
 	Log             LogConfig             `yaml:"log"`
 	QuoteQuality    QuoteQualityConfig    `yaml:"quote_quality"`
+	OrderGuard      OrderGuardConfig      `yaml:"order_guard"`
+}
+
+// OrderGuardConfig is what the check before every order and margin call
+// (internal/pkg/orderguard, issue #66) is set to. position-manager reads it.
+type OrderGuardConfig struct {
+	// Mode is off (the default, and what empty means), dry_run or live.
+	Mode string `yaml:"mode"`
+	// Automatic switches the paths that send orders with nobody asking.
+	Automatic AutomaticPaths `yaml:"automatic"`
+	// Caps holds one profile per environment; GEMBO_ENV picks it.
+	Caps map[Env]OrderCaps `yaml:"caps"`
+}
+
+// AutomaticPaths is the switch of each path that sends orders on its own. All
+// are off unless set.
+type AutomaticPaths struct {
+	AutoClose     bool `yaml:"auto_close" json:"auto_close"`         // close the other leg when one leg is gone
+	Rebalance     bool `yaml:"rebalance" json:"rebalance"`           // reduce the other leg after a partial close
+	SpreadMonitor bool `yaml:"spread_monitor" json:"spread_monitor"` // target, stop-loss and timeout closes
+	Reconcile     bool `yaml:"reconcile" json:"reconcile"`           // orders sent by startup reconciliation
+}
+
+// OrderCaps are the limits of one environment, in the quote currency (USDT). A
+// cap that is zero or missing is not "no limit": every order that opens or
+// increases exposure is refused until it is set.
+type OrderCaps struct {
+	MaxOrderNotional      decimal.Decimal `yaml:"max_order_notional_usd" json:"max_order_notional_usd"`
+	MaxLegNotional        decimal.Decimal `yaml:"max_leg_notional_usd" json:"max_leg_notional_usd"`
+	MaxVenueGrossNotional decimal.Decimal `yaml:"max_venue_gross_notional_usd" json:"max_venue_gross_notional_usd"`
+	MaxOpenPositions      int             `yaml:"max_open_positions" json:"max_open_positions"`
+	MaxLeverage           int             `yaml:"max_leverage" json:"max_leverage"`
+	MaxDailyRealizedLoss  decimal.Decimal `yaml:"max_daily_realized_loss_usd" json:"max_daily_realized_loss_usd"`
 }
 
 // QuoteQualityConfig holds the thresholds used to validate and flag stale
@@ -184,6 +218,7 @@ func defaults() Config {
 			Level:  "info",
 			Format: "json",
 		},
+		OrderGuard: OrderGuardConfig{Mode: "off"},
 		QuoteQuality: QuoteQualityConfig{
 			MaxTickerAge:  domain.DefaultMaxTickerAge,
 			MaxFundingAge: domain.DefaultMaxFundingAge,
@@ -344,6 +379,21 @@ func applyEnv(cfg *Config) {
 		}
 		if v := os.Getenv(upper + "_API_PASSPHRASE"); v != "" {
 			cfg.Exchanges[i].Passphrase = v
+		}
+	}
+
+	// Order guard overrides. A switch is on only for "true" or "1".
+	if v := os.Getenv("ORDER_GUARD_MODE"); v != "" {
+		cfg.OrderGuard.Mode = v
+	}
+	for env, dst := range map[string]*bool{
+		"ORDER_GUARD_AUTO_CLOSE":     &cfg.OrderGuard.Automatic.AutoClose,
+		"ORDER_GUARD_REBALANCE":      &cfg.OrderGuard.Automatic.Rebalance,
+		"ORDER_GUARD_SPREAD_MONITOR": &cfg.OrderGuard.Automatic.SpreadMonitor,
+		"ORDER_GUARD_RECONCILE":      &cfg.OrderGuard.Automatic.Reconcile,
+	} {
+		if v := os.Getenv(env); v != "" {
+			*dst = v == "true" || v == "1"
 		}
 	}
 

@@ -164,6 +164,32 @@ func UserPositionClosing(userID string) string {
 	return fmt.Sprintf("%s:users:%s:positions:closing", prefix, userID)
 }
 
+// UserPositionResize returns the user-scoped size change request channel. The
+// payload is a domain.PositionSizeSignal.
+//
+//	gembo:users:<user_id>:positions:resize
+func UserPositionResize(userID string) string {
+	return fmt.Sprintf("%s:users:%s:positions:resize", prefix, userID)
+}
+
+// UserPositionResizePattern matches all user-scoped resize channels.
+func UserPositionResizePattern() string {
+	return fmt.Sprintf("%s:users:*:positions:resize", prefix)
+}
+
+// UserPositionMargin returns the user-scoped margin transfer request channel.
+// The payload is a domain.PositionMarginSignal.
+//
+//	gembo:users:<user_id>:positions:margin
+func UserPositionMargin(userID string) string {
+	return fmt.Sprintf("%s:users:%s:positions:margin", prefix, userID)
+}
+
+// UserPositionMarginPattern matches all user-scoped margin channels.
+func UserPositionMarginPattern() string {
+	return fmt.Sprintf("%s:users:*:positions:margin", prefix)
+}
+
 // PositionUpdates returns the Pub/Sub channel for position state changes.
 //
 //	gembo:positions:updates

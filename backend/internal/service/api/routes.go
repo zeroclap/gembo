@@ -20,10 +20,14 @@ type Handler struct {
 	positionStore store.PositionStore // nil if PostgreSQL is not configured.
 	userStore     store.UserStore     // nil if PostgreSQL is not configured.
 	redis         *goredis.Client     // for Pub/Sub signaling to the trader process.
-	jwtSecret     string
-	tokenTTL      time.Duration
-	quality       domain.QualityPolicy
-	identity      arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
+	// signals publishes the requests that only position-manager may carry out,
+	// and says how many were listening.
+	signals    signaler
+	guardStore store.OrderGuardStore // nil if PostgreSQL is not configured.
+	jwtSecret  string
+	tokenTTL   time.Duration
+	quality    domain.QualityPolicy
+	identity   arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
 }
 
 // NewHandler creates a Handler and registers all routes.
@@ -57,7 +61,17 @@ func WithUserStore(us store.UserStore) HandlerOption {
 
 // WithRedis sets the Redis client for Pub/Sub signaling.
 func WithRedis(rc *goredis.Client) HandlerOption {
-	return func(h *Handler) { h.redis = rc }
+	return func(h *Handler) {
+		h.redis = rc
+		if rc != nil {
+			h.signals = rc
+		}
+	}
+}
+
+// WithOrderGuardStore sets the store behind the order guard endpoints.
+func WithOrderGuardStore(gs store.OrderGuardStore) HandlerOption {
+	return func(h *Handler) { h.guardStore = gs }
 }
 
 // WithQualityPolicy sets the thresholds used to flag stale or invalid quotes.
@@ -128,6 +142,11 @@ func (h *Handler) registerRoutes() {
 	h.mux.HandleFunc("DELETE /v1/positions/{id}", auth(h.handleDeletePosition))
 	h.mux.HandleFunc("GET /v1/positions/{id}/orders", auth(h.handleListPositionOrders))
 	h.mux.HandleFunc("GET /v1/positions/{id}/funding", auth(h.handleListPositionFunding))
+
+	// Order guard: state, halt and resume (issue #66).
+	h.mux.HandleFunc("GET /v1/order-guard", auth(h.handleGetOrderGuard))
+	h.mux.HandleFunc("POST /v1/order-guard/halt", auth(h.handleHaltOrderGuard))
+	h.mux.HandleFunc("POST /v1/order-guard/resume", auth(h.handleResumeOrderGuard))
 
 	// WebSocket — JWT validated inside the handler via query param or header.
 	h.mux.HandleFunc("/v1/arbitrage/ws", auth(h.handleArbitrageWS))

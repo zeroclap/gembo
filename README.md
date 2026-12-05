@@ -3,7 +3,7 @@
 Operator tool for cross-exchange crypto perpetual-futures arbitrage (funding-rate and price-spread). Ingests market data from exchanges via CCXT, normalizes it, stores it in Redis, and serves it over REST/WebSocket.
 
 > [!WARNING]
-> **Not production-ready.** Baseline (2026-11-04, [#1](https://github.com/zeroclap/gembo/issues/1)): arbitrage output is not yet trustworthy, there is no CI, and `position-manager` can place **real market orders** without dry-run, kill switch, or notional caps. Do not run it with real exchange credentials.
+> **Not production-ready.** Baseline (2026-11-04, [#1](https://github.com/zeroclap/gembo/issues/1)): arbitrage output is not yet trustworthy, there is no CI, and `position-manager` can place **real market orders** without dry-run, kill switch, or notional caps. Do not run it with real exchange credentials. Since #66 every order passes the [order guard](#order-guard), which is off by default; its proposed caps are not yet confirmed.
 
 **➡️ Direction and current priorities: [ROADMAP.md](ROADMAP.md)** (now: trading on test accounts and production on demand, #64). Work is tracked in [GitHub issues](https://github.com/zeroclap/gembo/issues) and [milestones](https://github.com/zeroclap/gembo/milestones).
 
@@ -69,6 +69,44 @@ Bybit and Binance block US IP addresses.
 `AUTH_JWT_SECRET` has no default. In `dev`, an `api` without it signs logins with a random secret of its own.
 
 The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` itself. The operator tools (`create-user` and the others above) do not check it.
+
+## Order guard
+
+`position-manager` is the one process that sends orders and margin calls, and each passes the [order guard](backend/internal/pkg/orderguard/doc.go) first. As committed, it sends nothing.
+
+| Setting | Where | Default |
+|---|---|---|
+| Mode: `off`, `dry_run` (record what would be sent) or `live` | `ORDER_GUARD_MODE`, or `order_guard.mode` in `config.yaml` | `off` |
+| Automatic paths | `ORDER_GUARD_AUTO_CLOSE`, `ORDER_GUARD_REBALANCE`, `ORDER_GUARD_SPREAD_MONITOR`, `ORDER_GUARD_RECONCILE` (`true` or `1`) | all off |
+| Caps | `order_guard.caps.<GEMBO_ENV>` in `config.yaml` | a `ci` profile only |
+
+- An open or an increase needs `live`, a cap profile with all six caps, the kill switch clear, and a quote on both venues no older than `quote_quality.max_ticker_age`.
+- A reduce-only close needs `live` (and its switch, when it is an automatic one). The kill switch and the caps never hold it back.
+- Switching an automatic path off also stops the closes that path sends.
+- With no `prod` or `dev` profile, nothing opens there until one is added.
+- The daily loss cap sets the kill switch. It stays set until someone resumes.
+
+Size and margin changes answer `202`: `position-manager` carries them out, and the result or the refusal is then on the position.
+
+With `TOKEN` from `POST /v1/auth/login`, show the mode, kill switch, caps and usage:
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/v1/order-guard
+```
+
+Stop everything that opens or increases exposure:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $TOKEN" localhost:8080/v1/order-guard/halt -d '{"reason":"why"}'
+```
+
+Allow it again:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $TOKEN" localhost:8080/v1/order-guard/resume
+```
+
+Any signed-in user can halt and resume: the API has no roles.
 
 ### Make targets (`backend/`)
 

@@ -285,7 +285,7 @@ func TestExecuteSteppedOpen_RefusesALastPortionBelowTheMinimumBeforeTheFirstOrde
 	bybit, okx := &mockTradingExchange{id: "bybit"}, &mockTradingExchange{id: "okx"}
 	tr, _ := limitsTrader(ps, "61000", bybit, okx, fine, okxMarket())
 
-	err := tr.executeSteppedOpen(context.Background(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p)
 
 	wantFailed(t, ps, p, err, "bybit", "0.0005")
 	wantNoOrders(t, ps, bybit, okx)
@@ -299,7 +299,7 @@ func TestExecuteSteppedOpen_RefusesAPortionOffTheStepBeforeTheFirstOrder(t *test
 	bybit, okx := &mockTradingExchange{id: "bybit"}, &mockTradingExchange{id: "okx"}
 	tr, _ := limitsTrader(ps, "61000", bybit, okx, bybitMarket(), okxMarket())
 
-	err := tr.executeSteppedOpen(context.Background(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p)
 
 	wantFailed(t, ps, p, err, "bybit", "0.0105")
 	wantNoOrders(t, ps, bybit, okx)
@@ -316,7 +316,7 @@ func TestExecuteSteppedOpen_StopsOnceTheWholeSizeHasBeenSent(t *testing.T) {
 	bybit, okx := &mockTradingExchange{id: "bybit"}, &mockTradingExchange{id: "okx"}
 	tr, _ := limitsTrader(ps, "61000", bybit, okx, bybitMarket(), okxMarket())
 
-	if err := tr.executeSteppedOpen(context.Background(), p); err != nil {
+	if err := tr.executeSteppedOpen(operatorCtx(), p); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -345,7 +345,7 @@ func TestExecuteSteppedOpen_PriceSizedPortionsAreFlooredOnBothVenues(t *testing.
 	okx := &mockTradingExchange{id: "okx"}
 	tr, _ := limitsTrader(ps, "61000", bybit, okx, bybitMarket(), okxMarket())
 
-	if err := tr.executeSteppedOpen(context.Background(), p); err != nil {
+	if err := tr.executeSteppedOpen(operatorCtx(), p); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -396,7 +396,7 @@ func TestExecuteSteppedOpen_ChecksEachPortionAgainstThePriceOfTheMoment(t *testi
 	tr, store := limitsTrader(ps, "61000", bybit, okx, costly, okxMarket())
 	ms = store
 
-	if err := tr.executeSteppedOpen(context.Background(), p); err != nil {
+	if err := tr.executeSteppedOpen(operatorCtx(), p); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -453,7 +453,7 @@ func TestExecuteSteppedOpen_AFirstPortionThatNoLongerFitsFailsThePosition(t *tes
 	// after that, for the first portion, sees 40000.
 	tr.marketStore = &flippingStore{mockMarketStore: ms, flipAt: 2, flipped: dec("40000")}
 
-	err := tr.executeSteppedOpen(context.Background(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p)
 
 	wantFailed(t, ps, p, err, "bybit", "minimum cost of 50")
 	wantNoOrders(t, ps, bybit, okx)
