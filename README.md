@@ -7,6 +7,8 @@ Operator tool for cross-exchange crypto perpetual-futures arbitrage (funding-rat
 
 **➡️ Direction and current priorities: [ROADMAP.md](ROADMAP.md)** (now: trading on test accounts and production on demand, #64). Work is tracked in [GitHub issues](https://github.com/zeroclap/gembo/issues) and [milestones](https://github.com/zeroclap/gembo/milestones).
 
+**Architecture, with diagrams of today's system and the M2/M3 changes: [backend/docs/architecture.md](backend/docs/architecture.md).**
+
 ## Monorepo structure
 
 ```
@@ -16,7 +18,7 @@ gembo/
 │   ├── internal/       Domain, exchange adapters, services, store, API
 │   ├── configs/        config.yaml (no secrets)
 │   ├── deployments/    Dockerfile & docker-compose
-│   ├── docs/           PRD (v0.1, superseded as direction by ROADMAP.md)
+│   ├── docs/           Architecture; PRD (v0.1, superseded as direction by ROADMAP.md)
 │   └── Makefile
 └── frontend/           Next.js dashboard (frozen: CLI-first, see ROADMAP.md)
 ```
