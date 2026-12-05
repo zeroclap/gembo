@@ -97,14 +97,13 @@ order_guard:
   # One profile per GEMBO_ENV, in USDT. A cap that is zero or missing refuses
   # every order that opens or increases exposure; it never means "no limit".
   caps:
-    # UNVERIFIED: proposed values (issue #64, decision 4, plus the last two
-    # rows here). The owner has not confirmed them.
+    # Confirmed by the owner for the CI test accounts (issue #66).
     ci:
-      max_order_notional_usd: "20"
-      max_leg_notional_usd: "50"
+      max_order_notional_usd: "10"
+      max_leg_notional_usd: "15"
       max_leverage: 2
       max_daily_realized_loss_usd: "10"
-      max_venue_gross_notional_usd: "100"
+      max_venue_gross_notional_usd: "20"
       max_open_positions: 2
     # prod has no profile yet, so it opens nothing. An unset GEMBO_ENV is prod.
 

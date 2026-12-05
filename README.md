@@ -78,7 +78,7 @@ The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` its
 |---|---|---|
 | Mode: `off`, `dry_run` (record what would be sent) or `live` | `ORDER_GUARD_MODE`, or `order_guard.mode` in `config.yaml` | `off` |
 | Automatic paths | `ORDER_GUARD_AUTO_CLOSE`, `ORDER_GUARD_REBALANCE`, `ORDER_GUARD_SPREAD_MONITOR`, `ORDER_GUARD_RECONCILE` (`true` or `1`) | all off |
-| Caps | `order_guard.caps.<GEMBO_ENV>` in `config.yaml` | a `ci` profile only, **proposed and not confirmed** |
+| Caps | `order_guard.caps.<GEMBO_ENV>` in `config.yaml` | a `ci` profile only |
 
 - An open or an increase needs `live`, a cap profile with all six caps, the kill switch clear, and a quote on both venues no older than `quote_quality.max_ticker_age`.
 - A reduce-only close needs `live` (and its switch, when it is an automatic one). The kill switch and the caps never hold it back.

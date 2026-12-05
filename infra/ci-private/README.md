@@ -369,6 +369,5 @@ while no run is using the gateway.
 
 - Postgres and Redis in the image, with an encryption key and JWT secret made
   new for each run (issue #73).
-- Anything that places an order. The order guard of issue #66 has a `ci` cap
-  profile in `backend/configs/config.yaml`, but its values are proposed and the
-  owner has not confirmed them; confirm them before the first order from CI.
+- Anything that places an order. Its limits will be the order guard's `ci` cap
+  profile in `backend/configs/config.yaml` (issue #66).

@@ -9,7 +9,7 @@ import (
 // These tests are for the order guard's configuration (issue #66).
 
 // The committed config opens nothing: mode off, every automatic path off, and
-// caps for ci only. The ci values are proposed and not yet confirmed.
+// caps for ci only. The owner confirmed the ci values (issue #66).
 func TestCommittedOrderGuardConfig(t *testing.T) {
 	cfg, err := Load("../../configs/config.yaml")
 	if err != nil {
@@ -24,9 +24,9 @@ func TestCommittedOrderGuardConfig(t *testing.T) {
 	}
 	ci := g.Caps[EnvCI]
 	for _, c := range []struct{ name, got, want string }{
-		{"max_order_notional_usd", ci.MaxOrderNotional.String(), "20"},
-		{"max_leg_notional_usd", ci.MaxLegNotional.String(), "50"},
-		{"max_venue_gross_notional_usd", ci.MaxVenueGrossNotional.String(), "100"},
+		{"max_order_notional_usd", ci.MaxOrderNotional.String(), "10"},
+		{"max_leg_notional_usd", ci.MaxLegNotional.String(), "15"},
+		{"max_venue_gross_notional_usd", ci.MaxVenueGrossNotional.String(), "20"},
 		{"max_daily_realized_loss_usd", ci.MaxDailyRealizedLoss.String(), "10"},
 	} {
 		if c.got != c.want {
