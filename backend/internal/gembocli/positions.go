@@ -107,6 +107,10 @@ func (o *openFlags) check(forOpen bool) error {
 		return usagef("-leverage must not be negative")
 	case o.maxHold < 0:
 		return usagef("-max-hold must not be negative")
+	case o.maxHold%time.Second != 0:
+		// The API counts whole seconds, and 0 means no limit: a fraction would
+		// be cut off, and under a second would silently remove the limit.
+		return usagef("-max-hold must be a whole number of seconds, like 90s or 4h")
 	}
 	for _, n := range []struct{ flag, value string }{
 		{"size", o.size}, {"portion", o.portion}, {"margin-capital", o.marginCapital},
