@@ -35,17 +35,17 @@ func (s *Store) CreateOrder(ctx context.Context, o *domain.ExchangeOrder) error 
 func (s *Store) UpdateOrder(ctx context.Context, o *domain.ExchangeOrder) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE orders SET
-			exchange_order_id = $2,
-			requested_qty = $3,
-			requested_base_qty = $4,
-			contract_size = $5,
-			filled_qty = $6,
-			filled_base_qty = $7,
-			average_price = $8,
-			cost = $9,
-			fee_cost = $10,
-			status = $11,
-			raw_response = $12,
+			exchange_order_id = $3,
+			requested_qty = $4,
+			requested_base_qty = $5,
+			contract_size = $6,
+			filled_qty = $7,
+			filled_base_qty = $8,
+			average_price = $9,
+			cost = $10,
+			fee_cost = $11,
+			status = $12,
+			raw_response = $13,
 			updated_at = NOW()
 		WHERE id = $1 AND user_id = $2`,
 		o.ID,
