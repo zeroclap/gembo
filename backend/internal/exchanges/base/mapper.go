@@ -1,6 +1,7 @@
 package base
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -63,6 +64,55 @@ func MapBalances(b ccxt.Balances) []Balance {
 		})
 	}
 	return out
+}
+
+// MapTrades converts the account's CCXT trades to base.Trade values. A row with
+// no ID, price, amount or timestamp is not an execution that can be recorded and
+// is dropped: the caller then finds that its order does not add up.
+func MapTrades(rows []ccxt.Trade) []Trade {
+	out := make([]Trade, 0, len(rows))
+	for _, row := range rows {
+		id := ccxtutil.DerefString(row.Id)
+		if id == "" || row.Price == nil || row.Amount == nil || row.Timestamp == nil {
+			continue
+		}
+		var raw json.RawMessage
+		if row.Info != nil {
+			if b, err := json.Marshal(row.Info); err == nil {
+				raw = b
+			}
+		}
+		out = append(out, Trade{
+			ID:          id,
+			OrderID:     ccxtutil.DerefString(row.Order),
+			Symbol:      ccxtutil.DerefString(row.Symbol),
+			Side:        ccxtutil.NormalizeOrderSide(ccxtutil.DerefString(row.Side)),
+			Price:       ccxtutil.FloatToDecimal(row.Price),
+			Amount:      ccxtutil.FloatToDecimal(row.Amount),
+			FeeCost:     ccxtutil.FloatToDecimal(row.Fee.Cost),
+			FeeCurrency: ccxtutil.DerefString(row.Fee.Currency),
+			Liquidity:   ccxtutil.DerefString(row.TakerOrMaker),
+			Timestamp:   time.UnixMilli(*row.Timestamp).UTC(),
+			Raw:         raw,
+		})
+	}
+	return out
+}
+
+// MyTradesOptions are the CCXT options of a TradeQuery. orderParam is what the
+// venue calls an order ID.
+func MyTradesOptions(q TradeQuery, orderParam string, limit int64) []ccxt.FetchMyTradesOptions {
+	opts := []ccxt.FetchMyTradesOptions{
+		ccxt.WithFetchMyTradesSymbol(q.Symbol),
+		ccxt.WithFetchMyTradesLimit(limit),
+	}
+	if !q.Since.IsZero() {
+		opts = append(opts, ccxt.WithFetchMyTradesSince(q.Since.UnixMilli()))
+	}
+	if q.OrderID != "" {
+		opts = append(opts, ccxt.WithFetchMyTradesParams(map[string]any{orderParam: q.OrderID}))
+	}
+	return opts
 }
 
 // MapFundingHistory converts CCXT funding history rows to

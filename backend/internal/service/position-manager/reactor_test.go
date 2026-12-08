@@ -280,6 +280,9 @@ type mockTradingExchange struct {
 	fetchedPosition *base.ExchangePosition
 	fundingHistory  []base.FundingHistoryEntry
 	lastOrderAmount float64 // track last order amount for FetchOrder
+	trades          []base.Trade
+	tradesErr       error
+	tradeQueries    []base.TradeQuery
 	mu              sync.Mutex
 }
 
@@ -377,6 +380,18 @@ func (m *mockTradingExchange) TransferIsolatedMargin(_ context.Context, _ string
 	defer m.mu.Unlock()
 	m.marginCalls = append(m.marginCalls, fmt.Sprintf("transfer %s %g", side, amount))
 	return nil
+}
+func (m *mockTradingExchange) FetchTrades(_ context.Context, q base.TradeQuery) ([]base.Trade, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tradeQueries = append(m.tradeQueries, q)
+	var out []base.Trade
+	for _, tr := range m.trades {
+		if q.OrderID == "" || q.OrderID == tr.OrderID {
+			out = append(out, tr)
+		}
+	}
+	return out, m.tradesErr
 }
 func (m *mockTradingExchange) HasCredentials() bool { return true }
 
@@ -1088,6 +1103,9 @@ func (m *mockZeroFillExchange) SetMarginMode(_ context.Context, _, _ string, _ i
 func (m *mockZeroFillExchange) TransferIsolatedMargin(_ context.Context, _ string, _ domain.PositionSide, _ float64) error {
 	return nil
 }
+func (m *mockZeroFillExchange) FetchTrades(_ context.Context, _ base.TradeQuery) ([]base.Trade, error) {
+	return nil, nil
+}
 func (m *mockZeroFillExchange) HasCredentials() bool { return true }
 
 var _ base.PrivateExchange = (*mockZeroFillExchange)(nil)
@@ -1722,6 +1740,9 @@ func (m *mockAlreadyClosedExchange) SetMarginMode(_ context.Context, _, _ string
 }
 func (m *mockAlreadyClosedExchange) TransferIsolatedMargin(_ context.Context, _ string, _ domain.PositionSide, _ float64) error {
 	return nil
+}
+func (m *mockAlreadyClosedExchange) FetchTrades(_ context.Context, _ base.TradeQuery) ([]base.Trade, error) {
+	return nil, nil
 }
 func (m *mockAlreadyClosedExchange) HasCredentials() bool { return true }
 

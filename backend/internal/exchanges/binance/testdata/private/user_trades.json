@@ -1,0 +1,50 @@
+[
+  {
+    "symbol": "BTCUSDT",
+    "id": 101,
+    "orderId": 700,
+    "side": "SELL",
+    "positionSide": "BOTH",
+    "price": "95000",
+    "qty": "0.001",
+    "quoteQty": "95",
+    "realizedPnl": "0",
+    "commission": "-0.038",
+    "commissionAsset": "USDT",
+    "buyer": false,
+    "maker": false,
+    "time": 1700000000000
+  },
+  {
+    "symbol": "BTCUSDT",
+    "id": 102,
+    "orderId": 700,
+    "side": "SELL",
+    "positionSide": "BOTH",
+    "price": "95010",
+    "qty": "0.002",
+    "quoteQty": "190.02",
+    "realizedPnl": "0",
+    "commission": "0.0001",
+    "commissionAsset": "BNB",
+    "buyer": false,
+    "maker": false,
+    "time": 1700000000000
+  },
+  {
+    "symbol": "BTCUSDT",
+    "id": 103,
+    "orderId": 700,
+    "side": "SELL",
+    "positionSide": "BOTH",
+    "price": "95020",
+    "qty": "0.001",
+    "quoteQty": "95.02",
+    "realizedPnl": "0",
+    "commission": "-0.0095",
+    "commissionAsset": "USDT",
+    "buyer": false,
+    "maker": true,
+    "time": 1700000000000
+  }
+]

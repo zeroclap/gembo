@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS position_pnl;
+DROP TABLE IF EXISTS fills;

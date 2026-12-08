@@ -204,6 +204,11 @@ func UserPositionUpdates(userID string) string {
 	return fmt.Sprintf("%s:users:%s:positions:updates", prefix, userID)
 }
 
+// UserPositionUpdatesPattern matches all user-scoped position update channels.
+func UserPositionUpdatesPattern() string {
+	return fmt.Sprintf("%s:users:*:positions:updates", prefix)
+}
+
 // PositionStatePubSub returns the Pub/Sub channel for exchange position state
 // events published by the collector. Keyed per exchange so subscribers can
 // filter by exchange.

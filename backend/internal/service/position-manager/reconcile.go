@@ -308,7 +308,7 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 					logger.Error("reconcile: short leg not closed, not reopening it", "error", err)
 					p.ErrorMessage = fmt.Sprintf("reconcile opening: the legs are unequal, the short leg was not closed to be reopened: %v", err)
 				} else {
-					t.shortReopenToBase(approved, shortExch, p.Symbol, longBaseQty, shortContractSize, logger)
+					t.shortReopenToBase(approved, p, shortExch, longBaseQty, shortContractSize, logger)
 				}
 				if refetched, err := shortExch.FetchPosition(ctx, p.Symbol); err == nil {
 					if refetched == nil {
@@ -435,10 +435,13 @@ func (t *Trader) rollbackLoneLeg(
 		fmt.Errorf("reconcile opening: only %s leg filled: %w", leg, err))
 }
 
+// shortReopenToBase sells the short leg again at the long leg's size. The order
+// is recorded, so that its fills are collected (issue #69); a record that cannot
+// be written does not stop it, as the position would be left unhedged.
 func (t *Trader) shortReopenToBase(
 	ctx context.Context,
+	p *domain.Position,
 	exch base.PrivateExchange,
-	symbol string,
 	baseQty decimal.Decimal,
 	contractSize decimal.Decimal,
 	logger *slog.Logger,
@@ -447,8 +450,29 @@ func (t *Trader) shortReopenToBase(
 	if contracts.LessThanOrEqual(decimal.Zero) {
 		return
 	}
-	if _, err := exch.CreateMarketOrder(ctx, symbol, domain.OrderSideSell, contracts.InexactFloat64()); err != nil {
+	record := orderIntent(p, "short", "open", contracts)
+	if err := t.store.CreateOrder(ctx, &record); err != nil {
+		logger.Warn("reconcile: create reopen order record", "error", err)
+	}
+	order, err := exch.CreateMarketOrder(ctx, p.Symbol, domain.OrderSideSell, contracts.InexactFloat64())
+	if err != nil {
 		logger.Warn("reconcile: normalize reopen short failed", "exchange", exch.ID(), "error", err)
+		record.Status = "failed"
+	} else {
+		record.ExchangeOrderID = order.ExchangeOrderID
+		record.Status = "submitted"
+		record.FilledQty = order.FilledQty
+		record.FilledBaseQty = contractsToBaseQty(order.FilledQty, contractSize)
+		record.AveragePrice = order.AveragePrice
+		record.Cost = order.Cost
+		record.FeeCost = order.FeeCost
+		record.RawResponse = order.RawResponse
+		if order.Status != "" {
+			record.Status = order.Status
+		}
+	}
+	if record.ID != "" {
+		t.saveOrder(ctx, &record)
 	}
 }
 

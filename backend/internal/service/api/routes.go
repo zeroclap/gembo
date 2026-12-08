@@ -24,6 +24,7 @@ type Handler struct {
 	// and says how many were listening.
 	signals    signaler
 	guardStore store.OrderGuardStore // nil if PostgreSQL is not configured.
+	pnlStore   store.PnLStore        // nil if PostgreSQL is not configured.
 	jwtSecret  string
 	tokenTTL   time.Duration
 	quality    domain.QualityPolicy
@@ -72,6 +73,11 @@ func WithRedis(rc *goredis.Client) HandlerOption {
 // WithOrderGuardStore sets the store behind the order guard endpoints.
 func WithOrderGuardStore(gs store.OrderGuardStore) HandlerOption {
 	return func(h *Handler) { h.guardStore = gs }
+}
+
+// WithPnLStore sets the store behind the P&L endpoints.
+func WithPnLStore(ps store.PnLStore) HandlerOption {
+	return func(h *Handler) { h.pnlStore = ps }
 }
 
 // WithQualityPolicy sets the thresholds used to flag stale or invalid quotes.
@@ -142,6 +148,11 @@ func (h *Handler) registerRoutes() {
 	h.mux.HandleFunc("DELETE /v1/positions/{id}", auth(h.handleDeletePosition))
 	h.mux.HandleFunc("GET /v1/positions/{id}/orders", auth(h.handleListPositionOrders))
 	h.mux.HandleFunc("GET /v1/positions/{id}/funding", auth(h.handleListPositionFunding))
+
+	// P&L from the venue fills (issue #69).
+	h.mux.HandleFunc("GET /v1/positions/{id}/pnl", auth(h.handleGetPositionPnL))
+	h.mux.HandleFunc("GET /v1/pnl/summary", auth(h.handlePnLSummary))
+	h.mux.HandleFunc("POST /v1/pnl/recompute", auth(h.handleRecomputePnL))
 
 	// Order guard: state, halt and resume (issue #66).
 	h.mux.HandleFunc("GET /v1/order-guard", auth(h.handleGetOrderGuard))

@@ -1,0 +1,42 @@
+{
+  "retCode": 0,
+  "retMsg": "OK",
+  "result": {
+    "category": "linear",
+    "nextPageCursor": "",
+    "list": [
+      {
+        "symbol": "BTCUSDT",
+        "orderId": "order-1",
+        "execId": "exec-1",
+        "side": "Buy",
+        "orderType": "Market",
+        "execType": "Trade",
+        "execPrice": "95000",
+        "execQty": "0.001",
+        "execValue": "95",
+        "execFee": "0.05225",
+        "feeRate": "0.00055",
+        "isMaker": false,
+        "execTime": "1700000000000"
+      },
+      {
+        "symbol": "BTCUSDT",
+        "orderId": "order-1",
+        "execId": "exec-2",
+        "side": "Buy",
+        "orderType": "Limit",
+        "execType": "Trade",
+        "execPrice": "95010",
+        "execQty": "0.002",
+        "execValue": "190.02",
+        "execFee": "-0.019",
+        "feeRate": "-0.0001",
+        "isMaker": true,
+        "execTime": "1700000000000"
+      }
+    ]
+  },
+  "retExtInfo": {},
+  "time": 1700000000000
+}

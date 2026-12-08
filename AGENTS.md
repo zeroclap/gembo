@@ -50,7 +50,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make run-position-manager` | Build + run position manager |
 | `make docker-build` | Build a Docker image per service binary from `deployments/Dockerfile` |
 | `make docker-build-e2e-public` | Build the `e2e-public` image (e2e command + collector + API + `redis-server`) used only by the live e2e job on the non-US egress runner (`.github/workflows/e2e-live.yml`, issue #7) |
-| `make docker-build-private-smoke` | Build the `private-smoke` image: the read-only balance and position check of the CI test accounts (issue #72). See `backend/cmd/private-smoke/README.md` |
+| `make docker-build-private-smoke` | Build the `private-smoke` image: the read-only balance, position and trade list check of the CI test accounts (issue #72). See `backend/cmd/private-smoke/README.md` |
 | `make docker-up` / `docker-down` | Full stack via docker-compose |
 
 The CLI tools `gembo`, `exchange-probe`, `e2e-public`, `reconnect-check`, `private-smoke`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except three. `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image. `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), the image solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. `private-smoke` has a container image (`make docker-build-private-smoke`) so that the private CI (`infra/ci-private/`, issue #72) can run it as one. None runs as a long-lived service.
@@ -136,6 +136,14 @@ Every order and margin call passes `internal/pkg/orderguard` before anything is 
 - A refusal is not a venue's failure: record it on the position and leave the position as the venue has it.
 - A new order path gets a row in `orderPaths` (`internal/service/position-manager/order_guard_test.go`), which runs it under every mode, the kill switch and its switches.
 - A missing cap refuses; it never means "no limit".
+
+### Fills and P&L
+
+`position-manager` records the venue trades behind each position and stores its P&L; the API serves it (issue #69). `internal/pkg/pnl` computes it; its package doc has the rules and what it cannot see.
+
+- P&L comes from the venue's trades, never from what an order reply said: a Binance futures order states no fee.
+- Every order that is sent gets an `orders` row holding the venue's order ID, or its fills are never collected.
+- Nothing is estimated: a missing fill or a fee with no recorded price makes the report incomplete and is named in its issues.
 
 ### Operator CLI
 

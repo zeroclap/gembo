@@ -97,6 +97,9 @@ func (c *Client) FundingHistory(ctx context.Context) (<-chan []base.FundingHisto
 func (c *Client) FetchOrder(ctx context.Context, orderID, symbol string) (*domain.ExchangeOrder, error) {
 	return c.ex.FetchOrder(ctx, orderID, symbol)
 }
+func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error) {
+	return c.ex.FetchTrades(ctx, q)
+}
 func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.ExchangePosition, error) {
 	return c.ex.FetchPosition(ctx, symbol)
 }
