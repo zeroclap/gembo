@@ -3,11 +3,10 @@ package positionmanager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
-
-	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -15,21 +14,37 @@ import (
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
+// unevaluatedWarnPeriod is how often a position whose target and stop-loss
+// cannot be checked is warned about again.
+const unevaluatedWarnPeriod = time.Minute
+
 // SpreadMonitor subscribes to ticker PubSub events and monitors open spread
 // arbitrage positions for auto-close triggers: target convergence, stop-loss
 // divergence, and max hold timeout.
+//
+// Target and stop-loss are compared with domain.ExitSpreadPct, and only when both
+// legs' quotes are usable under the trader's quality policy (issues #60, #61). A
+// position that cannot be judged is left open and warned about: closing on
+// missing data would fire on every feed interruption. Max hold does not depend on
+// prices.
 type SpreadMonitor struct {
 	trader *Trader
 	store  store.Store // Redis store for reading tickers
 	logger *slog.Logger
+	now    func() time.Time
+	// warnedAt is when each position that could not be evaluated was last warned
+	// about. Only the goroutine that checks positions touches it.
+	warnedAt map[string]time.Time
 }
 
 // newSpreadMonitor creates a new SpreadMonitor. Only used internally by the Trader.
 func newSpreadMonitor(t *Trader, st store.Store) *SpreadMonitor {
 	return &SpreadMonitor{
-		trader: t,
-		store:  st,
-		logger: t.logger.With("component", "spread-monitor"),
+		trader:   t,
+		store:    st,
+		logger:   t.logger.With("component", "spread-monitor"),
+		now:      time.Now,
+		warnedAt: make(map[string]time.Time),
 	}
 }
 
@@ -116,54 +131,69 @@ func (m *SpreadMonitor) checkSpreadPositions(ctx context.Context, userID string)
 	}
 }
 
-// evaluateSpreadPosition checks if a spread position should be auto-closed
-// based on the current spread vs target/stop-loss.
+// evaluateSpreadPosition closes a position whose exit spread has reached its
+// target or its stop-loss.
 func (m *SpreadMonitor) evaluateSpreadPosition(ctx context.Context, p *domain.Position) {
-	// Read current tickers for both exchanges.
+	if !p.HasSpreadThresholds() {
+		return
+	}
+
 	longTicker, err := m.store.GetTicker(ctx, p.LongExchangeID, p.Symbol)
-	if err != nil || longTicker == nil {
+	if err != nil {
+		m.warnUnevaluated(p, &domain.LegQuoteError{Leg: "long", Err: err})
 		return
 	}
 	shortTicker, err := m.store.GetTicker(ctx, p.ShortExchangeID, p.Symbol)
-	if err != nil || shortTicker == nil {
+	if err != nil {
+		m.warnUnevaluated(p, &domain.LegQuoteError{Leg: "short", Err: err})
 		return
 	}
 
-	// Compute current spread: the spread position is buy on long exchange,
-	// sell on short exchange. The "current spread" for monitoring is
-	// (short_bid - long_ask) / midpoint * 100.
-	if longTicker.Ask.IsZero() || shortTicker.Bid.IsZero() {
+	exitSpread, err := domain.ExitSpreadPct(longTicker, shortTicker, m.now(), m.trader.quality)
+	if err != nil {
+		m.warnUnevaluated(p, err)
 		return
 	}
-
-	midPrice := longTicker.Ask.Add(shortTicker.Bid).Div(decimal.NewFromInt(2))
-	if midPrice.IsZero() {
+	reason, met := p.SpreadCloseReason(exitSpread)
+	if !met {
 		return
 	}
-
-	currentSpread := shortTicker.Bid.Sub(longTicker.Ask).Div(midPrice).Mul(decimal.NewFromInt(100))
 
 	logger := m.logger.With(
 		"position_id", p.ID,
 		"symbol", p.Symbol,
-		"current_spread", currentSpread,
+		"exit_spread", exitSpread,
 		"target_spread", p.TargetSpreadPct,
 		"stop_loss_spread", p.StopLossSpreadPct,
 	)
-
-	// Check target convergence: close if spread <= target.
-	if !p.TargetSpreadPct.IsZero() && currentSpread.LessThanOrEqual(p.TargetSpreadPct) {
-		logger.Info("spread monitor: target reached, closing position")
-		m.triggerClose(ctx, p, domain.CloseReasonTargetReached)
-		return
-	}
-
-	// Check stop-loss divergence: close if spread >= stop-loss.
-	if !p.StopLossSpreadPct.IsZero() && currentSpread.GreaterThanOrEqual(p.StopLossSpreadPct) {
+	if reason == domain.CloseReasonStopLoss {
 		logger.Warn("spread monitor: stop-loss hit, closing position")
-		m.triggerClose(ctx, p, domain.CloseReasonStopLoss)
+	} else {
+		logger.Info("spread monitor: target reached, closing position")
+	}
+	m.triggerClose(ctx, p, reason)
+}
+
+// warnUnevaluated says that a position's target and stop-loss are not being
+// checked, naming the leg and why, at most once per unevaluatedWarnPeriod.
+func (m *SpreadMonitor) warnUnevaluated(p *domain.Position, cause error) {
+	now := m.now()
+	if last, ok := m.warnedAt[p.ID]; ok && now.Sub(last) < unevaluatedWarnPeriod {
 		return
 	}
+	m.warnedAt[p.ID] = now
+
+	attrs := []any{"position_id", p.ID, "symbol", p.Symbol}
+	var legErr *domain.LegQuoteError
+	if errors.As(cause, &legErr) {
+		exchangeID := p.LongExchangeID
+		if legErr.Leg == "short" {
+			exchangeID = p.ShortExchangeID
+		}
+		attrs = append(attrs, "leg", legErr.Leg, "exchange", exchangeID)
+		cause = legErr.Err
+	}
+	m.logger.Warn("spread monitor: target and stop-loss not evaluated", append(attrs, "error", cause)...)
 }
 
 // checkTimeouts checks open spread positions for max hold duration expiry.

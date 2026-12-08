@@ -103,8 +103,9 @@ func main() {
 		log.Error("publish order guard settings", "error", err)
 		os.Exit(1)
 	}
+	quality := cfg.QuoteQuality.ToDomain()
 	guard := orderguard.New(guardSettings, ps, ps, marketStore,
-		orderguard.WithMaxPriceAge(cfg.QuoteQuality.ToDomain().MaxTickerAge),
+		orderguard.WithMaxPriceAge(quality.MaxTickerAge),
 		orderguard.WithLogger(log),
 	)
 	log.Info("order guard", "mode", guardSettings.Mode,
@@ -122,6 +123,7 @@ func main() {
 		positionmanager.WithMarketStore(marketStore),
 		positionmanager.WithUserStore(ps),
 		positionmanager.WithGuard(guard),
+		positionmanager.WithQualityPolicy(quality),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -30,13 +31,14 @@ const (
 	DefaultMaxFutureSkew = 2 * time.Second
 )
 
-// Reasons a ticker is invalid.
+// Reasons a ticker is invalid or, for ErrStaleQuote, valid but too old to use.
 var (
 	ErrNonPositiveBid = errors.New("bid must be > 0")
 	ErrNonPositiveAsk = errors.New("ask must be > 0")
 	ErrCrossedQuote   = errors.New("bid must be < ask")
 	ErrMissingSource  = errors.New("source time missing")
 	ErrSourceInFuture = errors.New("source time in the future beyond skew tolerance")
+	ErrStaleQuote     = errors.New("quote is stale")
 )
 
 // QualityPolicy holds the thresholds used to validate and flag quotes.
@@ -93,9 +95,22 @@ func (t Ticker) IsStale(now time.Time, p QualityPolicy) bool {
 	return !t.SourceTime.IsZero() && t.SourceAge(now) > p.MaxTickerAge
 }
 
+// CheckUsable returns nil if the ticker is valid and fresh enough for arbitrage,
+// and otherwise why it is not.
+func (t Ticker) CheckUsable(now time.Time, p QualityPolicy) error {
+	if err := t.Validate(now, p); err != nil {
+		return err
+	}
+	if t.IsStale(now, p) {
+		return fmt.Errorf("%w: %s old, the limit is %s",
+			ErrStaleQuote, t.SourceAge(now).Round(time.Millisecond), p.MaxTickerAge)
+	}
+	return nil
+}
+
 // Usable reports whether the ticker is valid and fresh enough for arbitrage.
 func (t Ticker) Usable(now time.Time, p QualityPolicy) bool {
-	return t.Validate(now, p) == nil && !t.IsStale(now, p)
+	return t.CheckUsable(now, p) == nil
 }
 
 // fetchTime is when the funding rate was polled locally. Rows written before

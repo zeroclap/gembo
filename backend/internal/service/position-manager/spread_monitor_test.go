@@ -47,7 +47,13 @@ func (m *mockMarketStore) setPrice(exchangeID, symbol string, price decimal.Deci
 	m.tickers[exchangeID+":"+symbol] = &domain.Ticker{ExchangeID: exchangeID, Symbol: symbol, Price: price}
 }
 
+// setTicker stores a quote the exchange stamped just now.
 func (m *mockMarketStore) setTicker(exchangeID, symbol string, bid, ask decimal.Decimal) {
+	m.setQuote(exchangeID, symbol, bid, ask, 0)
+}
+
+// setQuote stores a quote the exchange stamped age ago.
+func (m *mockMarketStore) setQuote(exchangeID, symbol string, bid, ask decimal.Decimal, age time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := exchangeID + ":" + symbol
@@ -56,6 +62,7 @@ func (m *mockMarketStore) setTicker(exchangeID, symbol string, bid, ask decimal.
 		Symbol:     symbol,
 		Bid:        bid,
 		Ask:        ask,
+		SourceTime: time.Now().Add(-age),
 	}
 }
 

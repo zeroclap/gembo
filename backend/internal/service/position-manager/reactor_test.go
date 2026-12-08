@@ -395,6 +395,7 @@ func newTestTrader(ps store.PositionStore, exchanges ...base.PrivateExchange) *T
 		redis:       rc,
 		logger:      logger,
 		cfg:         config.PositionManagerConfig{Leverage: 1},
+		quality:     domain.DefaultQualityPolicy(),
 		clients:     make(map[string]base.PrivateExchange),
 	}
 	// Tests that are about the order guard set their own (issue #66).

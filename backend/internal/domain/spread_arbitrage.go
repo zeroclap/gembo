@@ -52,7 +52,7 @@ type SpreadSimulationRequest struct {
 	BuyExchangeID   string          `json:"buy_exchange_id"`
 	SellExchangeID  string          `json:"sell_exchange_id"`
 	PositionSize    decimal.Decimal `json:"position_size"`     // notional value in USD
-	TargetSpreadPct decimal.Decimal `json:"target_spread_pct"` // expected exit spread (%)
+	TargetSpreadPct decimal.Decimal `json:"target_spread_pct"` // expected exit spread (%), as ExitSpreadPct measures it
 	SlippagePct     decimal.Decimal `json:"slippage_pct"`      // slippage per side (%)
 }
 

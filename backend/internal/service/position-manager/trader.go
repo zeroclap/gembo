@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zeroclap/gembo/internal/config"
+	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/store"
@@ -33,6 +34,8 @@ type Trader struct {
 	logger        *slog.Logger
 	cfg           config.PositionManagerConfig
 	spreadMonitor *SpreadMonitor
+	// quality says which quotes the spread monitor may act on (issue #60).
+	quality domain.QualityPolicy
 	// guard decides every order and margin call (issue #66). Nil sends nothing.
 	guard *orderguard.Guard
 
@@ -51,6 +54,12 @@ type Option func(*Trader)
 // WithMarketStore sets the market data store (Redis) for the spread monitor.
 func WithMarketStore(st store.Store) Option {
 	return func(t *Trader) { t.marketStore = st }
+}
+
+// WithQualityPolicy sets the thresholds a quote must meet for the spread monitor
+// to act on it. The default is domain.DefaultQualityPolicy.
+func WithQualityPolicy(p domain.QualityPolicy) Option {
+	return func(t *Trader) { t.quality = p }
 }
 
 // WithGuard sets the order guard. Without one nothing is sent.
@@ -78,6 +87,7 @@ func New(
 		redis:    rc,
 		logger:   logger.With("component", "trader"),
 		cfg:      cfg,
+		quality:  domain.DefaultQualityPolicy(),
 		clients:  make(map[string]base.PrivateExchange),
 	}
 	for _, o := range opts {

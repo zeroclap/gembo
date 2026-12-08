@@ -71,9 +71,13 @@ type Position struct {
 	ArbitrageType ArbitrageType `json:"arbitrage_type"`
 
 	// Spread arbitrage parameters (only used when ArbitrageType == "spread").
+	//
+	// TargetSpreadPct and StopLossSpreadPct are measured on the spread the
+	// position can be closed at, ExitSpreadPct, not on the one it was opened at.
+	// Zero means not set.
 	EntrySpreadPct    decimal.Decimal `json:"entry_spread_pct"`     // spread % at position open time
-	TargetSpreadPct   decimal.Decimal `json:"target_spread_pct"`    // close when spread <= this (convergence target)
-	StopLossSpreadPct decimal.Decimal `json:"stop_loss_spread_pct"` // close when spread >= this (risk limit)
+	TargetSpreadPct   decimal.Decimal `json:"target_spread_pct"`    // close when the exit spread <= this (convergence target)
+	StopLossSpreadPct decimal.Decimal `json:"stop_loss_spread_pct"` // close when the exit spread >= this (risk limit)
 	MaxHoldDuration   int64           `json:"max_hold_duration"`    // max hold time in seconds; 0 = no limit
 
 	// Stepped execution parameters (set at creation, immutable).
