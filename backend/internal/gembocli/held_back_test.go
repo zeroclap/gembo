@@ -48,6 +48,49 @@ func TestOpenCreatesNothingTheGuardWouldRefuse(t *testing.T) {
 	}
 }
 
+// The API takes no open while position-manager is not listening, so none is
+// asked for. When that cannot be told, the API still decides.
+func TestOpenCreatesNothingWhilePositionManagerIsNotListening(t *testing.T) {
+	for _, args := range [][]string{openArgs, append([]string{"-json"}, openArgs...)} {
+		f := openAPI(t, "live", true)
+		guard := guardData("live", false)
+		guard["position_manager_listening"] = false
+		f.onData("GET /v1/order-guard", http.StatusOK, guard)
+		r := f.run("y\n", append(append([]string{}, args...), "-yes")...)
+		wantCode(t, r, 1)
+		mustContain(t, "output", r.stdout+r.stderr, "position-manager: not listening")
+		if got := createCalls(f); len(got) != 0 {
+			t.Errorf("%v: a position was created", args)
+		}
+	}
+	for _, listening := range []any{true, nil} {
+		f := openAPI(t, "live", true)
+		guard := guardData("live", false)
+		guard["position_manager_listening"] = listening
+		f.onData("GET /v1/order-guard", http.StatusOK, guard)
+		wantCode(t, f.run("", append(append([]string{}, openArgs...), "-yes")...), 0)
+		if got := createCalls(f); len(got) != 1 {
+			t.Errorf("listening %v: %d positions created, want 1", listening, len(got))
+		}
+	}
+}
+
+func TestGuardSaysWhetherPositionManagerListens(t *testing.T) {
+	for want, listening := range map[string]any{
+		"manager       listening for requests": true,
+		"manager       NOT LISTENING":          false,
+		"manager       unknown":                nil,
+	} {
+		f := newFakeAPI(t)
+		guard := guardData("live", false)
+		guard["position_manager_listening"] = listening
+		f.onData("GET /v1/order-guard", http.StatusOK, guard)
+		r := f.run("", "guard")
+		wantCode(t, r, 0)
+		mustContain(t, "stdout", r.stdout, want)
+	}
+}
+
 // A dry run is what records the orders, and an unreadable guard leaves the
 // decision to position-manager.
 func TestOpenStillCreatesForADryRunOrAnUnreadableGuard(t *testing.T) {

@@ -2,7 +2,10 @@
 //
 // Usage:
 //
-//	create-user -email admin@gembo.local -password admin123
+//	create-user -email admin@gembo.local -password admin123 [-can-resume]
+//
+// -can-resume lets the user clear the order guard's kill switch; every user may
+// set it. To change an existing user, set users.can_resume in the database.
 package main
 
 import (
@@ -23,10 +26,11 @@ import (
 func main() {
 	email := flag.String("email", "", "user email (required)")
 	password := flag.String("password", "", "user password (required)")
+	canResume := flag.Bool("can-resume", false, "may clear the order guard's kill switch")
 	flag.Parse()
 
 	if *email == "" || *password == "" {
-		fmt.Fprintln(os.Stderr, "usage: create-user -email <email> -password <password>")
+		fmt.Fprintln(os.Stderr, "usage: create-user -email <email> -password <password> [-can-resume]")
 		os.Exit(1)
 	}
 
@@ -69,11 +73,12 @@ func main() {
 	u := &domain.User{
 		Email:        *email,
 		PasswordHash: string(hash),
+		CanResume:    *canResume,
 	}
 	if err := ps.CreateUser(ctx, u); err != nil {
 		slog.Error("create user", "error", err)
 		os.Exit(1)
 	}
 
-	slog.Info("user created", "email", u.Email, "id", u.ID)
+	slog.Info("user created", "email", u.Email, "id", u.ID, "can_resume", u.CanResume)
 }

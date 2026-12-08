@@ -473,6 +473,10 @@ func TestARefusedCloseLeavesThePositionOpen(t *testing.T) {
 	if got := ps.positions[p.ID]; got.Status != domain.PositionStatusOpen || got.CloseReason != "" {
 		t.Errorf("status %s, close reason %q; want open and none", got.Status, got.CloseReason)
 	}
+	// gembo tells a close that was not sent by how the message starts.
+	if got := ps.positions[p.ID].ErrorMessage; !strings.HasPrefix(got, domain.CloseNotSentNote) {
+		t.Errorf("message %q does not start with %q", got, domain.CloseNotSentNote)
+	}
 
 	setGuard(tr, openSettings())
 	ps.positions[p.ID].Status = domain.PositionStatusClosing

@@ -10,14 +10,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
+	goredis "github.com/redis/go-redis/v9"
+
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/gembocli"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
 type cliRun struct {
@@ -27,7 +35,12 @@ type cliRun struct {
 
 func runGembo(t *testing.T, apiURL, stdin string, args ...string) cliRun {
 	t.Helper()
-	env := map[string]string{"GEMBO_API_URL": apiURL, "GEMBO_TOKEN": testToken()}
+	return runGemboWithToken(t, apiURL, testToken(), stdin, args...)
+}
+
+func runGemboWithToken(t *testing.T, apiURL, token, stdin string, args ...string) cliRun {
+	t.Helper()
+	env := map[string]string{"GEMBO_API_URL": apiURL, "GEMBO_TOKEN": token}
 	var stdout, stderr bytes.Buffer
 	code := gembocli.Run(context.Background(), args, gembocli.Process{
 		Stdin:  strings.NewReader(stdin),
@@ -245,4 +258,262 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 			t.Fatalf("stored positions = %d, want %d", n, before)
 		}
 	})
+}
+
+// gembo serves h over HTTP and returns a way to run the CLI against it.
+func gembo(t *testing.T, h http.Handler) func(args ...string) cliRun {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return func(args ...string) cliRun { return runGembo(t, srv.URL, "", args...) }
+}
+
+var openHalfBTC = []string{"positions", "open", "-yes", "-symbol", sizedBTC, "-long", "bybit", "-short", "okx", "-size", "0.5"}
+
+func TestGemboCLISendsTheSpreadLimits(t *testing.T) {
+	h, ps := newGuardHandler(&fakeGuardStore{})
+	// The spread to close at is 0.50% with these books.
+	spreadBooks(h.store.(*mockStore), 0)
+	cli := gembo(t, h)
+
+	cli(append(openHalfBTC, "-target-spread", "0.6")...).want(t, 1, "spread_threshold_met", "target_spread_pct 0.6")
+	if n := storedPositions(ps); n != 0 {
+		t.Fatalf("stored positions = %d after a refusal, want 0", n)
+	}
+
+	cli(append(openHalfBTC, "-target-spread", "0.1", "-stop-loss-spread", "2", "-max-hold", "4h")...).
+		want(t, 0, "Created position")
+	p := ps.positions["pos-"+sizedBTC]
+	if p == nil || p.ArbitrageType != domain.ArbitrageTypeSpread || !p.TargetSpreadPct.Equal(dec("0.1")) ||
+		!p.StopLossSpreadPct.Equal(dec("2")) || p.MaxHoldDuration != 4*60*60 {
+		t.Fatalf("stored position = %+v, want the spread limits", p)
+	}
+	cli("positions", "show", p.ID).want(t, 0, "target 0.1%", "stop-loss 2%", "max hold 14400s")
+}
+
+func TestGemboCLIWithATokenTheAPIRefuses(t *testing.T) {
+	expired, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": "test-user-id", "exp": time.Now().Add(-time.Minute).Unix(),
+	}).SignedString([]byte(testJWTSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gs := &fakeGuardStore{}
+	h, ps := newGuardHandler(gs)
+	openPositionFor(ps)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	for name, token := range map[string]string{
+		"expired":        expired,
+		"another secret": tokenSignedWith("not-the-api's-secret"),
+		"not a token":    "garbage",
+	} {
+		for _, args := range [][]string{
+			{"positions", "list"},
+			{"positions", "close", "p1"},
+			{"positions", "wait", "p1"},
+			openHalfBTC,
+			{"guard"},
+			{"halt"},
+			{"flatten", "-yes"},
+		} {
+			r := runGemboWithToken(t, srv.URL, token, "", args...)
+			r.want(t, 1, "unauthorized", "HTTP 401", "invalid or expired token")
+			if t.Failed() {
+				t.Fatalf("with a token that is %s: %v", name, args)
+			}
+		}
+	}
+	if gs.kill.Halted || storedPositions(ps) != 1 || statusOf(ps, "p1") != domain.PositionStatusOpen {
+		t.Errorf("something changed: kill switch %v, %d positions, p1 %s", gs.kill.Halted, storedPositions(ps), statusOf(ps, "p1"))
+	}
+}
+
+// The preflight and the create route size an open alike, so the route refuses
+// only what changed between the two. What it then says reaches the operator.
+func TestGemboCLIShowsWhyTheCreateRouteRejectsASize(t *testing.T) {
+	h, ps := newGuardHandler(&fakeGuardStore{})
+	raised := bybitLimits
+	raised.minAmount = "1"
+	cli := gembo(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/positions" {
+			h.store = newSizedStore(sizedBTC, "61000", raised.market("bybit", sizedBTC), okxLimits.market("okx", sizedBTC))
+		}
+		h.ServeHTTP(w, r)
+	}))
+
+	cli(openHalfBTC...).want(t, 1, "can open  yes", "order_size_rejected (HTTP 400)", "no order was sent", "[min_contracts] bybit: ")
+	if n := storedPositions(ps); n != 0 {
+		t.Fatalf("stored positions = %d, want 0", n)
+	}
+}
+
+// oneJSON reads stdout as exactly one JSON value.
+func oneJSON[T any](t *testing.T, r cliRun) T {
+	t.Helper()
+	var v T
+	dec := json.NewDecoder(strings.NewReader(r.stdout))
+	if err := dec.Decode(&v); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s\nstderr:\n%s", err, r.stdout, r.stderr)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		t.Fatalf("stdout holds more than one JSON value:\n%s", r.stdout)
+	}
+	return v
+}
+
+func hasKeys(t *testing.T, what string, got any, keys ...string) map[string]any {
+	t.Helper()
+	m, ok := got.(map[string]any)
+	if !ok {
+		t.Fatalf("%s is %T, want an object", what, got)
+	}
+	for _, k := range keys {
+		if _, ok := m[k]; !ok {
+			t.Errorf("%s has no %q: %v", what, k, m)
+		}
+	}
+	return m
+}
+
+// -json is what a script reads, so each command's shape is held to.
+func TestGemboCLIJSONOfEveryCommand(t *testing.T) {
+	gs := &fakeGuardStore{}
+	h, ps := newGuardHandler(gs)
+	signals := &fakeSignaler{listeners: 1}
+	h.signals = signals
+	settings := orderguard.Settings{Env: "ci", Mode: orderguard.ModeLive, Caps: config.OrderCaps{
+		MaxOrderNotional: dec("100000"), MaxLegNotional: dec("100000"), MaxVenueGrossNotional: dec("100000"),
+		MaxOpenPositions: 5, MaxLeverage: 2, MaxDailyRealizedLoss: dec("10"),
+	}}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.SaveOrderGuardSettings(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	cli := gembo(t, h)
+	run := func(code int, args ...string) any {
+		t.Helper()
+		r := cli(append([]string{"-json"}, args...)...)
+		r.want(t, code)
+		return oneJSON[any](t, r)
+	}
+	position := []string{"id", "status", "symbol", "long_exchange_id", "short_exchange_id", "long_filled_base_qty", "short_filled_base_qty"}
+	preflight := []string{"symbol", "can_open", "errors", "warnings", "long", "short", "order_base_qtys"}
+
+	hasKeys(t, "preflight", run(0, append([]string{"positions", "preflight"}, openHalfBTC[3:]...)...), preflight...)
+
+	opened := hasKeys(t, "open", run(0, openHalfBTC...), "preflight", "position")
+	hasKeys(t, "open.preflight", opened["preflight"], preflight...)
+	created := hasKeys(t, "open.position", opened["position"], position...)
+	id, _ := created["id"].(string)
+
+	listed, ok := run(0, "positions", "list").([]any)
+	if !ok || len(listed) != 1 {
+		t.Fatalf("list = %v, want an array of one", listed)
+	}
+	hasKeys(t, "list[0]", listed[0], position...)
+
+	shown := hasKeys(t, "show", run(0, "positions", "show", id), "position", "orders")
+	hasKeys(t, "show.position", shown["position"], position...)
+
+	delete(ps.positions, id)
+	openPositionFor(ps)
+	if got := hasKeys(t, "close", run(0, "positions", "close", "p1"), position...); got["status"] != "closing" {
+		t.Errorf("close status = %v, want closing", got["status"])
+	}
+	ps.positions["p1"].Status = domain.PositionStatusClosed
+	hasKeys(t, "wait", run(0, "positions", "wait", "p1"), position...)
+
+	state := hasKeys(t, "guard", run(0, "guard"), "settings", "settings_at", "kill_switch", "usage", "position_manager_listening")
+	hasKeys(t, "guard.settings", state["settings"], "env", "mode", "automatic", "caps")
+	hasKeys(t, "guard.usage", state["usage"], "open_positions", "realized_pnl_today_usd")
+
+	if got := hasKeys(t, "halt", run(0, "halt"), "halted", "reason", "since"); got["halted"] != true {
+		t.Errorf("halt = %v", got)
+	}
+	if got := hasKeys(t, "resume", run(0, "resume"), "halted"); got["halted"] != false {
+		t.Errorf("resume = %v", got)
+	}
+
+	flattened := func(result string, args ...string) {
+		t.Helper()
+		ps.positions["p1"].Status = domain.PositionStatusOpen
+		got, ok := run(0, append([]string{"flatten", "-yes"}, args...)...).([]any)
+		if !ok || len(got) != 1 {
+			t.Fatalf("flatten = %v, want an array of one", got)
+		}
+		if r := hasKeys(t, "flatten[0]", got[0], "position_id", "symbol", "status", "result"); r["result"] != result {
+			t.Errorf("flatten %v result = %v, want %s", args, r["result"], result)
+		}
+	}
+	flattened("close_requested")
+	// position-manager closes it as it takes the request.
+	signals.during = func(context.Context) {
+		ps.mu.Lock()
+		defer ps.mu.Unlock()
+		ps.positions["p1"].Status = domain.PositionStatusClosed
+	}
+	flattened("closed", "-wait", "1m")
+}
+
+// goneSignaler is a position-manager that is listening when asked about, and
+// gone when the request is published.
+type goneSignaler struct{ fakeSignaler }
+
+func (g *goneSignaler) PubSubNumSub(ctx context.Context, _ ...string) *goredis.MapStringIntCmd {
+	cmd := goredis.NewMapStringIntCmd(ctx)
+	cmd.SetVal(map[string]int64{rediskey.PositionManagerListening(): 1})
+	return cmd
+}
+
+// With position-manager not listening, the CLI must not report anything as asked
+// for (issue #95).
+func TestGemboCLIWhenPositionManagerIsNotListening(t *testing.T) {
+	for name, tt := range map[string]struct {
+		signals  signaler
+		guard    string
+		openSays string
+	}{
+		"known beforehand":     {&fakeSignaler{}, "NOT LISTENING", "position-manager is not listening"},
+		"gone after the check": {&goneSignaler{}, "listening for requests", "position_manager_unavailable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, ps := newGuardHandler(&fakeGuardStore{})
+			h.signals = tt.signals
+			cli := gembo(t, h)
+
+			cli("guard").want(t, 0, tt.guard)
+			cli(openHalfBTC...).want(t, 1, tt.openSays)
+			if n := storedPositions(ps); n != 0 {
+				t.Fatalf("stored positions = %d, want 0", n)
+			}
+
+			openPositionFor(ps)
+			cli("positions", "close", "p1").want(t, 1, "position_manager_unavailable")
+			// Run again: it must not read as "already closing".
+			for _, args := range [][]string{{"flatten", "-yes"}, {"flatten", "-yes", "-wait", "1m"}} {
+				cli(args...).want(t, 1, "p1", "position_manager_unavailable")
+			}
+			if got := statusOf(ps, "p1"); got != domain.PositionStatusOpen {
+				t.Fatalf("status = %s, want open", got)
+			}
+		})
+	}
+}
+
+func TestGemboCLIResumeByAUserWhoMayNot(t *testing.T) {
+	gs := &fakeGuardStore{}
+	h, _ := newGuardHandler(gs)
+	setCanResume(h, false)
+	cli := gembo(t, h)
+
+	cli("halt").want(t, 0, "Kill switch ON")
+	cli("resume").want(t, 1, "resume_not_allowed", "HTTP 403")
+	if !gs.kill.Halted {
+		t.Fatal("the kill switch was cleared")
+	}
 }

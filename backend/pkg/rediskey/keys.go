@@ -255,3 +255,11 @@ func UserIDFromChannel(channel string) string {
 	}
 	return parts[2]
 }
+
+// PositionManagerListening is the channel position-manager subscribes to while it
+// takes requests. Nothing is published to it: the api counts its subscribers.
+//
+//	gembo:position-manager:listening
+func PositionManagerListening() string {
+	return fmt.Sprintf("%s:position-manager:listening", prefix)
+}

@@ -268,7 +268,8 @@ func newTestHandler(ps *mockPositionStore, st *mockStore) *Handler {
 	reg := base.NewRegistry()
 	var opts []HandlerOption
 	us := newMockUserStore()
-	us.usersByID["test-user-id"] = &domain.User{ID: "test-user-id", Email: "test@example.com"}
+	// The user may resume the order guard unless a test says otherwise.
+	us.usersByID["test-user-id"] = &domain.User{ID: "test-user-id", Email: "test@example.com", CanResume: true}
 	us.credsByUser["test-user-id"] = []domain.ExchangeCredential{
 		{ID: "cred-long", UserID: "test-user-id", ExchangeID: "bybit", Title: "Bybit", APIKey: "k", APISecret: "s", IsDefault: true},
 		{ID: "cred-short", UserID: "test-user-id", ExchangeID: "okx", Title: "OKX", APIKey: "k", APISecret: "s", Passphrase: "p", IsDefault: true},

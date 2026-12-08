@@ -41,6 +41,24 @@ func (f *fakeSignaler) Publish(ctx context.Context, channel string, message inte
 	return goredis.NewIntResult(f.listeners, f.err)
 }
 
+// PubSubNumSub counts listeners on position-manager's listening channel only, so
+// that asking about any other channel shows.
+func (f *fakeSignaler) PubSubNumSub(ctx context.Context, channels ...string) *goredis.MapStringIntCmd {
+	cmd := goredis.NewMapStringIntCmd(ctx)
+	if f.err != nil {
+		cmd.SetErr(f.err)
+		return cmd
+	}
+	counts := map[string]int64{}
+	for _, c := range channels {
+		if c == rediskey.PositionManagerListening() {
+			counts[c] = f.listeners
+		}
+	}
+	cmd.SetVal(counts)
+	return cmd
+}
+
 // unheard is every way a request does not get to position-manager.
 func unheard() map[string]signaler {
 	return map[string]signaler{
@@ -214,6 +232,31 @@ func TestOrderGuardState(t *testing.T) {
 	}
 }
 
+func TestOrderGuardSaysWhetherPositionManagerListens(t *testing.T) {
+	yes, no := true, false
+	for name, tt := range map[string]struct {
+		signals signaler
+		want    *bool
+	}{
+		"listening":     {&fakeSignaler{listeners: 1}, &yes},
+		"not listening": {&fakeSignaler{}, &no},
+		"redis down":    {&fakeSignaler{err: errors.New("connection refused")}, nil},
+		"no redis":      {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newGuardHandler(&fakeGuardStore{})
+			h.signals = tt.signals
+			got := data[orderGuardState](t, callGuard(h, "GET", "/v1/order-guard", "")).PositionManagerListening
+			switch {
+			case tt.want == nil && got != nil:
+				t.Errorf("listening = %v, want unknown", *got)
+			case tt.want != nil && (got == nil || *got != *tt.want):
+				t.Errorf("listening = %v, want %v", got, *tt.want)
+			}
+		})
+	}
+}
+
 func TestOrderGuardHaltAndResume(t *testing.T) {
 	gs := &fakeGuardStore{}
 	h, _ := newGuardHandler(gs)
@@ -236,6 +279,49 @@ func TestOrderGuardHaltAndResume(t *testing.T) {
 	if rec := callGuard(h, "POST", "/v1/order-guard/halt", "{"); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad body: status %d, want 400", rec.Code)
 	}
+}
+
+// setCanResume gives or takes the test user's right to clear the kill switch.
+func setCanResume(h *Handler, can bool) {
+	us := h.userStore.(*mockUserStore)
+	us.mu.Lock()
+	defer us.mu.Unlock()
+	us.usersByID["test-user-id"].CanResume = can
+}
+
+// Any user may stop trading; only one with the right may start it again. The
+// token is the same throughout, so the right is not read from it.
+func TestOrderGuardResumeNeedsTheRight(t *testing.T) {
+	gs := &fakeGuardStore{}
+	h, _ := newGuardHandler(gs)
+
+	setCanResume(h, false)
+	if ks := data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/halt", "")); !ks.Halted {
+		t.Fatalf("halt by a user who may not resume: %+v", ks)
+	}
+	refused := func(why string) {
+		t.Helper()
+		rec := callGuard(h, "POST", "/v1/order-guard/resume", "")
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "resume_not_allowed") {
+			t.Errorf("%s: status %d, want 403 resume_not_allowed: %s", why, rec.Code, rec.Body.String())
+		}
+		if !gs.kill.Halted {
+			t.Fatalf("%s: the kill switch was cleared", why)
+		}
+	}
+	refused("without the right")
+
+	setCanResume(h, true)
+	if ks := data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/resume", "")); ks.Halted {
+		t.Fatalf("resume with the right: %+v", ks)
+	}
+
+	// Taken away again, and then the user removed.
+	data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/halt", ""))
+	setCanResume(h, false)
+	refused("once the right is taken away")
+	delete(h.userStore.(*mockUserStore).usersByID, "test-user-id")
+	refused("for a user that no longer exists")
 }
 
 func TestOrderGuardEndpointsNeedASignedInUserAndADatabase(t *testing.T) {

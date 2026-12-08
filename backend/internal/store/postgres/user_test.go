@@ -2,10 +2,12 @@ package postgres_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/startuptest"
 	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
 )
@@ -66,6 +68,66 @@ func TestCountUnencryptedExchangeCredentials(t *testing.T) {
 		set(tt.key, tt.secret, tt.passphrase)
 		if n := count(); n != tt.want {
 			t.Errorf("%s: count = %d, want %d", tt.name, n, tt.want)
+		}
+	}
+}
+
+// The users that were there before the right to resume keep it; a new one has it
+// only when it is granted. Needs PostgreSQL (GEMBO_TEST_DATABASE_URL).
+func TestCanResume(t *testing.T) {
+	ctx := context.Background()
+	db := startuptest.Database(t)
+	ps, err := pgstore.New(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ps.Close()
+	if err := ps.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	migrate := func(file string) {
+		t.Helper()
+		sql, err := os.ReadFile("migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+	}
+
+	migrate("014_add_user_can_resume.down.sql")
+	if _, err := conn.Exec(ctx, `INSERT INTO users (email, password_hash) VALUES ('before@example.test', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	migrate("014_add_user_can_resume.up.sql")
+
+	for _, u := range []*domain.User{
+		{Email: "plain@example.test", PasswordHash: "x"},
+		{Email: "operator@example.test", PasswordHash: "x", CanResume: true},
+	} {
+		if err := ps.CreateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for email, want := range map[string]bool{
+		"before@example.test": true, "plain@example.test": false, "operator@example.test": true,
+	} {
+		byEmail, err := ps.GetUserByEmail(ctx, email)
+		if err != nil || byEmail == nil {
+			t.Fatalf("%s: %v %v", email, byEmail, err)
+		}
+		byID, err := ps.GetUserByID(ctx, byEmail.ID)
+		if err != nil || byID == nil {
+			t.Fatalf("%s by id: %v %v", email, byID, err)
+		}
+		if byEmail.CanResume != want || byID.CanResume != want {
+			t.Errorf("%s can resume = %v by email, %v by id, want %v", email, byEmail.CanResume, byID.CanResume, want)
 		}
 	}
 }
