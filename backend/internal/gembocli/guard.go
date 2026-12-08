@@ -56,6 +56,29 @@ type guardUsage struct {
 	Unpriced           []string                   `json:"unpriced"`
 }
 
+// The guard's modes that matter here; any other sends nothing, like "off".
+const (
+	modeLive   = "live"
+	modeDryRun = "dry_run"
+)
+
+// closeHeldBack says why a close asked for now would not reach a venue: only the
+// guard's mode holds a close back. It returns "" when closes are sent, and also
+// when that cannot be told, which it says on stderr: reading the guard never
+// stands between an operator and a close.
+func (a *app) closeHeldBack(ctx context.Context) string {
+	g, _, err := a.readGuard(ctx)
+	switch {
+	case err != nil:
+		a.eprintf("gembo: warning: the order guard could not be read (%s), so whether a close is sent is unknown\n", clean(err.Error()))
+	case g.Settings == nil:
+		a.eprintln("gembo: warning: position-manager has not published its order guard settings, so whether a close is sent is unknown")
+	case g.Settings.Mode != modeLive:
+		return fmt.Sprintf("the order guard mode is %s, so nothing will be sent to a venue", clean(g.Settings.Mode))
+	}
+	return ""
+}
+
 func (a *app) readGuard(ctx context.Context) (guardState, json.RawMessage, error) {
 	var g guardState
 	raw, err := a.call(ctx, http.MethodGet, "/v1/order-guard", nil, nil)
@@ -227,7 +250,7 @@ type flattenResult struct {
 func (a *app) flatten(ctx context.Context, args []string) error {
 	var yes bool
 	var staleAfter time.Duration
-	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m]", "Ask position-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after.\nflatten does not halt: run halt first to stop new opens.\n")
+	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m]", "Ask position-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1.\nflatten does not halt: run halt first to stop new opens.\n")
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	fs.DurationVar(&staleAfter, "stale-after", staleAfterDefault, "how long a position may be closing before it is reported as stuck")
 	rest, err := a.parse(fs, args)
@@ -265,10 +288,13 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	closable := 0
+	closable, closing := 0, 0
 	for _, p := range active {
-		if p.Status == domain.PositionStatusOpen || p.Status == domain.PositionStatusPartiallyOpen {
+		switch p.Status {
+		case domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen:
 			closable++
+		case domain.PositionStatusClosing:
+			closing++
 		}
 	}
 	if !a.asJSON {
@@ -280,6 +306,13 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		}
 		tw.flush()
 		a.write(out.Bytes())
+	}
+	// Said before the question, so that the answer is given knowing it.
+	held := ""
+	if closable+closing > 0 {
+		if held = a.closeHeldBack(ctx); held != "" {
+			a.eprintf("gembo: %s: no position will be closed\n", held)
+		}
 	}
 	if closable > 0 && !yes {
 		if err := a.confirm(fmt.Sprintf("Ask position-manager to close %d position(s)?", closable)); err != nil {
@@ -295,11 +328,11 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 			if _, err := a.requestClose(ctx, p.ID); err != nil {
 				r.Result, r.Error = flattenFailed, err.Error()
 			} else {
-				r.Result = flattenRequested
+				r.Result, r.Error = flattenRequested, held
 			}
 		case domain.PositionStatusClosing:
 			age := closingFor(p, now)
-			r.Result, r.ClosingFor = flattenAlreadyClosed, age.seconds()
+			r.Result, r.ClosingFor, r.Error = flattenAlreadyClosed, age.seconds(), held
 			if age.stale(staleAfter) {
 				r.Result, r.Error = flattenStaleClosing, age.describe(staleAfter)
 			}
@@ -312,12 +345,13 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 
 	problems, stuck := 0, 0
 	for _, r := range results {
-		switch r.Result {
-		case flattenStaleClosing:
+		// Every result with an error needs someone, a close that will not be
+		// sent included.
+		if r.Error != "" {
+			problems++
+		}
+		if r.Result == flattenStaleClosing {
 			stuck++
-			problems++
-		case flattenFailed, flattenNotClosable:
-			problems++
 		}
 	}
 	if a.asJSON {

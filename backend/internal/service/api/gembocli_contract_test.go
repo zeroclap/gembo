@@ -222,4 +222,27 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 		}
 		cli("", "halt").want(t, 0, "Kill switch ON") // a halt needs nothing but the command
 	})
+
+	// Whether a close is sent comes from the published mode, whatever the kill
+	// switch says.
+	t.Run("a mode that sends nothing fails a close and refuses an open", func(t *testing.T) {
+		raw, err := json.Marshal(orderguard.Settings{Env: "ci", Mode: orderguard.ModeOff})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := gs.SaveOrderGuardSettings(context.Background(), raw); err != nil {
+			t.Fatal(err)
+		}
+		ps.mu.Lock()
+		ps.positions["p1"].Status = domain.PositionStatusOpen
+		ps.mu.Unlock()
+		cli("", "positions", "close", "p1").want(t, 1, "Close requested", "mode is off", "will not be closed")
+
+		cli("", "resume").want(t, 0, "Kill switch off")
+		before := storedPositions(ps)
+		cli("", append([]string{"positions", "open", "-yes"}, size...)...).want(t, 1, "nothing was created")
+		if n := storedPositions(ps); n != before {
+			t.Fatalf("stored positions = %d, want %d", n, before)
+		}
+	})
 }

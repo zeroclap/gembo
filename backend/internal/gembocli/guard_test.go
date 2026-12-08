@@ -135,6 +135,7 @@ func positionsAPI(t *testing.T, statuses ...domain.PositionStatus) *fakeAPI {
 		})
 	}
 	f.onData("GET /v1/positions", http.StatusOK, ps)
+	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
 	f.on("POST /v1/positions/{id}/close", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, domain.Position{ID: r.PathValue("id"), Status: domain.PositionStatusClosing})
 	})
