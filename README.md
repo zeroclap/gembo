@@ -88,6 +88,8 @@ The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` its
 
 Size and margin changes answer `202`: `position-manager` carries them out, and the result or the refusal is then on the position.
 
+Open, close, size and margin requests answer `503 position_manager_unavailable` when `position-manager` cannot be asked, for example while it is down or starting. A close then leaves the position as it was, and an open stores none. If Redis fails during the request, whether it arrived is unknown: the message says so, an open keeps its `pending` position, and the position needs checking before trying again.
+
 With `TOKEN` from `POST /v1/auth/login`, show the mode, kill switch, caps and usage:
 
 ```bash

@@ -26,15 +26,28 @@ import (
 type fakeSignaler struct {
 	listeners int64
 	err       error
-	published map[string]string // channel -> payload
+	published map[string]string     // channel -> payload
+	during    func(context.Context) // what happens as a request is published
 }
 
-func (f *fakeSignaler) Publish(_ context.Context, channel string, message interface{}) *goredis.IntCmd {
+func (f *fakeSignaler) Publish(ctx context.Context, channel string, message interface{}) *goredis.IntCmd {
 	if f.published == nil {
 		f.published = map[string]string{}
 	}
 	f.published[channel] = string(message.([]byte))
+	if f.during != nil {
+		f.during(ctx)
+	}
 	return goredis.NewIntResult(f.listeners, f.err)
+}
+
+// unheard is every way a request does not get to position-manager.
+func unheard() map[string]signaler {
+	return map[string]signaler{
+		"nobody listening": &fakeSignaler{},
+		"redis down":       &fakeSignaler{err: errors.New("connection refused")},
+		"no redis":         nil,
+	}
 }
 
 func postMargin(h *Handler, body string) *httptest.ResponseRecorder {
@@ -87,18 +100,11 @@ func TestSizeAndMarginChangesAreSignalledToPositionManager(t *testing.T) {
 			}
 		})
 
-		unheard := map[string]*fakeSignaler{
-			"nobody listening": {listeners: 0},
-			"redis down":       {err: errors.New("connection refused")},
-			"no redis":         nil,
-		}
-		for why, signals := range unheard {
+		for why, signals := range unheard() {
 			t.Run(tt.name+" with "+why, func(t *testing.T) {
 				h, ps := newSizedHandler("61000", bybitLimits, okxLimits)
 				openPositionFor(ps)
-				if signals != nil {
-					h.signals = signals
-				}
+				h.signals = signals
 
 				rec := tt.post(t, h)
 
