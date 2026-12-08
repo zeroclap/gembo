@@ -43,14 +43,33 @@ before its arguments: `gembo -json positions list -status open`.
 | Command | What it does |
 |---|---|
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
-| `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it. |
+| `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, or `position-manager` is not listening. |
 | `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
 | `positions show ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
-| `guard` | The order guard as `position-manager` published it: mode, kill switch, automatic paths, each cap with what is in use. |
+| `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` with `-for open`. Sends nothing. |
+| `guard` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, kill switch, automatic paths, each cap with what is in use. |
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
-| `resume` | Clears the kill switch. Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
-| `flatten [-stale-after 5m]` | Asks for every open or partially open position to be closed. |
+| `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
+| `flatten [-stale-after 5m] [-wait 5m]` | Asks for every open or partially open position to be closed. |
+
+### Who may resume
+
+Any signed-in user may `halt`. `resume` needs `users.can_resume`, which the API
+reads at each call. The users that existed when the right was added have it; a
+new one gets it with `create-user -can-resume`. To grant or take it away later,
+change the column:
+
+```sql
+UPDATE users SET can_resume = false WHERE email = 'someone@example.com';
+```
+
+### Is position-manager running
+
+`guard` says `listening for requests`, `NOT LISTENING` (stopped, or still
+starting: opens and closes are refused) or `unknown` (Redis could not say). It
+is read from Redis at that moment, so a process that is hung but still connected
+reads as listening.
 
 Not here yet: `pnl` (issue #71 waits on #69 and #70, which give the API
 something to report) and the environment commands (`gembo env`, M3).
@@ -66,14 +85,16 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002
 - `-long-credential` and `-short-credential` name the accounts by ID. Without
   them the one credential stored for that exchange is used. With two or more
   the command stops and lists them: a guess would trade the wrong account.
-- `-target-spread`, `-stop-loss-spread` and `-max-hold 4h` make a spread
-  position. Without them it is a funding position.
+- `-target-spread` and `-stop-loss-spread` make a spread position, and
+  `-max-hold 4h` limits how long it is held. Without a target or a stop-loss it
+  is a funding position, which has no time limit, so `-max-hold` alone is
+  refused.
 - It asks `Create this position? [y/N]` on stderr. Only `y` or `yes` goes
   ahead: an empty answer or a closed stdin does not. `-yes` skips the question.
 - A preflight that refuses creates nothing.
-- It says when nothing will be sent. When `position-manager` would refuse the
-  open outright (the kill switch is on, the mode is `off`, or a cap is not set)
-  it creates nothing and exits 1. In `dry_run`, and when the guard cannot be
+- It says when nothing will be sent. When the open would be refused outright
+  (`position-manager` is not listening, the kill switch is on, the mode is
+  `off`, or a cap is not set) it creates nothing and exits 1. In `dry_run`, and when the guard cannot be
   read or `position-manager` has not published its settings, the position is
   created and `position-manager` decides.
 
@@ -101,6 +122,26 @@ if one fails. A position that is still `pending` or `opening` cannot be closed
 yet: it is reported, and `flatten` exits 1 so that a script does not take
 "requested" for "flat". `flatten` does not halt. Run `halt` first to stop new
 opens.
+
+### Waiting for it
+
+```
+gembo positions close ID && gembo positions wait ID
+gembo flatten -wait 5m
+```
+
+`positions wait` reads the position every second until it has the status, and
+exits 0. It exits 1 when `-timeout` is up (the `-timeout` before the command is
+for a single request), and at once when the position will not get there by
+itself: it `failed`; or, waiting for `closed`, it is still held after a close
+that was not sent or failed; or, waiting for `open`, it is anything but
+`pending`, `opening` or a whole `open`. A read that fails for a passing reason,
+such as an API restart, is tried again.
+
+`flatten -wait` waits in the same way for the closes it asked for and the ones
+already under way, and reports each as `closed` or `not closed`. It does not
+wait when the guard's mode holds closes back. `closed` is what Gembo recorded
+from its own orders; it does not read the venues again.
 
 ### A close that fails
 
@@ -158,14 +199,15 @@ errors go to stderr. Text from the API, a venue or an operator is printed with
 control characters replaced by `?`.
 
 `positions open -json -yes` prints `{"preflight": ..., "position": ...}`;
-`positions show -json` prints `{"position": ..., "orders": ...}`; `flatten
--json` prints one result per position, with `closing_for_seconds` for one that
-was already `closing`.
+`positions show -json` prints `{"position": ..., "orders": ...}`; `positions
+wait -json` prints the position as last read, reached or not; `flatten -json`
+prints one result per position, with `closing_for_seconds` for one that was
+already `closing` and was not waited for.
 
 ## Exit status
 
 | | |
 |---|---|
 | 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`. |
+| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for. |
 | 2 | The command line is wrong. Nothing was sent. |

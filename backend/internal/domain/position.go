@@ -7,6 +7,11 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// CloseNotSentNote starts the error message of a position whose close was not
+// sent and that is therefore still held. position-manager writes it and the
+// operator's command line reads it.
+const CloseNotSentNote = "close not sent: "
+
 // PositionStatus represents the lifecycle state of a position.
 type PositionStatus string
 

@@ -29,6 +29,14 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 	)
 	defer pubsub.Close()
 
+	// The api counts this channel's subscribers to say whether requests are being
+	// taken. It follows the patterns above on the same connection, and it is a
+	// channel and not a pattern because Redis counts a channel's subscribers only.
+	if err := pubsub.Subscribe(ctx, rediskey.PositionManagerListening()); err != nil {
+		// go-redis subscribes it again once it has reconnected.
+		t.logger.Warn("subscribe the listening channel", "error", err)
+	}
+
 	ch := pubsub.Channel()
 
 	for {

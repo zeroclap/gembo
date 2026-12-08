@@ -19,11 +19,14 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
-// signaler is the part of a Redis client that requests are published with.
+// signaler is the part of a Redis client that requests are published with, and
+// that says who is there to take them.
 type signaler interface {
 	Publish(ctx context.Context, channel string, message interface{}) *goredis.IntCmd
+	PubSubNumSub(ctx context.Context, channels ...string) *goredis.MapStringIntCmd
 }
 
 // notDelivered is a request that certainly reached nobody. Any other error from
@@ -78,6 +81,26 @@ type orderGuardState struct {
 	MissingCaps []orderguard.Rule `json:"missing_caps,omitempty"`
 	KillSwitch  domain.KillSwitch `json:"kill_switch"`
 	Usage       orderguard.Usage  `json:"usage"`
+	// PositionManagerListening is whether position-manager takes requests now,
+	// which SettingsAt, the time it started, does not say. Null when Redis
+	// cannot tell.
+	PositionManagerListening *bool `json:"position_manager_listening"`
+}
+
+// positionManagerListening says whether position-manager is subscribed for
+// requests, or nil when that cannot be told.
+func (h *Handler) positionManagerListening(ctx context.Context) *bool {
+	if h.signals == nil {
+		return nil
+	}
+	channel := rediskey.PositionManagerListening()
+	subscribers, err := h.signals.PubSubNumSub(ctx, channel).Result()
+	if err != nil {
+		slog.Warn("count position-manager subscribers", "error", err)
+		return nil
+	}
+	listening := subscribers[channel] > 0
+	return &listening
 }
 
 func (h *Handler) requireOrderGuard(w http.ResponseWriter) bool {
@@ -90,7 +113,7 @@ func (h *Handler) requireOrderGuard(w http.ResponseWriter) bool {
 }
 
 func (h *Handler) orderGuardState(ctx context.Context) (orderGuardState, error) {
-	var state orderGuardState
+	state := orderGuardState{PositionManagerListening: h.positionManagerListening(ctx)}
 	raw, at, err := h.guardStore.OrderGuardSettings(ctx)
 	if err != nil {
 		return state, err
@@ -142,8 +165,28 @@ func (h *Handler) handleHaltOrderGuard(w http.ResponseWriter, r *http.Request) {
 	h.setKillSwitch(w, r, true, reason)
 }
 
-// handleResumeOrderGuard clears the kill switch.
+// handleResumeOrderGuard clears the kill switch. Any user may set it; clearing
+// it takes the right to. That is read now and not from the token, so that taking
+// the right away holds at once.
 func (h *Handler) handleResumeOrderGuard(w http.ResponseWriter, r *http.Request) {
+	if !h.requireUserStore(w) {
+		return
+	}
+	au, ok := h.currentAuthUser(w, r)
+	if !ok {
+		return
+	}
+	u, err := h.userStore.GetUserByID(r.Context(), au.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "failed to read the user")
+		return
+	}
+	if u == nil || !u.CanResume {
+		slog.Warn("order guard: resume refused", "user_id", au.ID)
+		writeErr(w, http.StatusForbidden, "resume_not_allowed",
+			"your user may not clear the kill switch; the switch is as it was")
+		return
+	}
 	h.setKillSwitch(w, r, false, "")
 }
 

@@ -23,6 +23,7 @@ const positionsUsage = `Usage:
   gembo positions list [flags]        list positions
   gembo positions show ID             one position and its orders
   gembo positions close ID            ask position-manager to close a position
+  gembo positions wait ID             wait until a position is closed, or open
 `
 
 func (a *app) positions(ctx context.Context, args []string) error {
@@ -41,6 +42,8 @@ func (a *app) positions(ctx context.Context, args []string) error {
 		return a.show(ctx, rest)
 	case "close":
 		return a.closePosition(ctx, rest)
+	case "wait":
+		return a.wait(ctx, rest)
 	}
 	return usagef("unknown positions subcommand %q\n\n%s", sub, positionsUsage)
 }
@@ -107,6 +110,10 @@ func (o *openFlags) check(forOpen bool) error {
 		return usagef("-leverage must not be negative")
 	case o.maxHold < 0:
 		return usagef("-max-hold must not be negative")
+	case o.maxHold > 0 && o.target == "" && o.stopLoss == "":
+		// Only a spread position, one with a target or a stop-loss, keeps the
+		// limit: the API drops it from any other without a word.
+		return usagef("-max-hold needs -target-spread or -stop-loss-spread: without one the position would have no time limit")
 	case o.maxHold%time.Second != 0:
 		// The API counts whole seconds, and 0 means no limit: a fraction would
 		// be cut off, and under a second would silently remove the limit.
@@ -320,29 +327,37 @@ func pickCredential(creds []credentialView, exchange, id, flagName string) (cred
 	return credentialView{}, fmt.Errorf("more than one credential is stored for %s, name one with -%s: %s", exchange, flagName, strings.Join(names, "; "))
 }
 
+var (
+	errGuardRefuses = errors.New("the order guard would refuse this open, so nothing was created")
+	errNotListening = errors.New("position-manager is not listening, so nothing was created")
+)
+
 // guardSummary says, for the confirmation, whether what is about to be asked can
-// be sent, and whether position-manager would refuse the open outright: with the
-// kill switch on, the mode off or a cap unset, a position would be created only
-// to fail. dry_run is not that, since it records what it would send. When the
-// guard cannot be read, position-manager still decides.
-func (a *app) guardSummary(ctx context.Context) (summary string, refuses bool) {
+// be sent, and returns why not when the open would be refused outright: with
+// position-manager not listening the API takes no open, and with the kill switch
+// on, the mode off or a cap unset, a position would be created only to fail.
+// dry_run is not that, since it records what it would send. When the guard cannot
+// be read, the API and position-manager still decide.
+func (a *app) guardSummary(ctx context.Context) (summary string, refusal error) {
 	g, _, err := a.readGuard(ctx)
 	if err != nil {
-		return "order guard: could not be read (" + clean(err.Error()) + ")", false
+		return "order guard: could not be read (" + clean(err.Error()) + ")", nil
 	}
 	switch {
+	case g.Listening != nil && !*g.Listening:
+		return "position-manager: not listening (stopped or still starting), so this open would not reach it", errNotListening
 	case g.KillSwitch.Halted:
-		return "order guard: kill switch is ON, so position-manager will not open this", true
+		return "order guard: kill switch is ON, so position-manager will not open this", errGuardRefuses
 	case g.Settings == nil:
-		return "order guard: position-manager has not published its settings, so nothing is enforced or sent yet", false
+		return "order guard: position-manager has not published its settings, so nothing is enforced or sent yet", nil
 	case g.Settings.Mode != modeLive && g.Settings.Mode != modeDryRun:
-		return fmt.Sprintf("order guard: mode is %s, so nothing will be sent to a venue", clean(g.Settings.Mode)), true
+		return fmt.Sprintf("order guard: mode is %s, so nothing will be sent to a venue", clean(g.Settings.Mode)), errGuardRefuses
 	case len(g.MissingCaps) > 0:
-		return "order guard: caps are not set (" + clean(strings.Join(g.MissingCaps, ", ")) + "), so position-manager will refuse this", true
+		return "order guard: caps are not set (" + clean(strings.Join(g.MissingCaps, ", ")) + "), so position-manager will refuse this", errGuardRefuses
 	case g.Settings.Mode == modeDryRun:
-		return "order guard: mode is dry_run, so nothing will be sent to a venue", false
+		return "order guard: mode is dry_run, so nothing will be sent to a venue", nil
 	}
-	return "order guard: mode live, kill switch off", false
+	return "order guard: mode live, kill switch off", nil
 }
 
 func (a *app) open(ctx context.Context, args []string) error {
@@ -384,7 +399,7 @@ func (a *app) open(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	guard, refused := a.guardSummary(ctx)
+	guard, refusal := a.guardSummary(ctx)
 	if !a.asJSON {
 		var out bytes.Buffer
 		pre.render(&out)
@@ -392,9 +407,9 @@ func (a *app) open(ctx context.Context, args []string) error {
 		fmt.Fprintf(&out, "  %s\n", guard)
 		a.write(out.Bytes())
 	}
-	if !pre.CanOpen || refused {
+	if !pre.CanOpen || refusal != nil {
 		if a.asJSON {
-			if refused {
+			if refusal != nil {
 				a.eprintf("gembo: %s\n", guard)
 			}
 			if err := a.emit(map[string]any{"preflight": preRaw, "position": nil}); err != nil {
@@ -405,7 +420,7 @@ func (a *app) open(ctx context.Context, args []string) error {
 		if !pre.CanOpen {
 			return errors.New("the preflight refuses this open, so nothing was created")
 		}
-		return errors.New("the order guard would refuse this open, so nothing was created")
+		return refusal
 	}
 	if !o.yes {
 		if err := a.confirm("Create this position?"); err != nil {
@@ -519,7 +534,7 @@ func (a *app) list(ctx context.Context, args []string) error {
 	return nil
 }
 
-// oneID reads the position ID argument of show and close.
+// oneID reads the position ID argument of show, close and wait.
 func oneID(command string, rest []string) (string, error) {
 	if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
 		return "", usagef("%s takes one position ID", command)
