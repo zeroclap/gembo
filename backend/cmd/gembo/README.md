@@ -112,6 +112,23 @@ monitor included: once the cause is gone, run `positions close` or `flatten`.
 An order whose result is unknown takes nothing off (issue #67), so check the
 venue.
 
+The same goes for the two other ways a leg can be left behind:
+
+- **An auto-close that fails.** One leg is gone at its venue and the order for
+  the other did not complete. The position holds that leg alone.
+- **An open that is not undone.** The rollback of a failed open or step did not
+  complete, or a venue could not say what it holds. The error starts with
+  `open failed and was not undone:`, and a leg the venue could not be asked
+  about is recorded as holding what was ordered.
+
+No order is sent for a leg recorded as empty. If its venue turns out to hold
+something there, the close says so and the position stays until it is closed at
+the venue.
+
+A position left `opening` by a restart, whose venue cannot be reached at the
+next start, stays `opening`. It counts against the caps, cannot be closed from
+here, and is looked at again at each start.
+
 ### A close that does not finish
 
 A position stays `closing` if `position-manager` takes a close and does not

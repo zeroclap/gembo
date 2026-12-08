@@ -184,31 +184,13 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	}
 
 	// Create order records in PG before submitting to exchanges.
-	longOrder := &domain.ExchangeOrder{
-		UserID:     p.UserID,
-		PositionID: p.ID,
-		ExchangeID: p.LongExchangeID,
-		Symbol:     p.Symbol,
-		Side:       domain.OrderSideBuy,
-		Leg:        "long",
-		Action:     "open",
-		Status:     "pending",
-	}
-	shortOrder := &domain.ExchangeOrder{
-		UserID:     p.UserID,
-		PositionID: p.ID,
-		ExchangeID: p.ShortExchangeID,
-		Symbol:     p.Symbol,
-		Side:       domain.OrderSideSell,
-		Leg:        "short",
-		Action:     "open",
-		Status:     "pending",
-	}
+	longOrder := orderIntent(p, "long", "open", longContracts)
+	shortOrder := orderIntent(p, "short", "open", shortContracts)
 
-	if err := t.store.CreateOrder(ctx, longOrder); err != nil {
+	if err := t.store.CreateOrder(ctx, &longOrder); err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("create long order record: %w", err))
 	}
-	if err := t.store.CreateOrder(ctx, shortOrder); err != nil {
+	if err := t.store.CreateOrder(ctx, &shortOrder); err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("create short order record: %w", err))
 	}
 
@@ -236,7 +218,7 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 			longContracts,
 			baseQty,
 			longContractSize,
-			longOrder,
+			&longOrder,
 		)
 		longRes = orderResult{order: filled, err: err}
 		// Always return nil — we handle errors ourselves after both goroutines finish.
@@ -252,7 +234,7 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 			shortContracts,
 			baseQty,
 			shortContractSize,
-			shortOrder,
+			&shortOrder,
 		)
 		shortRes = orderResult{order: filled, err: err}
 		return nil
@@ -262,7 +244,11 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 
 	if longRes.err != nil || shortRes.err != nil {
 		err := buildLegError(longRes.err, shortRes.err)
-		t.attemptRollback(ctx, p, longExch, shortExch, longRes.order, shortRes.order)
+		left, undoErr := t.attemptRollback(ctx, p,
+			&openLeg{exch: longExch, order: &longOrder}, &openLeg{exch: shortExch, order: &shortOrder})
+		if len(left) > 0 {
+			return t.keepHeld(ctx, p, left, inOneLine(err, undoErr))
+		}
 		return t.failPosition(ctx, p, err)
 	}
 
@@ -333,11 +319,8 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 	long, short := &closeLeg{name: "long"}, &closeLeg{name: "short"}
 	legs := []*closeLeg{long, short}
 	for _, l := range legs {
-		done, err := t.closedEarlier(ctx, p, l.name)
-		if err != nil {
-			return t.keepOpen(ctx, p, fmt.Errorf("read %s close orders: %w", l.name, err))
-		}
-		if done {
+		if !legContracts(p, l.name).IsPositive() {
+			l.err = t.emptyLeg(ctx, p, l.name) // the other leg is still closed
 			continue
 		}
 		if l.exch, err = t.tradingExchangeForLeg(ctx, p, l.name); err != nil {
@@ -372,7 +355,7 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 	// closed at the venue has no price here.
 	for _, l := range legs {
 		switch {
-		case l.exch == nil: // counted by the close that filled it
+		case l.exch == nil: // nothing was sent
 		case l.fill != nil:
 			t.recordRealized(ctx, p, l.name, legEntryPrice(p, l.name), l.fill)
 			recordExit(p, l.name, l.fill)
@@ -563,118 +546,6 @@ func (t *Trader) pollOrder(
 	}
 
 	return nil, fmt.Errorf("order %s on %s did not fill within timeout", result.ExchangeOrderID, exch.ID())
-}
-
-// attemptRollback tries to close any leg that was successfully opened when the
-// other leg failed. This is a best-effort operation.
-//
-// When one leg fails before even placing an order, the other leg's goroutine may
-// have already submitted and filled its order. We always attempt to roll back any
-// leg that has a filled result. Additionally, if a result is nil (no fill info
-// captured — e.g. the goroutine was interrupted or the order was placed but polling
-// didn't complete), we fall back to FetchPosition on the exchange to detect orphaned
-// positions that need to be rolled back.
-func (t *Trader) attemptRollback(
-	ctx context.Context,
-	p *domain.Position,
-	longExch, shortExch base.PrivateExchange,
-	longResult, shortResult *domain.ExchangeOrder,
-) {
-	longFilled := longResult != nil && longResult.Status == "closed"
-	shortFilled := shortResult != nil && shortResult.Status == "closed"
-
-	// If long leg filled but short didn't, close the long.
-	if longFilled && !shortFilled {
-		t.logger.Warn("rolling back long leg", "position_id", p.ID)
-		t.rollbackOrder(ctx, p, "long", longExch, longResult.AveragePrice, longResult.FilledQty.InexactFloat64())
-		return
-	}
-
-	// If short leg filled but long didn't, close the short.
-	if shortFilled && !longFilled {
-		t.logger.Warn("rolling back short leg", "position_id", p.ID)
-		t.rollbackOrder(ctx, p, "short", shortExch, shortResult.AveragePrice, shortResult.FilledQty.InexactFloat64())
-		return
-	}
-
-	// Neither result captured a fill. This can happen when one leg failed before
-	// placing an order (so result is nil) while the other leg placed an order but
-	// returned an error during polling (result is also nil, but order may be filled
-	// on the exchange). Fall back to FetchPosition to detect orphaned legs.
-	if !longFilled && !shortFilled {
-		t.rollbackOrphanedLegs(ctx, p, longExch, shortExch)
-	}
-}
-
-// rollbackOrder places a reduce-only close order to unwind a single leg that was
-// opened at entry.
-func (t *Trader) rollbackOrder(ctx context.Context, p *domain.Position, leg string, exch base.PrivateExchange, entry decimal.Decimal, qty float64) {
-	if qty <= 0 {
-		return
-	}
-	side := domain.OrderSideSell
-	if leg == "short" {
-		side = domain.OrderSideBuy
-	}
-	order, err := exch.CloseMarketOrder(ctx, p.Symbol, side, qty)
-	if err != nil {
-		if !isPositionAlreadyClosed(err) {
-			t.logger.Error("rollback order failed", "position_id", p.ID, "exchange", exch.ID(), "error", err)
-		}
-		return
-	}
-	t.logger.Info("rollback order succeeded", "position_id", p.ID, "exchange", exch.ID())
-	t.recordRealized(ctx, p, leg, entry, t.fillOf(ctx, exch, p.Symbol, order))
-}
-
-// rollbackOrphanedLegs is the fallback when neither goroutine captured a fill
-// result. It fetches the actual exchange state via REST and closes any leg
-// that has an open position.
-func (t *Trader) rollbackOrphanedLegs(
-	ctx context.Context,
-	p *domain.Position,
-	longExch, shortExch base.PrivateExchange,
-) {
-	t.logger.Warn("no fill results captured, checking exchanges for orphaned positions",
-		"position_id", p.ID)
-
-	longPos, longErr := longExch.FetchPosition(ctx, p.Symbol)
-	if longErr != nil {
-		t.logger.Error("rollback: fetch long position failed",
-			"position_id", p.ID, "exchange", p.LongExchangeID, "error", longErr)
-	}
-
-	shortPos, shortErr := shortExch.FetchPosition(ctx, p.Symbol)
-	if shortErr != nil {
-		t.logger.Error("rollback: fetch short position failed",
-			"position_id", p.ID, "exchange", p.ShortExchangeID, "error", shortErr)
-	}
-
-	longHas := longPos != nil && longPos.Contracts.GreaterThan(decimal.Zero)
-	shortHas := shortPos != nil && shortPos.Contracts.GreaterThan(decimal.Zero)
-
-	if longHas && !shortHas {
-		t.logger.Warn("rollback: orphaned long leg found, closing",
-			"position_id", p.ID, "contracts", longPos.Contracts)
-		t.rollbackOrder(ctx, p, "long", longExch, longPos.EntryPrice, longPos.Contracts.InexactFloat64())
-	}
-
-	if shortHas && !longHas {
-		t.logger.Warn("rollback: orphaned short leg found, closing",
-			"position_id", p.ID, "contracts", shortPos.Contracts)
-		t.rollbackOrder(ctx, p, "short", shortExch, shortPos.EntryPrice, shortPos.Contracts.InexactFloat64())
-	}
-
-	if longHas && shortHas {
-		// Both legs are open — this shouldn't happen in a partial failure,
-		// but log it for visibility. Don't roll back both — let reconciliation
-		// handle it on next startup.
-		t.logger.Error("rollback: both legs have open positions, skipping rollback",
-			"position_id", p.ID,
-			"long_contracts", longPos.Contracts,
-			"short_contracts", shortPos.Contracts,
-		)
-	}
 }
 
 // buildLegError combines long and short leg errors into a single error.

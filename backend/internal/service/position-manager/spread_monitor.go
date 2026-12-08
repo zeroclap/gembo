@@ -24,7 +24,7 @@ const (
 
 // SpreadMonitor closes open spread arbitrage positions on target convergence,
 // stop-loss divergence or max hold timeout. It leaves alone a position whose
-// close failed: only an operator sends that one again.
+// close, or whose open's rollback, failed: only an operator closes that one.
 //
 // Target and stop-loss are compared with domain.ExitSpreadPct, and only when both
 // legs' quotes are usable under the trader's quality policy (issues #60, #61). A

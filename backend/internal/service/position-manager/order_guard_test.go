@@ -138,8 +138,11 @@ var orderPaths = []orderPath{
 			if err != nil {
 				t.Fatal(err)
 			}
-			filled := &domain.ExchangeOrder{Status: "closed", FilledQty: dec("0.1"), AveragePrice: dec("50000")}
-			tr.attemptRollback(ctx, p, long, short, filled, nil)
+			filled := orderIntent(p, "long", "open", dec("0.1"))
+			filled.Status, filled.FilledQty, filled.AveragePrice = "closed", dec("0.1"), dec("50000")
+			none := orderIntent(p, "short", "open", dec("0.1"))
+			none.Status = "failed"
+			_, _ = tr.attemptRollback(ctx, p, &openLeg{exch: long, order: &filled}, &openLeg{exch: short, order: &none})
 		},
 	},
 	{

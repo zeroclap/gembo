@@ -248,9 +248,12 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 	shortExch, shortErr := t.tradingExchangeForLeg(ctx, p, "short")
 
 	if longErr != nil || shortErr != nil {
-		logger.Error("reconcile: exchange not available for recovery",
-			"long_err", longErr, "short_err", shortErr)
-		t.failPosition(ctx, p, fmt.Errorf("reconcile opening: exchange unavailable"))
+		// A venue may hold a leg. "opening" counts against the order guard's
+		// caps, and is looked at again at the next start.
+		err := buildLegError(longErr, shortErr)
+		logger.Error("reconcile: exchange not available for recovery", "error", err)
+		p.ErrorMessage = fmt.Sprintf("reconcile opening: exchange unavailable, to be checked at the next start: %v", err)
+		t.persistAndPublish(ctx, p)
 		return
 	}
 
@@ -300,10 +303,17 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 					orderIntent(p, "short", "close", shortPos.Contracts),
 					orderIntent(p, "short", "open", reopen.contracts))
 			} else {
-				t.rollbackLeg(approved, p, "short", shortExch, shortPos.EntryPrice, shortPos.Contracts, logger)
-				t.shortReopenToBase(approved, shortExch, p.Symbol, longBaseQty, shortContractSize, logger)
-				refetched, ferr := shortExch.FetchPosition(ctx, p.Symbol)
-				if ferr == nil && refetched != nil {
+				// A short that is still there is not sold again on top of.
+				if _, err := t.unwind(approved, p, "short", shortExch, shortPos.Contracts, shortPos.EntryPrice); err != nil {
+					logger.Error("reconcile: short leg not closed, not reopening it", "error", err)
+					p.ErrorMessage = fmt.Sprintf("reconcile opening: the legs are unequal, the short leg was not closed to be reopened: %v", err)
+				} else {
+					t.shortReopenToBase(approved, shortExch, p.Symbol, longBaseQty, shortContractSize, logger)
+				}
+				if refetched, err := shortExch.FetchPosition(ctx, p.Symbol); err == nil {
+					if refetched == nil {
+						refetched = &base.ExchangePosition{Symbol: p.Symbol}
+					}
 					shortPos = refetched
 				}
 			}
@@ -322,8 +332,7 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 		if !t.allowRollback(ctx, p, "long", longPos.Contracts) {
 			return
 		}
-		t.rollbackLeg(ctx, p, "long", longExch, longPos.EntryPrice, longPos.Contracts, logger)
-		t.failPosition(ctx, p, fmt.Errorf("reconcile opening: only long leg filled, rolled back"))
+		t.rollbackLoneLeg(ctx, p, "long", longExch, longPos)
 
 	case shortHas:
 		// Only short leg filled — rollback.
@@ -333,8 +342,7 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 		if !t.allowRollback(ctx, p, "short", shortPos.Contracts) {
 			return
 		}
-		t.rollbackLeg(ctx, p, "short", shortExch, shortPos.EntryPrice, shortPos.Contracts, logger)
-		t.failPosition(ctx, p, fmt.Errorf("reconcile opening: only short leg filled, rolled back"))
+		t.rollbackLoneLeg(ctx, p, "short", shortExch, shortPos)
 
 	default:
 		// Neither leg has a position — mark as failed.
@@ -354,6 +362,9 @@ func (t *Trader) completeStuckOpening(
 ) {
 	now := time.Now().UTC()
 	p.Status = domain.PositionStatusOpen
+	if !longPos.Contracts.IsPositive() || !shortPos.Contracts.IsPositive() {
+		p.Status = domain.PositionStatusPartiallyOpen
+	}
 	p.OpenedAt = &now
 	p.LongContractSize, _ = t.contractSizeFor(ctx, p.LongExchangeID, p.Symbol)
 	p.ShortContractSize, _ = t.contractSizeFor(ctx, p.ShortExchangeID, p.Symbol)
@@ -402,42 +413,26 @@ func (t *Trader) allowRollback(ctx context.Context, p *domain.Position, leg stri
 	return false
 }
 
-// rollbackLeg places a reduce-only close order to unwind a single leg that
-// was filled during a stuck opening. Best-effort — logs errors but doesn't
-// propagate them (the position will be marked as failed regardless).
-func (t *Trader) rollbackLeg(
+// rollbackLoneLeg closes the one leg that a stuck opening filled and fails the
+// position. A leg that is not closed stays on it instead, to be closed again.
+func (t *Trader) rollbackLoneLeg(
 	ctx context.Context,
 	p *domain.Position,
 	leg string,
 	exch base.PrivateExchange,
-	entry decimal.Decimal,
-	contracts decimal.Decimal,
-	logger *slog.Logger,
+	pos *base.ExchangePosition,
 ) {
-	side := domain.OrderSideSell
-	if leg == "short" {
-		side = domain.OrderSideBuy
-	}
-	qty := contracts.InexactFloat64()
-	if qty <= 0 {
+	left, err := t.unwind(ctx, p, leg, exch, pos.Contracts, pos.EntryPrice)
+	if err == nil {
+		_ = t.failPosition(ctx, p, fmt.Errorf("reconcile opening: only %s leg filled, rolled back", leg))
 		return
 	}
-
-	logger.Info("reconcile: rolling back leg",
-		"exchange", exch.ID(),
-		"side", side,
-		"qty", qty,
-	)
-
-	order, err := exch.CloseMarketOrder(ctx, p.Symbol, side, qty)
-	if err != nil {
-		if !isPositionAlreadyClosed(err) {
-			logger.Error("reconcile: rollback order failed",
-				"exchange", exch.ID(), "error", err)
-		}
-		return
-	}
-	t.recordRealized(ctx, p, leg, entry, t.fillOf(ctx, exch, p.Symbol, order))
+	t.logger.Error("reconcile: rollback order failed", "position_id", p.ID, "exchange", exch.ID(), "error", err)
+	// What the venue holds replaces what a stepped open had counted so far.
+	emptyOut(p, "long")
+	emptyOut(p, "short")
+	_ = t.keepHeld(ctx, p, []legFill{heldFill(p, leg, left, pos.EntryPrice, decimal.Zero)},
+		fmt.Errorf("reconcile opening: only %s leg filled: %w", leg, err))
 }
 
 func (t *Trader) shortReopenToBase(
