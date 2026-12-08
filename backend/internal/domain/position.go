@@ -30,6 +30,7 @@ const (
 	CloseReasonTargetReached CloseReason = "target_reached" // spread converged to target (spread arb)
 	CloseReasonStopLoss      CloseReason = "stop_loss"      // spread widened beyond stop-loss (spread arb)
 	CloseReasonTimeout       CloseReason = "timeout"        // max hold duration exceeded (spread arb)
+	CloseReasonFailed        CloseReason = "close_failed"   // not closed: a close did not complete, and the position is still held
 )
 
 // SizeType indicates how the user specified the position size.

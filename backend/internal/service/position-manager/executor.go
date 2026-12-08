@@ -52,13 +52,13 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 			case rediskey.UserPositionPending(userID):
 				t.logger.Info("received open signal", "position_id", positionID)
 				if err := t.executeOpen(ctx, userID, positionID); err != nil {
-					t.logger.Error("execute open failed", "position_id", positionID, "error", err)
+					t.logUnfinished(ctx, "execute open failed", positionID, err)
 				}
 
 			case rediskey.UserPositionClosing(userID):
 				t.logger.Info("received close signal", "position_id", positionID)
 				if err := t.executeClose(ctx, userID, positionID); err != nil {
-					t.logger.Error("execute close failed", "position_id", positionID, "error", err)
+					t.logUnfinished(ctx, "execute close failed", positionID, err)
 				}
 
 			case rediskey.UserPositionResize(userID):
@@ -70,7 +70,7 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 				t.logger.Info("received size signal", "position_id", sig.PositionID,
 					"action", sig.Action, "delta_base_qty", sig.DeltaBaseQty)
 				if err := t.executeResize(ctx, userID, sig); err != nil {
-					t.logger.Error("execute size change failed", "position_id", sig.PositionID, "error", err)
+					t.logUnfinished(ctx, "execute size change failed", sig.PositionID, err)
 				}
 
 			case rediskey.UserPositionMargin(userID):
@@ -82,7 +82,7 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 				t.logger.Info("received margin signal", "position_id", sig.PositionID,
 					"leg", sig.Leg, "amount", sig.Amount)
 				if err := t.executeMargin(ctx, userID, sig); err != nil {
-					t.logger.Error("execute margin transfer failed", "position_id", sig.PositionID, "error", err)
+					t.logUnfinished(ctx, "execute margin transfer failed", sig.PositionID, err)
 				}
 			}
 		}
@@ -261,7 +261,7 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	_ = g.Wait() // both goroutines always return nil
 
 	if longRes.err != nil || shortRes.err != nil {
-		err := buildOpenError(longRes.err, shortRes.err)
+		err := buildLegError(longRes.err, shortRes.err)
 		t.attemptRollback(ctx, p, longExch, shortExch, longRes.order, shortRes.order)
 		return t.failPosition(ctx, p, err)
 	}
@@ -305,8 +305,10 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 // executeClose handles the full close flow for a position:
 //  1. Fetch position and validate status
 //  2. Ask the order guard; refused, the position goes back to open
-//  3. Place close orders on both legs concurrently
+//  3. Place close orders concurrently on the legs it still holds
 //  4. Update position with exit details and transition to "closed"
+//
+// A close that does not complete never fails the position (see keepOpen).
 func (t *Trader) executeClose(ctx context.Context, userID, positionID string) error {
 	p, err := t.store.GetPosition(ctx, userID, positionID)
 	if err != nil {
@@ -328,121 +330,61 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 		return t.refuseClose(ctx, p, err)
 	}
 
-	longExch, err := t.tradingExchangeForLeg(ctx, p, "long")
-	if err != nil {
-		return t.failPosition(ctx, p, fmt.Errorf("long exchange: %w", err))
-	}
-	shortExch, err := t.tradingExchangeForLeg(ctx, p, "short")
-	if err != nil {
-		return t.failPosition(ctx, p, fmt.Errorf("short exchange: %w", err))
-	}
-
-	// Create close order records.
-	longCloseOrder := &domain.ExchangeOrder{
-		UserID:     p.UserID,
-		PositionID: p.ID,
-		ExchangeID: p.LongExchangeID,
-		Symbol:     p.Symbol,
-		Side:       domain.OrderSideSell, // close long by selling
-		Leg:        "long",
-		Action:     "close",
-		Status:     "pending",
-	}
-	shortCloseOrder := &domain.ExchangeOrder{
-		UserID:     p.UserID,
-		PositionID: p.ID,
-		ExchangeID: p.ShortExchangeID,
-		Symbol:     p.Symbol,
-		Side:       domain.OrderSideBuy, // close short by buying
-		Leg:        "short",
-		Action:     "close",
-		Status:     "pending",
-	}
-
-	if err := t.store.CreateOrder(ctx, longCloseOrder); err != nil {
-		return t.failPosition(ctx, p, fmt.Errorf("create long close order record: %w", err))
-	}
-	if err := t.store.CreateOrder(ctx, shortCloseOrder); err != nil {
-		return t.failPosition(ctx, p, fmt.Errorf("create short close order record: %w", err))
-	}
-
-	// Place close orders concurrently.
-	g, gCtx := errgroup.WithContext(ctx)
-	var longResult, shortResult *domain.ExchangeOrder
-
-	g.Go(func() error {
-		longBaseQty := p.LongFilledBaseQty
-		if longBaseQty.LessThanOrEqual(decimal.Zero) {
-			longBaseQty = contractsToBaseQty(p.LongFilledQty, p.LongContractSize)
-		}
-		filled, err := t.closeAndPoll(
-			gCtx,
-			longExch,
-			p.Symbol,
-			domain.OrderSideSell,
-			p.LongFilledQty,
-			longBaseQty,
-			p.LongContractSize,
-			longCloseOrder,
-		)
+	long, short := &closeLeg{name: "long"}, &closeLeg{name: "short"}
+	legs := []*closeLeg{long, short}
+	for _, l := range legs {
+		done, err := t.closedEarlier(ctx, p, l.name)
 		if err != nil {
-			// Position was already closed on the exchange (e.g. manually closed
-			// while the app was down). Treat as a successful no-op close.
-			if isPositionAlreadyClosed(err) {
-				t.logger.Info("long leg already closed on exchange",
-					"position_id", p.ID, "exchange", p.LongExchangeID)
-				longCloseOrder.Status = "closed"
-				_ = t.store.UpdateOrder(ctx, longCloseOrder)
-				longResult = &domain.ExchangeOrder{}
-				return nil
-			}
-			return fmt.Errorf("close long leg: %w", err)
+			return t.keepOpen(ctx, p, fmt.Errorf("read %s close orders: %w", l.name, err))
 		}
-		longResult = filled
-		return nil
-	})
+		if done {
+			continue
+		}
+		if l.exch, err = t.tradingExchangeForLeg(ctx, p, l.name); err != nil {
+			return t.keepOpen(ctx, p, fmt.Errorf("%s exchange: %w", l.name, err))
+		}
+		l.record = orderIntent(p, l.name, "close", legContracts(p, l.name))
+	}
+	for _, l := range legs {
+		if l.exch == nil {
+			continue
+		}
+		if err := t.store.CreateOrder(ctx, &l.record); err != nil {
+			return t.keepOpen(ctx, p, fmt.Errorf("create %s close order record: %w", l.name, err))
+		}
+	}
 
-	g.Go(func() error {
-		shortBaseQty := p.ShortFilledBaseQty
-		if shortBaseQty.LessThanOrEqual(decimal.Zero) {
-			shortBaseQty = contractsToBaseQty(p.ShortFilledQty, p.ShortContractSize)
+	// Place close orders concurrently. One leg's failure must not cancel the
+	// other: what each order did decides what the position still holds.
+	var g errgroup.Group
+	for _, l := range legs {
+		if l.exch == nil {
+			continue
 		}
-		filled, err := t.closeAndPoll(
-			gCtx,
-			shortExch,
-			p.Symbol,
-			domain.OrderSideBuy,
-			p.ShortFilledQty,
-			shortBaseQty,
-			p.ShortContractSize,
-			shortCloseOrder,
-		)
-		if err != nil {
-			if isPositionAlreadyClosed(err) {
-				t.logger.Info("short leg already closed on exchange",
-					"position_id", p.ID, "exchange", p.ShortExchangeID)
-				shortCloseOrder.Status = "closed"
-				_ = t.store.UpdateOrder(ctx, shortCloseOrder)
-				shortResult = &domain.ExchangeOrder{}
-				return nil
-			}
-			return fmt.Errorf("close short leg: %w", err)
-		}
-		shortResult = filled
-		return nil
-	})
+		g.Go(func() error {
+			t.sendClose(ctx, p, l)
+			return nil
+		})
+	}
+	_ = g.Wait() // each leg keeps its own error
 
-	waitErr := g.Wait()
 	// Count what filled even when the other leg failed. A leg that was already
 	// closed at the venue has no price here.
-	if longResult != nil {
-		t.recordRealized(ctx, p, "long", p.LongEntryPrice, longResult)
+	for _, l := range legs {
+		switch {
+		case l.exch == nil: // counted by the close that filled it
+		case l.fill != nil:
+			t.recordRealized(ctx, p, l.name, legEntryPrice(p, l.name), l.fill)
+			recordExit(p, l.name, l.fill)
+		case l.record.FilledQty.IsPositive(): // filled in part, then failed
+			t.recordRealized(ctx, p, l.name, legEntryPrice(p, l.name), &l.record)
+		}
 	}
-	if shortResult != nil {
-		t.recordRealized(ctx, p, "short", p.ShortEntryPrice, shortResult)
-	}
-	if waitErr != nil {
-		return t.failPosition(ctx, p, waitErr)
+	if long.err != nil || short.err != nil {
+		for _, l := range legs {
+			takeOffFilled(p, l)
+		}
+		return t.keepOpen(ctx, p, buildLegError(long.err, short.err))
 	}
 
 	// Update position with exit details.
@@ -450,10 +392,7 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 	p.Status = domain.PositionStatusClosed
 	p.ClosedAt = &now
 	p.CloseReason = domain.CloseReasonNormal
-	p.LongExitPrice = longResult.AveragePrice
-	p.LongCloseFees = longResult.FeeCost
-	p.ShortExitPrice = shortResult.AveragePrice
-	p.ShortCloseFees = shortResult.FeeCost
+	clearCloseFailure(p)
 	clearGuardNote(p)
 
 	// Compute final funding P&L.
@@ -520,7 +459,7 @@ func (t *Trader) placeAndPoll(
 	result, err := exch.CreateMarketOrder(ctx, symbol, side, amount)
 	if err != nil {
 		orderRec.Status = "failed"
-		_ = t.store.UpdateOrder(ctx, orderRec)
+		t.saveOrder(ctx, orderRec)
 		return nil, fmt.Errorf("create market order: %w", err)
 	}
 
@@ -551,7 +490,7 @@ func (t *Trader) closeAndPoll(
 	result, err := exch.CloseMarketOrder(ctx, symbol, side, amount)
 	if err != nil {
 		orderRec.Status = "failed"
-		_ = t.store.UpdateOrder(ctx, orderRec)
+		t.saveOrder(ctx, orderRec)
 		return nil, fmt.Errorf("close market order: %w", err)
 	}
 
@@ -576,7 +515,7 @@ func (t *Trader) pollOrder(
 	orderRec.RequestedQty = contracts
 	orderRec.RequestedBaseQty = requestedBaseQty
 	orderRec.ContractSize = contractSize
-	_ = t.store.UpdateOrder(ctx, orderRec)
+	t.saveOrder(ctx, orderRec)
 
 	// Poll order status until terminal.
 	const (
@@ -607,7 +546,7 @@ func (t *Trader) pollOrder(
 		orderRec.FeeCost = fetched.FeeCost
 		orderRec.Status = fetched.Status
 		orderRec.RawResponse = fetched.RawResponse
-		_ = t.store.UpdateOrder(ctx, orderRec)
+		t.saveOrder(ctx, orderRec)
 
 		switch fetched.Status {
 		case "closed": // CCXT uses "closed" for filled
@@ -738,8 +677,8 @@ func (t *Trader) rollbackOrphanedLegs(
 	}
 }
 
-// buildOpenError combines long and short leg errors into a single error.
-func buildOpenError(longErr, shortErr error) error {
+// buildLegError combines long and short leg errors into a single error.
+func buildLegError(longErr, shortErr error) error {
 	switch {
 	case longErr != nil && shortErr != nil:
 		return fmt.Errorf("both legs failed: long: %w; short: %v", longErr, shortErr)

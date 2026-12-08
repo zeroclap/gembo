@@ -23,7 +23,8 @@ const (
 )
 
 // SpreadMonitor closes open spread arbitrage positions on target convergence,
-// stop-loss divergence or max hold timeout.
+// stop-loss divergence or max hold timeout. It leaves alone a position whose
+// close failed: only an operator sends that one again.
 //
 // Target and stop-loss are compared with domain.ExitSpreadPct, and only when both
 // legs' quotes are usable under the trader's quality policy (issues #60, #61). A
@@ -91,6 +92,13 @@ func (m *SpreadMonitor) checkPositions(ctx context.Context) {
 		if p.ArbitrageType != domain.ArbitrageTypeSpread {
 			continue
 		}
+		if p.CloseReason == domain.CloseReasonFailed {
+			if m.warnDue(p.ID) {
+				m.logger.Warn("spread monitor: not closing a position whose close failed; close it by hand",
+					"position_id", p.ID, "symbol", p.Symbol, "error", p.ErrorMessage)
+			}
+			continue
+		}
 		if p.MaxHoldDuration > 0 && p.OpenedAt != nil &&
 			m.now().After(p.OpenedAt.Add(time.Duration(p.MaxHoldDuration)*time.Second)) {
 			m.triggerClose(ctx, p, domain.CloseReasonTimeout,
@@ -130,14 +138,23 @@ func (m *SpreadMonitor) evaluateSpreadPosition(ctx context.Context, p *domain.Po
 	}
 }
 
-// warnUnevaluated says that a position's target and stop-loss are not being
-// checked, naming the leg and why, at most once per unevaluatedWarnPeriod.
-func (m *SpreadMonitor) warnUnevaluated(p *domain.Position, cause error) {
+// warnDue reports whether a position may be warned about again, at most once per
+// unevaluatedWarnPeriod, and notes that it is being.
+func (m *SpreadMonitor) warnDue(id string) bool {
 	now := m.now()
-	if last, ok := m.warnedAt[p.ID]; ok && now.Sub(last) < unevaluatedWarnPeriod {
+	if last, ok := m.warnedAt[id]; ok && now.Sub(last) < unevaluatedWarnPeriod {
+		return false
+	}
+	m.warnedAt[id] = now
+	return true
+}
+
+// warnUnevaluated says that a position's target and stop-loss are not being
+// checked, naming the leg and why.
+func (m *SpreadMonitor) warnUnevaluated(p *domain.Position, cause error) {
+	if !m.warnDue(p.ID) {
 		return
 	}
-	m.warnedAt[p.ID] = now
 
 	attrs := []any{"position_id", p.ID, "symbol", p.Symbol}
 	var legErr *domain.LegQuoteError
@@ -170,7 +187,8 @@ func (m *SpreadMonitor) triggerClose(ctx context.Context, p *domain.Position, re
 		m.logger.Error("spread monitor: get position to close", "position_id", id, "error", err)
 		return
 	}
-	if p == nil || (p.Status != domain.PositionStatusOpen && p.Status != domain.PositionStatusPartiallyOpen) {
+	if p == nil || (p.Status != domain.PositionStatusOpen && p.Status != domain.PositionStatusPartiallyOpen) ||
+		p.CloseReason == domain.CloseReasonFailed {
 		return
 	}
 

@@ -112,16 +112,34 @@ func (m *mockPositionStore) CreateOrder(_ context.Context, o *domain.ExchangeOrd
 	if o.UserID == "" {
 		o.UserID = "test-user-id"
 	}
+	if o.ID == "" {
+		o.ID = fmt.Sprintf("order-%d", len(m.orders)+1)
+	}
 	m.orders = append(m.orders, *o)
 	return nil
 }
 
-func (m *mockPositionStore) UpdateOrder(_ context.Context, _ *domain.ExchangeOrder) error {
+func (m *mockPositionStore) UpdateOrder(_ context.Context, o *domain.ExchangeOrder) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.orders {
+		if m.orders[i].ID == o.ID {
+			m.orders[i] = *o
+		}
+	}
 	return nil
 }
 
-func (m *mockPositionStore) ListOrdersByPosition(_ context.Context, _, _ string) ([]domain.ExchangeOrder, error) {
-	return nil, nil
+func (m *mockPositionStore) ListOrdersByPosition(_ context.Context, _, positionID string) ([]domain.ExchangeOrder, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ExchangeOrder
+	for _, o := range m.orders {
+		if o.PositionID == positionID {
+			out = append(out, o)
+		}
+	}
+	return out, nil
 }
 
 func (m *mockPositionStore) CreateFundingPayment(_ context.Context, fp *domain.FundingPayment) error {

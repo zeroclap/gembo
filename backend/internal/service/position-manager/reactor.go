@@ -573,6 +573,7 @@ func (t *Trader) closePosition(ctx context.Context, p *domain.Position, reason d
 	p.Status = domain.PositionStatusClosed
 	p.ClosedAt = &now
 	p.CloseReason = reason
+	clearCloseFailure(p)
 	clearGuardNote(p)
 
 	// Compute final funding P&L.

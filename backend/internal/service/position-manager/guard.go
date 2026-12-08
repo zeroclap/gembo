@@ -95,10 +95,13 @@ func openIntents(p *domain.Position, baseQtys ...decimal.Decimal) []domain.Excha
 }
 
 func closeIntents(p *domain.Position) []domain.ExchangeOrder {
-	return []domain.ExchangeOrder{
-		orderIntent(p, "long", "close", p.LongFilledQty),
-		orderIntent(p, "short", "close", p.ShortFilledQty),
+	var out []domain.ExchangeOrder
+	for _, leg := range []string{"long", "short"} {
+		if held := legContracts(p, leg); held.IsPositive() {
+			out = append(out, orderIntent(p, leg, "close", held))
+		}
 	}
+	return out
 }
 
 func (t *Trader) recordDryRun(ctx context.Context, orders []domain.ExchangeOrder) {
@@ -160,15 +163,13 @@ func closePath(reason domain.CloseReason) orderguard.Path {
 	return orderguard.PathOperator
 }
 
-// refuseClose puts a closing position back, still open at both venues, so that
-// it can be closed again.
+// refuseClose puts a closing position back, still held, so that it can be closed
+// again. The mark of an earlier failed close stays: nothing has been closed since.
 func (t *Trader) refuseClose(ctx context.Context, p *domain.Position, refusal error) error {
-	p.Status = domain.PositionStatusOpen
-	if p.RequestedBaseQty.IsPositive() &&
-		(legBaseQty(p, "long").LessThan(p.RequestedBaseQty) || legBaseQty(p, "short").LessThan(p.RequestedBaseQty)) {
-		p.Status = domain.PositionStatusPartiallyOpen
+	p.Status = heldStatus(p)
+	if p.CloseReason != domain.CloseReasonFailed {
+		p.CloseReason = ""
 	}
-	p.CloseReason = ""
 	if !t.recordRefusal(ctx, p, "close", refusal, closeIntents(p)...) {
 		t.persistAndPublish(ctx, p)
 	}
