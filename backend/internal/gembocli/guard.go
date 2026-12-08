@@ -210,6 +210,7 @@ func (a *app) printKillSwitch(raw json.RawMessage) error {
 const (
 	flattenRequested     = "close_requested"
 	flattenAlreadyClosed = "already_closing"
+	flattenStaleClosing  = "stale_closing"
 	flattenNotClosable   = "not_closable"
 	flattenFailed        = "failed"
 )
@@ -219,19 +220,26 @@ type flattenResult struct {
 	Symbol     string                `json:"symbol"`
 	Status     domain.PositionStatus `json:"status"` // before the request
 	Result     string                `json:"result"`
+	ClosingFor *int64                `json:"closing_for_seconds,omitempty"` // of one already closing
 	Error      string                `json:"error,omitempty"`
 }
 
 func (a *app) flatten(ctx context.Context, args []string) error {
 	var yes bool
-	fs := a.flags("flatten", "gembo flatten [-yes]", "Ask position-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported.\nflatten does not halt: run halt first to stop new opens.\n")
+	var staleAfter time.Duration
+	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m]", "Ask position-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after.\nflatten does not halt: run halt first to stop new opens.\n")
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	fs.DurationVar(&staleAfter, "stale-after", staleAfterDefault, "how long a position may be closing before it is reported as stuck")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(rest) > 0 {
 		return usagef("flatten takes flags only, not %q", rest[0])
+	}
+	// 0 would read as "no limit" to some and "at once" to others.
+	if staleAfter <= 0 {
+		return usagef("-stale-after must be more than 0, not %s", staleAfter)
 	}
 	if err := a.needYesForJSON(yes); err != nil {
 		return err
@@ -241,7 +249,7 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 	for i, s := range activeStatuses {
 		names[i] = string(s)
 	}
-	raw, err := a.call(ctx, http.MethodGet, "/v1/positions", url.Values{"status": {strings.Join(names, ",")}}, nil)
+	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/positions", url.Values{"status": {strings.Join(names, ",")}}, nil)
 	if err != nil {
 		return fmt.Errorf("list positions: %w", err)
 	}
@@ -290,7 +298,11 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 				r.Result = flattenRequested
 			}
 		case domain.PositionStatusClosing:
-			r.Result = flattenAlreadyClosed
+			age := closingFor(p, now)
+			r.Result, r.ClosingFor = flattenAlreadyClosed, age.seconds()
+			if age.stale(staleAfter) {
+				r.Result, r.Error = flattenStaleClosing, age.describe(staleAfter)
+			}
 		default:
 			r.Result = flattenNotClosable
 			r.Error = fmt.Sprintf("a %s position cannot be closed yet", p.Status)
@@ -298,9 +310,13 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		results = append(results, r)
 	}
 
-	problems := 0
+	problems, stuck := 0, 0
 	for _, r := range results {
-		if r.Result == flattenFailed || r.Result == flattenNotClosable {
+		switch r.Result {
+		case flattenStaleClosing:
+			stuck++
+			problems++
+		case flattenFailed, flattenNotClosable:
 			problems++
 		}
 	}
@@ -311,6 +327,9 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 	} else {
 		for _, r := range results {
 			line := fmt.Sprintf("%s %s: %s", clean(r.PositionID), clean(r.Symbol), strings.ReplaceAll(r.Result, "_", " "))
+			if r.Result == flattenAlreadyClosed && r.ClosingFor != nil {
+				line += fmt.Sprintf(" for %s", time.Duration(*r.ClosingFor)*time.Second)
+			}
 			if r.Error != "" {
 				line += " (" + clean(r.Error) + ")"
 			}
@@ -318,6 +337,9 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		}
 		a.printf("%d position(s): %d needing attention. A requested close is done when the position is closed: gembo positions list -status open,partially_open,closing\n",
 			len(results), problems)
+		if stuck > 0 {
+			a.println("A closing position takes no second close. " + stuckAdvice)
+		}
 	}
 	if problems > 0 {
 		return errReported

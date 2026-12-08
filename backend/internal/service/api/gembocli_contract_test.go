@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/gembocli"
@@ -136,6 +137,50 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 		}
 		if got := statusOf(ps, "p1"); got != domain.PositionStatusClosing {
 			t.Fatalf("p1 after flatten = %s, want closing", got)
+		}
+	})
+
+	// The age comes from the route's updated_at and the envelope's ts (#97).
+	t.Run("a position left closing is reported with its age", func(t *testing.T) {
+		ps.mu.Lock()
+		// Half a minute past the hour, so the whole minute printed does not move.
+		ps.positions["p1"].UpdatedAt = time.Now().Add(-2*time.Hour - 30*time.Second)
+		ps.positions["p2"].UpdatedAt = time.Now()
+		ps.mu.Unlock()
+
+		cli("", "positions", "list", "-status", "closing").want(t, 0, "CLOSING FOR", "2h0m")
+		cli("", "positions", "show", "p1").want(t, 0, "closing for 2h0m", "longer than 5m0s")
+		cli("", "positions", "close", "p1").want(t, 1, "invalid_status", "closing for 2h0m", "Restarting position-manager")
+
+		var results []struct {
+			ID      string `json:"position_id"`
+			Result  string `json:"result"`
+			Seconds int    `json:"closing_for_seconds"`
+		}
+		r := cli("", "-json", "flatten", "-yes")
+		r.want(t, 1)
+		if err := json.Unmarshal([]byte(r.stdout), &results); err != nil {
+			t.Fatalf("flatten -json: %v\n%s", err, r.stdout)
+		}
+		seen := 0
+		for _, got := range results {
+			switch got.ID {
+			case "p1", "p2":
+				seen++
+			}
+			switch got.ID {
+			case "p1":
+				if got.Result != "stale_closing" || got.Seconds < 7220 || got.Seconds > 7240 {
+					t.Errorf("p1 = %+v, want stale after about 2h", got)
+				}
+			case "p2":
+				if got.Result != "already_closing" || got.Seconds > 10 {
+					t.Errorf("p2 = %+v, want a new close", got)
+				}
+			}
+		}
+		if seen != 2 {
+			t.Errorf("results = %+v, want p1 and p2", results)
 		}
 	})
 

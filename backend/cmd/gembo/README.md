@@ -44,13 +44,13 @@ before its arguments: `gembo -json positions list -status open`.
 |---|---|
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). |
-| `positions list` | Lists positions: `-status open,closing`, `-symbol`. |
-| `positions show ID` | One position and its orders, as Gembo stores them. |
+| `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
+| `positions show ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
 | `guard` | The order guard as `position-manager` published it: mode, kill switch, automatic paths, each cap with what is in use. |
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch. Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
-| `flatten` | Asks for every open or partially open position to be closed. |
+| `flatten [-stale-after 5m]` | Asks for every open or partially open position to be closed. |
 
 Not here yet: `pnl` (issue #71 waits on #69 and #70, which give the API
 something to report) and the environment commands (`gembo env`, M3).
@@ -88,6 +88,26 @@ yet: it is reported, and `flatten` exits 1 so that a script does not take
 "requested" for "flat". `flatten` does not halt. Run `halt` first to stop new
 opens.
 
+### A close that does not finish
+
+A position stays `closing` if `position-manager` takes a close and does not
+finish it, and the API takes no second close. So the age of a `closing`
+position matters:
+
+- `flatten` reports one that has been `closing` for at most `-stale-after`
+  (default `5m`) as `already closing`. An older one is `stale closing`, and
+  `flatten` exits 1.
+- `positions close` on a `closing` position fails, and says for how long it has
+  been so. `positions list` and `show` print the same age.
+- The age is the time of the API's reply less the position's `updated_at`, so
+  the clock of the operator's machine plays no part. An age that cannot be
+  worked out counts as stale.
+
+For a stuck one, check `position-manager` and both venues. A restart of
+`position-manager` retries the close. Where the order guard does not allow that
+retry (`automatic.reconcile` is off by default), it puts the position back to
+`open` or `partially_open` instead, to be closed again.
+
 ## Output
 
 Readable text, or with `-json` the API's own `data` and nothing else on
@@ -98,12 +118,13 @@ control characters replaced by `?`.
 
 `positions open -json -yes` prints `{"preflight": ..., "position": ...}`;
 `positions show -json` prints `{"position": ..., "orders": ...}`; `flatten
--json` prints one result per position.
+-json` prints one result per position, with `closing_for_seconds` for one that
+was already `closing`.
 
 ## Exit status
 
 | | |
 |---|---|
 | 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or `flatten` left a position it could not close. |
+| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`. |
 | 2 | The command line is wrong. Nothing was sent. |
