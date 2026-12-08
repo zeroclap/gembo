@@ -492,7 +492,7 @@ func (t *Trader) recoverStuckClosing(ctx context.Context) error {
 		logger.Warn("reconcile: retrying stuck close")
 
 		if err := t.executeClose(ctx, p.UserID, p.ID); err != nil {
-			logger.Error("reconcile: retry close failed", "error", err)
+			t.logUnfinished(ctx, "reconcile: retry close failed", p.ID, err)
 		}
 	}
 
