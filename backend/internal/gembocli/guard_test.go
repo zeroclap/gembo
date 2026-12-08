@@ -131,7 +131,7 @@ func positionsAPI(t *testing.T, statuses ...domain.PositionStatus) *fakeAPI {
 	for i, s := range statuses {
 		ps = append(ps, domain.Position{
 			ID: "pos-" + string(rune('a'+i)), Symbol: "BTC/USDT:USDT", Status: s,
-			LongExchangeID: "bybit", ShortExchangeID: "okx",
+			LongExchangeID: "bybit", ShortExchangeID: "okx", UpdatedAt: apiNow,
 		})
 	}
 	f.onData("GET /v1/positions", http.StatusOK, ps)

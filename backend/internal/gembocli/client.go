@@ -103,16 +103,25 @@ type envelope struct {
 		Message string        `json:"message"`
 		Details []ErrorDetail `json:"details"`
 	} `json:"error"`
+	TS string `json:"ts"`
 }
 
 // call sends one request and returns the data of the reply's envelope. in, when
 // not nil, is the JSON body. Any answer but a success is an *APIError.
 func (c *apiClient) call(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, error) {
+	data, _, err := c.callAt(ctx, method, path, query, in)
+	return data, err
+}
+
+// callAt is call with the time the API gave its reply, by its own clock. The
+// time is zero when the reply states none.
+func (c *apiClient) callAt(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
+	var none time.Time
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return nil, fmt.Errorf("encode %s %s body: %w", method, path, err)
+			return nil, none, fmt.Errorf("encode %s %s body: %w", method, path, err)
 		}
 		body = bytes.NewReader(b)
 	}
@@ -123,13 +132,13 @@ func (c *apiClient) call(ctx context.Context, method, path string, query url.Val
 	escaped := c.base.EscapedPath() + path
 	decoded, err := url.PathUnescape(escaped)
 	if err != nil {
-		return nil, fmt.Errorf("build %s %s request: %w", method, path, err)
+		return nil, none, fmt.Errorf("build %s %s request: %w", method, path, err)
 	}
 	u.Path, u.RawPath = decoded, escaped
 	u.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return nil, fmt.Errorf("build %s %s request: %w", method, path, err)
+		return nil, none, fmt.Errorf("build %s %s request: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if in != nil {
@@ -140,15 +149,15 @@ func (c *apiClient) call(ctx context.Context, method, path string, query url.Val
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("send %s %s: %w", method, path, err)
+		return nil, none, fmt.Errorf("send %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read %s %s reply: %w", method, path, err)
+		return nil, none, fmt.Errorf("read %s %s reply: %w", method, path, err)
 	}
 	if len(raw) > maxResponseBytes {
-		return nil, fmt.Errorf("read %s %s reply: more than %d bytes", method, path, maxResponseBytes)
+		return nil, none, fmt.Errorf("read %s %s reply: more than %d bytes", method, path, maxResponseBytes)
 	}
 
 	var env envelope
@@ -156,14 +165,20 @@ func (c *apiClient) call(ctx context.Context, method, path string, query url.Val
 	success := resp.StatusCode >= 200 && resp.StatusCode < 300
 	switch {
 	case parsed && env.Error != nil:
-		return nil, &APIError{Status: resp.StatusCode, Code: env.Error.Code, Message: env.Error.Message, Details: env.Error.Details}
+		return nil, none, &APIError{Status: resp.StatusCode, Code: env.Error.Code, Message: env.Error.Message, Details: env.Error.Details}
 	case !success:
 		// Not the API's own answer: a proxy, or another service at that address.
-		return nil, &APIError{Status: resp.StatusCode, Code: fmt.Sprintf("http_%d", resp.StatusCode), Message: quote(raw)}
+		return nil, none, &APIError{Status: resp.StatusCode, Code: fmt.Sprintf("http_%d", resp.StatusCode), Message: quote(raw)}
 	case !parsed:
-		return nil, fmt.Errorf("%s %s: the reply is not the API's {data, error, ts} envelope: %s", method, path, quote(raw))
+		return nil, none, fmt.Errorf("%s %s: the reply is not the API's {data, error, ts} envelope: %s", method, path, quote(raw))
 	}
-	return env.Data, nil
+	at, err := time.Parse(time.RFC3339, env.TS)
+	if err != nil {
+		// No command needs the time to go ahead; one that needs it to say how
+		// old something is says that it cannot.
+		at = none
+	}
+	return env.Data, at, nil
 }
 
 // login trades an email and password for a token and keeps it.
