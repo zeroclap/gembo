@@ -278,7 +278,10 @@ func newTestHandler(ps *mockPositionStore, st *mockStore) *Handler {
 	}
 	opts = append(opts, WithUserStore(us))
 	opts = append(opts, WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour))
-	return NewHandler(reg, st, opts...)
+	h := NewHandler(reg, st, opts...)
+	// position-manager is listening unless a test says otherwise.
+	h.signals = &fakeSignaler{listeners: 1}
+	return h
 }
 
 func decodeResponse(t *testing.T, rec *httptest.ResponseRecorder) response {

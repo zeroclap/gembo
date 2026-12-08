@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -274,9 +275,12 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		_ = h.positionStore.UpdatePosition(r.Context(), p)
 	}
 
-	// Signal the trader via Redis Pub/Sub.
-	if h.redis != nil {
-		h.redis.Publish(r.Context(), rediskey.UserPositionPending(au.ID), p.ID)
+	// Ask position-manager to open it. A caller that goes away no longer stops
+	// anything: what was stored is either asked for or taken back.
+	ctx := context.WithoutCancel(r.Context())
+	if err := h.askPositionManager(ctx, rediskey.UserPositionPending(au.ID), []byte(p.ID)); err != nil {
+		writePositionManagerUnavailable(w, h.withdrawOpen(ctx, p, err))
+		return
 	}
 
 	writeJSON(w, http.StatusCreated, response{
@@ -284,6 +288,22 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		Error: nil,
 		TS:    nowTS(),
 	})
+}
+
+// withdrawOpen deals with a stored position whose open request failed, and
+// returns what to tell the caller. It is removed only when the request certainly
+// reached nobody: removing one that position-manager has would leave its orders
+// without a position.
+func (h *Handler) withdrawOpen(ctx context.Context, p *domain.Position, cause error) string {
+	var lost notDelivered
+	if !errors.As(cause, &lost) {
+		return fmt.Sprintf("%v; whether it arrived is unknown, so position %s is kept and may still be opened", cause, p.ID)
+	}
+	if err := h.positionStore.DeletePosition(ctx, p.UserID, p.ID); err != nil {
+		slog.Error("remove a position that was not asked for", "position_id", p.ID, "error", err)
+		return fmt.Sprintf("%v; position %s could not be removed and is still pending", cause, p.ID)
+	}
+	return cause.Error()
 }
 
 // handleListPositions returns positions matching optional status and symbol filters.
@@ -349,7 +369,8 @@ func (h *Handler) handleGetPosition(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, p)
 }
 
-// handleClosePosition marks a position for closing and signals the trader.
+// handleClosePosition marks a position for closing and signals the trader. A
+// position is left closing only if the signal was delivered.
 func (h *Handler) handleClosePosition(w http.ResponseWriter, r *http.Request) {
 	if !h.requirePositionStore(w) {
 		return
@@ -383,18 +404,46 @@ func (h *Handler) handleClosePosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Marked before position-manager is asked: it closes only a position that is
+	// closing, and may read it at once. From here a caller that goes away no
+	// longer stops anything, so that none is left closing without being asked.
+	ctx := context.WithoutCancel(r.Context())
+	before := p.Status
 	p.Status = domain.PositionStatusClosing
-	if err := h.positionStore.UpdatePosition(r.Context(), p); err != nil {
+	if err := h.positionStore.UpdatePosition(ctx, p); err != nil {
 		writeErr(w, http.StatusInternalServerError, "update_failed", err.Error())
 		return
 	}
 
-	// Signal the trader via Redis Pub/Sub.
-	if h.redis != nil {
-		h.redis.Publish(r.Context(), rediskey.UserPositionClosing(au.ID), p.ID)
+	if err := h.askPositionManager(ctx, rediskey.UserPositionClosing(au.ID), []byte(p.ID)); err != nil {
+		writePositionManagerUnavailable(w, h.withdrawClose(ctx, au.ID, p.ID, before, err))
+		return
 	}
 
 	writeOK(w, p)
+}
+
+// withdrawClose puts a position back after a close request that failed, and
+// returns what to tell the caller. position-manager skips a close of a position
+// that is not closing, so this is safe even when whether the request arrived is
+// unknown.
+func (h *Handler) withdrawClose(ctx context.Context, userID, id string, before domain.PositionStatus, cause error) string {
+	// Read again: a position-manager that is starting up retries closing
+	// positions before it listens. One it has moved on is left alone.
+	p, err := h.positionStore.GetPosition(ctx, userID, id)
+	if err == nil && p != nil && p.Status == domain.PositionStatusClosing {
+		p.Status = before
+		err = h.positionStore.UpdatePosition(ctx, p)
+	}
+	if err != nil {
+		slog.Error("put back a position after a failed close request", "position_id", id, "error", err)
+		return fmt.Sprintf("%v; position %s could not be put back and may still be marked closing", cause, id)
+	}
+	var lost notDelivered
+	if !errors.As(cause, &lost) {
+		return fmt.Sprintf("%v; whether it arrived is unknown, so check position %s", cause, id)
+	}
+	return cause.Error()
 }
 
 // handleDeletePosition deletes a pending position.

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,30 +26,44 @@ type signaler interface {
 	Publish(ctx context.Context, channel string, message interface{}) *goredis.IntCmd
 }
 
-// signalPositionManager publishes a request and answers 202 with the position,
-// which is unchanged until position-manager has acted: the result, or the
-// refusal, is then on the position and its orders. With nobody listening the
-// request would be lost, so that is an error.
-func (h *Handler) signalPositionManager(w http.ResponseWriter, r *http.Request, channel string, signal any, p *domain.Position) {
-	unavailable := func(message string) {
-		writeErr(w, http.StatusServiceUnavailable, "position_manager_unavailable", message)
+// notDelivered is a request that certainly reached nobody. Any other error from
+// askPositionManager leaves open whether the request arrived.
+type notDelivered string
+
+func (e notDelivered) Error() string { return string(e) }
+
+// askPositionManager publishes a request. Redis keeps nothing for a subscriber
+// that is not there, so with nobody listening the request is lost, and that is
+// an error.
+func (h *Handler) askPositionManager(ctx context.Context, channel string, payload []byte) error {
+	if h.signals == nil {
+		return notDelivered("Redis is not configured, so position-manager cannot be asked")
 	}
+	listeners, err := h.signals.Publish(ctx, channel, payload).Result()
+	if err != nil {
+		return fmt.Errorf("could not ask position-manager: %w", err)
+	}
+	if listeners == 0 {
+		return notDelivered("position-manager is not running, so nothing was done")
+	}
+	return nil
+}
+
+func writePositionManagerUnavailable(w http.ResponseWriter, message string) {
+	writeErr(w, http.StatusServiceUnavailable, "position_manager_unavailable", message)
+}
+
+// signalPositionManager asks for a change and answers 202 with the position,
+// which is unchanged until position-manager has acted: the result, or the
+// refusal, is then on the position and its orders.
+func (h *Handler) signalPositionManager(w http.ResponseWriter, r *http.Request, channel string, signal any, p *domain.Position) {
 	payload, err := json.Marshal(signal)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	if h.signals == nil {
-		unavailable("Redis is not configured, so position-manager cannot be asked")
-		return
-	}
-	listeners, err := h.signals.Publish(r.Context(), channel, payload).Result()
-	if err != nil {
-		unavailable("could not ask position-manager: " + err.Error())
-		return
-	}
-	if listeners == 0 {
-		unavailable("position-manager is not running, so nothing was done")
+	if err := h.askPositionManager(r.Context(), channel, payload); err != nil {
+		writePositionManagerUnavailable(w, err.Error())
 		return
 	}
 	writeAccepted(w, p)
