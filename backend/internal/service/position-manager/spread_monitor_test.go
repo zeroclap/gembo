@@ -295,7 +295,7 @@ func TestSpreadMonitor_ZeroTargetAndStopLoss(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: checkTimeouts
+// Tests: max hold
 // ---------------------------------------------------------------------------
 
 func TestSpreadMonitor_Timeout(t *testing.T) {
@@ -311,7 +311,7 @@ func TestSpreadMonitor_Timeout(t *testing.T) {
 	})
 	ps.positions[p.ID] = p
 
-	sm.checkTimeouts(context.Background(), "")
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	updated := ps.positions[p.ID]
@@ -338,7 +338,7 @@ func TestSpreadMonitor_NoTimeout_WithinDuration(t *testing.T) {
 	})
 	ps.positions[p.ID] = p
 
-	sm.checkTimeouts(context.Background(), "")
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	updated := ps.positions[p.ID]
@@ -362,7 +362,7 @@ func TestSpreadMonitor_NoTimeout_ZeroMaxHold(t *testing.T) {
 	})
 	ps.positions[p.ID] = p
 
-	sm.checkTimeouts(context.Background(), "")
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	updated := ps.positions[p.ID]
@@ -393,7 +393,7 @@ func TestSpreadMonitor_Timeout_IgnoresFundingPositions(t *testing.T) {
 	}
 	ps.positions[p.ID] = p
 
-	sm.checkTimeouts(context.Background(), "")
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	updated := ps.positions[p.ID]
@@ -405,10 +405,10 @@ func TestSpreadMonitor_Timeout_IgnoresFundingPositions(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: checkSpreadPositions (integration of evaluate + filter)
+// Tests: checkPositions (integration of evaluate + filter)
 // ---------------------------------------------------------------------------
 
-func TestSpreadMonitor_CheckSpreadPositions_FiltersNonSpread(t *testing.T) {
+func TestSpreadMonitor_CheckPositions_FiltersNonSpread(t *testing.T) {
 	ps := newMockPositionStore()
 	ms := newMockMarketStore()
 	_, sm := newSpreadTestTrader(ps, ms)
@@ -431,7 +431,7 @@ func TestSpreadMonitor_CheckSpreadPositions_FiltersNonSpread(t *testing.T) {
 	ms.setTicker("binance", "BTC/USDT:USDT", dec("49990"), dec("50000"))
 	ms.setTicker("bybit", "BTC/USDT:USDT", dec("50100"), dec("50110"))
 
-	sm.checkSpreadPositions(context.Background(), "")
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	fundingUpdated := ps.positions[fundingPos.ID]
@@ -450,10 +450,10 @@ func TestSpreadMonitor_CheckSpreadPositions_FiltersNonSpread(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: reconcileSpreadPositions
+// Tests: the first check after a restart
 // ---------------------------------------------------------------------------
 
-func TestSpreadMonitor_Reconcile_TimeoutOnStartup(t *testing.T) {
+func TestSpreadMonitor_AfterRestart_Timeout(t *testing.T) {
 	ps := newMockPositionStore()
 	ms := newMockMarketStore()
 	_, sm := newSpreadTestTrader(ps, ms)
@@ -466,24 +466,21 @@ func TestSpreadMonitor_Reconcile_TimeoutOnStartup(t *testing.T) {
 	})
 	ps.positions[p.ID] = p
 
-	err := sm.reconcileSpreadPositions(context.Background())
-	if err != nil {
-		t.Fatalf("reconcile error: %v", err)
-	}
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	updated := ps.positions[p.ID]
 	ps.mu.Unlock()
 
 	if updated.Status != domain.PositionStatusClosing {
-		t.Errorf("expected closing after reconcile timeout, got %s", updated.Status)
+		t.Errorf("expected closing after restart past max hold, got %s", updated.Status)
 	}
 	if updated.CloseReason != domain.CloseReasonTimeout {
 		t.Errorf("expected timeout reason, got %s", updated.CloseReason)
 	}
 }
 
-func TestSpreadMonitor_Reconcile_TargetReached(t *testing.T) {
+func TestSpreadMonitor_AfterRestart_TargetReached(t *testing.T) {
 	ps := newMockPositionStore()
 	ms := newMockMarketStore()
 	_, sm := newSpreadTestTrader(ps, ms)
@@ -499,24 +496,21 @@ func TestSpreadMonitor_Reconcile_TargetReached(t *testing.T) {
 	ms.setTicker("binance", "BTC/USDT:USDT", dec("49990"), dec("50000"))
 	ms.setTicker("bybit", "BTC/USDT:USDT", dec("50100"), dec("50110"))
 
-	err := sm.reconcileSpreadPositions(context.Background())
-	if err != nil {
-		t.Fatalf("reconcile error: %v", err)
-	}
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	updated := ps.positions[p.ID]
 	ps.mu.Unlock()
 
 	if updated.Status != domain.PositionStatusClosing {
-		t.Errorf("expected closing after reconcile target reached, got %s", updated.Status)
+		t.Errorf("expected closing after restart at target, got %s", updated.Status)
 	}
 	if updated.CloseReason != domain.CloseReasonTargetReached {
 		t.Errorf("expected target_reached reason, got %s", updated.CloseReason)
 	}
 }
 
-func TestSpreadMonitor_Reconcile_NoAction(t *testing.T) {
+func TestSpreadMonitor_AfterRestart_NoAction(t *testing.T) {
 	ps := newMockPositionStore()
 	ms := newMockMarketStore()
 	_, sm := newSpreadTestTrader(ps, ms)
@@ -532,21 +526,18 @@ func TestSpreadMonitor_Reconcile_NoAction(t *testing.T) {
 	ms.setTicker("binance", "BTC/USDT:USDT", dec("49990"), dec("50000"))
 	ms.setTicker("bybit", "BTC/USDT:USDT", dec("51000"), dec("51010"))
 
-	err := sm.reconcileSpreadPositions(context.Background())
-	if err != nil {
-		t.Fatalf("reconcile error: %v", err)
-	}
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	updated := ps.positions[p.ID]
 	ps.mu.Unlock()
 
 	if updated.Status != domain.PositionStatusOpen {
-		t.Errorf("expected open after reconcile with no trigger, got %s", updated.Status)
+		t.Errorf("expected open after restart with no trigger, got %s", updated.Status)
 	}
 }
 
-func TestSpreadMonitor_Reconcile_IgnoresClosedPositions(t *testing.T) {
+func TestSpreadMonitor_AfterRestart_IgnoresClosedPositions(t *testing.T) {
 	ps := newMockPositionStore()
 	ms := newMockMarketStore()
 	_, sm := newSpreadTestTrader(ps, ms)
@@ -557,10 +548,7 @@ func TestSpreadMonitor_Reconcile_IgnoresClosedPositions(t *testing.T) {
 	})
 	ps.positions[p.ID] = p
 
-	err := sm.reconcileSpreadPositions(context.Background())
-	if err != nil {
-		t.Fatalf("reconcile error: %v", err)
-	}
+	sm.checkPositions(context.Background())
 
 	ps.mu.Lock()
 	updated := ps.positions[p.ID]

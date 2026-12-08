@@ -239,8 +239,6 @@ func TestSpreadMonitor_MaxHoldNeedsNoQuotes(t *testing.T) {
 	f.position.MaxHoldDuration = int64(time.Hour / time.Second)
 	f.quotes(quote{bid: "50020", ask: "50010", age: time.Hour}, quote{missing: true})
 
-	if err := f.monitor.reconcileSpreadPositions(context.Background()); err != nil {
-		t.Fatalf("reconcile: %v", err)
-	}
+	f.monitor.checkPositions(context.Background())
 	f.wantClosing(t, domain.CloseReasonTimeout)
 }

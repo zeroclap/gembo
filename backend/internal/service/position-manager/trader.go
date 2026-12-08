@@ -24,7 +24,7 @@ import (
 //   - Executor: subscribes to Redis Pub/Sub for pending/closing position signals
 //   - Position Reactor: subscribes to exchange position state events from the collector
 //   - FundingTracker: periodically checks for new funding payments
-//   - SpreadMonitor: subscribes to ticker events, monitors spread position auto-close triggers
+//   - SpreadMonitor: polls open spread positions for auto-close triggers
 type Trader struct {
 	registry      *base.PrivateExchangeRegistry
 	store         store.PositionStore
@@ -112,13 +112,6 @@ func (t *Trader) Run(ctx context.Context) error {
 		t.logger.Error("position reconciliation failed, continuing", "error", err)
 	}
 
-	// Reconcile spread positions (check for timeouts and trigger closures).
-	if t.spreadMonitor != nil {
-		if err := t.spreadMonitor.reconcileSpreadPositions(ctx); err != nil {
-			t.logger.Error("spread position reconciliation failed, continuing", "error", err)
-		}
-	}
-
 	g, ctx := errgroup.WithContext(ctx)
 
 	// Executor loop: listens for position open/close signals via Redis Pub/Sub.
@@ -137,8 +130,10 @@ func (t *Trader) Run(ctx context.Context) error {
 		return t.runFundingEventReactor(ctx)
 	})
 
-	// Spread monitor: subscribes to ticker events, checks open spread
-	// positions for auto-close triggers (target, stop-loss, timeout).
+	// Spread monitor: checks open spread positions for auto-close triggers
+	// (target, stop-loss, timeout). Its first check, one interval from now, also
+	// covers what expired while this process was down; a close signalled before
+	// the executor subscribes would be lost.
 	if t.spreadMonitor != nil {
 		g.Go(func() error {
 			return t.spreadMonitor.run(ctx)
