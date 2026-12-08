@@ -8,6 +8,11 @@ import (
 
 // SimulateSpread computes the P&L simulation for a spread arbitrage opportunity.
 // This is a pure function — it does not touch the store.
+//
+// The two spreads are at different prices: the entry spread at the ones for
+// opening, and the target at the ones for closing (domain.ExitSpreadPct, which is
+// also what a position's target is compared with). Both bid-ask widths are
+// therefore already in the capture; slippage is what a fill loses beyond them.
 func SimulateSpread(arb domain.SpreadArbitrage, req domain.SpreadSimulationRequest) domain.SpreadSimulationResult {
 	size := req.PositionSize
 	slippage := req.SlippagePct

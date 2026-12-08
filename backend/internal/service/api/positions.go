@@ -43,6 +43,7 @@ type createPositionRequest struct {
 	MarginCapital     string `json:"margin_capital"` // declared available collateral in USD (optional)
 
 	// Spread arbitrage parameters (optional; spread mode is inferred when target_spread_pct is set).
+	// Both thresholds are of the spread the position can be closed at; see domain.ExitSpreadPct.
 	TargetSpreadPct   string `json:"target_spread_pct"`    // target convergence spread %
 	StopLossSpreadPct string `json:"stop_loss_spread_pct"` // stop-loss spread %
 	MaxHoldDuration   int64  `json:"max_hold_duration"`    // max hold time in seconds; 0 = no limit
@@ -246,6 +247,10 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 			p.StopLossSpreadPct = slSpread
 		}
 		p.MaxHoldDuration = req.MaxHoldDuration
+
+		if !h.checkSpreadThresholds(w, r, p) {
+			return
+		}
 
 		// Snapshot the current spread opportunity instead of funding.
 		spreadSnap, serr := h.snapshotSpreadArbitrage(r, req.Symbol, req.LongExchangeID, req.ShortExchangeID)

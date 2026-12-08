@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zeroclap/gembo/internal/config"
+	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/store"
@@ -23,7 +24,7 @@ import (
 //   - Executor: subscribes to Redis Pub/Sub for pending/closing position signals
 //   - Position Reactor: subscribes to exchange position state events from the collector
 //   - FundingTracker: periodically checks for new funding payments
-//   - SpreadMonitor: subscribes to ticker events, monitors spread position auto-close triggers
+//   - SpreadMonitor: polls open spread positions for auto-close triggers
 type Trader struct {
 	registry      *base.PrivateExchangeRegistry
 	store         store.PositionStore
@@ -33,6 +34,8 @@ type Trader struct {
 	logger        *slog.Logger
 	cfg           config.PositionManagerConfig
 	spreadMonitor *SpreadMonitor
+	// quality says which quotes the spread monitor may act on (issue #60).
+	quality domain.QualityPolicy
 	// guard decides every order and margin call (issue #66). Nil sends nothing.
 	guard *orderguard.Guard
 
@@ -51,6 +54,12 @@ type Option func(*Trader)
 // WithMarketStore sets the market data store (Redis) for the spread monitor.
 func WithMarketStore(st store.Store) Option {
 	return func(t *Trader) { t.marketStore = st }
+}
+
+// WithQualityPolicy sets the thresholds a quote must meet for the spread monitor
+// to act on it. The default is domain.DefaultQualityPolicy.
+func WithQualityPolicy(p domain.QualityPolicy) Option {
+	return func(t *Trader) { t.quality = p }
 }
 
 // WithGuard sets the order guard. Without one nothing is sent.
@@ -78,6 +87,7 @@ func New(
 		redis:    rc,
 		logger:   logger.With("component", "trader"),
 		cfg:      cfg,
+		quality:  domain.DefaultQualityPolicy(),
 		clients:  make(map[string]base.PrivateExchange),
 	}
 	for _, o := range opts {
@@ -102,13 +112,6 @@ func (t *Trader) Run(ctx context.Context) error {
 		t.logger.Error("position reconciliation failed, continuing", "error", err)
 	}
 
-	// Reconcile spread positions (check for timeouts and trigger closures).
-	if t.spreadMonitor != nil {
-		if err := t.spreadMonitor.reconcileSpreadPositions(ctx); err != nil {
-			t.logger.Error("spread position reconciliation failed, continuing", "error", err)
-		}
-	}
-
 	g, ctx := errgroup.WithContext(ctx)
 
 	// Executor loop: listens for position open/close signals via Redis Pub/Sub.
@@ -127,8 +130,10 @@ func (t *Trader) Run(ctx context.Context) error {
 		return t.runFundingEventReactor(ctx)
 	})
 
-	// Spread monitor: subscribes to ticker events, checks open spread
-	// positions for auto-close triggers (target, stop-loss, timeout).
+	// Spread monitor: checks open spread positions for auto-close triggers
+	// (target, stop-loss, timeout). Its first check, one interval from now, also
+	// covers what expired while this process was down; a close signalled before
+	// the executor subscribes would be lost.
 	if t.spreadMonitor != nil {
 		g.Go(func() error {
 			return t.spreadMonitor.run(ctx)
