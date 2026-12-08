@@ -320,25 +320,29 @@ func pickCredential(creds []credentialView, exchange, id, flagName string) (cred
 	return credentialView{}, fmt.Errorf("more than one credential is stored for %s, name one with -%s: %s", exchange, flagName, strings.Join(names, "; "))
 }
 
-// guardSummary says, for the confirmation, whether what is about to be asked
-// can be sent. It is best effort: a position can still be created while the
-// guard cannot be read, and position-manager decides when it opens it.
-func (a *app) guardSummary(ctx context.Context) string {
+// guardSummary says, for the confirmation, whether what is about to be asked can
+// be sent, and whether position-manager would refuse the open outright: with the
+// kill switch on, the mode off or a cap unset, a position would be created only
+// to fail. dry_run is not that, since it records what it would send. When the
+// guard cannot be read, position-manager still decides.
+func (a *app) guardSummary(ctx context.Context) (summary string, refuses bool) {
 	g, _, err := a.readGuard(ctx)
 	if err != nil {
-		return "order guard: could not be read (" + clean(err.Error()) + ")"
+		return "order guard: could not be read (" + clean(err.Error()) + ")", false
 	}
 	switch {
-	case g.Settings == nil:
-		return "order guard: position-manager has not published its settings, so nothing is enforced or sent yet"
 	case g.KillSwitch.Halted:
-		return "order guard: kill switch is ON, so position-manager will not open this"
-	case g.Settings.Mode != "live":
-		return fmt.Sprintf("order guard: mode is %s, so nothing will be sent to a venue", clean(g.Settings.Mode))
+		return "order guard: kill switch is ON, so position-manager will not open this", true
+	case g.Settings == nil:
+		return "order guard: position-manager has not published its settings, so nothing is enforced or sent yet", false
+	case g.Settings.Mode != modeLive && g.Settings.Mode != modeDryRun:
+		return fmt.Sprintf("order guard: mode is %s, so nothing will be sent to a venue", clean(g.Settings.Mode)), true
 	case len(g.MissingCaps) > 0:
-		return "order guard: caps are not set (" + clean(strings.Join(g.MissingCaps, ", ")) + "), so position-manager will refuse this"
+		return "order guard: caps are not set (" + clean(strings.Join(g.MissingCaps, ", ")) + "), so position-manager will refuse this", true
+	case g.Settings.Mode == modeDryRun:
+		return "order guard: mode is dry_run, so nothing will be sent to a venue", false
 	}
-	return "order guard: mode live, kill switch off"
+	return "order guard: mode live, kill switch off", false
 }
 
 func (a *app) open(ctx context.Context, args []string) error {
@@ -380,7 +384,7 @@ func (a *app) open(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	guard := a.guardSummary(ctx)
+	guard, refused := a.guardSummary(ctx)
 	if !a.asJSON {
 		var out bytes.Buffer
 		pre.render(&out)
@@ -388,14 +392,20 @@ func (a *app) open(ctx context.Context, args []string) error {
 		fmt.Fprintf(&out, "  %s\n", guard)
 		a.write(out.Bytes())
 	}
-	if !pre.CanOpen {
+	if !pre.CanOpen || refused {
 		if a.asJSON {
+			if refused {
+				a.eprintf("gembo: %s\n", guard)
+			}
 			if err := a.emit(map[string]any{"preflight": preRaw, "position": nil}); err != nil {
 				return err
 			}
 			return errReported
 		}
-		return errors.New("the preflight refuses this open, so nothing was created")
+		if !pre.CanOpen {
+			return errors.New("the preflight refuses this open, so nothing was created")
+		}
+		return errors.New("the order guard would refuse this open, so nothing was created")
 	}
 	if !o.yes {
 		if err := a.confirm("Create this position?"); err != nil {
@@ -565,8 +575,13 @@ func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.Exchan
 	}
 	fmt.Fprintf(out, "  status      %s (%s arbitrage)\n", status, p.ArbitrageType)
 	fmt.Fprintf(out, "  symbol      %s\n", clean(p.Symbol))
-	fmt.Fprintf(out, "  requested   %s (%s), base quantity %s; step %d of %d\n",
-		p.RequestedSize, p.SizeType, dec(p.RequestedBaseQty), p.StepsCompleted, p.StepsTotal)
+	// Only a stepped open counts steps: one sent whole has none to report.
+	steps := ""
+	if p.StepsTotal > 1 {
+		steps = fmt.Sprintf("; step %d of %d", p.StepsCompleted, p.StepsTotal)
+	}
+	fmt.Fprintf(out, "  requested   %s (%s), base quantity %s%s\n",
+		p.RequestedSize, p.SizeType, dec(p.RequestedBaseQty), steps)
 	for _, leg := range []struct {
 		name, exchange, cred string
 		entry, qty, mark     decimal.Decimal
@@ -589,7 +604,8 @@ func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.Exchan
 	if p.StopReason != domain.StopReasonNone {
 		fmt.Fprintf(out, "  stopped     %s\n", clean(string(p.StopReason)))
 	}
-	if p.CloseReason != "" {
+	// A failed close closed nothing; the error line below says what happened.
+	if p.CloseReason != "" && p.CloseReason != domain.CloseReasonFailed {
 		fmt.Fprintf(out, "  closed by   %s\n", clean(string(p.CloseReason)))
 	}
 	if p.ErrorMessage != "" {
@@ -612,7 +628,7 @@ func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.Exchan
 }
 
 func (a *app) closePosition(ctx context.Context, args []string) error {
-	fs := a.flags("positions close", "gembo positions close ID", "Ask position-manager to close a position with reduce-only orders on both legs.\nThe position becomes closing; follow it with positions show. One that is already\nclosing takes no second close: the command fails and says for how long it has been.\n")
+	fs := a.flags("positions close", "gembo positions close ID", "Ask position-manager to close a position with reduce-only orders on both legs.\nThe position becomes closing; follow it with positions show. One that is already\nclosing takes no second close: the command fails and says for how long it has been.\nIt also fails, after asking, when the order guard's mode sends nothing.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -621,19 +637,31 @@ func (a *app) closePosition(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	held := a.closeHeldBack(ctx)
 	raw, err := a.requestClose(ctx, id)
 	if err != nil {
 		return a.explainRefusedClose(ctx, id, err)
 	}
 	if a.asJSON {
-		return a.emit(raw)
+		if err := a.emit(raw); err != nil {
+			return err
+		}
+	} else {
+		var p domain.Position
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return fmt.Errorf("read position: %w", err)
+		}
+		next := "It is closed when position-manager has closed both legs"
+		if held != "" {
+			next = "position-manager will put it back, still held"
+		}
+		a.printf("Close requested for position %s (now %s). %s: gembo positions show %s\n",
+			clean(p.ID), p.Status, next, clean(p.ID))
 	}
-	var p domain.Position
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return fmt.Errorf("read position: %w", err)
+	if held != "" {
+		a.eprintf("gembo: %s: the position will not be closed\n", held)
+		return errReported
 	}
-	a.printf("Close requested for position %s (now %s). It is closed when position-manager has closed both legs: gembo positions show %s\n",
-		clean(p.ID), p.Status, clean(p.ID))
 	return nil
 }
 

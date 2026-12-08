@@ -375,6 +375,7 @@ func TestShowOfAMissingPositionFails(t *testing.T) {
 
 func TestCloseAsksAndSaysItIsOnlyRequested(t *testing.T) {
 	f := newFakeAPI(t)
+	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
 	f.onData("POST /v1/positions/pos-1/close", http.StatusOK, domain.Position{ID: "pos-1", Status: domain.PositionStatusClosing})
 	r := f.run("", "positions", "close", "pos-1")
 	wantCode(t, r, 0)
