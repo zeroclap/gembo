@@ -3,7 +3,7 @@ package positionmanager
 // What a close leaves behind, above all one that does not complete. Only an
 // opening, open, partially open or closing position counts against the order
 // guard's caps, is flattened and can be closed again, so a position that a venue
-// may still hold is never marked failed by its close.
+// may still hold is never marked failed or closed (see also rollback.go).
 
 import (
 	"context"
@@ -34,7 +34,7 @@ type closeLeg struct {
 // sendClose closes one leg and keeps on it what happened.
 func (t *Trader) sendClose(ctx context.Context, p *domain.Position, l *closeLeg) {
 	fill, err := t.closeAndPoll(ctx, l.exch, p.Symbol, l.record.Side,
-		l.record.RequestedQty, legBaseQty(p, l.name), l.record.ContractSize, &l.record)
+		l.record.RequestedQty, l.record.RequestedBaseQty, l.record.ContractSize, &l.record)
 	switch {
 	case err == nil:
 		l.fill = fill
@@ -60,24 +60,32 @@ func (t *Trader) saveOrder(ctx context.Context, o *domain.ExchangeOrder) {
 	}
 }
 
-// closedEarlier reports whether an earlier close left nothing of a leg. Such a
-// leg is not sent again: a venue nets a symbol, so a second reduce-only order
-// could take from another position. A leg recorded as holding nothing with no
-// fill to show for it is still sent, and the venue decides.
-func (t *Trader) closedEarlier(ctx context.Context, p *domain.Position, leg string) (bool, error) {
-	if legBaseQty(p, leg).IsPositive() {
-		return false, nil
-	}
+// emptyLeg checks that a leg recorded as holding nothing is empty. No order is
+// sent for such a leg: an order for nothing is turned down by a venue, or read
+// as one for all it holds. A close of ours that filled says it is; otherwise the
+// venue is asked.
+func (t *Trader) emptyLeg(ctx context.Context, p *domain.Position, leg string) error {
 	orders, err := t.store.ListOrdersByPosition(ctx, p.UserID, p.ID)
 	if err != nil {
-		return false, err
+		return fmt.Errorf("read %s close orders: %w", leg, err)
 	}
 	for _, o := range orders {
 		if o.Leg == leg && o.Action == "close" && (o.Status == "closed" || o.FilledQty.IsPositive()) {
-			return true, nil
+			return nil
 		}
 	}
-	return false, nil
+	exch, err := t.tradingExchangeForLeg(ctx, p, leg)
+	if err != nil {
+		return fmt.Errorf("%s exchange: %w", leg, err)
+	}
+	held, _, err := t.unclaimed(ctx, p, leg, exch)
+	if err != nil {
+		return fmt.Errorf("check the %s leg: %w", leg, err)
+	}
+	if held.IsPositive() {
+		return fmt.Errorf("the %s leg is recorded as empty and %s holds %s contracts: close them there", leg, exch.ID(), held)
+	}
+	return nil
 }
 
 // takeOffFilled leaves on a leg what its close order did not fill. An order
@@ -115,6 +123,15 @@ func recordExit(p *domain.Position, leg string, fill *domain.ExchangeOrder) {
 	p.ShortExitPrice, p.ShortCloseFees = fill.AveragePrice, fill.FeeCost
 }
 
+// emptyOut records that a leg holds nothing.
+func emptyOut(p *domain.Position, leg string) {
+	if leg == "long" {
+		p.LongFilledQty, p.LongFilledBaseQty = decimal.Zero, decimal.Zero
+		return
+	}
+	p.ShortFilledQty, p.ShortFilledBaseQty = decimal.Zero, decimal.Zero
+}
+
 // keepOpen puts back a position whose close did not complete, to be closed
 // again. It is marked, so that the spread monitor does not send the close again
 // by itself.
@@ -138,8 +155,10 @@ func heldStatus(p *domain.Position) domain.PositionStatus {
 	return domain.PositionStatusOpen
 }
 
+// clearCloseFailure drops the message of a failure that a close has now made
+// good.
 func clearCloseFailure(p *domain.Position) {
-	if strings.HasPrefix(p.ErrorMessage, closeFailedNote) {
+	if strings.HasPrefix(p.ErrorMessage, closeFailedNote) || strings.HasPrefix(p.ErrorMessage, openNotUndoneNote) {
 		p.ErrorMessage = ""
 	}
 }

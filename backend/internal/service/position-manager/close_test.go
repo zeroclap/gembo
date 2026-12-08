@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -23,11 +24,11 @@ type flakyVenue struct {
 	err error
 }
 
-func (v *flakyVenue) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (v *flakyVenue) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
 	if v.err != nil {
 		return nil, v.err
 	}
-	return v.mockTradingExchange.CloseMarketOrder(ctx, symbol, side, amount)
+	return v.mockTradingExchange.CloseMarketOrder(ctx, symbol, side, amount, clientOrderID)
 }
 
 // halfFillingVenue fills half of a close and then cancels the rest.
@@ -42,7 +43,8 @@ func (v halfFillingVenue) FetchOrder(ctx context.Context, id, symbol string) (*d
 	return o, nil
 }
 
-var errVenueNo = errors.New("the venue says no")
+// errVenueNo is a venue that answers with a refusal: no order exists (issue #67).
+var errVenueNo = fmt.Errorf("the venue says no: %w", base.ErrOrderRejected)
 
 // closingFixture is a closing position of 0.1 a leg on two venues.
 func closingFixture() (*mockPositionStore, *domain.Position, *flakyVenue, *flakyVenue) {
@@ -163,18 +165,48 @@ func TestACloseThatCannotReachAVenueSendsNeitherLeg(t *testing.T) {
 	}
 }
 
-// A leg recorded as holding nothing, with no close that filled it, is still
-// sent: the record may be what is wrong.
-func TestAnEmptyLegWithNoFillIsStillSent(t *testing.T) {
-	ps, p, bybit, okx := closingFixture()
-	p.LongFilledQty, p.LongFilledBaseQty = dec("0"), dec("0")
-	tr := newTestTrader(ps, bybit, okx)
+// An order for nothing is never sent: the venue is asked whether a leg recorded
+// as empty is empty.
+func TestNoOrderIsSentForALegRecordedAsEmpty(t *testing.T) {
+	for name, tc := range map[string]struct {
+		venue    *base.ExchangePosition
+		fetchErr error
+		other    bool   // another position holds 0.1 on the same venue
+		want     string // what stops the close; "" closes the position
+	}{
+		"the venue holds nothing":             {},
+		"what it holds is another position's": {venue: venueHolds("0.1"), other: true},
+		"the venue holds something":           {venue: venueHolds("0.1"), want: "close them there"},
+		"the venue cannot be asked":           {fetchErr: errVenueNo, want: errVenueNo.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ps, p, bybit, okx := closingFixture()
+			emptyOut(p, "long")
+			bybit.fetchedPosition = tc.venue
+			if tc.other {
+				other := heldPosition(domain.PositionStatusOpen)
+				other.ID = "other"
+				ps.positions[other.ID] = other
+			}
+			long := &faultyVenue{mockTradingExchange: bybit.mockTradingExchange, fetchErr: tc.fetchErr}
+			tr := newTestTrader(ps, long, okx)
 
-	if err := tr.executeClose(context.Background(), p.UserID, p.ID); err != nil {
-		t.Fatal(err)
-	}
-	if len(bybit.createdOrders) != 1 {
-		t.Errorf("bybit received %d orders, want 1", len(bybit.createdOrders))
+			err := tr.executeClose(context.Background(), p.UserID, p.ID)
+
+			if n, m := len(bybit.createdOrders), len(okx.createdOrders); n != 0 || m != 1 {
+				t.Errorf("bybit received %d orders and okx %d, want only okx's", n, m)
+			}
+			if tc.want == "" {
+				if err != nil || p.Status != domain.PositionStatusClosed {
+					t.Errorf("error %v, status %s; want closed", err, p.Status)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(p.ErrorMessage, tc.want) {
+				t.Errorf("error %v, message %q; want %q", err, p.ErrorMessage, tc.want)
+			}
+			wantHeld(t, p, domain.PositionStatusPartiallyOpen, "0", "0")
+		})
 	}
 }
 
