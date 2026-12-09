@@ -25,6 +25,7 @@ import (
 //   - Position Reactor: subscribes to exchange position state events from the collector
 //   - FundingTracker: periodically checks for new funding payments
 //   - SpreadMonitor: polls open spread positions for auto-close triggers
+//   - Fill sync: records venue trades and the P&L of each position (fills.go)
 type Trader struct {
 	registry      *base.PrivateExchangeRegistry
 	store         store.PositionStore
@@ -38,6 +39,8 @@ type Trader struct {
 	quality domain.QualityPolicy
 	// guard decides every order and margin call (issue #66). Nil sends nothing.
 	guard *orderguard.Guard
+	// pnl keeps fills and P&L (issue #69). Nil records neither.
+	pnl store.PnLStore
 
 	// reactMu is held while the reactor handles an event, and held lists the
 	// positions it leaves alone; see holdPosition.
@@ -45,7 +48,8 @@ type Trader struct {
 	held    sync.Map
 
 	clientMu sync.RWMutex
-	clients  map[string]base.PrivateExchange
+	clients  map[string]base.PrivateExchange // send orders, through the guard
+	readers  map[string]base.PrivateExchange // only read, for the fill sync
 }
 
 // Option is a functional option for configuring a Trader.
@@ -65,6 +69,12 @@ func WithQualityPolicy(p domain.QualityPolicy) Option {
 // WithGuard sets the order guard. Without one nothing is sent.
 func WithGuard(g *orderguard.Guard) Option {
 	return func(t *Trader) { t.guard = g }
+}
+
+// WithPnLStore sets where fills and P&L are kept. Without one neither is
+// recorded.
+func WithPnLStore(ps store.PnLStore) Option {
+	return func(t *Trader) { t.pnl = ps }
 }
 
 // WithUserStore sets the user store used for runtime credential resolution.
@@ -89,6 +99,7 @@ func New(
 		cfg:      cfg,
 		quality:  domain.DefaultQualityPolicy(),
 		clients:  make(map[string]base.PrivateExchange),
+		readers:  make(map[string]base.PrivateExchange),
 	}
 	for _, o := range opts {
 		o(t)
@@ -137,6 +148,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.spreadMonitor != nil {
 		g.Go(func() error {
 			return t.spreadMonitor.run(ctx)
+		})
+	}
+
+	if t.pnl != nil {
+		g.Go(func() error {
+			return t.runFillSync(ctx)
 		})
 	}
 

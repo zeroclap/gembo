@@ -100,6 +100,10 @@ func (c *Client) FetchOrder(ctx context.Context, orderID, symbol string) (*domai
 func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol string) (*domain.ExchangeOrder, error) {
 	return c.ex.FetchOrderByClientID(ctx, clientOrderID, symbol)
 }
+
+func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error) {
+	return c.ex.FetchTrades(ctx, q)
+}
 func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.ExchangePosition, error) {
 	return c.ex.FetchPosition(ctx, symbol)
 }

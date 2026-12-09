@@ -18,6 +18,7 @@ const (
 	balancePollInterval        = 15 * time.Second
 	fundingHistoryPollInterval = 2 * time.Minute
 	fundingHistoryFetchLimit   = int64(200)
+	tradesFetchLimit           = int64(1000) // the most one page holds
 )
 
 // isPositionAlreadyClosed checks whether a CCXT error from Binance indicates
@@ -120,6 +121,25 @@ func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
+}
+
+// FetchTrades returns the account's trades from Binance's futures trade list.
+// Not CCXT's FetchOrderTrades, which Binance supports for spot only.
+func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error) {
+	rows, err := c.api.FetchMyTrades(base.MyTradesOptions(q, "orderId", tradesFetchLimit)...)
+	if err != nil {
+		return nil, fmt.Errorf("binance fetch trades %s: %w", q.Symbol, err)
+	}
+	trades := base.MapTrades(rows)
+	for i := range trades {
+		// Binance's documentation shows a futures commission with either sign,
+		// and CCXT passes it through. A taker always pays, and market orders are
+		// taker fills, so that sign is not trusted (issue #73 checks it).
+		if trades[i].Liquidity != "maker" {
+			trades[i].FeeCost = trades[i].FeeCost.Abs()
+		}
+	}
+	return trades, nil
 }
 
 // FetchPosition returns the current position for a symbol, or nil if none is open.

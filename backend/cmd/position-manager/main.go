@@ -124,6 +124,7 @@ func main() {
 		positionmanager.WithUserStore(ps),
 		positionmanager.WithGuard(guard),
 		positionmanager.WithQualityPolicy(quality),
+		positionmanager.WithPnLStore(ps),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

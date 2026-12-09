@@ -2,8 +2,8 @@ name: Private CI (test accounts)
 
 # Runs the private-test image on the Cloud Run Job that holds the keys of the CI
 # test accounts (issue #72, infra/ci-private/README.md). Today the image is
-# private-smoke: it reads each venue's balance and one position, and places
-# nothing.
+# private-smoke: it reads each venue's balance, one position and the trade list,
+# and places nothing.
 #
 # Nothing starts by itself: there is no schedule and no run on push, by the
 # owner's choice. A run is one of:

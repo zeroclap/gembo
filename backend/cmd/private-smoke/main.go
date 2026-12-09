@@ -1,5 +1,5 @@
-// private-smoke reads each venue's balance and one position with the key CI
-// keeps for it, and prints only ok or fail (issue #72). See README.md.
+// private-smoke reads each venue's balance, one position and the trade list with
+// the key CI keeps for it, and prints only ok or fail (issue #72). See README.md.
 //
 // It cannot place, change or cancel anything: reader holds the only calls it
 // can make on an adapter.
@@ -28,7 +28,9 @@ const (
 	defaultExchanges = "bybit,binance,okx"
 	defaultSymbol    = "BTC/USDT:USDT"
 	defaultTimeout   = time.Minute
-	defaultIPURL     = "https://ifconfig.co/ip"
+	// tradesSince is how far back the trade list is asked for.
+	tradesSince  = 24 * time.Hour
+	defaultIPURL = "https://ifconfig.co/ip"
 
 	// A Cloud Run job whose traffic goes through a VPC network can start a
 	// minute or more before it can reach anything, so the egress check waits.
@@ -59,6 +61,7 @@ var venueKeys = map[string]keyVars{
 type reader interface {
 	FetchBalance(ctx context.Context) ([]base.Balance, error)
 	FetchPosition(ctx context.Context, symbol string) (*base.ExchangePosition, error)
+	FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error)
 }
 
 type opener func(domain.ExchangeCredential) (reader, error)
@@ -109,7 +112,7 @@ func parseFlags(args []string, errOut io.Writer) (options, error) {
 	fs := flag.NewFlagSet("private-smoke", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.StringVar(&list, "exchanges", defaultExchanges, "comma-separated venues to check")
-	fs.StringVar(&o.symbol, "symbol", defaultSymbol, "market whose position is read")
+	fs.StringVar(&o.symbol, "symbol", defaultSymbol, "market whose position and trades are read")
 	fs.DurationVar(&o.timeout, "timeout", defaultTimeout, "time limit for each check")
 	fs.StringVar(&expectIP, "expect-ip", "", "public IP the requests must leave from; without the flag it is not checked")
 	fs.StringVar(&o.ipURL, "ip-url", defaultIPURL, "URL that answers with the caller's public IP as plain text")
@@ -211,6 +214,10 @@ func run(ctx context.Context, o options, getenv func(string) string, open opener
 		})
 		check("position", func(ctx context.Context, r reader) error {
 			_, err := r.FetchPosition(ctx, o.symbol)
+			return err
+		})
+		check("trades", func(ctx context.Context, r reader) error {
+			_, err := r.FetchTrades(ctx, base.TradeQuery{Symbol: o.symbol, Since: time.Now().Add(-tradesSince)})
 			return err
 		})
 	}

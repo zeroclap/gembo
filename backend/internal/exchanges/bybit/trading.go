@@ -17,6 +17,7 @@ const (
 	balancePollInterval        = 15 * time.Second
 	fundingHistoryPollInterval = 2 * time.Minute
 	fundingHistoryFetchLimit   = int64(200)
+	tradesFetchLimit           = int64(100) // the most one page holds
 )
 
 // isPositionAlreadyClosed checks whether a CCXT error from Bybit indicates
@@ -142,6 +143,15 @@ func onlyOrder(orders []ccxt.Order, clientOrderID string) (*domain.ExchangeOrder
 		return ccxtutil.MapOrder(found[0], exchangeID), nil
 	}
 	return nil, fmt.Errorf("bybit returned %d orders for client order ID %s", len(found), clientOrderID)
+}
+
+// FetchTrades returns the account's trades from Bybit's execution list.
+func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error) {
+	rows, err := c.api.FetchMyTrades(base.MyTradesOptions(q, "orderId", tradesFetchLimit)...)
+	if err != nil {
+		return nil, fmt.Errorf("bybit fetch trades %s: %w", q.Symbol, err)
+	}
+	return base.MapTrades(rows), nil
 }
 
 // FetchPosition returns the current position for a symbol, or nil if none is open.

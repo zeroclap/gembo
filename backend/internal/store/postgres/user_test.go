@@ -101,11 +101,11 @@ func TestCanResume(t *testing.T) {
 		}
 	}
 
-	migrate("014_add_user_can_resume.down.sql")
+	migrate("015_add_user_can_resume.down.sql")
 	if _, err := conn.Exec(ctx, `INSERT INTO users (email, password_hash) VALUES ('before@example.test', 'x')`); err != nil {
 		t.Fatal(err)
 	}
-	migrate("014_add_user_can_resume.up.sql")
+	migrate("015_add_user_can_resume.up.sql")
 
 	for _, u := range []*domain.User{
 		{Email: "plain@example.test", PasswordHash: "x"},

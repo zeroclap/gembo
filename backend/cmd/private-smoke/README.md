@@ -1,7 +1,8 @@
 # private-smoke
 
 The read-only check of the CI test accounts (issue #72): it reads each venue's
-balance and one position, and prints only `ok` or `fail`.
+balance, one position and the trade list (issue #69), and prints only `ok` or
+`fail`.
 
 It uses the same adapter constructor and reads as Gembo's services. It cannot
 place, change or cancel anything.
@@ -34,6 +35,7 @@ One line per check:
 egress_ip ok
 bybit balance ok
 bybit position ok
+bybit trades ok
 binance credentials fail
 ```
 
@@ -43,6 +45,7 @@ binance credentials fail
 | `<venue> credentials` | A variable is missing or empty. The venue is not called. |
 | `<venue> balance` | The balance read returned an error or overran `-timeout`. |
 | `<venue> position` | The same, for the position read of `-symbol`. No open position is a normal answer. |
+| `<venue> trades` | The same, for the account's trades of `-symbol` over the last 24 hours. No trade is a normal answer. |
 
 The egress check keeps asking until it sees the expected address, because a
 job behind a VPC network can start before it can reach anything. No key is used
