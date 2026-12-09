@@ -41,7 +41,7 @@ func (m *mockExchange) FundingRates(context.Context) (<-chan domain.FundingRate,
 	return nil, nil
 }
 
-func skipWithoutRedis(t *testing.T) *goredis.Client {
+func skipWithoutRedis(t testing.TB) *goredis.Client {
 	t.Helper()
 	rc := goredis.NewClient(&goredis.Options{Addr: "localhost:6379", DB: 15})
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -74,7 +74,7 @@ func TestArbitrageWS_SubscribeAndReceiveSnapshot(t *testing.T) {
 	reg.Register(&mockExchange{id: "binance"})
 	reg.Register(&mockExchange{id: "bybit"})
 
-	h := NewHandler(reg, st, WithRedis(rc), WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour))
+	h := NewHandler(reg, st, WithRedis(rc), WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
@@ -135,7 +135,7 @@ func TestArbitrageWS_PubSubForward(t *testing.T) {
 	reg.Register(&mockExchange{id: "binance"})
 	reg.Register(&mockExchange{id: "bybit"})
 
-	h := NewHandler(reg, st, WithRedis(rc), WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour))
+	h := NewHandler(reg, st, WithRedis(rc), WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 

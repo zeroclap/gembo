@@ -320,8 +320,17 @@ func TestOrderGuardResumeNeedsTheRight(t *testing.T) {
 	data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/halt", ""))
 	setCanResume(h, false)
 	refused("once the right is taken away")
+
+	// Once the user is removed the token is refused before the handler runs, so
+	// there is no 403 to read the right from: it is a 401, and the switch stays.
 	delete(h.userStore.(*mockUserStore).usersByID, "test-user-id")
-	refused("for a user that no longer exists")
+	rec := callGuard(h, "POST", "/v1/order-guard/resume", "")
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "account no longer exists") {
+		t.Errorf("for a user that no longer exists: status %d, want 401 account no longer exists: %s", rec.Code, rec.Body.String())
+	}
+	if !gs.kill.Halted {
+		t.Fatal("for a user that no longer exists: the kill switch was cleared")
+	}
 }
 
 func TestOrderGuardEndpointsNeedASignedInUserAndADatabase(t *testing.T) {

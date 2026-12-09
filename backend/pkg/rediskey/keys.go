@@ -277,3 +277,25 @@ func UserIDFromChannel(channel string) string {
 func PositionManagerListening() string {
 	return fmt.Sprintf("%s:position-manager:listening", prefix)
 }
+
+// AuthPrefix is the prefix of the keys that hold what the API remembers about
+// the tokens it issued. They are not market data: a flush leaves them alone, or
+// every token that was logged out would work again (issue #112).
+const AuthPrefix = prefix + ":auth:"
+
+// RevokedToken returns the key that marks one token as ended before it expired.
+// It lives until the token would have expired.
+//
+//	gembo:auth:revoked:<token_id>
+func RevokedToken(tokenID string) string {
+	return AuthPrefix + "revoked:" + tokenID
+}
+
+// TokensRevokedBefore returns the key that holds the second through which every
+// token of a user was ended (issue #112), when the user logged out everywhere.
+// It lives as long as a token does.
+//
+//	gembo:auth:revoked_before:<user_id>
+func TokensRevokedBefore(userID string) string {
+	return AuthPrefix + "revoked_before:" + userID
+}

@@ -28,8 +28,11 @@ type Handler struct {
 	ledger     store.LedgerStore     // nil if PostgreSQL is not configured.
 	jwtSecret  string
 	tokenTTL   time.Duration
-	quality    domain.QualityPolicy
-	identity   arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
+	// denylist holds the tokens that were logged out. Without one no token is
+	// accepted: a token that cannot be ended is not one this API issues.
+	denylist store.TokenDenylist
+	quality  domain.QualityPolicy
+	identity arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
 }
 
 // NewHandler creates a Handler and registers all routes.
@@ -108,6 +111,12 @@ func WithTokenTTL(ttl time.Duration) HandlerOption {
 	return func(h *Handler) { h.tokenTTL = ttl }
 }
 
+// WithTokenDenylist sets the list that logout writes to and every authenticated
+// request reads (issue #112). A handler without one accepts no token.
+func WithTokenDenylist(d store.TokenDenylist) HandlerOption {
+	return func(h *Handler) { h.denylist = d }
+}
+
 // ServeHTTP implements http.Handler.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
@@ -121,6 +130,8 @@ func (h *Handler) registerRoutes() {
 
 	// Protected routes.
 	auth := h.requireAuth
+	h.mux.HandleFunc("POST /v1/auth/logout", auth(h.handleLogout))
+	h.mux.HandleFunc("POST /v1/auth/logout-all", auth(h.handleLogoutAll))
 	h.mux.HandleFunc("GET /v1/exchanges", auth(h.handleExchanges))
 	h.mux.HandleFunc("GET /v1/balances", auth(h.handleListAllBalances))
 	h.mux.HandleFunc("GET /v1/tickers", auth(h.handleListAllTickers))

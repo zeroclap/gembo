@@ -20,7 +20,7 @@ import (
 const authUsage = `Usage:
   gembo auth login [-email EMAIL] [-password-stdin]  sign in to the API and keep the session
   gembo auth status                                  who is signed in to the API, and until when
-  gembo auth logout [-all]                           forget the stored session
+  gembo auth logout [-all] [-everywhere]             end the stored token at the API, and forget it
 `
 
 // legacy sign-in variables, which are no longer read. They are only named so
@@ -41,7 +41,7 @@ func (a *app) auth(ctx context.Context, args []string) error {
 	case "status":
 		return a.authStatus(ctx, rest)
 	case "logout":
-		return a.authLogout(rest)
+		return a.authLogout(ctx, rest)
 	}
 	return usagef("unknown auth subcommand %q\n\n%s", sub, authUsage)
 }
@@ -498,14 +498,65 @@ func (a *app) renderStatus(rep authReport, now time.Time) {
 
 // ---- logout ----
 
-type logoutResult struct {
-	Removed []string `json:"removed"`
+// tokenFate is what became of a token that a logout forgot.
+type tokenFate string
+
+const (
+	// fateRevoked: the API ended the token, so a copy of it no longer works.
+	fateRevoked tokenFate = "revoked"
+	// fateAlreadyEnded: it was dead before the logout, past its end or refused
+	// by the API.
+	fateAlreadyEnded tokenFate = "already_ended"
+	// fateStillValid: the API could not be asked or did not end it, and anyone
+	// who copied the token can use it until it expires.
+	fateStillValid tokenFate = "still_valid"
+	// fateNotAsked is only for -everywhere: the stored token is no longer
+	// accepted, so the API could not be asked to end the user's other tokens, and
+	// they stay valid. A dead token is a finished logout of itself, but not of
+	// the others, which is what was asked for.
+	fateNotAsked tokenFate = "not_asked"
+)
+
+// loggedOut is one session a logout forgot, and what became of its token.
+type loggedOut struct {
+	API   string    `json:"api"`
+	Token tokenFate `json:"token"`
+	// Reason says why a token is still valid.
+	Reason string `json:"reason,omitempty"`
+	// ExpiresAt is when the token ends by itself, as the token states it.
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// Everywhere is whether the API was asked to end every token of the user
+	// and not only this one.
+	Everywhere bool `json:"everywhere,omitempty"`
 }
 
-func (a *app) authLogout(args []string) error {
-	var all bool
-	fs := a.flags("auth logout", "gembo auth logout [-all]", "Forget the stored session for the API in use, or with -all every stored one.\n\nThe API cannot revoke a token: the one that was stored stays valid until it\nends, so anyone who copied it can use it until then. -all also works on a\nsessions file that cannot be read, by removing it.\n")
-	fs.BoolVar(&all, "all", false, "forget the sessions of every API, not only the one in use")
+type logoutResult struct {
+	Removed  []string    `json:"removed"`
+	Sessions []loggedOut `json:"sessions"`
+}
+
+const logoutDescription = `Ask the API to end the stored token of the API in use, or with -all of every
+API, then forget it here. A token that the API ended no longer works for anyone
+who copied it.
+
+-everywhere asks the API to end every token of the signed-in user, on every
+machine and for every sign-in, and not only this one: use it when a token may
+have leaked and no one can tell which copy. It needs a token the API still
+accepts, since the API has to know who is asking; with a dead one it ends nothing
+and says so. A sign-in made within a second of it is ended too: wait a second,
+then sign in again.
+
+The session is forgotten even when the API cannot be reached or does not end
+the token: the command then says so, with how long the token stays valid, and
+exits 1. -all also works on a sessions file that cannot be read, by removing
+it; the tokens in a file that cannot be read are not asked to end.
+`
+
+func (a *app) authLogout(ctx context.Context, args []string) error {
+	var all, everywhere bool
+	fs := a.flags("auth logout", "gembo auth logout [-all] [-everywhere]", logoutDescription)
+	fs.BoolVar(&all, "all", false, "end and forget the sessions of every API, not only the one in use")
+	fs.BoolVar(&everywhere, "everywhere", false, "end every token of the signed-in user at the API, not only the stored one")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -522,69 +573,180 @@ func (a *app) authLogout(args []string) error {
 		return err
 	}
 
-	var removed []string
-	var ends []session
-	if all {
-		// Getting out must not depend on the file being whole.
-		if file, err := store.load(); err == nil {
-			for key, s := range file.Sessions {
-				removed = append(removed, key)
-				ends = append(ends, s)
-			}
-			slices.Sort(removed)
+	// Which sessions are to go is decided first, and each token is asked to end
+	// before its copy here is forgotten: once forgotten it could not be asked
+	// again.
+	var keys []string
+	unreadable := false
+	file, loadErr := store.load()
+	switch {
+	case loadErr == nil && all:
+		for key := range file.Sessions {
+			keys = append(keys, key)
 		}
+		slices.Sort(keys)
+	case loadErr == nil:
+		if _, ok := file.Sessions[sessionKey(base)]; ok {
+			keys = []string{sessionKey(base)}
+		}
+	case all:
+		// Getting out must not depend on the file being whole.
+		unreadable = true
+	default:
+		return loadErr
+	}
+
+	var outcomes []loggedOut
+	for _, key := range keys {
+		outcomes = append(outcomes, a.endToken(ctx, key, file.Sessions[key], everywhere))
+	}
+
+	if all {
 		if err := store.remove(); err != nil {
 			return err
 		}
-	} else {
+	} else if len(keys) > 0 {
+		// The file is read again, so that a sign-in to another API made while the
+		// API was being asked is not lost.
 		file, err := store.load()
 		if err != nil {
 			return err
 		}
-		key := sessionKey(base)
-		if s, ok := file.Sessions[key]; ok {
-			removed, ends = []string{key}, []session{s}
-			delete(file.Sessions, key)
-			if err := store.save(file); err != nil {
-				return err
-			}
+		delete(file.Sessions, keys[0])
+		if err := store.save(file); err != nil {
+			return err
 		}
 	}
 
-	if a.asJSON {
-		if removed == nil {
-			removed = []string{}
-		}
-		return a.emit(logoutResult{Removed: removed})
+	failed := false
+	for _, o := range outcomes {
+		failed = failed || o.Token == fateStillValid || o.Token == fateNotAsked
 	}
-	switch {
-	case len(removed) == 0 && all:
-		a.printf("No stored session: nothing was removed.\n")
-	case len(removed) == 0:
-		a.printf("Not signed in to %s: nothing to remove.\n", sessionKey(base))
-	default:
-		for _, key := range removed {
-			a.printf("Signed out of %s.\n", clean(key))
+
+	if a.asJSON {
+		res := logoutResult{Removed: keys, Sessions: outcomes}
+		if res.Removed == nil {
+			res.Removed, res.Sessions = []string{}, []loggedOut{}
 		}
-		a.println("The API cannot revoke a token: the one that was stored stays valid until it ends" + endsText(ends, a.now()) + ".")
+		if err := a.emit(res); err != nil {
+			return err
+		}
+	} else {
+		a.renderLogout(outcomes, all, base, unreadable)
 	}
 	if strings.TrimSpace(a.p.Getenv(envToken)) != "" {
 		a.eprintf("note: %s is set in this environment and still signs this shell in\n", envToken)
 	}
+	if failed {
+		return errReported
+	}
 	return nil
 }
 
-// endsText says when the removed tokens end, for what the operator must still
-// treat as live: the latest of them.
-func endsText(removed []session, now time.Time) string {
-	var latest time.Time
-	for _, s := range removed {
-		if s.ExpiresAt.After(latest) {
-			latest = s.ExpiresAt
+// endToken asks the API a session belongs to to end its token, or with
+// everywhere every token of its user. A token that is already dead needs no
+// asking, unless everywhere was asked: a dead token cannot say who is asking, so
+// the user's other tokens are not ended, and that is not a finished logout.
+// Anything else, an API that cannot be reached or one that will not, leaves the
+// token valid.
+func (a *app) endToken(ctx context.Context, key string, s session, everywhere bool) loggedOut {
+	out := loggedOut{API: key, ExpiresAt: s.ExpiresAt, Everywhere: everywhere}
+	path := "/v1/auth/logout"
+	if everywhere {
+		path = "/v1/auth/logout-all"
+	}
+	if s.Token == "" || s.expired(a.now()) {
+		out.Token = fateAlreadyEnded
+		if everywhere {
+			out.Token = fateNotAsked
+			out.Reason = "the stored token has expired, so the API cannot be asked who to end the tokens of"
+		}
+		return out
+	}
+	out.Token = fateStillValid
+	base, err := parseAPIURL(key)
+	if err != nil {
+		out.Reason = "the stored address is not one to send a token to: " + clean(err.Error())
+		return out
+	}
+	c := newClient(base, a.timeout)
+	c.token = s.Token
+	_, err = c.call(ctx, http.MethodPost, path, nil, nil)
+	var ae *APIError
+	switch {
+	case err == nil:
+		out.Token = fateRevoked
+	case errors.As(err, &ae) && ae.Status == http.StatusUnauthorized && everywhere:
+		// The stored token is dead, but only the API's word on it is: it does not
+		// know who is asking, so nothing else was ended.
+		out.Token = fateNotAsked
+		out.Reason = "the API no longer accepts the stored token, so it cannot be asked who to end the tokens of: " + clean(ae.Message)
+	case errors.As(err, &ae) && ae.Status == http.StatusUnauthorized:
+		// Past its end, ended already, or signed with a key the API no longer has:
+		// whichever it is, the API does not accept it.
+		out.Token = fateAlreadyEnded
+	case errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed):
+		if everywhere {
+			out.Reason = "this API has no logout-everywhere route, so it is older than this gembo and cannot end a user's tokens"
+		} else {
+			out.Reason = "this API has no logout route, so it is older than this gembo and cannot end a token"
+		}
+	default:
+		out.Reason = clean(err.Error())
+	}
+	return out
+}
+
+func (a *app) renderLogout(outcomes []loggedOut, all bool, base *url.URL, unreadable bool) {
+	now := a.now()
+	switch {
+	case len(outcomes) == 0 && unreadable:
+		a.println("Removed the sessions file, which could not be read.")
+	case len(outcomes) == 0 && all:
+		a.println("No stored session: nothing was removed.")
+	case len(outcomes) == 0:
+		a.printf("Not signed in to %s: nothing to remove.\n", sessionKey(base))
+	}
+	for _, o := range outcomes {
+		switch o.Token {
+		case fateRevoked:
+			if o.Everywhere {
+				a.printf("Signed out of %s. The API ended every token of this user, on every machine.\n", clean(o.API))
+				a.println("A sign-in made within a second of this is ended too: wait a second, then sign in again.")
+				continue
+			}
+			a.printf("Signed out of %s. The API ended the token.\n", clean(o.API))
+		case fateAlreadyEnded:
+			a.printf("Signed out of %s. The token had already ended.\n", clean(o.API))
+		case fateNotAsked:
+			a.printf("Signed out of %s.\n", clean(o.API))
+			a.eprintf("warning: the other tokens of this user at %s were NOT ended: %s.\n  They stay valid until they expire. Sign in, then run this again.\n", clean(o.API), o.Reason)
+		default:
+			a.printf("Signed out of %s.\n", clean(o.API))
+			if o.Everywhere {
+				a.eprintf("warning: the tokens of this user at %s were NOT ended: %s.\n  Anyone who copied one can use it until it expires (the one stored here: %s).\n", clean(o.API), o.Reason, endOf(o.ExpiresAt, now))
+				continue
+			}
+			a.eprintf("warning: the token for %s was NOT ended: %s.\n  Anyone who copied it can use it %s.\n", clean(o.API), o.Reason, validUntil(o.ExpiresAt, now))
 		}
 	}
-	if latest.IsZero() || !latest.After(now) {
-		return ""
+	if unreadable && len(outcomes) > 0 {
+		a.eprintln("note: the sessions file could not be read, so its tokens were not asked to end")
 	}
-	return fmt.Sprintf(" (%s, %s)", ts(latest), relTime(latest, now))
+}
+
+// validUntil says how long a token that was not ended can still be used.
+func validUntil(expiresAt, now time.Time) string {
+	if expiresAt.IsZero() {
+		return "until the API stops accepting it: the token states no end"
+	}
+	return "until it expires (" + endOf(expiresAt, now) + ")"
+}
+
+// endOf says when a token ends by itself, as the token states it.
+func endOf(expiresAt, now time.Time) string {
+	if expiresAt.IsZero() {
+		return "it states no end"
+	}
+	return fmt.Sprintf("%s, %s", ts(expiresAt), relTime(expiresAt, now))
 }

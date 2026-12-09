@@ -35,6 +35,41 @@ type memStore struct {
 	funding map[string]domain.FundingRate
 }
 
+// memDenylist is a store.TokenDenylist in memory, for the real API handler the
+// mini stack serves (issue #112): it refuses a token it was told to end, and one
+// issued through a cutoff, and nothing else.
+type memDenylist struct {
+	mu      sync.Mutex
+	revoked map[string]bool
+	cutoffs map[string]time.Time
+}
+
+func (d *memDenylist) Revoke(_ context.Context, tokenID string, _ time.Time) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.revoked == nil {
+		d.revoked = map[string]bool{}
+	}
+	d.revoked[tokenID] = true
+	return nil
+}
+
+func (d *memDenylist) RevokeUser(_ context.Context, userID string, through time.Time, _ time.Duration) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.cutoffs == nil {
+		d.cutoffs = map[string]time.Time{}
+	}
+	d.cutoffs[userID] = time.Unix(through.Unix(), 0)
+	return nil
+}
+
+func (d *memDenylist) Lookup(_ context.Context, tokenID, userID string) (store.TokenStatus, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return store.TokenStatus{Ended: d.revoked[tokenID], UserCutoff: d.cutoffs[userID]}, nil
+}
+
 func newMemStore() *memStore {
 	return &memStore{
 		markets: map[string]domain.Market{},
@@ -194,6 +229,7 @@ func startMiniStack(t *testing.T, spec Spec, dir string) *miniStack {
 	handler := serviceapi.NewHandler(reg, st,
 		serviceapi.WithJWTSecret(testSecret),
 		serviceapi.WithTokenTTL(time.Hour),
+		serviceapi.WithTokenDenylist(&memDenylist{}),
 		serviceapi.WithQualityPolicy(spec.Policy()))
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
