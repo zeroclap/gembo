@@ -39,6 +39,38 @@ type Stream struct {
 	// Deliver hands an update on. It must return once ctx is done. It is never
 	// called after Run has returned.
 	Deliver func(ctx context.Context, update ccxt.Tickers)
+
+	// next, when set by Watching, stands in for Watch and Deliver.
+	next func(ctx context.Context) (func(context.Context), error)
+}
+
+// Watching is a Stream of any CCXT Watch* call, such as WatchPositions: watch
+// blocks until the next update and deliver hands it on, under the same rules as
+// Stream.Watch and Stream.Deliver.
+func Watching[T any](name string, watch func() (T, error), deliver func(ctx context.Context, update T)) Stream {
+	return Stream{
+		Name: name,
+		next: func(ctx context.Context) (func(context.Context), error) {
+			update, err := ccxtutil.WatchWithContext(ctx, watch)
+			if err != nil {
+				return nil, err
+			}
+			return func(ctx context.Context) { deliver(ctx, update) }, nil
+		},
+	}
+}
+
+// step waits for the stream's next update. It returns the call that hands the
+// update on.
+func (s Stream) step(ctx context.Context) (func(context.Context), error) {
+	if s.next != nil {
+		return s.next(ctx)
+	}
+	update, err := ccxtutil.WatchWithContext(ctx, s.Watch)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) { s.Deliver(ctx, update) }, nil
 }
 
 // Session is the streams of one fresh CCXT instance.
@@ -144,6 +176,8 @@ func (t Timing) withDefaults() Timing {
 type feed struct {
 	logger *slog.Logger
 	timing Timing
+	stats  *Stats
+	redact func(string) string // applied to every error before it is logged or recorded
 
 	mu        sync.Mutex
 	histories map[string]*history
@@ -188,27 +222,32 @@ func (s *sessionState) delivered(nanos int64) {
 // cancelled. No error ends it: a failed or quiet connection is replaced and a
 // refused subscription is asked again, both with backoff. Each of those is
 // logged at Warn or above, as is a stream that stops delivering.
-func Run(ctx context.Context, logger *slog.Logger, timing Timing, open func() Session) {
+func Run(ctx context.Context, logger *slog.Logger, timing Timing, open func() Session, opts ...Option) {
 	f := &feed{logger: logger, timing: timing.withDefaults(), histories: make(map[string]*history)}
+	for _, o := range opts {
+		o(f)
+	}
 	backoff := f.timing.Reconnect
 
 	for ctx.Err() == nil {
 		session := open()
 		started := time.Now()
-		delivered, cause := f.run(ctx, session)
+		number := f.stats.started(started)
+		delivered, cause := f.run(ctx, number, session)
 		if session.Close != nil {
 			session.Close()
 		}
 		if ctx.Err() != nil {
 			return
 		}
+		f.stats.ended(number, time.Now(), f.text(cause))
 		if delivered && time.Since(started) >= f.timing.Healthy {
 			backoff = f.timing.Reconnect
 		}
 		// The jitter keeps connections that failed together from dialling together.
 		wait := backoff + rand.N(backoff/2+1)
 		f.logger.Warn("websocket session ended, reconnecting",
-			"error", cause,
+			"error", f.text(cause),
 			"streams", len(session.Streams),
 			"backoff", wait,
 		)
@@ -221,10 +260,10 @@ func Run(ctx context.Context, logger *slog.Logger, timing Timing, open func() Se
 	}
 }
 
-// run drives one session until it fails or ctx is cancelled. It reports whether
-// anything was delivered and why the session ended, and returns only after the
-// stream goroutines have.
-func (f *feed) run(ctx context.Context, session Session) (bool, error) {
+// run drives one session, the number'th, until it fails or ctx is cancelled. It
+// reports whether anything was delivered and why the session ended, and returns
+// only after the stream goroutines have.
+func (f *feed) run(ctx context.Context, number int64, session Session) (bool, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
@@ -244,6 +283,7 @@ func (f *feed) run(ctx context.Context, session Session) (bool, error) {
 		var opened <-chan struct{}
 		if session.Opened != nil {
 			opened = session.Opened(ctx)
+			go f.stats.watchOpened(ctx, number, opened)
 		}
 		select {
 		case <-opened:
@@ -263,6 +303,17 @@ func (f *feed) run(ctx context.Context, session Session) (bool, error) {
 	return state.last.Load() != 0, context.Cause(ctx)
 }
 
+// text is err as it may be logged.
+func (f *feed) text(err error) string {
+	if err == nil {
+		return ""
+	}
+	if f.redact != nil {
+		return f.redact(err.Error())
+	}
+	return err.Error()
+}
+
 func (f *feed) history(name string) *history {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -279,19 +330,21 @@ func (f *feed) stream(ctx context.Context, cancel context.CancelCauseFunc, state
 	retry, rejected := f.timing.Retry, f.timing.Rejected
 
 	for ctx.Err() == nil {
-		update, err := ccxtutil.WatchWithContext(ctx, stream.Watch)
+		deliver, err := stream.step(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		if err == nil {
-			nanos := time.Now().UnixNano()
+			now := time.Now()
+			nanos := now.UnixNano()
 			state.delivered(nanos)
+			f.stats.delivered(now)
 			if h.delivered(nanos) {
 				f.logger.Info("stream resumed", "stream", stream.Name)
 			}
 			retry, rejected = f.timing.Retry, f.timing.Rejected
 			state.delivering.Add(1)
-			stream.Deliver(ctx, update)
+			deliver(ctx)
 			state.last.Store(time.Now().UnixNano())
 			state.delivering.Add(-1)
 			continue
@@ -305,10 +358,10 @@ func (f *feed) stream(ctx context.Context, cancel context.CancelCauseFunc, state
 		var panicked runtime.Error
 		if ccxtutil.IsRetryable(err) && !errors.As(err, &panicked) {
 			wait, retry = retry, ccxtutil.NextBackoff(retry, ccxtutil.MaxBackoff)
-			f.logger.Warn("watch error, retrying", "stream", stream.Name, "error", err, "backoff", wait)
+			f.logger.Warn("watch error, retrying", "stream", stream.Name, "error", f.text(err), "backoff", wait)
 		} else {
 			wait, rejected = rejected, ccxtutil.NextBackoff(rejected, f.timing.RejectedMax)
-			f.logger.Error("watch failed, retrying later", "stream", stream.Name, "error", err, "backoff", wait)
+			f.logger.Error("watch failed, retrying later", "stream", stream.Name, "error", f.text(err), "backoff", wait)
 		}
 		select {
 		case <-ctx.Done():

@@ -166,6 +166,8 @@ func (t *Trader) fetchLegState(
 		ExchangeID: exchangeID,
 		Symbol:     symbol,
 		Timestamp:  time.Now().UTC(),
+		// Read from the venue just now, so not subject to the position feed (issue #68).
+		Source: domain.PositionEventSourceReconcile,
 	}
 
 	contractSize, csErr := t.contractSizeFor(ctx, exchangeID, symbol)

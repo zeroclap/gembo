@@ -24,6 +24,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges/bybit"
 	"github.com/zeroclap/gembo/internal/exchanges/gate"
 	"github.com/zeroclap/gembo/internal/exchanges/okx"
+	"github.com/zeroclap/gembo/internal/outagecheck"
 )
 
 const (
@@ -37,10 +38,6 @@ const (
 	// marketsEvery polls markets alongside the streams, as the collector does.
 	marketsEvery = 20 * time.Second
 )
-
-// outageStarts are the five outages' offsets from the first (issue #40: t = 30,
-// 42, 50, 75 and 88 s of a run).
-var outageStarts = []time.Duration{0, 12 * time.Second, 20 * time.Second, 45 * time.Second, 58 * time.Second}
 
 var venues = map[string]func(*slog.Logger) base.Exchange{
 	"binance": func(l *slog.Logger) base.Exchange { return binance.New(l) },
@@ -69,7 +66,7 @@ func main() {
 		warmup:    max(*warmup, baselineWindow),
 		outage:    *outage,
 		recovery:  *recovery,
-		raceLog:   goraceLogPath(os.Getenv("GORACE")),
+		raceLog:   outagecheck.GoraceLogPath(os.Getenv("GORACE")),
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	if err := run(context.Background(), cfg, logger, os.Stdout); err != nil {
@@ -87,20 +84,13 @@ func run(ctx context.Context, cfg config, logger *slog.Logger, out io.Writer) er
 	}
 
 	// Before any request: Go reads the proxy variables once.
-	proxy, err := startProxy()
+	proxy, err := outagecheck.StartProxy()
 	if err != nil {
 		return fmt.Errorf("start proxy: %w", err)
 	}
-	defer proxy.close()
-	for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
-		if err := os.Setenv(name, proxy.url()); err != nil {
-			return fmt.Errorf("set %s: %w", name, err)
-		}
-	}
-	for _, name := range []string{"NO_PROXY", "no_proxy"} {
-		if err := os.Unsetenv(name); err != nil {
-			return fmt.Errorf("unset %s: %w", name, err)
-		}
+	defer proxy.Close()
+	if err := proxy.Route(); err != nil {
+		return err
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -136,9 +126,9 @@ func run(ctx context.Context, cfg config, logger *slog.Logger, out io.Writer) er
 
 	first := time.Now()
 	cut := 0
-	for _, offset := range outageStarts {
+	for _, offset := range outagecheck.Schedule {
 		time.Sleep(time.Until(first.Add(offset)))
-		closed := proxy.outage(cfg.outage)
+		closed := proxy.Outage(cfg.outage)
 		cut += closed
 		report(out, "t=%.0fs outage for %s: closed %d connections\n", offset.Seconds(), cfg.outage, closed)
 	}
@@ -165,19 +155,19 @@ func run(ctx context.Context, cfg config, logger *slog.Logger, out io.Writer) er
 	report(out, "goroutines: %d before the outages, %d after recovery\n", goroutines, runtime.NumGoroutine())
 
 	switch {
-	case !raceEnabled:
+	case !outagecheck.RaceEnabled:
 		report(out, "races: not checked, built without -race\n")
 	case cfg.raceLog == "":
 		failures = append(failures, "GORACE has no log_path, so race reports cannot be judged")
 	default:
-		reports, err := readRaceLog(cfg.raceLog, os.Getpid())
+		reports, err := outagecheck.ReadRaceLog(cfg.raceLog, os.Getpid())
 		if err != nil {
 			return fmt.Errorf("read race log: %w", err)
 		}
-		summary := summarizeRaces(reports)
+		summary := outagecheck.SummarizeRaces(reports)
 		report(out, "%s", summary)
-		if summary.guarded > 0 {
-			failures = append(failures, fmt.Sprintf("%d race reports on market loading, reconnect backoff or this repository's code", summary.guarded))
+		if summary.Guarded > 0 {
+			failures = append(failures, fmt.Sprintf("%d race reports on market loading, reconnect backoff or this repository's code", summary.Guarded))
 		}
 	}
 

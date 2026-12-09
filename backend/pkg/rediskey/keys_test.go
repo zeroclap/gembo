@@ -136,3 +136,16 @@ func TestBalanceKeys(t *testing.T) {
 		t.Errorf("expected %q, got %q", expected, got)
 	}
 }
+
+func TestUserPositionFeed(t *testing.T) {
+	got := UserPositionFeed("u1", "c1")
+	if want := "gembo:users:u1:position:feed:c1"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	// Neither the state channels nor their pattern may match it.
+	for _, other := range []string{UserPositionStatePubSub("u1", "bybit"), UserPositionStatePattern()} {
+		if got == other {
+			t.Errorf("%q collides with %q", got, other)
+		}
+	}
+}

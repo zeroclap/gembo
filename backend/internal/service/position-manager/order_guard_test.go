@@ -83,6 +83,10 @@ type orderPath struct {
 	increases bool
 	// switches are the automatic paths it needs.
 	switches []orderguard.Path
+	// streamFed is that it is decided from the position feed, so that a feed that
+	// is not current holds it back (issue #68). The paths an operator asks for,
+	// and what reconciliation does from its own reads, are not.
+	streamFed bool
 	// records is that dry_run writes down the orders it would have sent.
 	records bool
 	// silent is that a refusal leaves nothing on the position.
@@ -146,21 +150,21 @@ var orderPaths = []orderPath{
 		},
 	},
 	{
-		name: "auto-close", records: true, switches: []orderguard.Path{orderguard.PathAutoClose},
+		name: "auto-close", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathAutoClose},
 		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
 			_ = tr.handlePositionEvent(context.Background(), eventOn("bybit", "0"))
 		},
 	},
 	{
-		name: "rebalance", records: true, switches: []orderguard.Path{orderguard.PathRebalance},
+		name: "rebalance", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathRebalance},
 		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
 			_ = tr.handlePositionEvent(context.Background(), eventOn("bybit", "0.05"))
 		},
 	},
 	{
-		name: "spread monitor", records: true, switches: []orderguard.Path{orderguard.PathSpreadMonitor},
+		name: "spread monitor", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathSpreadMonitor},
 		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
 			newSpreadMonitor(tr, tr.marketStore).triggerClose(context.Background(), p, domain.CloseReasonStopLoss)
@@ -237,8 +241,9 @@ type outcome struct {
 	dryRuns  int
 }
 
-// runPath runs one order path under the guard settings.
-func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted bool) outcome {
+// runPath runs one order path under the guard settings. tweaks change the trader
+// before the path runs.
+func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted bool, tweaks ...func(*Trader)) outcome {
 	t.Helper()
 	ps, v := newMockPositionStore(), newVenues()
 	p := path.setup(v)
@@ -246,6 +251,9 @@ func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted 
 	tr, state := guardedTrader(ps, v, settings)
 	if halted {
 		state.kill = domain.KillSwitch{Halted: true, Reason: "test", Since: time.Now()}
+	}
+	for _, tweak := range tweaks {
+		tweak(tr)
 	}
 	path.run(t, tr, p)
 
@@ -373,6 +381,53 @@ func TestEachAutomaticSwitchStopsItsPath(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A position feed that is not current holds every path that is decided from it,
+// and no other (issue #68): a manually requested close is how a stale feed is
+// dealt with, and reconciliation reads the venue itself. A hold is not a refusal
+// by the guard: it leaves the position as it is and writes nothing to it.
+func TestAStaleFeedHoldsTheStreamFedPathsAndNoOther(t *testing.T) {
+	feeds := map[string]func(*Trader){
+		"no heartbeat": func(tr *Trader) { tr.feeds = staleFeeds(tr.logger) },
+		"no gate":      func(tr *Trader) { tr.feeds = nil },
+	}
+	for name, tweak := range feeds {
+		for _, path := range orderPaths {
+			t.Run(name+"/"+path.name, func(t *testing.T) {
+				got := runPath(t, path, openSettings(), false, tweak)
+				if !path.streamFed {
+					if len(got.received) == 0 {
+						t.Errorf("nothing sent; position says %q", got.position.ErrorMessage)
+					}
+					return
+				}
+				if len(got.received) != 0 {
+					t.Errorf("the venues received %v", got.received)
+				}
+				if got.dryRuns != 0 {
+					t.Errorf("%d dry-run records: a hold is decided before anything is sent", got.dryRuns)
+				}
+				if got.position.Status != domain.PositionStatusOpen || got.position.ErrorMessage != "" {
+					t.Errorf("status %s, message %q: a hold leaves the position as it is", got.position.Status, got.position.ErrorMessage)
+				}
+			})
+		}
+	}
+}
+
+// Every stream-fed path is covered by the test above only if it is marked.
+func TestTheStreamFedPathsAreTheOnesThatAreDecidedFromEvents(t *testing.T) {
+	var got []string
+	for _, path := range orderPaths {
+		if path.streamFed {
+			got = append(got, path.name)
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"auto-close", "rebalance", "spread monitor"}; !slices.Equal(got, want) {
+		t.Errorf("stream-fed paths %v, want %v", got, want)
 	}
 }
 

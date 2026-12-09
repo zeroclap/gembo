@@ -484,6 +484,8 @@ func newTestTrader(ps store.PositionStore, exchanges ...base.PrivateExchange) *T
 	}
 	// Tests that are about the order guard set their own (issue #66).
 	setGuard(tr, openSettings())
+	// Every feed is current, unless a test is about one that is not (issue #68).
+	tr.feeds = currentFeeds(tr.logger)
 	return tr
 }
 
@@ -1181,15 +1183,17 @@ var _ base.PrivateExchange = (*mockZeroFillExchange)(nil)
 func TestSynchronousReaction_NoCascadeOnRebalance(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-cascade",
-		Symbol:          "BTC/USDT:USDT",
-		Status:          domain.PositionStatusOpen,
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
-		LongFilledQty:   dec("10"),
-		ShortFilledQty:  dec("10"),
-		LongEntryPrice:  dec("50000"),
-		ShortEntryPrice: dec("50100"),
+		ID:                "pos-cascade",
+		Symbol:            "BTC/USDT:USDT",
+		Status:            domain.PositionStatusOpen,
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
+		LongFilledQty:     dec("10"),
+		ShortFilledQty:    dec("10"),
+		LongEntryPrice:    dec("50000"),
+		ShortEntryPrice:   dec("50100"),
 	}
 	ps.positions[p.ID] = p
 
@@ -1274,15 +1278,17 @@ func TestSynchronousReaction_NoCascadeOnRebalance(t *testing.T) {
 func TestSynchronousReaction_PriceUpdateAfterRebalance(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-price",
-		Symbol:          "BTC/USDT:USDT",
-		Status:          domain.PositionStatusOpen,
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
-		LongFilledQty:   dec("10"),
-		ShortFilledQty:  dec("10"),
-		LongEntryPrice:  dec("50000"),
-		ShortEntryPrice: dec("50100"),
+		ID:                "pos-price",
+		Symbol:            "BTC/USDT:USDT",
+		Status:            domain.PositionStatusOpen,
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
+		LongFilledQty:     dec("10"),
+		ShortFilledQty:    dec("10"),
+		LongEntryPrice:    dec("50000"),
+		ShortEntryPrice:   dec("50100"),
 	}
 	ps.positions[p.ID] = p
 
@@ -1341,15 +1347,17 @@ func TestSynchronousReaction_PriceUpdateAfterRebalance(t *testing.T) {
 func TestSynchronousReaction_NoCascadeOnAutoClose(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-autoclose",
-		Symbol:          "BTC/USDT:USDT",
-		Status:          domain.PositionStatusOpen,
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
-		LongFilledQty:   dec("5"),
-		ShortFilledQty:  dec("5"),
-		LongEntryPrice:  dec("50000"),
-		ShortEntryPrice: dec("50100"),
+		ID:                "pos-autoclose",
+		Symbol:            "BTC/USDT:USDT",
+		Status:            domain.PositionStatusOpen,
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
+		LongFilledQty:     dec("5"),
+		ShortFilledQty:    dec("5"),
+		LongEntryPrice:    dec("50000"),
+		ShortEntryPrice:   dec("50100"),
 	}
 	ps.positions[p.ID] = p
 
@@ -1426,15 +1434,17 @@ func TestSynchronousReaction_NoCascadeOnAutoClose(t *testing.T) {
 func TestZeroFillExchange_NoCascadeOnRebalance(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-zerofill",
-		Symbol:          "BTC/USDT:USDT",
-		Status:          domain.PositionStatusOpen,
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
-		LongFilledQty:   dec("10"),
-		ShortFilledQty:  dec("10"),
-		LongEntryPrice:  dec("50000"),
-		ShortEntryPrice: dec("50100"),
+		ID:                "pos-zerofill",
+		Symbol:            "BTC/USDT:USDT",
+		Status:            domain.PositionStatusOpen,
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
+		LongFilledQty:     dec("10"),
+		ShortFilledQty:    dec("10"),
+		LongEntryPrice:    dec("50000"),
+		ShortEntryPrice:   dec("50100"),
 	}
 	ps.positions[p.ID] = p
 
@@ -1517,15 +1527,17 @@ func TestZeroFillExchange_NoCascadeOnRebalance(t *testing.T) {
 func TestZeroFillExchange_MultiStepNoCascade(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-multi-zerofill",
-		Symbol:          "BTC/USDT:USDT",
-		Status:          domain.PositionStatusOpen,
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
-		LongFilledQty:   dec("10"),
-		ShortFilledQty:  dec("10"),
-		LongEntryPrice:  dec("50000"),
-		ShortEntryPrice: dec("50100"),
+		ID:                "pos-multi-zerofill",
+		Symbol:            "BTC/USDT:USDT",
+		Status:            domain.PositionStatusOpen,
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
+		LongFilledQty:     dec("10"),
+		ShortFilledQty:    dec("10"),
+		LongEntryPrice:    dec("50000"),
+		ShortEntryPrice:   dec("50100"),
 	}
 	ps.positions[p.ID] = p
 
@@ -1923,13 +1935,15 @@ var _ base.PrivateExchange = (*mockFailingCreateExchange)(nil)
 func TestExecuteOpen_LongFailsShortSucceeds_RollsBackShort(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-open-rollback",
-		Symbol:          "SOPH/USDT:USDT",
-		Status:          domain.PositionStatusPending,
-		SizeType:        domain.SizeTypeQuantity,
-		RequestedSize:   dec("5"),
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
+		ID:                "pos-open-rollback",
+		Symbol:            "SOPH/USDT:USDT",
+		Status:            domain.PositionStatusPending,
+		SizeType:          domain.SizeTypeQuantity,
+		RequestedSize:     dec("5"),
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
 	}
 	ps.positions[p.ID] = p
 
@@ -1973,13 +1987,15 @@ func TestExecuteOpen_LongFailsShortSucceeds_RollsBackShort(t *testing.T) {
 func TestExecuteOpen_ShortFailsLongSucceeds_RollsBackLong(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-open-rollback-2",
-		Symbol:          "SOPH/USDT:USDT",
-		Status:          domain.PositionStatusPending,
-		SizeType:        domain.SizeTypeQuantity,
-		RequestedSize:   dec("5"),
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
+		ID:                "pos-open-rollback-2",
+		Symbol:            "SOPH/USDT:USDT",
+		Status:            domain.PositionStatusPending,
+		SizeType:          domain.SizeTypeQuantity,
+		RequestedSize:     dec("5"),
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
 	}
 	ps.positions[p.ID] = p
 
@@ -2023,13 +2039,15 @@ func TestExecuteOpen_ShortFailsLongSucceeds_RollsBackLong(t *testing.T) {
 func TestExecuteOpen_BothFail_NoRollback(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-open-both-fail",
-		Symbol:          "SOPH/USDT:USDT",
-		Status:          domain.PositionStatusPending,
-		SizeType:        domain.SizeTypeQuantity,
-		RequestedSize:   dec("5"),
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
+		ID:                "pos-open-both-fail",
+		Symbol:            "SOPH/USDT:USDT",
+		Status:            domain.PositionStatusPending,
+		SizeType:          domain.SizeTypeQuantity,
+		RequestedSize:     dec("5"),
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
 	}
 	ps.positions[p.ID] = p
 
@@ -2080,13 +2098,15 @@ func TestExecuteOpen_BothFail_NoRollback(t *testing.T) {
 func TestExecuteOpen_OrphanedLegDetectedViaFetchPosition(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
-		ID:              "pos-open-orphan",
-		Symbol:          "SOPH/USDT:USDT",
-		Status:          domain.PositionStatusPending,
-		SizeType:        domain.SizeTypeQuantity,
-		RequestedSize:   dec("5"),
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
+		ID:                "pos-open-orphan",
+		Symbol:            "SOPH/USDT:USDT",
+		Status:            domain.PositionStatusPending,
+		SizeType:          domain.SizeTypeQuantity,
+		RequestedSize:     dec("5"),
+		LongExchangeID:    "bybit",
+		LongCredentialID:  "cred-long",
+		ShortExchangeID:   "okx",
+		ShortCredentialID: "cred-short",
 	}
 	ps.positions[p.ID] = p
 

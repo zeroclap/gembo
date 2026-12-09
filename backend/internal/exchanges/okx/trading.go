@@ -11,6 +11,8 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/positionstream"
+	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 )
 
@@ -138,6 +140,11 @@ func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.Exchan
 
 // FetchPositions returns every open position of the account.
 func (c *Client) FetchPositions(ctx context.Context) ([]base.ExchangePosition, error) {
+	// Before CCXT loads them itself: the position stream and the other reads are
+	// loading the same markets (issue #42).
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		return nil, fmt.Errorf("okx fetch positions: %w", err)
+	}
 	positions, err := c.api.FetchPositions()
 	if err != nil {
 		return nil, fmt.Errorf("okx fetch positions: %w", err)
@@ -179,8 +186,12 @@ func (c *Client) TransferIsolatedMargin(ctx context.Context, symbol string, side
 	return nil
 }
 
-// Positions subscribes to real-time position updates via WatchPositions WebSocket.
-// Each emission is the full set of current positions on the exchange.
+// Positions subscribes to real-time position updates via WatchPositions, under
+// wsfeed (issue #68): each session is a fresh CCXT instance, and one that fails
+// or goes quiet is replaced, never reconnected. Each emission is the full set of
+// positions the venue's stream reports, which is not always all of them (see
+// positionstream), so the stream alone does not say what the account holds:
+// internal/pkg/positionfeed reads them over REST as well.
 func (c *Client) Positions(ctx context.Context) (<-chan []base.ExchangePosition, error) {
 	if !c.HasCredentials() {
 		return nil, fmt.Errorf("okx: credentials required for position watching")
@@ -191,52 +202,28 @@ func (c *Client) Positions(ctx context.Context) (<-chan []base.ExchangePosition,
 
 	go func() {
 		defer close(ch)
-		backoff := ccxtutil.InitialBackoff
-
-		for {
-			if ctx.Err() != nil {
-				return
-			}
-
-			positions, err := ccxtutil.WatchWithContext(ctx, func() ([]ccxt.Position, error) {
-				return c.api.WatchPositions()
-			})
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				if ccxtutil.IsRetryable(err) {
-					c.logger.Warn("watch positions error, retrying", "error", err, "backoff", backoff)
-					select {
-					case <-ctx.Done():
-						return
-					case <-time.After(backoff):
-					}
-					backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
-					continue
-				}
-				c.logger.Error("watch positions fatal error", "error", err)
-				return
-			}
-
-			backoff = ccxtutil.InitialBackoff
-
-			eps := make([]base.ExchangePosition, 0, len(positions))
-			for _, p := range positions {
-				c.logger.Debug("position update", "symbol", p.Symbol, "contracts", p.Contracts)
-				eps = append(eps, *base.MapPosition(p))
-			}
-
-			select {
-			case ch <- eps:
-			case <-ctx.Done():
-				return
-			}
+		if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+			return
 		}
+		positionstream.Run(ctx, c.logger.With("stream", positionstream.Name), c.wsTiming, &c.positionStats, c.openPositionSession, ch)
 	}()
 
 	return ch, nil
 }
+
+// openPositionSession is a session of the position stream on a fresh CCXT
+// instance. The markets must have been loaded.
+func (c *Client) openPositionSession() positionstream.Source {
+	api := c.newAPI()
+	api.SetMarketsFromExchange(&c.api.BaseExchange)
+	return positionstream.Source{
+		API:   &api.BaseExchange,
+		Watch: func() ([]ccxt.Position, error) { return api.WatchPositions() },
+	}
+}
+
+// PositionStream says what the sessions of the position stream have done.
+func (c *Client) PositionStream() wsfeed.Snapshot { return c.positionStats.Snapshot() }
 
 // Balances emits periodic account balance snapshots. The polling interval is
 // managed internally — callers simply read from the returned channel.

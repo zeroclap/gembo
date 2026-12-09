@@ -16,8 +16,18 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/hook"
+	"github.com/zeroclap/gembo/internal/pkg/positionfeed"
 	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
+)
+
+const (
+	// heartbeatEvery is how often each credential's position feed state is
+	// published. position-manager judges the state by its ages, so this only has
+	// to be well inside positionfeed.HeartbeatTTL.
+	heartbeatEvery = 5 * time.Second
+	// heartbeatWarnEvery is how often a failing heartbeat write is logged.
+	heartbeatWarnEvery = time.Minute
 )
 
 // Collector drives the private-data pipeline.
@@ -27,6 +37,13 @@ type Collector struct {
 	redis     *goredis.Client
 	emitter   hook.Emitter
 	logger    *slog.Logger
+
+	// publish sends a position event to a Redis channel, and setHeartbeat stores
+	// a credential's feed state. They are the Redis client's, except in tests.
+	publish        func(ctx context.Context, channel string, payload []byte) error
+	setHeartbeat   func(ctx context.Context, h positionfeed.Heartbeat) error
+	feedConfig     positionfeed.Config // zero: the defaults
+	heartbeatEvery time.Duration
 }
 
 // New creates a Collector.
@@ -43,6 +60,13 @@ func New(
 		redis:     rc,
 		emitter:   emitter,
 		logger:    logger,
+		publish: func(ctx context.Context, channel string, payload []byte) error {
+			return rc.Publish(ctx, channel, payload).Err()
+		},
+		setHeartbeat: func(ctx context.Context, h positionfeed.Heartbeat) error {
+			return positionfeed.Publish(ctx, rc, h)
+		},
+		heartbeatEvery: heartbeatEvery,
 	}
 }
 
@@ -92,7 +116,9 @@ func (c *Collector) loadCredentialExchanges(ctx context.Context) ([]credentialEx
 
 	clients := make([]credentialExchange, 0, len(creds))
 	for _, cred := range creds {
-		ex, err := exchanges.NewPrivateExchangeFromCredential(c.logger, cred, nil) // reads only
+		// The adapter's own logs, such as a stream session that failed or stalled
+		// (issue #68), name the credential: one venue can have many.
+		ex, err := exchanges.NewPrivateExchangeFromCredential(c.logger.With("credential_id", cred.ID), cred, nil) // reads only
 		if err != nil {
 			c.logger.Warn("skip unsupported credential",
 				"credential_id", cred.ID,
@@ -143,73 +169,106 @@ func (c *Collector) runExchange(ctx context.Context, client credentialExchange) 
 	return err
 }
 
+// positionLoop keeps one credential's positions: the venue's stream, replaced
+// when a session fails or stalls, and a REST read that backs it (see
+// internal/pkg/positionfeed), and publishes what both find as position events and
+// how recent they are as a heartbeat. position-manager acts on both, and holds
+// its automatic orders when the heartbeat is old or gone (issue #68).
 func (c *Collector) positionLoop(ctx context.Context, userID, credentialID, exchangeID string, ex base.PrivateExchange) error {
-	ch, err := ex.Positions(ctx)
-	if err != nil {
-		return fmt.Errorf("start position watcher for %s: %w", exchangeID, err)
-	}
-
-	c.logger.Info("position loop started",
+	logger := c.logger.With(
 		"exchange", exchangeID,
 		"user_id", userID,
 		"credential_id", credentialID,
 	)
+	feed := positionfeed.New(ex, logger, c.feedConfig)
 
+	logger.Info("position loop started")
+
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		err := feed.Run(ctx, func(ctx context.Context, u positionfeed.Update) {
+			c.publishPositions(ctx, logger, userID, credentialID, exchangeID, u)
+		})
+		if err != nil && ctx.Err() == nil {
+			return fmt.Errorf("start position watcher for %s: %w", exchangeID, err)
+		}
+		return err
+	})
+	g.Go(func() error {
+		return c.heartbeatLoop(ctx, logger, userID, credentialID, exchangeID, feed.State)
+	})
+
+	err := g.Wait()
+	if ctx.Err() != nil {
+		logger.Info("position loop shutting down")
+	}
+	return err
+}
+
+// publishPositions publishes one event for each position of u. A position of
+// zero contracts is a closed one, and the event says so.
+func (c *Collector) publishPositions(ctx context.Context, logger *slog.Logger, userID, credentialID, exchangeID string, u positionfeed.Update) {
+	for _, pos := range u.Positions {
+		payload, err := json.Marshal(positionEvent(userID, credentialID, exchangeID, pos, u))
+		if err != nil {
+			logger.Error("marshal position event", "error", err)
+			continue
+		}
+		if err := c.publish(ctx, rediskey.UserPositionStatePubSub(userID, exchangeID), payload); err != nil {
+			logger.Warn("publish position event",
+				"symbol", pos.Symbol,
+				"source", u.Source,
+				"error", err,
+			)
+		}
+	}
+}
+
+// positionEvent is the event for one position that u read.
+func positionEvent(userID, credentialID, exchangeID string, pos base.ExchangePosition, u positionfeed.Update) domain.ExchangePositionEvent {
+	return domain.ExchangePositionEvent{
+		UserID:            userID,
+		CredentialID:      credentialID,
+		ExchangeID:        exchangeID,
+		Symbol:            pos.Symbol,
+		Side:              pos.Side,
+		Contracts:         pos.Contracts,
+		EntryPrice:        pos.EntryPrice,
+		MarkPrice:         pos.MarkPrice,
+		LiquidationPrice:  pos.LiquidationPrice,
+		UnrealizedPnL:     pos.UnrealizedPnL,
+		Leverage:          pos.Leverage,
+		MarginMode:        pos.MarginMode,
+		Notional:          pos.Notional,
+		InitialMargin:     pos.InitialMargin,
+		MaintenanceMargin: pos.MaintenanceMargin,
+		MarginRatio:       pos.MarginRatio,
+		Collateral:        pos.Collateral,
+		AdlQuantile:       pos.AdlQuantile,
+		Timestamp:         u.At.UTC(),
+		Source:            string(u.Source),
+	}
+}
+
+// heartbeatLoop publishes the credential's feed state, now and then every
+// c.heartbeatEvery, until ctx is done. A failed write is logged once a minute:
+// the reader finds the heartbeat missing, which it takes for a stale feed.
+func (c *Collector) heartbeatLoop(ctx context.Context, logger *slog.Logger, userID, credentialID, exchangeID string, state func() positionfeed.State) error {
+	ticker := time.NewTicker(c.heartbeatEvery)
+	defer ticker.Stop()
+
+	var lastWarn time.Time
 	for {
+		now := time.Now()
+		h := positionfeed.NewHeartbeat(userID, credentialID, exchangeID, state(), now)
+		if err := c.setHeartbeat(ctx, h); err != nil && ctx.Err() == nil && now.Sub(lastWarn) >= heartbeatWarnEvery {
+			lastWarn = now
+			logger.Warn("publish position feed heartbeat", "error", err)
+		}
 		select {
 		case <-ctx.Done():
-			c.logger.Info("position loop shutting down",
-				"exchange", exchangeID,
-				"user_id", userID,
-				"credential_id", credentialID,
-			)
 			return ctx.Err()
-		case positions, ok := <-ch:
-			if !ok {
-				c.logger.Info("position channel closed",
-					"exchange", exchangeID,
-					"user_id", userID,
-					"credential_id", credentialID,
-				)
-				return nil
-			}
-			for _, pos := range positions {
-				event := domain.ExchangePositionEvent{
-					UserID:            userID,
-					CredentialID:      credentialID,
-					ExchangeID:        exchangeID,
-					Symbol:            pos.Symbol,
-					Side:              pos.Side,
-					Contracts:         pos.Contracts,
-					EntryPrice:        pos.EntryPrice,
-					MarkPrice:         pos.MarkPrice,
-					LiquidationPrice:  pos.LiquidationPrice,
-					UnrealizedPnL:     pos.UnrealizedPnL,
-					Leverage:          pos.Leverage,
-					MarginMode:        pos.MarginMode,
-					Notional:          pos.Notional,
-					InitialMargin:     pos.InitialMargin,
-					MaintenanceMargin: pos.MaintenanceMargin,
-					MarginRatio:       pos.MarginRatio,
-					Collateral:        pos.Collateral,
-					AdlQuantile:       pos.AdlQuantile,
-					Timestamp:         time.Now().UTC(),
-				}
-				payload, err := json.Marshal(event)
-				if err != nil {
-					c.logger.Error("marshal position event", "error", err)
-					continue
-				}
-				if err := c.redis.Publish(ctx, rediskey.UserPositionStatePubSub(userID, exchangeID), payload).Err(); err != nil {
-					c.logger.Warn("publish position event",
-						"exchange", exchangeID,
-						"user_id", userID,
-						"credential_id", credentialID,
-						"symbol", pos.Symbol,
-						"error", err,
-					)
-				}
-			}
+		case <-ticker.C:
 		}
 	}
 }

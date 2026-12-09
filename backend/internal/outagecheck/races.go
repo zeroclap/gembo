@@ -1,4 +1,4 @@
-package main
+package outagecheck
 
 import (
 	"errors"
@@ -15,8 +15,8 @@ var guardedFrames = []string{"LoadMarkets", "SetMarkets", "CalculateWsBackoffDel
 
 const modulePrefix = "github.com/zeroclap/gembo/"
 
-// goraceLogPath returns the log_path set in a GORACE value.
-func goraceLogPath(gorace string) string {
+// GoraceLogPath returns the log_path set in a GORACE value.
+func GoraceLogPath(gorace string) string {
 	for _, field := range strings.Fields(gorace) {
 		if path, ok := strings.CutPrefix(field, "log_path="); ok {
 			return path
@@ -25,9 +25,9 @@ func goraceLogPath(gorace string) string {
 	return ""
 }
 
-// readRaceLog returns the reports the race detector wrote for this process. It
+// ReadRaceLog returns the reports the race detector wrote for this process. It
 // writes none to a file that was never created.
-func readRaceLog(logPath string, pid int) ([]string, error) {
+func ReadRaceLog(logPath string, pid int) ([]string, error) {
 	data, err := os.ReadFile(fmt.Sprintf("%s.%d", logPath, pid))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -102,13 +102,15 @@ func guarded(stacks [][]string) bool {
 	return false
 }
 
-type raceSummary struct {
-	total, guarded int
+// RaceSummary counts the reports of a run.
+type RaceSummary struct {
+	Total, Guarded int
 	pairs          map[string]int // "access <-> access", with GUARDED in front of those
 }
 
-func summarizeRaces(reports []string) raceSummary {
-	s := raceSummary{total: len(reports), pairs: make(map[string]int)}
+// SummarizeRaces counts reports, and how many of them are guarded.
+func SummarizeRaces(reports []string) RaceSummary {
+	s := RaceSummary{Total: len(reports), pairs: make(map[string]int)}
 	short := strings.NewReplacer("github.com/ccxt/ccxt/go/v4/pro.", "pro.", "github.com/ccxt/ccxt/go/v4.", "", modulePrefix, "")
 	for _, report := range reports {
 		stacks := accessStacks(report)
@@ -119,7 +121,7 @@ func summarizeRaces(reports []string) raceSummary {
 		slices.Sort(tops)
 		pair := strings.Join(tops, " <-> ")
 		if guarded(stacks) {
-			s.guarded++
+			s.Guarded++
 			pair = "GUARDED " + pair
 		}
 		s.pairs[pair]++
@@ -127,9 +129,9 @@ func summarizeRaces(reports []string) raceSummary {
 	return s
 }
 
-func (s raceSummary) String() string {
+func (s RaceSummary) String() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "races: %d reports, %d guarded\n", s.total, s.guarded)
+	fmt.Fprintf(&b, "races: %d reports, %d guarded\n", s.Total, s.Guarded)
 	pairs := make([]string, 0, len(s.pairs))
 	for pair := range s.pairs {
 		pairs = append(pairs, pair)

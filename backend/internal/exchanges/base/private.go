@@ -8,6 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
 
 // ExchangePosition represents the current state of a position on an exchange.
@@ -73,6 +74,17 @@ type TradeQuery struct {
 	// Since is the earliest trade wanted. Binance and Bybit answer for the seven
 	// days from it, so it must be less than that before the trades.
 	Since time.Time
+}
+
+// PositionStreamReporter is implemented by an adapter whose position stream runs
+// under wsfeed (issue #68). A caller that wants to know how the stream is doing
+// asks for it by type assertion: an adapter, or a test fake, without it is one
+// whose stream has nothing to report.
+type PositionStreamReporter interface {
+	// PositionStream says what the sessions of the stream that Positions
+	// started have done: how many there were, when the current one opened its
+	// socket, when anything was last delivered, and why the last one ended.
+	PositionStream() wsfeed.Snapshot
 }
 
 // PrivateExchange extends Exchange with all authenticated capabilities.
