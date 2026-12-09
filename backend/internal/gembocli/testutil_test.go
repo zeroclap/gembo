@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -107,10 +108,14 @@ func (f *fakeAPI) askedFor(method, prefix string) []recorded {
 	return out
 }
 
+// apiNow is the time on the fake API's clock. It is not the test machine's, so
+// that an age worked out from the wrong clock shows.
+var apiNow = time.Date(2020, 3, 1, 10, 0, 0, 0, time.UTC)
+
 func reply(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "error": nil, "ts": "2026-12-06T10:00:00Z"})
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "error": nil, "ts": apiNow.Format(time.RFC3339)})
 }
 
 func fail(w http.ResponseWriter, status int, code, message string, details ...ErrorDetail) {
@@ -119,7 +124,7 @@ func fail(w http.ResponseWriter, status int, code, message string, details ...Er
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"data":  nil,
 		"error": map[string]any{"code": code, "message": message, "details": details},
-		"ts":    "2026-12-06T10:00:00Z",
+		"ts":    apiNow.Format(time.RFC3339),
 	})
 }
 

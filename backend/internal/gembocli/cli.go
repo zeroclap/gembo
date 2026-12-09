@@ -279,6 +279,15 @@ func (a *app) call(ctx context.Context, method, path string, query url.Values, i
 	return c.call(ctx, method, path, query, in)
 }
 
+// callAt is call with the API's time of its reply.
+func (a *app) callAt(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
+	c, err := a.api(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return c.callAt(ctx, method, path, query, in)
+}
+
 // emit prints data as JSON, for -json.
 func (a *app) emit(v any) error {
 	raw, err := json.Marshal(v)

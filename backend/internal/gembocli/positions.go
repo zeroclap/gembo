@@ -477,7 +477,7 @@ func (a *app) list(ctx context.Context, args []string) error {
 	if symbol != "" {
 		query.Set("symbol", symbol)
 	}
-	raw, err := a.call(ctx, http.MethodGet, "/v1/positions", query, nil)
+	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/positions", query, nil)
 	if err != nil {
 		return err
 	}
@@ -494,9 +494,13 @@ func (a *app) list(ctx context.Context, args []string) error {
 	}
 	var out bytes.Buffer
 	tw := newTable(&out)
-	tw.row("ID\tSTATUS\tTYPE\tSYMBOL\tLONG\tSHORT\tFILLED LONG/SHORT (BASE)\tCREATED")
+	tw.row("ID\tSTATUS\tCLOSING FOR\tTYPE\tSYMBOL\tLONG\tSHORT\tFILLED LONG/SHORT (BASE)\tCREATED")
 	for _, p := range ps {
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s/%s\t%s", clean(p.ID), p.Status, p.ArbitrageType,
+		closing := "-"
+		if p.Status == domain.PositionStatusClosing {
+			closing = closingFor(p, now).String()
+		}
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s/%s\t%s", clean(p.ID), p.Status, closing, p.ArbitrageType,
 			clean(p.Symbol), clean(p.LongExchangeID), clean(p.ShortExchangeID),
 			p.LongFilledBaseQty, p.ShortFilledBaseQty, ts(p.CreatedAt))
 	}
@@ -527,7 +531,7 @@ func (a *app) show(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	posRaw, err := a.call(ctx, http.MethodGet, positionPath(id, ""), nil, nil)
+	posRaw, now, err := a.callAt(ctx, http.MethodGet, positionPath(id, ""), nil, nil)
 	if err != nil {
 		return err
 	}
@@ -547,14 +551,19 @@ func (a *app) show(ctx context.Context, args []string) error {
 		return fmt.Errorf("read orders: %w", err)
 	}
 	var out bytes.Buffer
-	renderPosition(&out, p, orders)
+	renderPosition(&out, p, orders, now)
 	a.write(out.Bytes())
 	return nil
 }
 
-func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.ExchangeOrder) {
+// renderPosition writes a position as of now, the API's time of reading it.
+func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.ExchangeOrder, now time.Time) {
 	fmt.Fprintf(out, "Position %s\n", clean(p.ID))
-	fmt.Fprintf(out, "  status      %s (%s arbitrage)\n", p.Status, p.ArbitrageType)
+	status := string(p.Status)
+	if p.Status == domain.PositionStatusClosing {
+		status = closingFor(p, now).describe(staleAfterDefault)
+	}
+	fmt.Fprintf(out, "  status      %s (%s arbitrage)\n", status, p.ArbitrageType)
 	fmt.Fprintf(out, "  symbol      %s\n", clean(p.Symbol))
 	fmt.Fprintf(out, "  requested   %s (%s), base quantity %s; step %d of %d\n",
 		p.RequestedSize, p.SizeType, dec(p.RequestedBaseQty), p.StepsCompleted, p.StepsTotal)
@@ -603,7 +612,7 @@ func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.Exchan
 }
 
 func (a *app) closePosition(ctx context.Context, args []string) error {
-	fs := a.flags("positions close", "gembo positions close ID", "Ask position-manager to close a position with reduce-only orders on both legs.\nThe position becomes closing; follow it with positions show.\n")
+	fs := a.flags("positions close", "gembo positions close ID", "Ask position-manager to close a position with reduce-only orders on both legs.\nThe position becomes closing; follow it with positions show. One that is already\nclosing takes no second close: the command fails and says for how long it has been.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -614,7 +623,7 @@ func (a *app) closePosition(ctx context.Context, args []string) error {
 	}
 	raw, err := a.requestClose(ctx, id)
 	if err != nil {
-		return err
+		return a.explainRefusedClose(ctx, id, err)
 	}
 	if a.asJSON {
 		return a.emit(raw)
