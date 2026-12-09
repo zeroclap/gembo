@@ -1,0 +1,330 @@
+package gembocli
+
+// The types the API's replies are read into (issue #114). They are the CLI's
+// own: the CLI is a client of the API and links none of the backend's code, so
+// each type holds only the fields a command reads, under the JSON name the API
+// writes them with. A field the API adds is ignored until a command needs it;
+// when one does, it is added here with the same name and type the backend's
+// internal/domain gives it.
+//
+// Nothing here is checked by the compiler against the backend. The backend's
+// own tests do it, in internal/service/api: gembocli_contract_test.go runs the
+// built CLI against the real handlers, and gembocli_wire_test.go compares this
+// file's JSON names, types and constants with internal/domain's, and fails on
+// one that has no counterpart. Add a field or a constant here only with the
+// name, type and value the backend writes, and do not rename one without
+// changing the API.
+
+import (
+	"time"
+
+	"github.com/shopspring/decimal"
+)
+
+// CloseNotSentNote starts the error message of a position whose close was not
+// sent and that is therefore still held. position-manager writes it and this
+// command line reads it.
+const CloseNotSentNote = "close not sent: "
+
+// PositionStatus is the lifecycle state of a position.
+type PositionStatus string
+
+const (
+	PositionStatusPending       PositionStatus = "pending"
+	PositionStatusOpening       PositionStatus = "opening"
+	PositionStatusOpen          PositionStatus = "open"
+	PositionStatusPartiallyOpen PositionStatus = "partially_open"
+	PositionStatusClosing       PositionStatus = "closing"
+	PositionStatusClosed        PositionStatus = "closed"
+	PositionStatusFailed        PositionStatus = "failed"
+)
+
+// CloseReason says why a position was closed.
+type CloseReason string
+
+// CloseReasonFailed means not closed: a close or a rollback did not complete,
+// and the position is still held.
+const CloseReasonFailed CloseReason = "close_failed"
+
+// SizeType says how the size of a position is given.
+type SizeType string
+
+const (
+	SizeTypePrice    SizeType = "price"
+	SizeTypeQuantity SizeType = "quantity"
+)
+
+// StopReason says why stepped execution stopped before all its steps.
+type StopReason string
+
+// StopReasonNone is the empty reason: all the steps completed.
+const StopReasonNone StopReason = ""
+
+// ArbitrageType is the strategy of a position.
+type ArbitrageType string
+
+// ArbitrageTypeSpread is a cross-exchange spread position; any other is funding.
+const ArbitrageTypeSpread ArbitrageType = "spread"
+
+// Position is what GET /v1/positions and /v1/positions/{id} serve.
+type Position struct {
+	ID               string          `json:"id"`
+	Symbol           string          `json:"symbol"`
+	Status           PositionStatus  `json:"status"`
+	SizeType         SizeType        `json:"size_type"`
+	RequestedSize    decimal.Decimal `json:"requested_size"`
+	RequestedBaseQty decimal.Decimal `json:"requested_base_qty"`
+
+	ArbitrageType     ArbitrageType   `json:"arbitrage_type"`
+	EntrySpreadPct    decimal.Decimal `json:"entry_spread_pct"`
+	TargetSpreadPct   decimal.Decimal `json:"target_spread_pct"`
+	StopLossSpreadPct decimal.Decimal `json:"stop_loss_spread_pct"`
+	MaxHoldDuration   int64           `json:"max_hold_duration"` // seconds; 0 = no limit
+
+	StepsCompleted int        `json:"steps_completed"`
+	StepsTotal     int        `json:"steps_total"` // 0 = single-shot
+	StopReason     StopReason `json:"stop_reason"`
+
+	LongExchangeID    string          `json:"long_exchange_id"`
+	LongCredentialID  string          `json:"long_credential_id"`
+	LongEntryPrice    decimal.Decimal `json:"long_entry_price"`
+	LongFilledBaseQty decimal.Decimal `json:"long_filled_base_qty"`
+	LongEntryFees     decimal.Decimal `json:"long_entry_fees"`
+
+	ShortExchangeID    string          `json:"short_exchange_id"`
+	ShortCredentialID  string          `json:"short_credential_id"`
+	ShortEntryPrice    decimal.Decimal `json:"short_entry_price"`
+	ShortFilledBaseQty decimal.Decimal `json:"short_filled_base_qty"`
+	ShortEntryFees     decimal.Decimal `json:"short_entry_fees"`
+
+	LongExitPrice  decimal.Decimal `json:"long_exit_price"`
+	LongCloseFees  decimal.Decimal `json:"long_close_fees"`
+	ShortExitPrice decimal.Decimal `json:"short_exit_price"`
+	ShortCloseFees decimal.Decimal `json:"short_close_fees"`
+
+	LongMarkPrice         decimal.Decimal `json:"long_mark_price"`
+	ShortMarkPrice        decimal.Decimal `json:"short_mark_price"`
+	LongUnrealizedPnL     decimal.Decimal `json:"long_unrealized_pnl"`
+	ShortUnrealizedPnL    decimal.Decimal `json:"short_unrealized_pnl"`
+	TotalFundingPnL       decimal.Decimal `json:"total_funding_pnl"`
+	LongLiquidationPrice  decimal.Decimal `json:"long_liquidation_price"`
+	ShortLiquidationPrice decimal.Decimal `json:"short_liquidation_price"`
+
+	CloseReason  CloseReason `json:"close_reason,omitempty"`
+	ErrorMessage string      `json:"error_message,omitempty"`
+
+	CreatedAt time.Time  `json:"created_at"`
+	OpenedAt  *time.Time `json:"opened_at,omitempty"`
+	ClosedAt  *time.Time `json:"closed_at,omitempty"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// ExchangeOrder is one order of a position, from GET /v1/positions/{id}/orders.
+type ExchangeOrder struct {
+	ExchangeID       string          `json:"exchange_id"`
+	Side             string          `json:"side"`   // "buy" or "sell"
+	Leg              string          `json:"leg"`    // "long" or "short"
+	Action           string          `json:"action"` // "open" or "close"
+	RequestedBaseQty decimal.Decimal `json:"requested_base_qty"`
+	FilledBaseQty    decimal.Decimal `json:"filled_base_qty"`
+	AveragePrice     decimal.Decimal `json:"average_price"`
+	FeeCost          decimal.Decimal `json:"fee_cost"`
+	Status           string          `json:"status"`
+	CreatedAt        time.Time       `json:"created_at"`
+}
+
+// Fill is one execution of an order, as the venue's own trade list reports it.
+type Fill struct {
+	OrderID     string          `json:"order_id,omitempty"` // empty: an order Gembo did not send
+	ExchangeID  string          `json:"exchange_id"`
+	TradeID     string          `json:"trade_id"`
+	Side        string          `json:"side"`
+	Leg         string          `json:"leg"`
+	Action      string          `json:"action"`
+	Price       decimal.Decimal `json:"price"`
+	Qty         decimal.Decimal `json:"qty"` // contracts
+	FeeCost     decimal.Decimal `json:"fee_cost"`
+	FeeCurrency string          `json:"fee_currency"`
+	Liquidity   string          `json:"liquidity"` // "maker", "taker" or "" when not stated
+	FilledAt    time.Time       `json:"filled_at"`
+}
+
+// LegPnL is what one leg of a position has realized.
+type LegPnL struct {
+	ExchangeID      string                     `json:"exchange_id"`
+	OpenedBaseQty   decimal.Decimal            `json:"opened_base_qty"`
+	ClosedBaseQty   decimal.Decimal            `json:"closed_base_qty"`
+	EntryPrice      decimal.Decimal            `json:"entry_price"`
+	ExitPrice       decimal.Decimal            `json:"exit_price"`
+	PricePnL        decimal.Decimal            `json:"price_pnl"`
+	Funding         decimal.Decimal            `json:"funding"` // positive = received
+	Fees            decimal.Decimal            `json:"fees"`    // positive = paid
+	Net             decimal.Decimal            `json:"net"`
+	UnconvertedFees map[string]decimal.Decimal `json:"unconverted_fees,omitempty"`
+}
+
+// LegSlippage is how one leg's opening fills compare with the quote the
+// opportunity showed. Positive means worse than the quote.
+type LegSlippage struct {
+	ExpectedPrice decimal.Decimal `json:"expected_price"`
+	FilledPrice   decimal.Decimal `json:"filled_price"`
+	SlippagePct   decimal.Decimal `json:"slippage_pct"`
+	SlippageCost  decimal.Decimal `json:"slippage_cost"`
+}
+
+// ExpectedPnL is what the opportunity snapshot taken at open promised, beside
+// what was filled.
+type ExpectedPnL struct {
+	EntrySpreadPct       decimal.Decimal  `json:"entry_spread_pct"`
+	FilledEntrySpreadPct decimal.Decimal  `json:"filled_entry_spread_pct"`
+	Long                 LegSlippage      `json:"long"`
+	Short                LegSlippage      `json:"short"`
+	Funding              *decimal.Decimal `json:"funding,omitempty"` // nil: the snapshot holds no rates
+	FundingSettlements   int              `json:"funding_settlements"`
+	FundingRecorded      int              `json:"funding_recorded"`
+	Fees                 decimal.Decimal  `json:"fees"`
+}
+
+// PositionPnL is a position's realized P&L.
+type PositionPnL struct {
+	PositionID   string          `json:"position_id"`
+	Symbol       string          `json:"symbol"`
+	Strategy     ArbitrageType   `json:"strategy"`
+	Status       PositionStatus  `json:"status"`
+	Currency     string          `json:"currency"`
+	Long         LegPnL          `json:"long"`
+	Short        LegPnL          `json:"short"`
+	PricePnL     decimal.Decimal `json:"price_pnl"`
+	Funding      decimal.Decimal `json:"funding"`
+	Fees         decimal.Decimal `json:"fees"`
+	Net          decimal.Decimal `json:"net"`
+	Complete     bool            `json:"complete"`
+	Issues       []string        `json:"issues,omitempty"`
+	Expected     *ExpectedPnL    `json:"expected,omitempty"`
+	ExpectedNote string          `json:"expected_note,omitempty"`
+	ComputedAt   time.Time       `json:"computed_at"`
+}
+
+// PnLTotal is the sum of the P&L entries that share a key and a currency.
+type PnLTotal struct {
+	Key      string          `json:"key,omitempty"`
+	Currency string          `json:"currency"`
+	PricePnL decimal.Decimal `json:"price_pnl"`
+	Funding  decimal.Decimal `json:"funding"`
+	Fees     decimal.Decimal `json:"fees"`
+	Net      decimal.Decimal `json:"net"`
+}
+
+// PnLSummary adds up a user's positions by UTC day, venue and strategy.
+type PnLSummary struct {
+	From        string     `json:"from,omitempty"`
+	To          string     `json:"to,omitempty"`
+	Total       []PnLTotal `json:"total"`
+	ByDay       []PnLTotal `json:"by_day"`
+	ByVenue     []PnLTotal `json:"by_venue"`
+	ByStrategy  []PnLTotal `json:"by_strategy"`
+	Incomplete  []string   `json:"incomplete,omitempty"`
+	NotComputed []string   `json:"not_computed,omitempty"`
+}
+
+// ReconcileStatus is the verdict of a comparison with a venue's ledger.
+type ReconcileStatus string
+
+const (
+	ReconcileMatches    ReconcileStatus = "matches"
+	ReconcileDiffers    ReconcileStatus = "differs"
+	ReconcileIncomplete ReconcileStatus = "incomplete"
+)
+
+// ReconcilePart compares one part of a P&L as Gembo computed it with what the
+// venue's ledger says.
+type ReconcilePart struct {
+	Part       string          `json:"part"`
+	Gembo      decimal.Decimal `json:"gembo"`
+	Ledger     decimal.Decimal `json:"ledger"`
+	Difference decimal.Decimal `json:"difference"` // gembo - ledger
+	Tolerance  decimal.Decimal `json:"tolerance"`
+	Within     bool            `json:"within"`
+}
+
+// LedgerEntry is a row of a venue's own account ledger.
+type LedgerEntry struct {
+	Key      string          `json:"key"`
+	Type     string          `json:"type"`
+	Symbol   string          `json:"symbol"`
+	Currency string          `json:"currency"`
+	Change   decimal.Decimal `json:"change"`
+	PricePnL decimal.Decimal `json:"price_pnl"`
+	Funding  decimal.Decimal `json:"funding"`
+	Fee      decimal.Decimal `json:"fee"`
+	OrderID  string          `json:"order_id,omitempty"`
+	TradeID  string          `json:"trade_id,omitempty"`
+	At       time.Time       `json:"at"`
+}
+
+// MatchedEntry is a ledger row that belongs to a position, and how it was
+// matched to it.
+type MatchedEntry struct {
+	LedgerEntry
+	MatchedBy string `json:"matched_by"`
+	Leg       string `json:"leg"`
+}
+
+// LegReconciliation is one leg of a position against its venue's ledger.
+type LegReconciliation struct {
+	Leg        string          `json:"leg"`
+	ExchangeID string          `json:"exchange_id"`
+	Entries    int             `json:"entries"`
+	Parts      []ReconcilePart `json:"parts"`
+}
+
+// PositionReconciliation compares a position's P&L with the venues' ledgers.
+type PositionReconciliation struct {
+	PositionID string              `json:"position_id"`
+	Symbol     string              `json:"symbol"`
+	Status     ReconcileStatus     `json:"status"`
+	Currency   string              `json:"currency"`
+	Legs       []LegReconciliation `json:"legs"`
+	Net        ReconcilePart       `json:"net"`
+	Issues     []string            `json:"issues,omitempty"`
+	Notes      []string            `json:"notes,omitempty"`
+	Entries    []MatchedEntry      `json:"entries"`
+	ComputedAt time.Time           `json:"computed_at"`
+}
+
+// EquitySnapshot is the balance of one credential at a point in time.
+type EquitySnapshot struct {
+	TakenAt time.Time       `json:"taken_at"`
+	Total   decimal.Decimal `json:"total"`
+}
+
+// AccountReconciliation compares the change of one credential's equity over a
+// period with the P&L of the positions that traded on it.
+type AccountReconciliation struct {
+	CredentialID   string          `json:"credential_id"`
+	ExchangeID     string          `json:"exchange_id"`
+	Currency       string          `json:"currency"`
+	From           *EquitySnapshot `json:"from,omitempty"`
+	To             *EquitySnapshot `json:"to,omitempty"`
+	EquityChange   decimal.Decimal `json:"equity_change"`
+	PositionNet    decimal.Decimal `json:"position_net"`
+	Unowned        decimal.Decimal `json:"unowned"`
+	Unexplained    decimal.Decimal `json:"unexplained"`
+	Tolerance      decimal.Decimal `json:"tolerance"`
+	Status         ReconcileStatus `json:"status"`
+	Issues         []string        `json:"issues,omitempty"`
+	UnownedEntries []LedgerEntry   `json:"unowned_entries"`
+}
+
+// LedgerReconciliation is the whole report for a period: every credential that
+// traded, and every position that does not match its ledger.
+type LedgerReconciliation struct {
+	From       string                   `json:"from,omitempty"`
+	To         string                   `json:"to,omitempty"`
+	Accounts   []AccountReconciliation  `json:"accounts"`
+	Positions  []PositionReconciliation `json:"positions"`
+	Matching   int                      `json:"matching"`
+	Differing  int                      `json:"differing"`
+	Incomplete int                      `json:"incomplete"`
+	ComputedAt time.Time                `json:"computed_at"`
+}

@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // guardRefusals are the guards under which position-manager would only fail a
@@ -110,7 +108,7 @@ func TestOpenStillCreatesForADryRunOrAnUnreadableGuard(t *testing.T) {
 
 func TestCloseFailsWhenTheModeSendsNothing(t *testing.T) {
 	for _, mode := range []string{"off", "dry_run"} {
-		f := positionsAPI(t, domain.PositionStatusOpen)
+		f := positionsAPI(t, PositionStatusOpen)
 		f.onData("GET /v1/order-guard", http.StatusOK, guardData(mode, false))
 
 		r := f.run("", "positions", "close", "pos-a")
@@ -126,7 +124,7 @@ func TestCloseFailsWhenTheModeSendsNothing(t *testing.T) {
 
 func TestFlattenFailsWhenTheModeSendsNothing(t *testing.T) {
 	for _, mode := range []string{"off", "dry_run"} {
-		f := positionsAPI(t, domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen, domain.PositionStatusClosing)
+		f := positionsAPI(t, PositionStatusOpen, PositionStatusPartiallyOpen, PositionStatusClosing)
 		f.onData("GET /v1/order-guard", http.StatusOK, guardData(mode, false))
 
 		r := f.run("y\n", "flatten")
@@ -158,7 +156,7 @@ func TestFlattenFailsWhenTheModeSendsNothing(t *testing.T) {
 
 // A kill switch never holds a close back.
 func TestAHaltDoesNotFailAClose(t *testing.T) {
-	f := positionsAPI(t, domain.PositionStatusOpen)
+	f := positionsAPI(t, PositionStatusOpen)
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", true))
 	wantCode(t, f.run("", "positions", "close", "pos-a"), 0)
 	wantCode(t, f.run("", "flatten", "-yes"), 0)
@@ -166,7 +164,7 @@ func TestAHaltDoesNotFailAClose(t *testing.T) {
 
 // Not knowing the mode is said, and stands in the way of nothing.
 func TestAnUnknownModeDoesNotStopAClose(t *testing.T) {
-	f := positionsAPI(t, domain.PositionStatusOpen)
+	f := positionsAPI(t, PositionStatusOpen)
 	f.on("GET /v1/order-guard", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "order_guard_unavailable", "needs a database")
 	})
@@ -186,8 +184,8 @@ func TestShowCountsStepsOnlyForASteppedOpen(t *testing.T) {
 		want  bool
 	}{{0, false}, {1, false}, {3, true}} {
 		f := newFakeAPI(t)
-		f.onData("GET /v1/positions/pos-1", http.StatusOK, domain.Position{ID: "pos-1", Status: domain.PositionStatusOpen, StepsTotal: tc.total})
-		f.onData("GET /v1/positions/pos-1/orders", http.StatusOK, []domain.ExchangeOrder{})
+		f.onData("GET /v1/positions/pos-1", http.StatusOK, Position{ID: "pos-1", Status: PositionStatusOpen, StepsTotal: tc.total})
+		f.onData("GET /v1/positions/pos-1/orders", http.StatusOK, []ExchangeOrder{})
 		r := f.run("", "positions", "show", "pos-1")
 		wantCode(t, r, 0)
 		if got := strings.Contains(r.stdout, "step 0 of"); got != tc.want {
@@ -198,11 +196,11 @@ func TestShowCountsStepsOnlyForASteppedOpen(t *testing.T) {
 
 func TestShowDoesNotCallAFailedCloseClosed(t *testing.T) {
 	f := newFakeAPI(t)
-	f.onData("GET /v1/positions/pos-1", http.StatusOK, domain.Position{
-		ID: "pos-1", Status: domain.PositionStatusPartiallyOpen,
-		CloseReason: domain.CloseReasonFailed, ErrorMessage: "close failed: short leg: the venue says no",
+	f.onData("GET /v1/positions/pos-1", http.StatusOK, Position{
+		ID: "pos-1", Status: PositionStatusPartiallyOpen,
+		CloseReason: CloseReasonFailed, ErrorMessage: "close failed: short leg: the venue says no",
 	})
-	f.onData("GET /v1/positions/pos-1/orders", http.StatusOK, []domain.ExchangeOrder{})
+	f.onData("GET /v1/positions/pos-1/orders", http.StatusOK, []ExchangeOrder{})
 	r := f.run("", "positions", "show", "pos-1")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "partially_open", "close failed: short leg")

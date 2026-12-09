@@ -1,0 +1,215 @@
+package api
+
+// The CLI reads this API's replies into types of its own, in
+// cli/internal/gembocli/wire.go, and not into internal/domain's (issue #114).
+// The two are checked against each other here: the compiler cannot, because the
+// backend must not import the CLI and the CLI must not import the backend. This
+// holds the part of the contract that no command run covers: a JSON name, a
+// type or a status value that the backend changes and that a command reads only
+// on a path the real handlers do not exercise in a test, such as the P&L
+// commands.
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+// wireTypes pairs each struct of wire.go with the domain type the API writes it
+// from. A struct that is not here fails the test, so that a new wire type
+// cannot be added without saying what it is read from.
+var wireTypes = map[string]reflect.Type{
+	"Position":               reflect.TypeFor[domain.Position](),
+	"ExchangeOrder":          reflect.TypeFor[domain.ExchangeOrder](),
+	"Fill":                   reflect.TypeFor[domain.Fill](),
+	"LegPnL":                 reflect.TypeFor[domain.LegPnL](),
+	"LegSlippage":            reflect.TypeFor[domain.LegSlippage](),
+	"ExpectedPnL":            reflect.TypeFor[domain.ExpectedPnL](),
+	"PositionPnL":            reflect.TypeFor[domain.PositionPnL](),
+	"PnLTotal":               reflect.TypeFor[domain.PnLTotal](),
+	"PnLSummary":             reflect.TypeFor[domain.PnLSummary](),
+	"ReconcilePart":          reflect.TypeFor[domain.ReconcilePart](),
+	"LedgerEntry":            reflect.TypeFor[domain.LedgerEntry](),
+	"MatchedEntry":           reflect.TypeFor[domain.MatchedEntry](),
+	"LegReconciliation":      reflect.TypeFor[domain.LegReconciliation](),
+	"PositionReconciliation": reflect.TypeFor[domain.PositionReconciliation](),
+	"EquitySnapshot":         reflect.TypeFor[domain.EquitySnapshot](),
+	"AccountReconciliation":  reflect.TypeFor[domain.AccountReconciliation](),
+	"LedgerReconciliation":   reflect.TypeFor[domain.LedgerReconciliation](),
+}
+
+// wireConstants pairs each constant of wire.go with the value the backend writes.
+var wireConstants = map[string]string{
+	"CloseNotSentNote":            domain.CloseNotSentNote,
+	"PositionStatusPending":       string(domain.PositionStatusPending),
+	"PositionStatusOpening":       string(domain.PositionStatusOpening),
+	"PositionStatusOpen":          string(domain.PositionStatusOpen),
+	"PositionStatusPartiallyOpen": string(domain.PositionStatusPartiallyOpen),
+	"PositionStatusClosing":       string(domain.PositionStatusClosing),
+	"PositionStatusClosed":        string(domain.PositionStatusClosed),
+	"PositionStatusFailed":        string(domain.PositionStatusFailed),
+	"CloseReasonFailed":           string(domain.CloseReasonFailed),
+	"SizeTypePrice":               string(domain.SizeTypePrice),
+	"SizeTypeQuantity":            string(domain.SizeTypeQuantity),
+	"StopReasonNone":              string(domain.StopReasonNone),
+	"ArbitrageTypeSpread":         string(domain.ArbitrageTypeSpread),
+	"ReconcileMatches":            string(domain.ReconcileMatches),
+	"ReconcileDiffers":            string(domain.ReconcileDiffers),
+	"ReconcileIncomplete":         string(domain.ReconcileIncomplete),
+}
+
+// wireSource parses wire.go, or skips the test when the checkout has no CLI.
+func wireSource(t *testing.T) *ast.File {
+	t.Helper()
+	module, err := filepath.Abs(gemboCLIModule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(module, "internal", "gembocli", "wire.go")
+	if _, err := os.Stat(path); err != nil {
+		if _, modErr := os.Stat(filepath.Join(module, "go.mod")); os.IsNotExist(modErr) {
+			t.Skip("there is no cli module at " + module)
+		}
+		t.Fatal(err)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// jsonName is the key of a struct tag's json option, "" for none or "-".
+func jsonName(tag string) string {
+	name, _, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ",")
+	if name == "-" {
+		return ""
+	}
+	return name
+}
+
+// sameType compares the type a wire field is declared with, as written in
+// wire.go, with the domain field's. The CLI names a type as the backend does
+// without its package, and reads a named string, such as an order side, as a
+// plain string where it never compares it with a value.
+func sameType(wire string, domainType reflect.Type) bool {
+	if wire == strings.ReplaceAll(domainType.String(), "domain.", "") {
+		return true
+	}
+	return wire == "string" && domainType.Kind() == reflect.String
+}
+
+func TestGemboCLIWireTypesMatchTheDomain(t *testing.T) {
+	file := wireSource(t)
+	seen := map[string]bool{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			ts := spec.(*ast.TypeSpec)
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			name := ts.Name.Name
+			seen[name] = true
+			dt, ok := wireTypes[name]
+			if !ok {
+				t.Errorf("wire.go declares struct %s, which is not paired with a domain type in wireTypes", name)
+				continue
+			}
+			byJSON := map[string]reflect.StructField{}
+			embedded := map[string]bool{}
+			for i := range dt.NumField() {
+				f := dt.Field(i)
+				if f.Anonymous {
+					embedded[f.Type.Name()] = true
+				}
+				if n := jsonName(string(f.Tag)); n != "" {
+					byJSON[n] = f
+				}
+			}
+			for _, field := range st.Fields.List {
+				wireType := types.ExprString(field.Type)
+				if len(field.Names) == 0 {
+					if !embedded[wireType] {
+						t.Errorf("%s embeds %s, and domain.%s does not", name, wireType, dt.Name())
+					}
+					continue
+				}
+				if field.Tag == nil {
+					t.Errorf("%s.%s has no json tag", name, field.Names[0].Name)
+					continue
+				}
+				tag, _ := strconv.Unquote(field.Tag.Value)
+				key := jsonName(tag)
+				df, ok := byJSON[key]
+				switch {
+				case key == "":
+					t.Errorf("%s.%s has no json name", name, field.Names[0].Name)
+				case !ok:
+					t.Errorf("%s.%s reads %q, which domain.%s does not write", name, field.Names[0].Name, key, dt.Name())
+				case !sameType(wireType, df.Type):
+					t.Errorf("%s.%s (%q) is %s, and domain.%s.%s is %s", name, field.Names[0].Name, key, wireType, dt.Name(), df.Name, df.Type)
+				}
+			}
+		}
+	}
+	for name := range wireTypes {
+		if !seen[name] {
+			t.Errorf("wireTypes pairs %s, which wire.go no longer declares", name)
+		}
+	}
+}
+
+func TestGemboCLIWireConstantsMatchTheDomain(t *testing.T) {
+	file := wireSource(t)
+	seen := map[string]bool{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, id := range vs.Names {
+				seen[id.Name] = true
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Errorf("wire.go constant %s is not a string literal", id.Name)
+					continue
+				}
+				got, _ := strconv.Unquote(lit.Value)
+				want, ok := wireConstants[id.Name]
+				switch {
+				case !ok:
+					t.Errorf("wire.go declares constant %s, which is not paired with a domain value in wireConstants", id.Name)
+				case got != want:
+					t.Errorf("wire.go constant %s = %q, the backend writes %q", id.Name, got, want)
+				}
+			}
+		}
+	}
+	var missing []string
+	for name := range wireConstants {
+		if !seen[name] {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Errorf("wireConstants pairs %v, which wire.go no longer declares", missing)
+	}
+}

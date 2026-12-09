@@ -6,21 +6,36 @@ order guard's halt and resume, flatten, and P&L.
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
 their code, so everything it causes passes the API's checks and then
-`position-manager`'s order guard (`internal/pkg/orderguard`). `gembo` itself
-sends no order: `positions open` and `positions close` ask, and
+`position-manager`'s order guard (`backend/internal/pkg/orderguard`). `gembo`
+itself sends no order: `positions open` and `positions close` ask, and
 `position-manager` decides.
 
-The logic is in `internal/gembocli`, which the tests drive against a fake API.
+It lives in `cli/`, a Go module of its own (`github.com/zeroclap/gembo/cli`,
+issue #114), and the module requires nothing from the backend. It reads the
+API's replies into types of its own (`internal/gembocli/wire.go`), with only
+the fields a command reads. The logic is in `internal/gembocli`, which the tests
+drive against a fake API; the backend's tests (`backend/internal/service/api/
+gembocli_contract_test.go`) build this binary and run it against the real
+handlers, so that a change to a route or a field the CLI reads fails there. They
+run for a pull request that changes `backend/` and on every push to main, not
+for one that changes only `cli/`: a route or field the CLI starts to read must
+already be served by the backend, or come in the same pull request.
 
 ## Build and run
 
-From `backend/`. It has no `make` target and no image: it runs on the
-operator's machine.
+From `cli/`. It has no image: it runs on the operator's machine, built from
+the checkout.
 
 ```
-go build -trimpath -ldflags="-s -w" -o bin/gembo ./cmd/gembo
+make build                                       # bin/gembo
 go run ./cmd/gembo -h
 ```
+
+`make test`, `vet`, `lint`, `tidy` and `vulncheck` check the module, and none of
+them needs Redis, Postgres or a network. CI does not run the backend's contract
+tests for a pull request that changes only `cli/`, so after a change that makes
+the CLI read a new field or route, run `make test-cli-contract` from `backend/`
+before pushing.
 
 ## Sign-in
 

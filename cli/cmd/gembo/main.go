@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/zeroclap/gembo/internal/gembocli"
+	"github.com/zeroclap/gembo/cli/internal/gembocli"
 )
 
 func main() {

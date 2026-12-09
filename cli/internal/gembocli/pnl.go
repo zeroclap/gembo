@@ -11,8 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 const pnlUsage = `Usage:
@@ -46,8 +44,8 @@ func (a *app) pnl(ctx context.Context, args []string) error {
 // positionPnL is what GET /v1/positions/{id}/pnl serves: the report and the
 // fills it was computed from. Realized P&L only; unrealized is not part of it.
 type positionPnL struct {
-	domain.PositionPnL
-	Fills []domain.Fill `json:"fills"`
+	PositionPnL
+	Fills []Fill `json:"fills"`
 }
 
 func (a *app) pnlShow(ctx context.Context, args []string) error {
@@ -108,7 +106,7 @@ func (r positionPnL) render(out *bytes.Buffer, withFills bool) {
 	tw.row("  LEG\tEXCHANGE\tOPENED/CLOSED (BASE)\tENTRY\tEXIT\tPRICE P&L\tFUNDING\tFEES (PAID)\tNET")
 	for _, leg := range []struct {
 		name string
-		pnl  domain.LegPnL
+		pnl  LegPnL
 	}{{"long", r.Long}, {"short", r.Short}} {
 		l := leg.pnl
 		tw.row("  %s\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s", leg.name, orDash(l.ExchangeID),
@@ -117,7 +115,7 @@ func (r positionPnL) render(out *bytes.Buffer, withFills bool) {
 	tw.flush()
 	for _, leg := range []struct {
 		name string
-		pnl  domain.LegPnL
+		pnl  LegPnL
 	}{{"long", r.Long}, {"short", r.Short}} {
 		if len(leg.pnl.UnconvertedFees) == 0 {
 			continue
@@ -158,7 +156,7 @@ func (r positionPnL) renderExpected(out *bytes.Buffer) {
 	fmt.Fprintf(out, "  entry spread    expected %s%%, filled %s%%\n", e.EntrySpreadPct, e.FilledEntrySpreadPct)
 	for _, leg := range []struct {
 		name string
-		s    domain.LegSlippage
+		s    LegSlippage
 	}{{"long", e.Long}, {"short", e.Short}} {
 		fmt.Fprintf(out, "  %-5s slippage  quoted %s, filled %s: %s%%, cost %s %s (positive is worse than the quote)\n",
 			leg.name, dec(leg.s.ExpectedPrice), dec(leg.s.FilledPrice), leg.s.SlippagePct, leg.s.SlippageCost, orDash(r.Currency))
@@ -221,7 +219,7 @@ func (a *app) pnlSummary(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var s domain.PnLSummary
+	var s PnLSummary
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return fmt.Errorf("read P&L summary: %w", err)
 	}
@@ -241,7 +239,7 @@ func (a *app) pnlSummary(ctx context.Context, args []string) error {
 	return nil
 }
 
-func renderPnLSummary(out *bytes.Buffer, s domain.PnLSummary) {
+func renderPnLSummary(out *bytes.Buffer, s PnLSummary) {
 	period := "all days"
 	switch {
 	case s.From != "" && s.To != "":
@@ -277,7 +275,7 @@ func cleanList(items []string) string {
 
 // renderPnLTotals writes one table of totals. keyHeader is "" for the total,
 // which has no key.
-func renderPnLTotals(out *bytes.Buffer, title, keyHeader string, totals []domain.PnLTotal) {
+func renderPnLTotals(out *bytes.Buffer, title, keyHeader string, totals []PnLTotal) {
 	if len(totals) == 0 {
 		return
 	}

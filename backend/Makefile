@@ -1,6 +1,6 @@
 .PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
-        tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
+        tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
         reconnect-check private-reconnect-check e2e-private e2e-private-build \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
         up down
@@ -75,6 +75,16 @@ vulncheck:
 
 test:
 	go test ./...
+
+# The CLI (../cli, a module of its own, issue #114) built and run against this
+# backend's real API handlers. These tests are part of `make test`, but go test
+# does not see changes outside this module, so a cached result can predate a
+# change to ../cli: this target never takes one from the cache, and CI runs it.
+# Every such test is named TestGemboCLI.... It fails, where the tests would only
+# skip, when ../cli is not in the checkout.
+test-cli-contract:
+	@test -f ../cli/go.mod || { echo "../cli/go.mod is missing: the contract tests would skip, not run" >&2; exit 1; }
+	go test -count=1 -run '^TestGemboCLI' ./internal/service/api/
 
 # Live check of the ticker streams through repeated outages, under the race
 # detector (see cmd/reconnect-check/README.md). Takes about 4 minutes, needs

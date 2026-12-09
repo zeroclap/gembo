@@ -7,8 +7,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // fastPolls makes a wait read again at once.
@@ -19,8 +17,8 @@ func fastPolls(t *testing.T) {
 	t.Cleanup(func() { pollEvery = old })
 }
 
-func at(status domain.PositionStatus) domain.Position {
-	return domain.Position{
+func at(status PositionStatus) Position {
+	return Position{
 		ID: "pos-a", Symbol: "BTC/USDT:USDT", Status: status,
 		LongExchangeID: "bybit", ShortExchangeID: "okx",
 	}
@@ -28,7 +26,7 @@ func at(status domain.PositionStatus) domain.Position {
 
 // readings answers each read of a position with the next of ps, and the last
 // one from then on.
-func readings(f *fakeAPI, id string, ps ...domain.Position) {
+func readings(f *fakeAPI, id string, ps ...Position) {
 	var mu sync.Mutex
 	f.on("GET /v1/positions/"+id, func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
@@ -57,13 +55,13 @@ func TestWaitReadsUntilThePositionIsThere(t *testing.T) {
 	fastPolls(t)
 	for name, tc := range map[string]struct {
 		args []string
-		seen []domain.Position
+		seen []Position
 		want string
 	}{
-		"closed": {nil, []domain.Position{at("closing"), at("closing"), at("closed")}, "Position pos-a is closed."},
-		"open":   {[]string{"-for", "open"}, []domain.Position{at("pending"), at("opening"), at("open")}, "Position pos-a is open."},
+		"closed": {nil, []Position{at("closing"), at("closing"), at("closed")}, "Position pos-a is closed."},
+		"open":   {[]string{"-for", "open"}, []Position{at("pending"), at("opening"), at("open")}, "Position pos-a is open."},
 		// The close is asked for by someone else while we wait.
-		"closed from open": {nil, []domain.Position{at("open"), at("closing"), at("closed")}, "Position pos-a is closed."},
+		"closed from open": {nil, []Position{at("open"), at("closing"), at("closed")}, "Position pos-a is closed."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeAPI(t)
@@ -84,26 +82,26 @@ func TestWaitReadsUntilThePositionIsThere(t *testing.T) {
 func TestWaitGivesUpAtOnce(t *testing.T) {
 	fastPolls(t)
 	refused := at("open")
-	refused.ErrorMessage = domain.CloseNotSentNote + "order guard: mode_off"
+	refused.ErrorMessage = CloseNotSentNote + "order guard: mode_off"
 	failedClose := at("partially_open")
-	failedClose.CloseReason = domain.CloseReasonFailed
+	failedClose.CloseReason = CloseReasonFailed
 	failedClose.ErrorMessage = "close failed: venue down"
 	notUndone := at("open")
-	notUndone.CloseReason = domain.CloseReasonFailed
+	notUndone.CloseReason = CloseReasonFailed
 
 	for name, tc := range map[string]struct {
 		forStatus string
-		seen      []domain.Position
+		seen      []Position
 		want      []string
 	}{
-		"close not sent":      {"closed", []domain.Position{refused}, []string{"still held", "mode_off"}},
-		"close failed":        {"closed", []domain.Position{failedClose}, []string{"still held", "venue down"}},
-		"put back":            {"closed", []domain.Position{at("closing"), at("open")}, []string{"still held"}},
-		"failed position":     {"closed", []domain.Position{at("failed")}, []string{"it failed"}},
-		"open failed":         {"open", []domain.Position{at("opening"), at("failed")}, []string{"will not open"}},
-		"opened in part":      {"open", []domain.Position{at("partially_open")}, []string{"will not open"}},
-		"open not undone":     {"open", []domain.Position{notUndone}, []string{"will not open"}},
-		"closed, not opening": {"open", []domain.Position{at("closed")}, []string{"will not open"}},
+		"close not sent":      {"closed", []Position{refused}, []string{"still held", "mode_off"}},
+		"close failed":        {"closed", []Position{failedClose}, []string{"still held", "venue down"}},
+		"put back":            {"closed", []Position{at("closing"), at("open")}, []string{"still held"}},
+		"failed position":     {"closed", []Position{at("failed")}, []string{"it failed"}},
+		"open failed":         {"open", []Position{at("opening"), at("failed")}, []string{"will not open"}},
+		"opened in part":      {"open", []Position{at("partially_open")}, []string{"will not open"}},
+		"open not undone":     {"open", []Position{notUndone}, []string{"will not open"}},
+		"closed, not opening": {"open", []Position{at("closed")}, []string{"will not open"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeAPI(t)
@@ -122,7 +120,7 @@ func TestWaitGivesUpAtOnce(t *testing.T) {
 // until the time is up.
 func TestWaitTimesOut(t *testing.T) {
 	fastPolls(t)
-	for _, status := range []domain.PositionStatus{"open", "partially_open", "closing", "pending"} {
+	for _, status := range []PositionStatus{"open", "partially_open", "closing", "pending"} {
 		f := newFakeAPI(t)
 		readings(f, "pos-a", at(status))
 		r := f.run("", "positions", "wait", "-timeout", "50ms", "pos-a")
@@ -185,12 +183,12 @@ func TestWaitNotSignedInFailsAtOnce(t *testing.T) {
 
 func TestWaitJSONPrintsThePosition(t *testing.T) {
 	fastPolls(t)
-	for status, code := range map[domain.PositionStatus]int{"closed": 0, "failed": 1} {
+	for status, code := range map[PositionStatus]int{"closed": 0, "failed": 1} {
 		f := newFakeAPI(t)
 		readings(f, "pos-a", at(status))
 		r := f.run("", "-json", "positions", "wait", "pos-a")
 		wantCode(t, r, code)
-		var p domain.Position
+		var p Position
 		if err := json.Unmarshal([]byte(r.stdout), &p); err != nil || p.Status != status {
 			t.Errorf("json = %s (%v)", r.stdout, err)
 		}
@@ -215,12 +213,12 @@ func TestWaitWrongUsageAsksNothing(t *testing.T) {
 }
 
 // flattenAPI has two open positions, which read as given once closes are asked.
-func flattenAPI(t *testing.T, a, b []domain.Position) *fakeAPI {
+func flattenAPI(t *testing.T, a, b []Position) *fakeAPI {
 	t.Helper()
 	f := positionsAPI(t)
 	first, second := at("open"), at("open")
 	second.ID = "pos-b"
-	f.onData("GET /v1/positions", http.StatusOK, []domain.Position{first, second})
+	f.onData("GET /v1/positions", http.StatusOK, []Position{first, second})
 	for i := range b {
 		b[i].ID = "pos-b"
 	}
@@ -232,8 +230,8 @@ func flattenAPI(t *testing.T, a, b []domain.Position) *fakeAPI {
 func TestFlattenWaitsForTheCloses(t *testing.T) {
 	fastPolls(t)
 	f := flattenAPI(t,
-		[]domain.Position{at("closing"), at("closed")},
-		[]domain.Position{at("closing"), at("closing"), at("closed")})
+		[]Position{at("closing"), at("closed")},
+		[]Position{at("closing"), at("closing"), at("closed")})
 	r := f.run("", "flatten", "-yes", "-wait", "1m")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "pos-a BTC/USDT:USDT: closed\n", "pos-b BTC/USDT:USDT: closed\n", "0 needing attention")
@@ -243,8 +241,8 @@ func TestFlattenWaitsForTheCloses(t *testing.T) {
 func TestFlattenWaitFailsOnWhatDoesNotClose(t *testing.T) {
 	fastPolls(t)
 	refused := at("open")
-	refused.ErrorMessage = domain.CloseNotSentNote + "order guard: mode_off"
-	f := flattenAPI(t, []domain.Position{refused}, []domain.Position{at("closing")})
+	refused.ErrorMessage = CloseNotSentNote + "order guard: mode_off"
+	f := flattenAPI(t, []Position{refused}, []Position{at("closing")})
 	r := f.run("", "-json", "flatten", "-yes", "-wait", "50ms")
 	wantCode(t, r, 1)
 	var results []flattenResult
@@ -261,7 +259,7 @@ func TestFlattenWaitFailsOnWhatDoesNotClose(t *testing.T) {
 // A close that the mode holds back will not happen, so there is nothing to wait
 // for.
 func TestFlattenDoesNotWaitForAHeldBackClose(t *testing.T) {
-	f := flattenAPI(t, []domain.Position{at("closing")}, []domain.Position{at("closing")})
+	f := flattenAPI(t, []Position{at("closing")}, []Position{at("closing")})
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData("off", false))
 	r := f.run("", "flatten", "-yes", "-wait", "1m")
 	wantCode(t, r, 1)

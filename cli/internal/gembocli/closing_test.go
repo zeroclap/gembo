@@ -5,19 +5,17 @@ import (
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // closingPosition has been closing for age by the fake API's clock.
-func closingPosition(id string, age time.Duration) domain.Position {
-	return domain.Position{
-		ID: id, Symbol: "BTC/USDT:USDT", Status: domain.PositionStatusClosing,
+func closingPosition(id string, age time.Duration) Position {
+	return Position{
+		ID: id, Symbol: "BTC/USDT:USDT", Status: PositionStatusClosing,
 		LongExchangeID: "bybit", ShortExchangeID: "okx", UpdatedAt: apiNow.Add(-age),
 	}
 }
 
-func closingAPI(t *testing.T, ps ...domain.Position) *fakeAPI {
+func closingAPI(t *testing.T, ps ...Position) *fakeAPI {
 	t.Helper()
 	f := newFakeAPI(t)
 	f.onData("GET /v1/positions", http.StatusOK, ps)
@@ -47,8 +45,8 @@ func TestFlattenReadsACloseStampedAfterTheReplyAsNew(t *testing.T) {
 func TestFlattenFailsOnAStaleClose(t *testing.T) {
 	f := positionsAPI(t)
 	open := closingPosition("pos-b", 0)
-	open.Status = domain.PositionStatusOpen
-	f.onData("GET /v1/positions", http.StatusOK, []domain.Position{closingPosition("pos-a", 12*time.Minute), open})
+	open.Status = PositionStatusOpen
+	f.onData("GET /v1/positions", http.StatusOK, []Position{closingPosition("pos-a", 12*time.Minute), open})
 
 	r := f.run("", "flatten", "-yes")
 	wantCode(t, r, 1)
@@ -99,7 +97,7 @@ func TestFlattenTreatsAnUnknownAgeAsStale(t *testing.T) {
 
 	noReplyTime := newFakeAPI(t)
 	noReplyTime.on("GET /v1/positions", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []domain.Position{closingPosition("pos-a", 0)}, "error": nil})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []Position{closingPosition("pos-a", 0)}, "error": nil})
 	})
 
 	for name, f := range map[string]*fakeAPI{"no updated_at": noPositionTime, "no ts": noReplyTime} {
@@ -136,7 +134,7 @@ func TestFlattenJSONSaysHowLongEachHasBeenClosing(t *testing.T) {
 
 func TestListSaysHowLongAPositionHasBeenClosing(t *testing.T) {
 	open := closingPosition("pos-b", time.Hour)
-	open.Status = domain.PositionStatusOpen
+	open.Status = PositionStatusOpen
 	f := closingAPI(t, closingPosition("pos-a", 7*time.Minute+3*time.Second), open)
 
 	r := f.run("", "positions", "list")
@@ -161,7 +159,7 @@ func TestShowSaysHowLongAPositionHasBeenClosing(t *testing.T) {
 }
 
 // refusingClose is an API that takes no close of pos-a and serves it as p.
-func refusingClose(t *testing.T, p domain.Position) *fakeAPI {
+func refusingClose(t *testing.T, p Position) *fakeAPI {
 	t.Helper()
 	f := newFakeAPI(t)
 	f.on("POST /v1/positions/pos-a/close", func(w http.ResponseWriter, _ *http.Request) {
@@ -185,7 +183,7 @@ func TestCloseOfAClosingPositionFailsAndSaysHowLong(t *testing.T) {
 // The refusal stands as the API gave it when there is no age to add.
 func TestARefusedCloseOfAnythingElseIsLeftAsItIs(t *testing.T) {
 	closed := closingPosition("pos-a", time.Hour)
-	closed.Status = domain.PositionStatusClosed
+	closed.Status = PositionStatusClosed
 	unreadable := refusingClose(t, closed)
 	unreadable.on("GET /v1/positions/pos-a", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusInternalServerError, "internal", "database is down")

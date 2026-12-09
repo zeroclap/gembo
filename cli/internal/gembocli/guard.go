@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // guardState is what GET /v1/order-guard serves, read here without the order
@@ -252,12 +250,12 @@ const (
 )
 
 type flattenResult struct {
-	PositionID string                `json:"position_id"`
-	Symbol     string                `json:"symbol"`
-	Status     domain.PositionStatus `json:"status"` // before the request
-	Result     string                `json:"result"`
-	ClosingFor *int64                `json:"closing_for_seconds,omitempty"` // of one already closing
-	Error      string                `json:"error,omitempty"`
+	PositionID string         `json:"position_id"`
+	Symbol     string         `json:"symbol"`
+	Status     PositionStatus `json:"status"` // before the request
+	Result     string         `json:"result"`
+	ClosingFor *int64         `json:"closing_for_seconds,omitempty"` // of one already closing
+	Error      string         `json:"error,omitempty"`
 }
 
 func (a *app) flatten(ctx context.Context, args []string) error {
@@ -293,7 +291,7 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("list positions: %w", err)
 	}
-	var active []domain.Position
+	var active []Position
 	if err := json.Unmarshal(raw, &active); err != nil {
 		return fmt.Errorf("read positions: %w", err)
 	}
@@ -308,9 +306,9 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 	closable, closing := 0, 0
 	for _, p := range active {
 		switch p.Status {
-		case domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen:
+		case PositionStatusOpen, PositionStatusPartiallyOpen:
 			closable++
-		case domain.PositionStatusClosing:
+		case PositionStatusClosing:
 			closing++
 		}
 	}
@@ -341,13 +339,13 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 	for _, p := range active {
 		r := flattenResult{PositionID: p.ID, Symbol: p.Symbol, Status: p.Status}
 		switch p.Status {
-		case domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen:
+		case PositionStatusOpen, PositionStatusPartiallyOpen:
 			if _, err := a.requestClose(ctx, p.ID); err != nil {
 				r.Result, r.Error = flattenFailed, err.Error()
 			} else {
 				r.Result, r.Error = flattenRequested, held
 			}
-		case domain.PositionStatusClosing:
+		case PositionStatusClosing:
 			age := closingFor(p, now)
 			r.Result, r.ClosingFor, r.Error = flattenAlreadyClosed, age.seconds(), held
 			if age.stale(staleAfter) {
@@ -424,7 +422,7 @@ func (a *app) awaitCloses(ctx context.Context, timeout time.Duration, results []
 		return 0, nil
 	}
 	a.eprintf("Waiting up to %s for %d close(s)...\n", timeout, len(positions))
-	if err := a.await(ctx, domain.PositionStatusClosed, timeout, positions); err != nil {
+	if err := a.await(ctx, PositionStatusClosed, timeout, positions); err != nil {
 		return 0, err
 	}
 	stillClosing := 0
@@ -436,7 +434,7 @@ func (a *app) awaitCloses(ctx context.Context, timeout time.Duration, results []
 			continue
 		}
 		r.Result, r.Error = flattenNotClosed, w.reason()
-		if w.p.Status == domain.PositionStatusClosing {
+		if w.p.Status == PositionStatusClosing {
 			stillClosing++
 		}
 	}

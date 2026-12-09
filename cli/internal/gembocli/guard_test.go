@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 func TestGuardShowsModeKillSwitchCapsAndUsage(t *testing.T) {
@@ -84,7 +82,7 @@ func TestGuardWithoutADatabaseFailsWithTheAPIsReason(t *testing.T) {
 
 func TestHaltSendsTheReasonAndSaysWhatItDoes(t *testing.T) {
 	f := newFakeAPI(t)
-	f.onData("POST /v1/order-guard/halt", http.StatusOK, domain.KillSwitch{Halted: true, Reason: "halted by an operator: venue incident"})
+	f.onData("POST /v1/order-guard/halt", http.StatusOK, killSwitch{Halted: true, Reason: "halted by an operator: venue incident"})
 
 	r := f.run("", "halt", "-reason", "venue incident")
 	wantCode(t, r, 0)
@@ -115,7 +113,7 @@ func TestHaltThatFailsIsNotReportedAsHalted(t *testing.T) {
 
 func TestResumeClearsTheKillSwitch(t *testing.T) {
 	f := newFakeAPI(t)
-	f.onData("POST /v1/order-guard/resume", http.StatusOK, domain.KillSwitch{})
+	f.onData("POST /v1/order-guard/resume", http.StatusOK, killSwitch{})
 	r := f.run("", "resume")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "Kill switch off", "gembo guard")
@@ -124,12 +122,12 @@ func TestResumeClearsTheKillSwitch(t *testing.T) {
 	}
 }
 
-func positionsAPI(t *testing.T, statuses ...domain.PositionStatus) *fakeAPI {
+func positionsAPI(t *testing.T, statuses ...PositionStatus) *fakeAPI {
 	t.Helper()
 	f := newFakeAPI(t)
-	var ps []domain.Position
+	var ps []Position
 	for i, s := range statuses {
-		ps = append(ps, domain.Position{
+		ps = append(ps, Position{
 			ID: "pos-" + string(rune('a'+i)), Symbol: "BTC/USDT:USDT", Status: s,
 			LongExchangeID: "bybit", ShortExchangeID: "okx", UpdatedAt: apiNow,
 		})
@@ -137,7 +135,7 @@ func positionsAPI(t *testing.T, statuses ...domain.PositionStatus) *fakeAPI {
 	f.onData("GET /v1/positions", http.StatusOK, ps)
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
 	f.on("POST /v1/positions/{id}/close", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, http.StatusOK, domain.Position{ID: r.PathValue("id"), Status: domain.PositionStatusClosing})
+		reply(w, http.StatusOK, Position{ID: r.PathValue("id"), Status: PositionStatusClosing})
 	})
 	return f
 }
@@ -153,7 +151,7 @@ func closeCalls(f *fakeAPI) []string {
 }
 
 func TestFlattenClosesEveryOpenPositionAfterConfirmation(t *testing.T) {
-	f := positionsAPI(t, domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen)
+	f := positionsAPI(t, PositionStatusOpen, PositionStatusPartiallyOpen)
 
 	r := f.run("y\n", "flatten")
 	wantCode(t, r, 0)
@@ -168,7 +166,7 @@ func TestFlattenClosesEveryOpenPositionAfterConfirmation(t *testing.T) {
 
 func TestFlattenAsksFirstAndSendsNothingWithoutYes(t *testing.T) {
 	for name, stdin := range map[string]string{"no": "n\n", "closed stdin": ""} {
-		f := positionsAPI(t, domain.PositionStatusOpen)
+		f := positionsAPI(t, PositionStatusOpen)
 		r := f.run(stdin, "flatten")
 		wantCode(t, r, 1)
 		mustContain(t, "stderr", r.stderr, "not confirmed, nothing was sent")
@@ -179,7 +177,7 @@ func TestFlattenAsksFirstAndSendsNothingWithoutYes(t *testing.T) {
 }
 
 func TestFlattenYesNeedsNoQuestion(t *testing.T) {
-	f := positionsAPI(t, domain.PositionStatusOpen)
+	f := positionsAPI(t, PositionStatusOpen)
 	r := f.run("", "flatten", "-yes")
 	wantCode(t, r, 0)
 	mustNotContain(t, "stderr", r.stderr, "[y/N]")
@@ -189,7 +187,7 @@ func TestFlattenYesNeedsNoQuestion(t *testing.T) {
 }
 
 func TestFlattenReportsWhatItCouldNotClose(t *testing.T) {
-	f := positionsAPI(t, domain.PositionStatusOpen, domain.PositionStatusOpening, domain.PositionStatusClosing, domain.PositionStatusPending)
+	f := positionsAPI(t, PositionStatusOpen, PositionStatusOpening, PositionStatusClosing, PositionStatusPending)
 
 	r := f.run("", "flatten", "-yes")
 	wantCode(t, r, 1)
@@ -205,7 +203,7 @@ func TestFlattenReportsWhatItCouldNotClose(t *testing.T) {
 }
 
 func TestFlattenKeepsGoingAfterOneCloseFails(t *testing.T) {
-	f := positionsAPI(t, domain.PositionStatusOpen, domain.PositionStatusOpen, domain.PositionStatusOpen)
+	f := positionsAPI(t, PositionStatusOpen, PositionStatusOpen, PositionStatusOpen)
 	f.on("POST /v1/positions/pos-b/close", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusConflict, "invalid_status", "position must be 'open'")
 	})
@@ -233,7 +231,7 @@ func TestFlattenWithNothingOpenSucceeds(t *testing.T) {
 }
 
 func TestFlattenWhenAllAreAlreadyClosingAsksNothing(t *testing.T) {
-	f := positionsAPI(t, domain.PositionStatusClosing)
+	f := positionsAPI(t, PositionStatusClosing)
 	r := f.run("", "flatten")
 	wantCode(t, r, 0)
 	mustNotContain(t, "stderr", r.stderr, "[y/N]")
@@ -241,14 +239,14 @@ func TestFlattenWhenAllAreAlreadyClosingAsksNothing(t *testing.T) {
 }
 
 func TestFlattenJSONListsEachPosition(t *testing.T) {
-	f := positionsAPI(t, domain.PositionStatusOpen, domain.PositionStatusOpening)
+	f := positionsAPI(t, PositionStatusOpen, PositionStatusOpening)
 	r := f.run("", "-json", "flatten", "-yes")
 	wantCode(t, r, 1)
 	var out []flattenResult
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
 		t.Fatalf("stdout is not one JSON document: %v\n%s", err, r.stdout)
 	}
-	if len(out) != 2 || out[0].Result != flattenRequested || out[0].Status != domain.PositionStatusOpen ||
+	if len(out) != 2 || out[0].Result != flattenRequested || out[0].Status != PositionStatusOpen ||
 		out[1].Result != flattenNotClosable || out[1].Error == "" {
 		t.Fatalf("results = %+v", out)
 	}

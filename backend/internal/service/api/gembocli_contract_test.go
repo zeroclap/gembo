@@ -1,10 +1,26 @@
 package api
 
-// The gembo operator CLI (issue #71, cmd/gembo) reads this API's replies with
-// types of its own, so that it links none of the API's code. Its own tests run
-// against a fake API written from reading these handlers. This test runs the
-// CLI against the real handlers instead, so that a change to a route, a field
-// or the envelope that the CLI reads fails here and not in front of an operator.
+// The gembo operator CLI (issue #71, cli/cmd/gembo) reads this API's replies
+// with types of its own, so that it links none of the API's code and lives in a
+// module of its own (issue #114). Its own tests run against a fake API written
+// from reading these handlers. These tests run the built CLI against the real
+// handlers instead, so that a change to a route, a field or the envelope that
+// the CLI reads fails here and not in front of an operator.
+//
+// The CLI is run as a program, the way an operator runs it, because the backend
+// cannot import it: the binary is built from the cli module once per test run
+// (see gemboBinary) and started with a clean environment of its own.
+//
+// These run with the backend, not with the CLI: the CLI is an interface to the
+// API, so a pull request that changes only cli/ does not run the backend job
+// (CI's path filter), and a contract the CLI needs is merged before the CLI
+// that uses it, or in the same pull request. The backend job runs on every
+// pull request that changes backend/ and on every push to main.
+//
+// go test does not look at files outside the backend module, so a result cached
+// before a change to cli/ would be reused, and the CLI as it is now would never
+// run against these handlers. Every test here is named TestGemboCLI..., and CI
+// runs that prefix with -count=1 (make test-cli-contract).
 
 import (
 	"bytes"
@@ -15,8 +31,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,10 +45,75 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
-	"github.com/zeroclap/gembo/internal/gembocli"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
+
+// gemboCLIModule is the CLI's module, beside the backend's.
+const gemboCLIModule = "../../../../cli"
+
+var gemboBuild struct {
+	once sync.Once
+	dir  string // holds the binary; removed by TestMain
+	path string
+	skip string // why the CLI is not there to be run
+	err  error
+}
+
+// TestMain removes the directory the CLI was built into.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if gemboBuild.dir != "" {
+		_ = os.RemoveAll(gemboBuild.dir)
+	}
+	os.Exit(code)
+}
+
+// gemboBinary builds cmd/gembo of the cli module, once, and returns its path. A
+// checkout without the cli module skips the tests that need it: the backend
+// does not depend on it. CI checks that it is there (make test-cli-contract).
+func gemboBinary(t *testing.T) string {
+	t.Helper()
+	gemboBuild.once.Do(func() {
+		module, err := filepath.Abs(gemboCLIModule)
+		if err != nil {
+			gemboBuild.err = err
+			return
+		}
+		if _, err := os.Stat(filepath.Join(module, "go.mod")); errors.Is(err, os.ErrNotExist) {
+			gemboBuild.skip = "there is no cli module at " + module
+			return
+		}
+		goTool, err := exec.LookPath("go")
+		if err != nil {
+			gemboBuild.err = errors.New("the go tool is not in PATH, so the CLI cannot be built: " + err.Error())
+			return
+		}
+		dir, err := os.MkdirTemp("", "gembo-cli-")
+		if err != nil {
+			gemboBuild.err = err
+			return
+		}
+		gemboBuild.dir = dir
+		bin := filepath.Join(dir, "gembo")
+		build := exec.Command(goTool, "build", "-trimpath", "-o", bin, "./cmd/gembo")
+		build.Dir = module
+		// No cgo and no workspace: what is built is what the cli module alone says.
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			gemboBuild.err = errors.New("build cli/cmd/gembo: " + err.Error() + "\n" + string(out))
+			return
+		}
+		gemboBuild.path = bin
+	})
+	if gemboBuild.skip != "" {
+		t.Skip(gemboBuild.skip)
+	}
+	if gemboBuild.err != nil {
+		t.Fatal(gemboBuild.err)
+	}
+	return gemboBuild.path
+}
 
 type cliRun struct {
 	code           int
@@ -44,14 +127,61 @@ func runGembo(t *testing.T, apiURL, stdin string, args ...string) cliRun {
 
 func runGemboWithToken(t *testing.T, apiURL, token, stdin string, args ...string) cliRun {
 	t.Helper()
-	env := map[string]string{"GEMBO_API_URL": apiURL, "GEMBO_TOKEN": token}
+	return runGemboWithEnv(t, map[string]string{"GEMBO_API_URL": apiURL, "GEMBO_TOKEN": token}, stdin, args...)
+}
+
+// gemboOrder gives the race detector an ordering it cannot see on its own. A
+// test sets up what the handlers read (a stored position, the guard's settings),
+// runs the CLI, which asks for it over HTTP, and then reads what the handlers
+// wrote. When the client ran inside the test, its socket write and the server's
+// read ordered the two for the detector. A subprocess is not part of the
+// program it watches, so the same code reported a race that is not there: the
+// CLI starts only after the setup is done and the test reads only after it has
+// exited. Each run bumps the counter before it starts and reads it after it
+// ends, and the server reads it before it handles a request and bumps it
+// after, which are release and acquire operations on one variable: the test's
+// setup is ordered before the handlers' reads, and the handlers' writes before
+// the test's reads.
+var gemboOrder atomic.Int64
+
+// gemboServer serves h to the CLI, under gemboOrder, and closes it when the
+// test ends.
+func gemboServer(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gemboOrder.Load()
+		defer gemboOrder.Add(1)
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// runGemboWithEnv runs the built CLI with exactly the environment given: nothing
+// of the developer's own, such as a session kept by "gembo auth login" in their
+// home, reaches it.
+func runGemboWithEnv(t *testing.T, env map[string]string, stdin string, args ...string) cliRun {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, gemboBinary(t), args...)
+	cmd.Env = make([]string, 0, len(env))
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
 	var stdout, stderr bytes.Buffer
-	code := gembocli.Run(context.Background(), args, gembocli.Process{
-		Stdin:  strings.NewReader(stdin),
-		Stdout: &stdout,
-		Stderr: &stderr,
-		Getenv: func(k string) string { return env[k] },
-	})
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &stdout, &stderr
+	code := 0
+	gemboOrder.Add(1)
+	err := cmd.Run()
+	gemboOrder.Load()
+	if err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("run gembo %v: %v\nstderr:\n%s", args, err, stderr.String())
+		}
+		code = exit.ExitCode()
+	}
 	return cliRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
@@ -76,8 +206,7 @@ func statusOf(ps *mockPositionStore, id string) domain.PositionStatus {
 func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 	gs := &fakeGuardStore{pnl: dec("-4")}
 	h, ps := newGuardHandler(gs)
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
+	srv := gemboServer(t, h)
 	cli := func(stdin string, args ...string) cliRun { return runGembo(t, srv.URL, stdin, args...) }
 
 	size := []string{"-symbol", sizedBTC, "-long", "bybit", "-short", "okx", "-size", "0.5"}
@@ -267,8 +396,7 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 // gembo serves h over HTTP and returns a way to run the CLI against it.
 func gembo(t *testing.T, h http.Handler) func(args ...string) cliRun {
 	t.Helper()
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
+	srv := gemboServer(t, h)
 	return func(args ...string) cliRun { return runGembo(t, srv.URL, "", args...) }
 }
 
@@ -305,8 +433,7 @@ func TestGemboCLIWithATokenTheAPIRefuses(t *testing.T) {
 	gs := &fakeGuardStore{}
 	h, ps := newGuardHandler(gs)
 	openPositionFor(ps)
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
+	srv := gemboServer(t, h)
 
 	for name, token := range map[string]string{
 		"expired":        expired,
@@ -525,7 +652,7 @@ func TestGemboCLIResumeByAUserWhoMayNot(t *testing.T) {
 // "gembo auth" against the real login, the real token check and the real
 // account route, with no token in the environment: what the CLI keeps after a
 // sign-in is what the API accepts, and what it refuses it says so.
-func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
+func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	const email, password = "operator@example.test", "correct horse battery staple"
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	if err != nil {
@@ -542,20 +669,13 @@ func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
 	}
 	var current atomic.Pointer[Handler]
 	current.Store(build(testJWTSecret))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
-	t.Cleanup(srv.Close)
+	srv := gemboServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
 
 	// A machine is a config directory: its own sessions file.
 	dir := t.TempDir()
 	cliAt := func(dir, stdin string, args ...string) cliRun {
 		t.Helper()
-		env := map[string]string{"GEMBO_API_URL": srv.URL, "GEMBO_CONFIG_DIR": dir}
-		var stdout, stderr bytes.Buffer
-		code := gembocli.Run(context.Background(), args, gembocli.Process{
-			Stdin: strings.NewReader(stdin), Stdout: &stdout, Stderr: &stderr,
-			Getenv: func(k string) string { return env[k] },
-		})
-		return cliRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
+		return runGemboWithEnv(t, map[string]string{"GEMBO_API_URL": srv.URL, "GEMBO_CONFIG_DIR": dir}, stdin, args...)
 	}
 	cli := func(stdin string, args ...string) cliRun {
 		t.Helper()

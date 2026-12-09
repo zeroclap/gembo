@@ -18,6 +18,10 @@ gembo/
 │   ├── deployments/    Dockerfile & docker-compose
 │   ├── docs/           PRD (v0.1, superseded as direction by ROADMAP.md)
 │   └── Makefile
+├── cli/                The gembo operator CLI, a Go module of its own: a client of the API
+│   ├── cmd/gembo/      Entrypoint and README
+│   ├── internal/       The commands (gembocli)
+│   └── Makefile
 └── frontend/           Next.js dashboard (frozen: CLI-first, see ROADMAP.md)
 ```
 
@@ -32,9 +36,10 @@ gembo/
 | `e2e-public` | Starts Redis + collector + API and verifies the served public market data (live or replay) | none |
 | `account-data-collector` | Positions, balances, funding payments | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
-| `gembo` | Operator CLI over the API: positions, order guard halt/resume, flatten (see `backend/cmd/gembo/README.md`) | API login |
 | `create-user` | Creates an API user in Postgres | DB |
 | `ccxt-raw-positions` | Prints raw authenticated positions | exchange keys |
+
+The operator CLI, `gembo`, is not in this list: it is a client of the API (positions, order guard halt/resume, flatten, P&L; it signs in with an API login) and lives in a module of its own, `cli/`. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
 
 Exchanges configured in `backend/configs/config.yaml`: Bybit, OKX, Binance, Gate, HTX, Aster. A KuCoin adapter exists but is not registered.
 
@@ -118,7 +123,15 @@ Any signed-in user can halt and resume: the API has no roles.
 | `make build` | Build the five service binaries into `bin/` |
 | `make <binary>` / `make run-<binary>` | Build / build and run one of `market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager` |
 | `make test` / `vet` / `lint` / `tidy` | Tests, `go vet`, golangci-lint, `go mod tidy` |
+| `make test-cli-contract` | Build the CLI in `../cli` and run it against this backend's real API handlers, never from the test cache |
 | `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e; see [`backend/cmd/e2e-public/README.md`](backend/cmd/e2e-public/README.md) |
 | `make clean` | Remove build artifacts |
 | `make docker-build` / `docker-up` / `docker-down` | Docker images and compose stack |
+
+### Make targets (`cli/`)
+
+| Target | Description |
+|---|---|
+| `make build` | Build `bin/gembo` |
+| `make test` / `vet` / `lint` / `tidy` / `vulncheck` | Tests, `go vet`, golangci-lint, `go mod tidy`, govulncheck; no Redis, Postgres or network needed for the tests |
 
