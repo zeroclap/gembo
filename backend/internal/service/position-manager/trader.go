@@ -39,6 +39,9 @@ type Trader struct {
 	quality domain.QualityPolicy
 	// guard decides every order and margin call (issue #66). Nil sends nothing.
 	guard *orderguard.Guard
+	// feeds holds the automatic orders that act on a position feed that is not
+	// current (issue #68). Nil holds them all.
+	feeds *feedGate
 	// pnl keeps fills and P&L (issue #69). Nil records neither.
 	pnl store.PnLStore
 	// ledger keeps the venues' ledger rows and equity snapshots (issue #70). Nil
@@ -112,6 +115,9 @@ func New(
 	}
 	for _, o := range opts {
 		o(t)
+	}
+	if t.feeds == nil {
+		t.feeds = newFeedGate(redisFeed{rc}, maxFeedAge, t.logger)
 	}
 	// Initialize spread monitor if market store is available.
 	if t.marketStore != nil {

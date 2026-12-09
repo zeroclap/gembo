@@ -4,7 +4,7 @@
 
 Gembo is a cryptocurrency exchange monitoring platform. Monorepo with two components:
 
-- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `gembo`, `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, and `ccxt-raw-positions`.
+- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `gembo`, `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, and `ccxt-raw-positions`.
 - **Frontend** (`frontend/`): TypeScript, Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui v4. Dashboards for tickers and exchange data.
 
 Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only) and watches positions via WebSocket.
@@ -39,6 +39,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make e2e-public-replay-all` | Replay e2e for every venue that has a recording under `internal/exchanges/<venue>/testdata/fixtures` (what CI runs) |
 | `make test-e2e` | Process-level negative tests for `e2e-public`: doctored fixtures must fail, for every venue with a recording (`-tags e2e`; needs `redis-server`) |
 | `make reconnect-check` | Live ticker streams through repeated forced outages under the race detector (issues #40, #42); about 4 minutes, needs direct egress and cgo. Required before a CCXT upgrade is accepted. `RECONNECT_EXCHANGES=gate` narrows it. See `backend/cmd/reconnect-check/README.md` |
+| `make private-reconnect-check` | The same for the position feed of each CI test account's private stream (issue #68): cuts its connections five times and checks that the session is replaced, a socket opens and the REST read goes on; sends no order. Needs the `CI_*` keys, direct egress and cgo, about 3 minutes. Run only when the owner says so. `PRIVATE_RECONNECT_EXCHANGES=okx` narrows it. See `backend/cmd/private-reconnect-check/README.md` |
 | `make lint` | Run `golangci-lint run ./...` (default config, no `.golangci.yml`) |
 | `make vet` | Run `go vet ./...` |
 | `make vulncheck` | Run govulncheck (pinned version, needs network); exits non-zero on any reachable vulnerability. Required in CI |
@@ -55,7 +56,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make docker-build-e2e-private` / `docker-build-private-flatten` | Build the `e2e-private` image (every service, Redis and Postgres) and the `private-flatten` image (closes what the test accounts hold with nothing but their keys) |
 | `make docker-up` / `docker-down` | Full stack via docker-compose |
 
-The CLI tools `gembo`, `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except five. `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image. `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), the image solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. `private-smoke` has a container image (`make docker-build-private-smoke`) so that the private CI (`infra/ci-private/`, issue #72) can run it as one. `e2e-private` has `make e2e-private` and an image (`make docker-build-e2e-private`), and `private-flatten` an image (`make docker-build-private-flatten`), for the same job. None runs as a long-lived service.
+The CLI tools `gembo`, `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except six. `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image; `private-reconnect-check` has `make private-reconnect-check`, the same, and no image. `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), the image solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. `private-smoke` has a container image (`make docker-build-private-smoke`) so that the private CI (`infra/ci-private/`, issue #72) can run it as one. `e2e-private` has `make e2e-private` and an image (`make docker-build-e2e-private`), and `private-flatten` an image (`make docker-build-private-flatten`), for the same job. None runs as a long-lived service.
 
 The replay collector that `make e2e-public MODE=replay` uses is built with the `e2ereplay` build tag (`internal/exchanges/replay_on.go`) and exists only as `bin/e2e/market-data-collector-replay`. No production build, `make build` target or Docker image may include it; do not add that tag anywhere else.
 
@@ -82,7 +83,7 @@ No test framework is configured in the frontend.
 
 ### Project layout
 
-- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `gembo/`, `exchange-probe/`, `e2e-public/`, `e2e-private/`, `reconnect-check/`, `private-smoke/`, `private-flatten/`, `create-user/`, `ccxt-raw-positions/`
+- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `gembo/`, `exchange-probe/`, `e2e-public/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `create-user/`, `ccxt-raw-positions/`
 - `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo`
@@ -206,6 +207,16 @@ CCXT's Go client does not recover a broken connection reliably and races on its 
 - Markets are loaded once, with `ccxtutil.MarketLoader`, before anything runs concurrently, and shared with each session instance by `SetMarketsFromExchange`.
 
 A CCXT version bump is accepted only under the rule in `backend/cmd/reconnect-check/README.md`.
+
+### Position feed (issue #68)
+
+The private position streams of Bybit, Binance and OKX follow the same rules, with differences that come from what they are:
+
+- They run under `wsfeed` through `internal/exchanges/base/positionstream` (`wsfeed.Watching`, a session per fresh CCXT instance, a failed or stalled one replaced). An account that holds nothing is quiet and a dead connection is found by CCXT's ping, so the quiet limit (`positionstream.Idle`) is only a backstop; replacing sessions often would leak Binance's listen-key keepalive timers.
+- A stream is never the only source. `internal/pkg/positionfeed` adds a REST read of the open positions every 15 s, which gives the initial state (Bybit's first message holds one position, OKX has no initial read), finds a position that closed (Binance and OKX report one as zero contracts, REST just stops listing it) and bounds how old the view can be. `account-data-collector` publishes each credential's events (with when they were read and from which source) and a heartbeat (`rediskey.UserPositionFeed`, no account data).
+- `position-manager` starts no automatic order from a feed that is not current (`internal/service/position-manager/feed_gate.go`): the reactor's auto-close and rebalance and the spread monitor are held, with a rate-limited warning that names the venue and the credential id and nothing of the account. Held means before the guard and before anything is written; the guard's own rules are not weakened. A missing heartbeat counts as stale. An operator's close and reconciliation are never held. A new automatic path that decides from position events or from the feed's state calls the gate, and gets `streamFed: true` in `orderPaths` (`order_guard_test.go`), which runs every path under a stale feed.
+- An error text from CCXT can name the URL of a private stream, which can hold a secret (Binance's listen key): it goes through `ccxtutil.RedactURLs` before it is logged or published.
+- A change to a private stream is accepted only with `make private-reconnect-check` (`backend/cmd/private-reconnect-check/README.md`), which the owner runs on the test accounts.
 
 ### Adding a new exchange
 

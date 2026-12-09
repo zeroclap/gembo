@@ -14,6 +14,9 @@ It takes about 4 minutes and needs direct egress to the exchanges (non-US for
 Bybit and Binance), cgo, and no API keys. Without a Linux toolchain, run it in
 the `golang` image on a copy of `backend/`.
 
+The private position streams have their own, for the CI test accounts:
+`cmd/private-reconnect-check/README.md`.
+
 An offline version of the same failure, against a local fake of Gate's
 WebSocket, runs with the unit tests:
 `go test -run TestTickersResumeAfterRepeatedOutages ./internal/exchanges/gate/`.

@@ -74,6 +74,13 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 	t.reactMu.Lock()
 	defer t.reactMu.Unlock()
 
+	// An event that was read long ago says what the venue held then. Acting on it,
+	// or recording it over what is known, is the reaction to old state that issue
+	// #68 is about.
+	if !t.feeds.recent(event) {
+		return nil
+	}
+
 	filter := domain.PositionFilter{Symbol: event.Symbol}
 	if event.UserID != "" {
 		filter.UserID = event.UserID
@@ -128,6 +135,14 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 		// React synchronously — the reactor loop blocks until the reaction
 		// completes and the DB is up to date. This guarantees the next event
 		// reads the correct FilledQty, eliminating recursive cascades.
+		// The state above is recorded: the event is recent. An order is not started
+		// unless both legs' feeds are current (feed_gate.go). Events read by
+		// reconciliation come from the venue itself and are not held.
+		if action != reactorActionNone && event.Source != domain.PositionEventSourceReconcile &&
+			!t.feeds.ready(ctx, p, actionPath(action)) {
+			continue
+		}
+
 		switch action {
 		case reactorActionAutoClose:
 			t.logger.Warn("reactor: leg closed externally, auto-closing remaining leg",
@@ -160,6 +175,14 @@ const (
 	reactorActionAutoClose               // one leg fully closed -> close other
 	reactorActionRebalance               // one leg partially reduced -> reduce other
 )
+
+// actionPath is the order path that a reaction sends its orders on.
+func actionPath(a reactorAction) orderguard.Path {
+	if a == reactorActionRebalance {
+		return orderguard.PathRebalance
+	}
+	return orderguard.PathAutoClose
+}
 
 // matchLeg returns "long" or "short" if this event matches a leg of the position,
 // or "" if no match.

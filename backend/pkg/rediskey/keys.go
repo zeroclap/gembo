@@ -240,6 +240,15 @@ func UserPositionStatePattern() string {
 	return fmt.Sprintf("%s:users:*:*:position:updates", prefix)
 }
 
+// UserPositionFeed returns the key under which account-data-collector keeps how
+// recent one credential's position state is (issue #68). It is a plain key with
+// an expiry, not a channel: a reader that finds none treats the feed as stale.
+//
+//	gembo:users:<user_id>:position:feed:<credential_id>
+func UserPositionFeed(userID, credentialID string) string {
+	return fmt.Sprintf("%s:users:%s:position:feed:%s", prefix, userID, credentialID)
+}
+
 // UserFundingPaymentPubSub returns user-scoped funding payment event channel.
 //
 //	gembo:users:<user_id>:<exchange>:funding:payments:updates

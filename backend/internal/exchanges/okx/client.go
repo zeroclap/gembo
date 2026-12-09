@@ -46,8 +46,10 @@ type Client struct {
 	secret     string
 	passphrase string
 
-	wsTiming  wsfeed.Timing      // zero: the defaults, except in tests
-	configure func(*ccxtpro.Okx) // applied to every new instance, in tests
+	wsTiming wsfeed.Timing // zero: the defaults, except in tests
+	// positionStats counts the sessions of the position stream (issue #68).
+	positionStats wsfeed.Stats
+	configure     func(*ccxtpro.Okx) // applied to every new instance, in tests
 }
 
 // New creates a new OKX client.

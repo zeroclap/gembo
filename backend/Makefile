@@ -1,7 +1,7 @@
 .PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
         tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
-        reconnect-check e2e-private e2e-private-build \
+        reconnect-check private-reconnect-check e2e-private e2e-private-build \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
         up down
 
@@ -88,6 +88,18 @@ reconnect-check:
 	CGO_ENABLED=1 go build -race -o $(BIN_DIR)/reconnect-check ./cmd/reconnect-check
 	GORACE="halt_on_error=0 exitcode=0 log_path=$(CURDIR)/$(BIN_DIR)/reconnect-race" \
 		./$(BIN_DIR)/reconnect-check -exchanges $(RECONNECT_EXCHANGES)
+
+# The same for the position feed of each CI test account's private stream (issue
+# #68, see cmd/private-reconnect-check/README.md). Needs the CI_* keys in the
+# environment and direct egress, takes about 3 minutes and sends no order. Run it
+# only when the owner says so. PRIVATE_RECONNECT_EXCHANGES narrows it.
+PRIVATE_RECONNECT_EXCHANGES ?= bybit,binance,okx
+private-reconnect-check:
+	@mkdir -p $(BIN_DIR)
+	rm -f $(BIN_DIR)/private-reconnect-race.*
+	CGO_ENABLED=1 go build -race -o $(BIN_DIR)/private-reconnect-check ./cmd/private-reconnect-check
+	GORACE="halt_on_error=0 exitcode=0 log_path=$(CURDIR)/$(BIN_DIR)/private-reconnect-race" \
+		./$(BIN_DIR)/private-reconnect-check -exchanges $(PRIVATE_RECONNECT_EXCHANGES)
 
 # Calls real exchange public endpoints, REST and WebSocket, so it needs direct
 # network access to them (and non-US egress for Bybit and Binance, which

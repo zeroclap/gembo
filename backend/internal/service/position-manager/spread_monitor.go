@@ -192,6 +192,14 @@ func (m *SpreadMonitor) triggerClose(ctx context.Context, p *domain.Position, re
 		return
 	}
 
+	// Held while either leg's position feed is not current: the monitor closes a
+	// position on the belief that both its legs are held (feed_gate.go). This is
+	// asked first, so that a hold writes nothing to the position; the next check
+	// asks again. Closing it by hand is not held.
+	if !t.feeds.ready(ctx, p, orderguard.PathSpreadMonitor) {
+		return
+	}
+
 	// Asked before the position is marked closing, so that a refusal leaves it
 	// open rather than bouncing it on every check.
 	ctx = orderguard.WithPath(ctx, orderguard.PathSpreadMonitor)

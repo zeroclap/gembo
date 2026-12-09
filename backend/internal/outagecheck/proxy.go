@@ -1,16 +1,26 @@
-package main
+// Package outagecheck is what the commands that cut a venue's connections and
+// watch what comes back share (reconnect-check, private-reconnect-check): a local
+// CONNECT proxy that can cut every tunnel and refuse new ones, and the reading of
+// the race detector's log.
+package outagecheck
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 )
 
-// proxy is a local HTTPS (CONNECT) proxy that can cut every tunnel and refuse
+// Schedule is when the five outages of a run begin, as offsets from the first
+// (issue #40: t = 30, 42, 50, 75 and 88 s of a run, where the first is at 30 s).
+var Schedule = []time.Duration{0, 12 * time.Second, 20 * time.Second, 45 * time.Second, 58 * time.Second}
+
+// Proxy is a local HTTPS (CONNECT) proxy that can cut every tunnel and refuse
 // new ones for a while.
-type proxy struct {
+type Proxy struct {
 	listener net.Listener
 	server   *http.Server
 
@@ -26,33 +36,50 @@ func (t *tunnel) close() {
 	_ = t.target.Close()
 }
 
-func startProxy() (*proxy, error) {
+func StartProxy() (*Proxy, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	p := &proxy{listener: listener, tunnels: make(map[*tunnel]struct{})}
+	p := &Proxy{listener: listener, tunnels: make(map[*tunnel]struct{})}
 	p.server = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = p.server.Serve(listener) }()
 	return p, nil
 }
 
-func (p *proxy) url() string { return "http://" + p.listener.Addr().String() }
+func (p *Proxy) URL() string { return "http://" + p.listener.Addr().String() }
 
-func (p *proxy) close() {
+// Route makes this process's HTTPS requests, and so its WebSocket connections,
+// go through the proxy. Call it before the first request: Go reads the proxy
+// variables once.
+func (p *Proxy) Route() error {
+	for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
+		if err := os.Setenv(name, p.URL()); err != nil {
+			return fmt.Errorf("set %s: %w", name, err)
+		}
+	}
+	for _, name := range []string{"NO_PROXY", "no_proxy"} {
+		if err := os.Unsetenv(name); err != nil {
+			return fmt.Errorf("unset %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (p *Proxy) Close() {
 	_ = p.server.Close()
 	p.cut()
 }
 
-// outage cuts every tunnel, refuses new ones for d and returns how many it cut.
-func (p *proxy) outage(d time.Duration) int {
+// Outage cuts every tunnel, refuses new ones for d and returns how many it cut.
+func (p *Proxy) Outage(d time.Duration) int {
 	p.mu.Lock()
 	p.until = time.Now().Add(d)
 	p.mu.Unlock()
 	return p.cut()
 }
 
-func (p *proxy) cut() int {
+func (p *Proxy) cut() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n := len(p.tunnels)
@@ -63,14 +90,14 @@ func (p *proxy) cut() int {
 	return n
 }
 
-func (p *proxy) refusing() bool {
+func (p *Proxy) refusing() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return time.Now().Before(p.until)
 }
 
 // add tracks t unless an outage began while it was being opened.
-func (p *proxy) add(t *tunnel) bool {
+func (p *Proxy) add(t *tunnel) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if time.Now().Before(p.until) {
@@ -80,13 +107,13 @@ func (p *proxy) add(t *tunnel) bool {
 	return true
 }
 
-func (p *proxy) remove(t *tunnel) {
+func (p *Proxy) remove(t *tunnel) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.tunnels, t)
 }
 
-func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
 		http.Error(w, "CONNECT only", http.StatusMethodNotAllowed)
 		return

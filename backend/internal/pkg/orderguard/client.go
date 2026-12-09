@@ -5,6 +5,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
 
 // Client is a private exchange client behind a Guard.
@@ -17,7 +18,10 @@ type Client struct {
 	guard *Guard
 }
 
-var _ base.PrivateExchange = (*Client)(nil)
+var (
+	_ base.PrivateExchange        = (*Client)(nil)
+	_ base.PositionStreamReporter = (*Client)(nil)
+)
 
 // Wrap puts ex behind g. A nil g gives a client that only reads. A client that
 // is already wrapped is returned as it is, so that no caller can swap the guard
@@ -88,6 +92,15 @@ func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, e
 func (c *Client) Positions(ctx context.Context) (<-chan []base.ExchangePosition, error) {
 	return c.ex.Positions(ctx)
 }
+
+// PositionStream reports on the adapter's position stream, if it has one.
+func (c *Client) PositionStream() wsfeed.Snapshot {
+	if r, ok := c.ex.(base.PositionStreamReporter); ok {
+		return r.PositionStream()
+	}
+	return wsfeed.Snapshot{}
+}
+
 func (c *Client) Balances(ctx context.Context) (<-chan []base.Balance, error) {
 	return c.ex.Balances(ctx)
 }

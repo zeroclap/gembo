@@ -31,8 +31,10 @@ type Client struct {
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
 
-	wsTiming  wsfeed.Timing        // zero: the defaults, except in tests
-	configure func(*ccxtpro.Bybit) // applied to every new instance, in tests
+	wsTiming wsfeed.Timing // zero: the defaults, except in tests
+	// positionStats counts the sessions of the position stream (issue #68).
+	positionStats wsfeed.Stats
+	configure     func(*ccxtpro.Bybit) // applied to every new instance, in tests
 
 	// Credentials for authenticated trading methods.
 	apiKey string

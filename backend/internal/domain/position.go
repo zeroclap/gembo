@@ -237,6 +237,11 @@ type PositionFilter struct {
 	Symbol string
 }
 
+// PositionEventSourceReconcile is the Source of an event that position-manager
+// made itself, from its own REST read of a venue at startup. The events that
+// account-data-collector publishes are "stream" and "rest".
+const PositionEventSourceReconcile = "reconcile"
+
 // ExchangePositionEvent represents a position state update from an exchange,
 // published by the collector via Redis pubsub. The trader subscribes and
 // reacts to these events (update PG, detect closures, auto-close, rebalance).
@@ -266,7 +271,14 @@ type ExchangePositionEvent struct {
 	// ADL quantile (1–5, or 0 if exchange does not provide it).
 	AdlQuantile int `json:"adl_quantile"`
 
+	// Timestamp is when the collector read these positions, not when it published
+	// them: a consumer that acts on an event judges how old it is by it (issue
+	// #68). An event with no Timestamp is one of unknown age.
 	Timestamp time.Time `json:"timestamp"`
+	// Source says where they were read: "stream" for a WebSocket message, "rest"
+	// for the REST read that backs the stream. Empty on an event from before
+	// there was one.
+	Source string `json:"source,omitempty"`
 }
 
 // ExchangeFundingPaymentEvent represents an exact funding payment transaction
