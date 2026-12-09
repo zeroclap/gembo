@@ -1,8 +1,13 @@
 # Private CI runner (issue #72)
 
 A Cloud Run Job that holds the keys of the CI test accounts and reaches the
-venues from one fixed address. Today it runs the read-only check,
-[`private-smoke`](../../backend/cmd/private-smoke/README.md).
+venues from one fixed address. It runs one of three images, chosen by the run:
+
+| Image | What it does |
+|---|---|
+| `private-smoke` (the default) | the read-only check: balance, position, trades and ledger of each venue. [README](../../backend/cmd/private-smoke/README.md) |
+| `e2e-private` | **real orders** on the test accounts, always ending flat (issue #74). [README](../../backend/cmd/e2e-private/README.md) |
+| `private-flatten` | closes whatever the test accounts hold: the emergency command. [README](../../backend/cmd/private-flatten/README.md) |
 
 The owner applies it.
 [`ci-private.yml`](../../.github/workflows/ci-private.yml) runs it, only when
@@ -14,7 +19,7 @@ All in the non-production project that [ci-egress](../ci-egress/README.md) uses:
 
 | Resource | Purpose |
 |---|---|
-| Cloud Run Job `ci-private` | runs the private-test image: one task, no retries |
+| Cloud Run Job `ci-private` | runs the private-test image: one task, no retries, 4 vCPU, 4 GiB and an hour by default (see [Size and time](#size-and-time)) |
 | Service accounts `ci-private-workflow` and `ci-private-job` | what GitHub acts as, and what the job runs as |
 | Workload Identity pool and provider `ci-private` | GitHub's way in, with its own condition |
 | Seven Secret Manager secrets | one per key part, created without a value |
@@ -168,6 +173,12 @@ gcloud projects get-iam-policy "$PROJECT_ID" --flatten="bindings[].members" --fi
 GCP can grant the role a little after the API is enabled, so after the removal.
 If it is listed, plan and apply again.
 
+If the job already exists from before `e2e-private` was wired, the plan shows
+one **in-place change** to `google_cloud_run_v2_job.ci_private` and nothing else:
+`timeout` from 900 s to 3600 s, and the limits from 2 vCPU and 2 GiB to 4 vCPU
+and 4 GiB. The image is not in the plan: the workflow sets it. Stop if the plan
+holds anything else.
+
 ### 4. Check the address, before any key exists
 
 ```bash
@@ -268,6 +279,151 @@ gh variable set CI_PRIVATE_IMAGE_REPO --repo zeroclap/gembo --body "$(terraform 
 gh variable set CI_PRIVATE_VENUES --repo zeroclap/gembo --body "$(terraform output -raw venues)"
 ```
 
+### 8. Run `e2e-private`
+
+**This sends real orders on the test accounts.** Nothing runs it but you. Before
+the first run:
+
+- every venue in `CI_PRIVATE_VENUES` has its keys stored (step 5), and the keys
+  are bound to the job's address (`terraform output -raw egress_ip`);
+- each account has at least 10 USDT free in its derivatives wallet and holds no
+  position (a leftover fails the run and nothing is closed, unless
+  `close_leftovers` says so);
+- `backend/configs/config.yaml` still holds the `ci` caps you decided (order
+  $10, leg $15, venue gross $20, 2 positions, leverage 2): the run is held to
+  them and adds none of its own;
+- `private-smoke` passes on the job (step 6), and the job has been applied with
+  the time and room `e2e-private` needs (step 3, [Size and time](#size-and-time)).
+
+Start a run on `main`. The first one can be small: the cheapest pair, one suite.
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=e2e-private -f suites=open_close -f pairs=one
+```
+
+The inputs are `suites` (`all`, or some of `open_close`, `auto_paths`, `negative`
+and `funding`, separated by commas), `pairs` (`all`, `cover` or `one`), `symbol`
+(one market, such as `SOL/USDT:USDT`) and `close_leftovers` (`true` or `false`);
+their defaults are the default run: every suite, every pair, no leftover closed.
+Their meaning is in [the command's README](../../backend/cmd/e2e-private/README.md).
+They are refused for any other image. A run from a branch, which you approve in
+the `ci-private` environment, takes them the same way (`--ref BRANCH`).
+
+**A funding run** opens a position a minute before a settlement and holds it
+through it, so it has to start the right time before one. Settlements are at 00,
+04, 08, 12, 16 and 20 UTC. The workflow builds the image for about five minutes
+before the job starts, and the run then waits up to ten minutes for a settlement
+when `funding` is named, so **start it 7 to 15 minutes before one of those
+times**:
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=e2e-private -f suites=funding -f pairs=cover
+```
+
+Without `funding` named, a default run takes a settlement only when one is
+within five minutes at the time it reaches that suite, and otherwise reports the
+suite as skipped, never as passed.
+
+Watch it from the terminal. The public log shows the flags the run was started
+with, the build, and whether the execution passed; nothing the job read:
+
+```bash
+gh run list --repo zeroclap/gembo --workflow ci-private.yml --limit 3
+gh run watch --repo zeroclap/gembo
+```
+
+**Read the result** from the private bucket, with the command of step 4 and a
+longer `--freshness` for an older run. A run ends with one line per step, how
+each account ended, and a verdict:
+
+```
+pass open_close / bybit/okx / funding open (6.0s)
+cleanup bybit flat ok (found 0)
+cleanup okx flat ok (found 0)
+PASS
+```
+
+A run that did not pass prints the failing step with its reason, and the last
+lines of each service's log. Neither holds a key, an account ID or a balance.
+A run that was refused before it sent anything (a missing key, the wrong
+address, a leftover) says so and sends nothing.
+
+**If a line says `NOT FLAT`**, or the run ended some other way than with a
+verdict (killed at the time limit, out of memory, cancelled), an account may
+still hold a position. Close it with the emergency command, which needs nothing
+but the keys:
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=private-flatten
+```
+
+Read its lines. Expect `<venue> flat ok` for every venue. A `flat fail` gives no
+reason, on purpose: run it again, and look at the account at the venue. Then
+look at each account for positions **and open orders**: the emergency command
+closes positions only.
+
+Cancelling the workflow run does **not** stop the job, and the next run does not
+wait for an execution that GitHub no longer knows about. After a cancel or a
+timeout of the workflow, look for one that is still running, and let it end, or
+stop it, and then close the accounts as above:
+
+```bash
+gcloud run jobs executions list --job=ci-private --region=europe-west1 --project="$PROJECT_ID"
+```
+
+```bash
+gcloud run jobs executions cancel EXECUTION --region=europe-west1 --project="$PROJECT_ID"
+```
+
+Stopping an execution gives its process only a short grace period, far less than
+the three minutes its own cleanup is allowed, so it will not flatten.
+
+## Size and time
+
+What `e2e-private` needs of the job, and why the defaults are what they are.
+
+**Time: `job_timeout_seconds` = 3600.** A run ends on its own: the suites have a
+deadline, then the cleanup has its own three minutes. The deadline of the default
+run (every suite) is 33 minutes: 20, five for a funding settlement, eight for
+the ledgers. With `funding` named it is 38. The job adds about four minutes at
+its start (up to three of them waiting for its network, see the address check)
+and the cleanup three: **about 45 minutes at the longest**, so an hour leaves a
+margin of more than ten minutes. Cloud Run kills a task at the limit, and a run
+that is killed does not clean up.
+
+The limit has a ceiling, 4200 s, which Terraform enforces. The workflow gives up
+after 90 minutes (`timeout-minutes`), 20 of which are for the build and the
+push. If the workflow gave up while the job still ran, the next run would start
+on accounts that are still in use. Raise both together or neither.
+
+The deadline can be raised for one run with `-deadline` of the command, but the
+workflow does not offer it: change the time here first.
+
+**Memory: `job_memory` = 4Gi.** The job's file system is memory too. What was
+measured, on 2026-12-09: the stack's `market-data-collector` (all three venues,
+public data, about 2,100 tickers in Redis) held at most **252 MiB** over three
+minutes, `arbitrage-worker` 28 MiB and Redis 15 MiB, in an Alpine container with
+the binaries of this commit built with `CGO_ENABLED=0`. Not measured: the
+processes that need a key, which load each venue's markets like the collector
+does, Postgres, and the file system. Four processes load markets
+(`market-data-collector`, `account-data-collector`, `position-manager` and
+`e2e-private`), about 1 GiB; with `api`, the worker, Redis, Postgres and the
+files, the stack is **estimated at 1.5 GiB**. A run that is killed for memory
+cannot flatten, so the job has more than twice that.
+
+**CPU: `job_cpu` = 4.** This one is a judgment, not a measurement. Six Go
+processes, Postgres and Redis start at once and each reads three venues' market
+lists, and some checks depend on time: a leg closed at a venue has to be noticed
+within two minutes, a funding position is opened a minute before a settlement. A
+start short of CPU would show as a failure that is not a bug. Two vCPU may be
+enough; it costs a few cents an hour to find out.
+
+After the first run, read what it used and set both down if there is room: in
+the console, Cloud Run, the job, Metrics, *Container memory utilization* and
+*Container CPU utilization* (the metrics
+`run.googleapis.com/container/memory/utilizations` and `.../cpu/utilizations`).
+The variables take Cloud Run's own writing: `job_cpu = "2"`, `job_memory = "2Gi"`.
+
 ## Later
 
 - **Rotate a key:** store the new value (step 5), run the check, then delete the
@@ -290,17 +446,40 @@ the commit under test, pushes it, sets it on the job and runs the job.
 
 Nothing starts by itself: there is no schedule and no run on push.
 
-| Run | Approval |
-|---|---|
-| Manual run on `main` | none |
-| Manual run from another branch, same-repository PR labelled `private-ci` | the `ci-private` environment |
-| Fork PR | never runs |
+| Run | Image | Approval |
+|---|---|---|
+| Manual run on `main` | the `image` input: `smoke` (default), `e2e-private` or `private-flatten` | none |
+| Manual run from another branch | the same | the `ci-private` environment |
+| Same-repository PR labelled `private-ci` | `smoke`, always | the `ci-private` environment |
+| Fork PR | never runs | |
 
-Start a run on `main`:
+A run on `main` needs no approval **whichever image it runs**, `e2e-private`
+included: whoever may start a workflow here may start real orders on the test
+accounts, within the order guard's `ci` caps. Using the defaults of `e2e-private`
+for a label, or asking for approval of it on `main` too, is the owner's decision
+and is not made here.
+
+Start a run on `main` (the read-only check):
 
 ```bash
 gh workflow run ci-private.yml --repo zeroclap/gembo --ref main
 ```
+
+`e2e-private` and `private-flatten` are in [step 8](#8-run-e2e-private). The
+workflow checks the flags **before** it builds anything or signs in to GCP, and
+refuses a flag for an image that does not take it.
+
+**How the flags reach the job.** The job's own arguments carry the address check
+(`-expect-ip`) and the venues, and a `gcloud run jobs execute --args` replaces
+them. So the workflow does not use it: it gives `E2E_PRIVATE_SUITES`,
+`_PAIRS`, `_CLOSE_LEFTOVERS` and, when one is set, `_SYMBOL` as environment
+overrides of that one execution (`--update-env-vars`), and `e2e-private` reads
+them as the defaults of its flags. The job itself is not changed, so nothing
+carries over to the next run, and `terraform plan` shows no difference after
+one. The workflow account may do this with the `roles/run.developer` it already
+has (`run.jobs.runWithOverrides`): no new grant is needed. `e2e-private` and
+`private-flatten` take `-expect-ip` like `private-smoke`, so the address is
+checked, before any key is used, whichever image runs.
 
 **A pull request does not ask by itself.** Label it when you are ready to
 approve its run:
@@ -317,17 +496,18 @@ A later push starts nothing: remove the label and add it again. Label a pull
 request that touches private code: an adapter's `trading.go` or signing,
 `exchanges/factory.go`, `account-data-collector`, `position-manager`,
 `private-smoke`, the order guard of issue #66 when it exists, a CCXT upgrade,
-or the workflow. Today the image runs `private-smoke` only, so a pass says
-nothing about a change to the collector or the position manager.
+or the workflow. A label always runs `private-smoke`, so a pass says nothing
+about a change to the collector or the position manager: for that, start
+`e2e-private` yourself from the branch (step 8).
 
 - **Approve** only code you would give the test keys to. Agents never approve.
 - **Do not leave a run waiting for approval.** All runs share one concurrency
   group, so that one runs at a time, and a waiting run already holds it: every
   later run queues behind it, those on `main` included. Approve or reject it.
   Queued runs are kept, not replaced (`queue: max`).
-- **The verdict** is the execution's exit status. The public log says no more.
-  Read the job's lines with the command of step 4, with a longer `--freshness`
-  for an older run.
+- **The verdict** is the execution's exit status. The public log says no more
+  than the flags of the run. Read the job's lines with the command of step 4,
+  with a longer `--freshness` for an older run.
 - **A failed run** only shows as failed. Nothing opens an issue.
 
 Keep these when changing it:
@@ -339,13 +519,20 @@ Keep these when changing it:
 - One concurrency group, with `cancel-in-progress: false`. Cloud Run itself
   allows overlapping executions.
 - It sets the job's image before every execution. It does not override the
-  job's arguments, which carry the address check.
+  job's arguments, which carry the address check: run flags go as environment
+  variables of the execution, and the job never holds one.
+- The inputs reach the shell as environment variables, never as part of a
+  script, and are matched against a pattern before anything else happens.
 - The workflow account gets no grant on the job's logs: a workflow could then
   copy account data into a public log.
-- Postgres and Redis for the private tests (issue #73) go inside the image, as
-  `redis-server` does for `e2e-public`. The job has 2 vCPU and 2 GiB.
+- Postgres and Redis for `e2e-private` are inside its image, as `redis-server`
+  is for `e2e-public`. The job has 4 vCPU and 4 GiB: see
+  [Size and time](#size-and-time).
 - A run that places orders finishes and flattens well inside
-  `job_timeout_seconds` (900 s). Cloud Run kills a task at the limit.
+  `job_timeout_seconds` (3600 s), and the job's limit stays well inside the
+  workflow's `timeout-minutes` (90). Cloud Run kills a task at the limit, and
+  a workflow that gives up first frees the concurrency group while the job
+  still holds the accounts.
 
 ## Cost estimate
 
@@ -357,17 +544,25 @@ Google's pricing pages, read on 2026-12-04:
 | Static address | $0.005 an hour on Cloud NAT; $0.01 an hour reserved and unused | $3.65 to $7.30 |
 | Cloud NAT gateway | $0.0014 an hour for each instance using it | under $0.05 |
 | Cloud NAT data | $0.045 a GiB | under $0.05 |
-| Cloud Run job, 2 vCPU and 2 GiB | $0.000018 a vCPU-second, $0.000002 a GiB-second | $0 in the free tier; $1.20 for 100 five-minute runs without it |
+| Cloud Run job, 4 vCPU and 4 GiB | $0.000018 a vCPU-second, $0.000002 a GiB-second: $0.00008 a second | $0.12 for a 25-minute `e2e-private` run, $0.22 for the longest, less what the free tier covers; a five-minute `private-smoke` run $0.02 |
 | Secret Manager | $0.06 an active version, six free | about $0.06 |
-| Artifact Registry | $0.10 a GiB, 0.5 GiB free | under $0.50 |
+| Artifact Registry | $0.10 a GiB, 0.5 GiB free | under $1: an `e2e-private` image is a few hundred MiB, and ten are kept |
 | Cloud Logging | first 50 GiB a project free | $0 |
 
 The range for the address is because the pages do not say which rate applies
 while no run is using the gateway.
 
-## Not here yet
+## Not verified
 
-- Postgres and Redis in the image, with an encryption key and JWT secret made
-  new for each run (issue #73).
-- Anything that places an order. Its limits will be the order guard's `ci` cap
-  profile in `backend/configs/config.yaml` (issue #66).
+- No `e2e-private` run has happened: no order has been sent and no key used by
+  that code. What the fakes could not show, a first run will: how long each venue
+  takes to list a fill, a position and a ledger row, whether the timeouts of the
+  command are right, and what the job really uses (step 8, Size and time).
+- The job's limits (an hour, 4 vCPU, 4 GiB) rest on the figures in
+  [Size and time](#size-and-time). The memory of the processes that need a key,
+  and the CPU, were not measured.
+- The workflow's new steps have not run on GitHub. They were checked by running
+  the script of the first step on 17 combinations of inputs, by `actionlint`, and
+  by reading the override string with `gcloud`'s own argument parser.
+- Limits of `e2e-private`'s order guard come from `backend/configs/config.yaml`
+  (the `ci` profile, issue #66): check them before a run.

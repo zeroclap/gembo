@@ -7,8 +7,9 @@ positions through the API, and checks what the API, the database and each venue
 say. Whatever happens, it ends with every account flat.
 
 Nothing runs it for you. No schedule and no push trigger starts it; the owner
-runs it, or the private CI job (`infra/ci-private/`) does on demand once that job
-is pointed at the image (see "Not wired" below).
+runs it, or starts the private CI job (`infra/ci-private/`) on demand: see
+[In the private CI job](#in-the-private-ci-job). A pull request label never runs
+it.
 
 ## What it starts
 
@@ -35,6 +36,7 @@ held to the same startup checks as production and to the `ci` caps of
 e2e-private [-suites all|open_close,auto_paths,negative,funding]
             [-pairs all|cover|one] [-symbol SYM] [-close-leftovers]
             [-exchanges bybit,binance,okx] [-deadline D] [-min-free-usdt N]
+            [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
             [-bin-dir DIR] [-config FILE] [-redis-server PATH]
             [-postgres-url URL | -postgres-bin DIR]
 ```
@@ -55,9 +57,37 @@ sub-accounts' keys go there.
 | `-close-leftovers` | Close a position found open on a test account at the start, and go on. Without it a leftover fails the run **and nothing is closed**: it may not be this run's. |
 | `-deadline` | How long the suites may take. `0` allows for the suites chosen (20 minutes, more with `funding`). The cleanup runs after it with a time of its own. |
 | `-min-free-usdt` | The free balance each derivatives wallet needs to start (default 10). The balance is never printed: the check says `ok` or `fail`. |
+| `-expect-ip` | The public address the run must leave from. It is checked **first**, before a key is read, and waits up to `-ip-wait` (3 minutes) for the job's network to come up. It prints `egress_ip ok`, or `egress_ip fail` and sends nothing. Without the flag it is not checked, and an empty value is an error, not a way to switch the check off. |
 
 Exit code: 0 when the run passed, 1 when it did not, or could not start, 2 for a
 bad command line.
+
+### In the private CI job
+
+The job's own arguments, set by Terraform, are `-expect-ip=ADDRESS` and
+`-exchanges=...`. A `gcloud run jobs execute --args` would replace them, and the
+address check with them, so the workflow gives `-suites`, `-pairs`, `-symbol` and
+`-close-leftovers` as variables of one execution instead. Each is the default of
+its flag:
+
+| Variable | Flag | Values |
+|---|---|---|
+| `E2E_PRIVATE_SUITES` | `-suites` | `all`, or suite names separated by commas |
+| `E2E_PRIVATE_PAIRS` | `-pairs` | `all`, `cover`, `one` |
+| `E2E_PRIVATE_SYMBOL` | `-symbol` | one market, or unset for the cheapest |
+| `E2E_PRIVATE_CLOSE_LEFTOVERS` | `-close-leftovers` | `true` or `false` |
+
+A flag on the command line wins. An unset or blank variable changes nothing, and
+a wrong one (a suite that does not exist, `close_leftovers=yes`) is a usage error
+that stops the run before it starts: it is never read as a default.
+`E2E_PRIVATE_SUITES=funding` binds the run to that suite exactly as `-suites
+funding` does. The stack under test never sees these variables.
+
+Start it from `infra/ci-private/README.md`, step 8: how to start a run, a
+funding run (7 to 15 minutes before 00, 04, 08, 12, 16 or 20 UTC), how to read the
+result and what to do on `NOT FLAT`. The job has an hour, 4 vCPU and 4 GiB; a
+run's own deadline (33 minutes for the default run, 38 with `funding` named) and
+its cleanup (3 minutes) end well inside the hour.
 
 ## Suites
 
@@ -163,7 +193,7 @@ cleanup okx flat ok (found 1)
 FAIL
 ```
 
-## Not verified, and not wired
+## Not verified
 
 Verified, with no key and no order:
 
@@ -183,6 +213,7 @@ takes to list a fill, a position and a ledger row, whether the timeouts in
 `DefaultTiming()` are right, and whether the account collector sees a leg closed
 at the venue in time for the reactor test.
 
-The private CI job (`infra/ci-private/`) still runs `private-smoke`. Pointing it
-at the `e2e-private` image, and giving the job the time and the egress this needs,
-is the owner's to apply.
+The private CI job (`infra/ci-private/`) can run this image: `ci-private.yml` takes
+`image: e2e-private` and the run flags as inputs, and the job has the time, the
+room and the egress check for it. The owner applies the Terraform and starts the
+first run; the workflow has not run yet.

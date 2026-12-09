@@ -1,5 +1,6 @@
-# Who can get at the private CI's keys, logs and network (issue #72). Offline:
-# the provider is mocked, so this needs no credentials and changes nothing.
+# Who can get at the private CI's keys, logs and network (issue #72), and how the
+# job is sized (issue #74). Offline: the provider is mocked, so this needs no
+# credentials and changes nothing.
 #
 #   terraform init -backend=false && terraform test
 
@@ -230,5 +231,100 @@ run "job_logs_go_to_their_own_bucket_alone" {
   assert {
     condition     = google_cloud_run_v2_job.ci_private.name == "ci-private"
     error_message = "The log filter names the job; they must match."
+  }
+}
+
+# The job runs e2e-private as well as private-smoke (issue #74): its suites alone
+# take up to 38 minutes, its cleanup 3 and its start about 4, and it runs Redis,
+# Postgres and six processes. A task that Cloud Run kills cannot flatten its
+# accounts, so the limit must clear the longest run, and ci-private.yml's
+# timeout-minutes (90) must clear the limit.
+run "job_has_room_and_time_for_the_longest_private_e2e" {
+  command = apply
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].timeout == "3600s"
+    error_message = "The default limit must be an hour: the longest e2e-private run needs about 45 minutes."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].containers[0].resources[0].limits == tomap({ cpu = "4", memory = "4Gi" })
+    error_message = "The job must have the room the stack of e2e-private needs: 4 vCPU and 4 GiB."
+  }
+}
+
+run "job_limits_can_be_set" {
+  command = apply
+
+  variables {
+    job_timeout_seconds = 4200
+    job_cpu             = "2"
+    job_memory          = "3Gi"
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].timeout == "4200s" && google_cloud_run_v2_job.ci_private.template[0].template[0].containers[0].resources[0].limits == tomap({ cpu = "2", memory = "3Gi" })
+    error_message = "The limits must follow the variables."
+  }
+}
+
+run "job_may_not_outlast_the_workflow" {
+  command = plan
+
+  variables {
+    job_timeout_seconds = 4201
+  }
+
+  expect_failures = [var.job_timeout_seconds]
+}
+
+run "job_timeout_too_short_for_a_run_is_refused" {
+  command = plan
+
+  variables {
+    job_timeout_seconds = 899
+  }
+
+  expect_failures = [var.job_timeout_seconds]
+}
+
+run "unknown_cpu_is_refused" {
+  command = plan
+
+  variables {
+    job_cpu = "3"
+  }
+
+  expect_failures = [var.job_cpu]
+}
+
+run "memory_must_be_written_as_cloud_run_does" {
+  command = plan
+
+  variables {
+    job_memory = "4GB"
+  }
+
+  expect_failures = [var.job_memory]
+}
+
+# Every private image gets the address check from the job's own arguments, and
+# e2e-private's run flags travel as environment variables of one execution, so
+# nothing may be added to the arguments here for a run to replace.
+run "job_arguments_are_only_the_address_check_and_the_venues" {
+  command = apply
+
+  variables {
+    venues = ["bybit", "binance", "okx"]
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].containers[0].args == tolist(["-expect-ip=203.0.113.10", "-exchanges=bybit,binance,okx"])
+    error_message = "The job's arguments must be the address check and the venues, for every private image."
+  }
+
+  assert {
+    condition     = alltrue([for e in google_cloud_run_v2_job.ci_private.template[0].template[0].containers[0].env : startswith(e.name, "CI_")])
+    error_message = "Only the keys are the job's own environment. The run flags (E2E_PRIVATE_*) are set by an execution, so that none can carry over to the next."
   }
 }

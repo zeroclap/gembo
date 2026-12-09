@@ -17,9 +17,9 @@ variable "image" {
   description = <<-EOT
     Image the job is created with: private-smoke built from main and pushed to
     this configuration's repository (see the README). Only creation uses it.
-    Later changes to the job's image are ignored, because whoever runs the job
-    sets it first. It has no default, so that the job never starts life with an
-    image nobody here built.
+    Later changes to the job's image are ignored, because the workflow sets it
+    before every execution: private-smoke, e2e-private or private-flatten. It has
+    no default, so that the job never starts life with an image nobody here built.
   EOT
   type        = string
 }
@@ -56,11 +56,59 @@ variable "github_repository_id" {
 
 variable "job_timeout_seconds" {
   description = <<-EOT
-    Hard limit for one execution. Cloud Run kills the task when it is reached,
-    so a run that places orders must stop and flatten well inside it.
+    Hard limit for one execution. Cloud Run kills the task when it is reached, so
+    a run that places orders must stop and flatten well inside it, and a killed
+    e2e-private cannot clean up: it leaves its accounts as they are.
+
+    The default is an hour: the longest e2e-private run (the funding suite named
+    on its own) allows its suites 38 minutes, its cleanup 3 and the start about 4.
+    That leaves a margin of more than ten minutes. The ceiling keeps it inside
+    ci-private.yml's timeout-minutes (90) less 20 minutes for the build and the
+    push: when the workflow gives up first, the concurrency group lets the next
+    run start while this execution still holds the accounts.
   EOT
   type        = number
-  default     = 900
+  default     = 3600
+
+  validation {
+    condition     = var.job_timeout_seconds >= 900 && var.job_timeout_seconds <= 4200
+    error_message = "job_timeout_seconds must be from 900 to 4200: ci-private.yml gives up after 90 minutes, and the job must end well before that."
+  }
+}
+
+variable "job_cpu" {
+  description = <<-EOT
+    vCPUs of the job. e2e-private runs Redis, Postgres, five services and itself
+    in it, and the checks that depend on time (a leg closed at a venue noticed
+    within two minutes, a funding position opened a minute before a settlement)
+    should not be slowed by a start that is short of CPU. Cloud Run allows 1, 2,
+    4, 6 or 8.
+  EOT
+  type        = string
+  default     = "4"
+
+  validation {
+    condition     = contains(["1", "2", "4", "6", "8"], var.job_cpu)
+    error_message = "job_cpu must be 1, 2, 4, 6 or 8."
+  }
+}
+
+variable "job_memory" {
+  description = <<-EOT
+    Memory of the job, as Cloud Run writes it (4Gi). Its file system is memory
+    too. The stack's market-data-collector held at most 252 MiB over three
+    minutes on all three venues. Four processes load the venues' markets, and
+    with Postgres, Redis and the rest the stack is estimated at 1.5 GiB. A run
+    that is killed for memory cannot flatten its accounts, so the job has more
+    than twice that. The README says how this was measured and what it left out.
+  EOT
+  type        = string
+  default     = "4Gi"
+
+  validation {
+    condition     = can(regex("^[1-9][0-9]*(Mi|Gi)$", var.job_memory))
+    error_message = "job_memory must be a number of Mi or Gi, such as 4Gi."
+  }
 }
 
 variable "labels" {

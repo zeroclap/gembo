@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/egressip"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
@@ -36,6 +38,14 @@ const (
 type options struct {
 	exchanges []string
 	timeout   time.Duration
+
+	// The egress check, which the private CI job asks for with -expect-ip like it
+	// does of every private image: expectIP is nil when it is not asked for.
+	expectIP  net.IP
+	ipURL     string
+	ipWait    time.Duration // how long to wait for expectIP
+	ipAttempt time.Duration // limit for one request to ipURL; 0 is the default
+	ipPause   time.Duration // first pause between requests; 0 is the default
 }
 
 type opener func(domain.ExchangeCredential) (accountflat.Venue, error)
@@ -66,13 +76,16 @@ func realMain(args []string, getenv func(string) string, open opener) int {
 
 func parseFlags(args []string, errOut io.Writer) (options, error) {
 	var (
-		o    options
-		list string
+		o              options
+		list, expectIP string
 	)
 	fs := flag.NewFlagSet("private-flatten", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.StringVar(&list, "exchanges", defaultExchanges, "comma-separated venues to flatten")
 	fs.DurationVar(&o.timeout, "timeout", defaultTimeout, "time limit for each account")
+	fs.StringVar(&expectIP, "expect-ip", "", "public IP the requests must leave from, checked before any key is used; without the flag it is not checked")
+	fs.StringVar(&o.ipURL, "ip-url", egressip.DefaultURL, "URL that answers with the caller's public IP as plain text")
+	fs.DurationVar(&o.ipWait, "ip-wait", egressip.DefaultWait, "how long to keep asking for the -expect-ip address")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -90,6 +103,18 @@ func parseFlags(args []string, errOut io.Writer) (options, error) {
 			return fail("unknown venue %q in -exchanges", id)
 		}
 		o.exchanges = append(o.exchanges, id)
+	}
+
+	// An empty value must not switch the check off: it is what a job sends when
+	// the address it was meant to carry is missing.
+	checkIP := false
+	fs.Visit(func(f *flag.Flag) { checkIP = checkIP || f.Name == "expect-ip" })
+	if checkIP {
+		ip, err := egressip.Parse(expectIP)
+		if err != nil {
+			return fail("%v", err)
+		}
+		o.expectIP = ip
 	}
 	return o, nil
 }
@@ -118,6 +143,18 @@ func openAdapter(cred domain.ExchangeCredential) (accountflat.Venue, error) {
 // every account ended flat. A line never holds anything but the venue, a count
 // and ok or fail.
 func run(ctx context.Context, o options, getenv func(string) string, open opener, out io.Writer) bool {
+	if o.expectIP != nil {
+		// Before any key is used, as in private-smoke.
+		wait, cancel := context.WithTimeout(ctx, o.ipWait)
+		err := egressip.Wait(wait, egressip.Check{URL: o.ipURL, Want: o.expectIP, Attempt: o.ipAttempt, Pause: o.ipPause})
+		cancel()
+		if err != nil {
+			_, _ = fmt.Fprintln(out, "egress_ip fail")
+			return false
+		}
+		_, _ = fmt.Fprintln(out, "egress_ip ok")
+	}
+
 	passed := true
 	for _, id := range o.exchanges {
 		cred, complete := ciaccounts.Credential(id, getenv)

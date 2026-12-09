@@ -13,15 +13,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net"
-	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/egressip"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 )
@@ -31,19 +30,13 @@ const (
 	defaultSymbol    = "BTC/USDT:USDT"
 	defaultTimeout   = time.Minute
 	// tradesSince is how far back the trade list is asked for.
-	tradesSince  = 24 * time.Hour
-	defaultIPURL = "https://ifconfig.co/ip"
+	tradesSince = 24 * time.Hour
 
-	// A Cloud Run job whose traffic goes through a VPC network can start a
-	// minute or more before it can reach anything, so the egress check waits.
-	defaultIPWait = 3 * time.Minute
-	// defaultIPAttempt bounds one request, so that a connection that hangs
-	// does not use up the wait.
-	defaultIPAttempt = 10 * time.Second
-	// The pause between attempts grows from the first value to the last, so
-	// that the IP service is not hammered.
-	defaultIPPause = time.Second
-	maxIPPause     = 15 * time.Second
+	// The egress check is shared with e2e-private: see internal/egressip.
+	defaultIPURL     = egressip.DefaultURL
+	defaultIPWait    = egressip.DefaultWait
+	defaultIPAttempt = egressip.DefaultAttempt
+	defaultIPPause   = egressip.DefaultPause
 )
 
 // reader is all that the check uses of an adapter.
@@ -132,9 +125,11 @@ func parseFlags(args []string, errOut io.Writer) (options, error) {
 	checkIP := false
 	fs.Visit(func(f *flag.Flag) { checkIP = checkIP || f.Name == "expect-ip" })
 	if checkIP {
-		if o.expectIP = net.ParseIP(expectIP); o.expectIP == nil {
-			return fail("-expect-ip %q is not an IP address", expectIP)
+		ip, err := egressip.Parse(expectIP)
+		if err != nil {
+			return fail("%v", err)
 		}
+		o.expectIP = ip
 	}
 	return o, nil
 }
@@ -173,7 +168,9 @@ func run(ctx context.Context, o options, getenv func(string) string, open opener
 
 	if o.expectIP != nil {
 		ok := succeeds(ctx, o.ipWait, func(ctx context.Context) error {
-			return waitForEgressIP(ctx, o)
+			return egressip.Wait(ctx, egressip.Check{
+				URL: o.ipURL, Want: o.expectIP, Attempt: o.ipAttempt, Pause: o.ipPause,
+			})
 		})
 		report("egress_ip", ok)
 		if !ok {
@@ -240,48 +237,4 @@ func succeeds(ctx context.Context, timeout time.Duration, fn func(context.Contex
 	case <-ctx.Done():
 		return false
 	}
-}
-
-// waitForEgressIP asks until this process is seen at the expected address, or
-// ctx ends. Every other answer is asked again: before the job's network is up,
-// neither an error nor another address says what it will be.
-func waitForEgressIP(ctx context.Context, o options) error {
-	for pause := o.ipPause; ; pause = min(time.Duration(float64(pause)*math.Phi), maxIPPause) {
-		attempt, cancel := context.WithTimeout(ctx, o.ipAttempt)
-		err := checkEgressIP(attempt, o.ipURL, o.expectIP)
-		cancel()
-		if err == nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(pause):
-		}
-	}
-}
-
-// checkEgressIP fails unless url sees this process at the address want.
-func checkEgressIP(ctx context.Context, url string, want net.IP) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return fmt.Errorf("build egress IP request: %w", err)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("fetch egress IP: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("fetch egress IP: status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64))
-	if err != nil {
-		return fmt.Errorf("read egress IP: %w", err)
-	}
-	if !want.Equal(net.ParseIP(strings.TrimSpace(string(body)))) {
-		return errors.New("egress IP is not the expected one")
-	}
-	return nil
 }

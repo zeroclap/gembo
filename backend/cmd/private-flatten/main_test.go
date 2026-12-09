@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -116,5 +119,61 @@ func TestParseFlags(t *testing.T) {
 		if _, err := parseFlags(args, io.Discard); err == nil {
 			t.Errorf("%v accepted", args)
 		}
+	}
+}
+
+// The private CI job starts every private image with -expect-ip and -exchanges, so
+// this one must take them, and use no key from another address.
+func TestParseFlagsTakesTheJobsArguments(t *testing.T) {
+	o, err := parseFlags([]string{"-expect-ip=203.0.113.7", "-exchanges=bybit,okx"}, io.Discard)
+	if err != nil || !o.expectIP.Equal(net.ParseIP("203.0.113.7")) || !slices.Equal(o.exchanges, []string{"bybit", "okx"}) {
+		t.Errorf("got %+v, %v", o, err)
+	}
+	if o, err := parseFlags(nil, io.Discard); err != nil || o.expectIP != nil {
+		t.Errorf("the check is on by default: %+v, %v", o, err)
+	}
+	for _, args := range [][]string{{"-expect-ip="}, {"-expect-ip", "gembo.example"}} {
+		if _, err := parseFlags(args, io.Discard); err == nil {
+			t.Errorf("%q accepted", args)
+		}
+	}
+}
+
+func TestNoKeyIsUsedFromAnotherAddress(t *testing.T) {
+	const expected = "203.0.113.7"
+	pos := base.ExchangePosition{Symbol: "BTC/USDT:USDT", Side: domain.PositionSideLong, Contracts: decimal.RequireFromString("1")}
+
+	for _, tc := range []struct {
+		name, body string
+		ok         bool
+		want       string
+	}{
+		{"expected address", expected, true, "egress_ip ok\nbybit found 1\nbybit flat ok\n"},
+		{"another address", "203.0.113.8", false, "egress_ip fail\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			a := &account{id: "bybit", positions: []base.ExchangePosition{pos}}
+			opened := false
+			open := func(domain.ExchangeCredential) (accountflat.Venue, error) { opened = true; return a, nil }
+			o := options{
+				exchanges: []string{"bybit"}, timeout: 300 * time.Millisecond,
+				expectIP: net.ParseIP(expected), ipURL: srv.URL, ipWait: 200 * time.Millisecond,
+				ipAttempt: time.Second, ipPause: 5 * time.Millisecond,
+			}
+			var out bytes.Buffer
+			ok := run(context.Background(), o, keys("bybit"), open, &out)
+
+			if out.String() != tc.want || ok != tc.ok || opened != tc.ok {
+				t.Errorf("ok=%v, key used=%v, output %q; want ok=%v, key used=%v, %q", ok, opened, out.String(), tc.ok, tc.ok, tc.want)
+			}
+			if !tc.ok && len(a.closed) != 0 {
+				t.Errorf("an order was sent from another address: %v", a.closed)
+			}
+		})
 	}
 }
