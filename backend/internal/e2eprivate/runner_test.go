@@ -2,6 +2,7 @@ package e2eprivate
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -86,8 +87,8 @@ func TestRunPassesWhenEverythingWorks(t *testing.T) {
 	if len(skipped) != 1 || !strings.Contains(skipped[0], "target or stop-loss path") {
 		t.Errorf("skipped %v, want only the target or stop-loss path", skipped)
 	}
-	if w.mode != orderguard.ModeLive || w.halted {
-		t.Errorf("the stack was left in mode %q, halted=%v", w.mode, w.halted)
+	if w.mode != orderguard.ModeLive {
+		t.Errorf("the stack was left in mode %q", w.mode)
 	}
 	if want := []orderguard.Mode{orderguard.ModeDryRun, orderguard.ModeLive}; !slices.Equal(w.restarts, want) {
 		t.Errorf("position-manager restarts %v, want %v", w.restarts, want)
@@ -394,15 +395,48 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 	}
 }
 
-func TestKillSwitchLeftOnIsClearedByTheCleanup(t *testing.T) {
+func TestCleanupSetsTheKillSwitchBeforeItClosesAnything(t *testing.T) {
 	w := newWorld()
-	w.f.resumeFailsOnce = true // the step's resume fails; the cleanup's goes through
-	rep := runIn(w, specOf(SuiteNegative))
-	expectFail(t, rep, "kill switch off again")
-	if w.halted {
-		t.Error("the kill switch was left on")
+	w.f.closeLeaves = "okx" // a leg the cleanup has to close at the venue
+	rep := runIn(w, specOf(SuiteOpenClose))
+	if !rep.Halted || !w.halted {
+		t.Errorf("the cleanup did not set the kill switch:\n%s", summary(rep))
+	}
+	// The last halt is the cleanup's: it comes before the flatten at the venues,
+	// and the closes through the API that follow it are not held back.
+	lastHalt := slices.Index(w.events, "halt")
+	for i, e := range w.events {
+		if e == "halt" {
+			lastHalt = i
+		}
+	}
+	firstFlatten := slices.Index(w.events, "flatten")
+	if lastHalt < 0 || firstFlatten < 0 || lastHalt > firstFlatten {
+		t.Errorf("events %v: want the kill switch set before the accounts are flattened", w.events)
+	}
+	if !strings.Contains(summary(rep), "cleanup set the kill switch") {
+		t.Error("the summary does not say that the kill switch was set")
 	}
 }
+
+func TestACleanupThatCannotSetTheKillSwitchStillFlattens(t *testing.T) {
+	w := newWorld()
+	w.f.closeLeaves = "okx"
+	env := w.env()
+	env.API = noHalt{w}
+	rep := Run(context.Background(), env, specOf(SuiteOpenClose))
+	if rep.Halted {
+		t.Error("the report says the kill switch was set")
+	}
+	if !w.allFlat() || !rep.Flat() {
+		t.Errorf("not flat:\n%s", summary(rep))
+	}
+}
+
+// noHalt is the world with an API that cannot set the kill switch.
+type noHalt struct{ *world }
+
+func (noHalt) Halt(context.Context, string) error { return errors.New("the API is down") }
 
 func TestCloseIsLetThroughUnderTheKillSwitch(t *testing.T) {
 	w := newWorld()

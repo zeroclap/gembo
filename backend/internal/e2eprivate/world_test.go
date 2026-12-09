@@ -52,6 +52,8 @@ type world struct {
 	restarts []orderguard.Mode
 	creates  []OpenRequest
 	venueOps []string
+	// events is what changed the stack or an account, in order.
+	events []string
 }
 
 // faults are the things a test breaks.
@@ -335,6 +337,7 @@ func (w *world) Active(context.Context) ([]domain.Position, error) {
 }
 
 func (w *world) Close(_ context.Context, id string) error {
+	w.events = append(w.events, "close")
 	p, ok := w.positions[id]
 	if !ok {
 		return &APIError{Status: 404, Code: "not_found"}
@@ -439,7 +442,11 @@ func (w *world) Guard(context.Context) (GuardView, error) {
 	return g, nil
 }
 
-func (w *world) Halt(context.Context, string) error { w.halted = true; return nil }
+func (w *world) Halt(context.Context, string) error {
+	w.events = append(w.events, "halt")
+	w.halted = true
+	return nil
+}
 
 func (w *world) Resume(context.Context) error {
 	if w.f.resumeFails || w.f.resumeFailsOnce {
@@ -486,6 +493,7 @@ func (w *world) CloseAt(_ context.Context, venue, symbol string) error {
 
 func (w *world) Flatten(_ context.Context, venue string) accountflat.Result {
 	w.venueOps = append(w.venueOps, "flatten "+venue)
+	w.events = append(w.events, "flatten")
 	res := accountflat.Result{Venue: venue, Found: len(w.held[venue])}
 	if w.f.flattenLeaves == venue {
 		res.Left = len(w.held[venue])

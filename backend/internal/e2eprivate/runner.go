@@ -58,7 +58,7 @@ type runner struct {
 	// settle holds the positions whose P&L and ledger verdict are checked at the
 	// end of the run.
 	settle []settleItem
-	// halted is that the run turned the kill switch on and has not seen it off.
+	// halted is that a step turned the kill switch on and has not seen it off.
 	halted bool
 	// mayHold is that an order may have been sent, so that the cleanup closes
 	// what the accounts hold. Before it, whatever an account holds is not this
@@ -516,14 +516,13 @@ func (r *runner) cleanup() {
 			r.pmMode = orderguard.ModeLive
 		}
 	}
-	// A kill switch the run left on is cleared: nothing it holds back matters to a
-	// close, but the next run would find it on.
-	if r.halted {
-		if err := r.env.API.Resume(ctx); err == nil {
-			r.halted = false
-		} else {
-			r.progress("cleanup: the kill switch could not be cleared: %v", err)
-		}
+	// The kill switch goes on first, so that no automatic path can open exposure
+	// while the accounts are being flattened. Nothing it holds back matters to a
+	// close. If the API cannot be reached the flatten below does not need it.
+	if err := r.env.API.Halt(ctx, "e2e-private cleanup"); err != nil {
+		r.progress("cleanup: the kill switch could not be set: %v", err)
+	} else {
+		r.rep.Halted = true
 	}
 	// Through Gembo first, so that its records say closed.
 	r.closeActive(ctx)

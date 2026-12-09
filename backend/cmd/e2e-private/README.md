@@ -130,11 +130,15 @@ It adds no limit of its own and keeps no account of money.
 After the suites, always, with a time of its own, and also after a failed step,
 the run's deadline or an interrupt (Ctrl-C):
 
-1. a kill switch the run left on is cleared;
-2. position-manager is put back in `live` if a step left it in `dry_run`;
+1. position-manager is put back in `live` if a step left it in `dry_run`, because
+   a close needs it;
+2. the kill switch of the stack under test is set, so that no automatic path can
+   open exposure while the accounts are flattened (a close is never held back by
+   it, and the stack goes away with the run);
 3. each position of the run that is still open is closed through the API;
 4. every account is read at the venue and, if it holds anything, flattened with
    reduce-only orders that need neither the API nor the database, and read again.
+   This works whether or not the API could be reached.
 
 An account that still holds a position at the end fails the run, loudly (`NOT
 FLAT`). If that happens, or the process was killed outright, close the accounts by

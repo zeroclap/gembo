@@ -52,6 +52,10 @@ type Report struct {
 	Cleanup []Leftover
 	// CleanupRan is that the cleanup ran at all.
 	CleanupRan bool
+	// Halted is that the cleanup set the kill switch of the stack under test,
+	// which goes away with the run. It stops the automatic paths from opening
+	// exposure while the accounts are flattened.
+	Halted bool
 	// Aborted is why the run stopped before its steps were done, if it did:
 	// a failed start check, a stack that did not start, a selection that found
 	// nothing, the deadline.
@@ -126,6 +130,9 @@ func (r Report) WriteSummary(w io.Writer) {
 	}
 	if r.Aborted != "" {
 		p("ABORTED: %s", r.Aborted)
+	}
+	if r.Halted {
+		p("cleanup set the kill switch")
 	}
 	for _, l := range r.Cleanup {
 		verdict := "ok"
