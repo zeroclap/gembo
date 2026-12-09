@@ -1,13 +1,14 @@
 # Private CI runner (issue #72)
 
 A Cloud Run Job that holds the keys of the CI test accounts and reaches the
-venues from one fixed address. It runs one of three images, chosen by the run:
+venues from one fixed address. It runs one of four images, chosen by the run:
 
 | Image | What it does |
 |---|---|
 | `private-smoke` (the default) | the read-only check: balance, position, trades and ledger of each venue. [README](../../backend/cmd/private-smoke/README.md) |
 | `e2e-private` | **real orders** on the test accounts, always ending flat (issue #74). [README](../../backend/cmd/e2e-private/README.md) |
 | `private-flatten` | closes whatever the test accounts hold: the emergency command. [README](../../backend/cmd/private-flatten/README.md) |
+| `private-reconnect-check` | cuts the connections of each account's position stream and checks that it comes back, under the race detector; no orders (issue #68). [README](../../backend/cmd/private-reconnect-check/README.md) |
 
 The owner applies it.
 [`ci-private.yml`](../../.github/workflows/ci-private.yml) runs it, only when
@@ -448,7 +449,7 @@ Nothing starts by itself: there is no schedule and no run on push.
 
 | Run | Image | Approval |
 |---|---|---|
-| Manual run on `main` | the `image` input: `smoke` (default), `e2e-private` or `private-flatten` | none |
+| Manual run on `main` | the `image` input: `smoke` (default), `e2e-private`, `private-flatten` or `private-reconnect-check` | none |
 | Manual run from another branch | the same | the `ci-private` environment |
 | Same-repository PR labelled `private-ci` | `smoke`, always | the `ci-private` environment |
 | Fork PR | never runs | |
@@ -469,6 +470,19 @@ gh workflow run ci-private.yml --repo zeroclap/gembo --ref main
 workflow checks the flags **before** it builds anything or signs in to GCP, and
 refuses a flag for an image that does not take it.
 
+**The forced-outage check of the position streams** (issue #68) places nothing
+and takes about 3 minutes once the image is built:
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=private-reconnect-check
+```
+
+It needs no change to the job: it takes the job's arguments like the other images
+and fits its time and size (at most 423 MiB under the race detector, measured on
+2026-12-09 on all three venues with made-up keys). A pass is the last line,
+`private-reconnect-check: PASS`; what else to read is in
+[its README](../../backend/cmd/private-reconnect-check/README.md).
+
 **How the flags reach the job.** The job's own arguments carry the address check
 (`-expect-ip`) and the venues, and a `gcloud run jobs execute --args` replaces
 them. So the workflow does not use it: it gives `E2E_PRIVATE_SUITES`,
@@ -477,9 +491,9 @@ overrides of that one execution (`--update-env-vars`), and `e2e-private` reads
 them as the defaults of its flags. The job itself is not changed, so nothing
 carries over to the next run, and `terraform plan` shows no difference after
 one. The workflow account may do this with the `roles/run.developer` it already
-has (`run.jobs.runWithOverrides`): no new grant is needed. `e2e-private` and
-`private-flatten` take `-expect-ip` like `private-smoke`, so the address is
-checked, before any key is used, whichever image runs.
+has (`run.jobs.runWithOverrides`): no new grant is needed. Every image takes
+`-expect-ip` like `private-smoke`, so the address is checked, before any key is
+used, whichever image runs.
 
 **A pull request does not ask by itself.** Label it when you are ready to
 approve its run:

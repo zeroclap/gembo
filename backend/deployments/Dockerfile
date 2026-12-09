@@ -64,6 +64,17 @@ FROM deps AS build-private-flatten
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/private-flatten ./cmd/private-flatten
 
+# private-reconnect-check (issue #68) cuts the connections of the CI test
+# accounts' position streams and watches them come back, under the race detector.
+# -race needs cgo, so unlike the others it does not start from deps: it is built
+# with Debian's toolchain, for the platform of the image, and runs on glibc.
+FROM golang:1.26-bookworm AS build-private-reconnect-check
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=1 go build -race -trimpath -o /out/private-reconnect-check ./cmd/private-reconnect-check
+
 # e2e-private (issue #74) runs every service under the ci profile, with real
 # orders on the CI test accounts. The replay collector is never built here either.
 FROM deps AS build-e2e-private
@@ -119,6 +130,15 @@ ENTRYPOINT ["/position-manager"]
 FROM gcr.io/distroless/static-debian12:nonroot AS private-smoke
 COPY --from=build-private-smoke /out/private-smoke /private-smoke
 ENTRYPOINT ["/private-smoke"]
+
+# Cuts and watches the position streams of the CI test accounts (issue #68). It
+# sends no order. Its keys arrive as environment variables when it runs; the image
+# holds none, and no config file. The race detector writes its reports to a file,
+# which the command reads and judges itself, so the detector's own exit code is 0.
+FROM gcr.io/distroless/base-debian12:nonroot AS private-reconnect-check
+COPY --from=build-private-reconnect-check /out/private-reconnect-check /private-reconnect-check
+ENV GORACE="halt_on_error=0 exitcode=0 log_path=/tmp/private-reconnect-race"
+ENTRYPOINT ["/private-reconnect-check"]
 
 # Runs as the live e2e job on the non-US egress runner (issue #7). It starts
 # its own throwaway Redis, so the image carries redis-server. No exchange or

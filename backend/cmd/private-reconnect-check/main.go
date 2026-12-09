@@ -7,8 +7,8 @@
 // It reads and sends nothing but what the feed does: positions are watched and
 // listed, and no order, margin or leverage call can be made, since the adapters
 // are built without an order guard. It prints counts and times, never what an
-// account holds. Run it with `make private-reconnect-check`, only when the owner
-// says so; see README.md.
+// account holds. Run it with `make private-reconnect-check` or on the private CI
+// job, only when the owner says so; see README.md.
 package main
 
 import (
@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"runtime"
 	"slices"
@@ -27,6 +29,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/egressip"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/outagecheck"
@@ -58,6 +61,12 @@ type config struct {
 	floor   time.Duration
 	raceLog string // GORACE log_path, empty if unset
 	verbose bool
+
+	// The egress check, which the private CI job asks for with -expect-ip like it
+	// does of every private image: expectIP is nil when it is not asked for.
+	expectIP net.IP
+	ipURL    string
+	ipWait   time.Duration // how long to wait for expectIP
 }
 
 // env is what the run takes from outside, so that a test can replace it.
@@ -128,7 +137,7 @@ func realMain(args []string, getenv func(string) string) int {
 
 func parseFlags(args []string, getenv func(string) string, errOut io.Writer) (config, error) {
 	cfg := config{schedule: outagecheck.Schedule}
-	var list string
+	var list, expectIP string
 	fs := flag.NewFlagSet("private-reconnect-check", flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.StringVar(&list, "exchanges", defaultExchanges, "comma-separated venues")
@@ -139,6 +148,9 @@ func parseFlags(args []string, getenv func(string) string, errOut io.Writer) (co
 	fs.DurationVar(&cfg.recovery, "recovery", 2*defaultSettle, "time after the last outage ends at which the run stops")
 	fs.DurationVar(&cfg.floor, "floor", positionfeed.DefaultFloorInterval, "time between REST reads of the positions")
 	fs.BoolVar(&cfg.verbose, "verbose", false, "log warnings to stderr; they can carry what a venue said")
+	fs.StringVar(&expectIP, "expect-ip", "", "public IP the requests must leave from, checked before any key is used; without the flag it is not checked")
+	fs.StringVar(&cfg.ipURL, "ip-url", egressip.DefaultURL, "URL that answers with the caller's public IP as plain text")
+	fs.DurationVar(&cfg.ipWait, "ip-wait", egressip.DefaultWait, "how long to keep asking for the -expect-ip address")
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}
@@ -159,6 +171,17 @@ func parseFlags(args []string, getenv func(string) string, errOut io.Writer) (co
 	}
 	if cfg.settle > cfg.recovery {
 		return fail("-settle %s is longer than -recovery %s", cfg.settle, cfg.recovery)
+	}
+	// An empty value must not switch the check off: it is what a job sends when
+	// the address it was meant to carry is missing.
+	checkIP := false
+	fs.Visit(func(f *flag.Flag) { checkIP = checkIP || f.Name == "expect-ip" })
+	if checkIP {
+		ip, err := egressip.Parse(expectIP)
+		if err != nil {
+			return fail("%v", err)
+		}
+		cfg.expectIP = ip
 	}
 	cfg.raceLog = outagecheck.GoraceLogPath(getenv("GORACE"))
 	return cfg, nil
@@ -226,6 +249,15 @@ func (p *probe) messages(ph phase) int {
 // run watches every venue's positions through the outages and returns what
 // failed, having written what each venue's stream did.
 func run(ctx context.Context, cfg config, e env, logger *slog.Logger, out io.Writer) []string {
+	if cfg.expectIP != nil {
+		// Before any key is used, as in private-smoke.
+		if err := checkAddress(ctx, cfg); err != nil {
+			report(out, "egress_ip fail\n")
+			return []string{"the requests do not leave from the -expect-ip address, so no key was used"}
+		}
+		report(out, "egress_ip ok\n")
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -332,6 +364,16 @@ func run(ctx context.Context, cfg config, e env, logger *slog.Logger, out io.Wri
 	})
 	report(out, "goroutines: %d before the outages, %d after recovery\n", goroutines, runtime.NumGoroutine())
 	return failures
+}
+
+// checkAddress waits until this process is seen at cfg.expectIP.
+func checkAddress(ctx context.Context, cfg config) error {
+	ctx, cancel := context.WithTimeout(ctx, cfg.ipWait)
+	defer cancel()
+	// The request goes through the proxy like any other. Its connection is closed
+	// afterwards, so that the first outage does not count it among the venues'.
+	defer http.DefaultClient.CloseIdleConnections()
+	return egressip.Wait(ctx, egressip.Check{URL: cfg.ipURL, Want: cfg.expectIP})
 }
 
 // raceFailures says what the race detector found, as reconnect-check judges it:

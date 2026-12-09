@@ -3,6 +3,7 @@
         tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
         reconnect-check private-reconnect-check e2e-private e2e-private-build \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
+        docker-build-private-reconnect-check \
         up down
 
 BIN_DIR  := bin
@@ -216,6 +217,13 @@ docker-build-e2e-private:
 
 docker-build-private-flatten:
 	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-flatten -t gembo-private-flatten:latest .
+
+# `make private-reconnect-check` as an image, so that the private CI job, whose
+# address the test accounts' keys are bound to, can run it (issue #68). The race
+# detector is compiled in, which takes several minutes, and on a machine that is
+# not amd64 much longer, since the compiler then runs under emulation.
+docker-build-private-reconnect-check:
+	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-reconnect-check -t gembo-private-reconnect-check:latest .
 
 # ---- dev: full stack (infra + services) --------------------------------
 

@@ -2,6 +2,7 @@ package wsfeed
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -14,7 +15,8 @@ const (
 	// lateClient is when a discarded instance is looked at again for a client
 	// an abandoned call opened after the first look.
 	lateClient = 30 * time.Second
-	// clientPoll is how often a new instance is looked at for its first client.
+	// clientPoll is how often an instance with no open socket yet is looked at
+	// for new clients.
 	clientPoll = 20 * time.Millisecond
 )
 
@@ -29,29 +31,41 @@ func NewSession(api *ccxt.BaseExchange, streams []Stream) Session {
 }
 
 // Opened returns a channel that is closed once a socket of api is open. CCXT
-// makes the client on the first Watch call and has no hook for it, so it is
-// looked for until ctx is done.
+// makes the client on the first Watch call and has no hook for it, so clients are
+// looked for until one has connected or ctx is done. Not every client gets a
+// socket: to log in to Binance's private stream, CCXT first makes one that never
+// connects. So every client is waited on, and the first to connect counts.
 func Opened(ctx context.Context, api *ccxt.BaseExchange) <-chan struct{} {
 	opened := make(chan struct{})
+	var once sync.Once
+	await := func(connected *ccxt.Future) {
+		select {
+		case result := <-connected.Await():
+			if result.Err == nil {
+				once.Do(func() { close(opened) })
+			}
+		case <-ctx.Done():
+		}
+	}
 	go func() {
 		ticker := time.NewTicker(clientPoll)
 		defer ticker.Stop()
+		waiting := map[*ccxt.WSClient]bool{}
 		for {
 			for _, client := range clients(api) {
-				connected, ok := client.Connected.(*ccxt.Future)
-				if !ok {
+				// CCXT writes its fields without a lock, so each client's is
+				// read no more than needed.
+				if waiting[client] {
 					continue
 				}
-				select {
-				case result := <-connected.Await():
-					if result.Err == nil {
-						close(opened)
-					}
-				case <-ctx.Done():
+				if connected, ok := client.Connected.(*ccxt.Future); ok {
+					waiting[client] = true
+					go await(connected)
 				}
-				return
 			}
 			select {
+			case <-opened:
+				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:

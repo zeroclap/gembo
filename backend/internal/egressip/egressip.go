@@ -4,7 +4,7 @@
 // The private CI job runs inside a VPC network and leaves through one reserved
 // address (infra/ci-private). The check runs before any key is used, so a job
 // that left from another address, or from none yet, uses no key. It is shared by
-// private-smoke and e2e-private, which both take the address as -expect-ip.
+// the commands the job runs, which all take the address as -expect-ip.
 package egressip
 
 import (
