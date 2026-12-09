@@ -36,11 +36,12 @@ type memStore struct {
 }
 
 // memDenylist is a store.TokenDenylist in memory, for the real API handler the
-// mini stack serves (issue #112): it refuses a token it was told to end and
-// nothing else.
+// mini stack serves (issue #112): it refuses a token it was told to end, and one
+// issued through a cutoff, and nothing else.
 type memDenylist struct {
 	mu      sync.Mutex
 	revoked map[string]bool
+	cutoffs map[string]time.Time
 }
 
 func (d *memDenylist) Revoke(_ context.Context, tokenID string, _ time.Time) error {
@@ -53,10 +54,20 @@ func (d *memDenylist) Revoke(_ context.Context, tokenID string, _ time.Time) err
 	return nil
 }
 
-func (d *memDenylist) Revoked(_ context.Context, tokenID string) (bool, error) {
+func (d *memDenylist) RevokeUser(_ context.Context, userID string, through time.Time, _ time.Duration) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.revoked[tokenID], nil
+	if d.cutoffs == nil {
+		d.cutoffs = map[string]time.Time{}
+	}
+	d.cutoffs[userID] = time.Unix(through.Unix(), 0)
+	return nil
+}
+
+func (d *memDenylist) Lookup(_ context.Context, tokenID, userID string) (store.TokenStatus, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return store.TokenStatus{Ended: d.revoked[tokenID], UserCutoff: d.cutoffs[userID]}, nil
 }
 
 func newMemStore() *memStore {

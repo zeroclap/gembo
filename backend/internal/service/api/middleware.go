@@ -32,10 +32,15 @@ func userFromContext(ctx context.Context) (authUser, bool) {
 // It returns 401 Unauthorized when the token is missing, invalid, expired, was
 // ended by logout, or belongs to a user that no longer exists (issue #112).
 //
-// A token must state when it expires and carry an id ("jti"): without the first
-// its entry in the denylist could never be dropped, and without the second it
-// could never be ended. A token issued before ids existed is therefore refused,
-// and its holder signs in again.
+// A token must state when it expires, when it was issued, and carry an id
+// ("jti"): without the first its entry in the denylist could never be dropped,
+// without the second it could not be told from one issued after its user ended
+// every token, and without the third it could never be ended on its own. A token
+// issued before ids existed is therefore refused, and its holder signs in again.
+//
+// A token is ended by its id (logout), or because its user ended every token
+// issued through a second (logout everywhere): see store.TokenStatus. Both are
+// one read of the denylist.
 //
 // Two reads are made per request, the denylist first (Redis) and then the user
 // (PostgreSQL, by primary key), so that a token that was ended costs no database
@@ -100,18 +105,28 @@ func (h *Handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
+		issuedAt, err := claims.GetIssuedAt()
+		if err != nil || issuedAt == nil {
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "token has no issue time: sign in again")
+			return
+		}
+
 		if h.denylist == nil {
 			writeErr(w, http.StatusServiceUnavailable, "auth_unavailable", "token check is not configured")
 			return
 		}
-		revoked, err := h.denylist.Revoked(r.Context(), tokenID)
+		status, err := h.denylist.Lookup(r.Context(), tokenID, userID)
 		if err != nil {
 			slog.Error("check token against the denylist", "user_id", userID, "token_id", tokenID, "error", err)
 			writeErr(w, http.StatusServiceUnavailable, "auth_unavailable", "token check is unavailable: try again")
 			return
 		}
-		if revoked {
+		if status.Ended {
 			writeErr(w, http.StatusUnauthorized, "unauthorized", "token was ended: sign in again")
+			return
+		}
+		if status.IssuedThroughCutoff(issuedAt.Time) {
+			writeErr(w, http.StatusUnauthorized, "unauthorized", "every token of this user was ended: sign in again")
 			return
 		}
 

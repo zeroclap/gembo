@@ -290,3 +290,12 @@ const AuthPrefix = prefix + ":auth:"
 func RevokedToken(tokenID string) string {
 	return AuthPrefix + "revoked:" + tokenID
 }
+
+// TokensRevokedBefore returns the key that holds the second through which every
+// token of a user was ended (issue #112), when the user logged out everywhere.
+// It lives as long as a token does.
+//
+//	gembo:auth:revoked_before:<user_id>
+func TokensRevokedBefore(userID string) string {
+	return AuthPrefix + "revoked_before:" + userID
+}

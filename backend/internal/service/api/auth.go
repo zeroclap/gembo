@@ -113,3 +113,28 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 	slog.Info("token revoked", "user_id", au.ID, "token_id", au.TokenID)
 	writeOK(w, logoutResponse{Revoked: true})
 }
+
+// handleLogoutAll ends every token of the signed-in user, on every machine,
+// including the one this request came with: a suspected leak, say, where no one
+// can tell which copy to end. Other users' tokens go on.
+//
+// "Every" is every token issued through this second. The token's issue time is
+// in whole seconds, so one issued in the same second, before or after, is ended
+// too, and a login made at once afterwards is refused and has to be made again a
+// second later. A token issued a second or more later is accepted.
+func (h *Handler) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
+	au, ok := userFromContext(r.Context())
+	if !ok || au.ID == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	// A token lives h.tokenTTL, so the cutoff has no more to end after that long.
+	if err := h.denylist.RevokeUser(r.Context(), au.ID, time.Now(), h.tokenTTL); err != nil {
+		// Every token is still valid, and the operator must be told so.
+		slog.Error("revoke tokens of user", "user_id", au.ID, "token_id", au.TokenID, "error", err)
+		writeErr(w, http.StatusServiceUnavailable, "auth_unavailable", "the tokens could not be ended: they stay valid until they expire")
+		return
+	}
+	slog.Warn("every token of a user ended", "user_id", au.ID, "token_id", au.TokenID)
+	writeOK(w, logoutResponse{Revoked: true})
+}

@@ -20,7 +20,7 @@ import (
 const authUsage = `Usage:
   gembo auth login [-email EMAIL] [-password-stdin]  sign in to the API and keep the session
   gembo auth status                                  who is signed in to the API, and until when
-  gembo auth logout [-all]                           end the stored token at the API, and forget it
+  gembo auth logout [-all] [-everywhere]             end the stored token at the API, and forget it
 `
 
 // legacy sign-in variables, which are no longer read. They are only named so
@@ -510,6 +510,11 @@ const (
 	// fateStillValid: the API could not be asked or did not end it, and anyone
 	// who copied the token can use it until it expires.
 	fateStillValid tokenFate = "still_valid"
+	// fateNotAsked is only for -everywhere: the stored token is no longer
+	// accepted, so the API could not be asked to end the user's other tokens, and
+	// they stay valid. A dead token is a finished logout of itself, but not of
+	// the others, which is what was asked for.
+	fateNotAsked tokenFate = "not_asked"
 )
 
 // loggedOut is one session a logout forgot, and what became of its token.
@@ -520,6 +525,9 @@ type loggedOut struct {
 	Reason string `json:"reason,omitempty"`
 	// ExpiresAt is when the token ends by itself, as the token states it.
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// Everywhere is whether the API was asked to end every token of the user
+	// and not only this one.
+	Everywhere bool `json:"everywhere,omitempty"`
 }
 
 type logoutResult struct {
@@ -531,6 +539,13 @@ const logoutDescription = `Ask the API to end the stored token of the API in use
 API, then forget it here. A token that the API ended no longer works for anyone
 who copied it.
 
+-everywhere asks the API to end every token of the signed-in user, on every
+machine and for every sign-in, and not only this one: use it when a token may
+have leaked and no one can tell which copy. It needs a token the API still
+accepts, since the API has to know who is asking; with a dead one it ends nothing
+and says so. A sign-in made within a second of it is ended too: wait a second,
+then sign in again.
+
 The session is forgotten even when the API cannot be reached or does not end
 the token: the command then says so, with how long the token stays valid, and
 exits 1. -all also works on a sessions file that cannot be read, by removing
@@ -538,9 +553,10 @@ it; the tokens in a file that cannot be read are not asked to end.
 `
 
 func (a *app) authLogout(ctx context.Context, args []string) error {
-	var all bool
-	fs := a.flags("auth logout", "gembo auth logout [-all]", logoutDescription)
+	var all, everywhere bool
+	fs := a.flags("auth logout", "gembo auth logout [-all] [-everywhere]", logoutDescription)
 	fs.BoolVar(&all, "all", false, "end and forget the sessions of every API, not only the one in use")
+	fs.BoolVar(&everywhere, "everywhere", false, "end every token of the signed-in user at the API, not only the stored one")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -582,7 +598,7 @@ func (a *app) authLogout(ctx context.Context, args []string) error {
 
 	var outcomes []loggedOut
 	for _, key := range keys {
-		outcomes = append(outcomes, a.endToken(ctx, key, file.Sessions[key]))
+		outcomes = append(outcomes, a.endToken(ctx, key, file.Sessions[key], everywhere))
 	}
 
 	if all {
@@ -604,7 +620,7 @@ func (a *app) authLogout(ctx context.Context, args []string) error {
 
 	failed := false
 	for _, o := range outcomes {
-		failed = failed || o.Token == fateStillValid
+		failed = failed || o.Token == fateStillValid || o.Token == fateNotAsked
 	}
 
 	if a.asJSON {
@@ -627,13 +643,24 @@ func (a *app) authLogout(ctx context.Context, args []string) error {
 	return nil
 }
 
-// endToken asks the API a session belongs to to end its token. A token that is
-// already dead needs no asking; one the API refuses is dead too. Anything else,
-// an API that cannot be reached or one that will not, leaves it valid.
-func (a *app) endToken(ctx context.Context, key string, s session) loggedOut {
-	out := loggedOut{API: key, ExpiresAt: s.ExpiresAt}
+// endToken asks the API a session belongs to to end its token, or with
+// everywhere every token of its user. A token that is already dead needs no
+// asking, unless everywhere was asked: a dead token cannot say who is asking, so
+// the user's other tokens are not ended, and that is not a finished logout.
+// Anything else, an API that cannot be reached or one that will not, leaves the
+// token valid.
+func (a *app) endToken(ctx context.Context, key string, s session, everywhere bool) loggedOut {
+	out := loggedOut{API: key, ExpiresAt: s.ExpiresAt, Everywhere: everywhere}
+	path := "/v1/auth/logout"
+	if everywhere {
+		path = "/v1/auth/logout-all"
+	}
 	if s.Token == "" || s.expired(a.now()) {
 		out.Token = fateAlreadyEnded
+		if everywhere {
+			out.Token = fateNotAsked
+			out.Reason = "the stored token has expired, so the API cannot be asked who to end the tokens of"
+		}
 		return out
 	}
 	out.Token = fateStillValid
@@ -644,17 +671,26 @@ func (a *app) endToken(ctx context.Context, key string, s session) loggedOut {
 	}
 	c := newClient(base, a.timeout)
 	c.token = s.Token
-	_, err = c.call(ctx, http.MethodPost, "/v1/auth/logout", nil, nil)
+	_, err = c.call(ctx, http.MethodPost, path, nil, nil)
 	var ae *APIError
 	switch {
 	case err == nil:
 		out.Token = fateRevoked
+	case errors.As(err, &ae) && ae.Status == http.StatusUnauthorized && everywhere:
+		// The stored token is dead, but only the API's word on it is: it does not
+		// know who is asking, so nothing else was ended.
+		out.Token = fateNotAsked
+		out.Reason = "the API no longer accepts the stored token, so it cannot be asked who to end the tokens of: " + clean(ae.Message)
 	case errors.As(err, &ae) && ae.Status == http.StatusUnauthorized:
 		// Past its end, ended already, or signed with a key the API no longer has:
 		// whichever it is, the API does not accept it.
 		out.Token = fateAlreadyEnded
 	case errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed):
-		out.Reason = "this API has no logout route, so it is older than this gembo and cannot end a token"
+		if everywhere {
+			out.Reason = "this API has no logout-everywhere route, so it is older than this gembo and cannot end a user's tokens"
+		} else {
+			out.Reason = "this API has no logout route, so it is older than this gembo and cannot end a token"
+		}
 	default:
 		out.Reason = clean(err.Error())
 	}
@@ -674,11 +710,23 @@ func (a *app) renderLogout(outcomes []loggedOut, all bool, base *url.URL, unread
 	for _, o := range outcomes {
 		switch o.Token {
 		case fateRevoked:
+			if o.Everywhere {
+				a.printf("Signed out of %s. The API ended every token of this user, on every machine.\n", clean(o.API))
+				a.println("A sign-in made within a second of this is ended too: wait a second, then sign in again.")
+				continue
+			}
 			a.printf("Signed out of %s. The API ended the token.\n", clean(o.API))
 		case fateAlreadyEnded:
 			a.printf("Signed out of %s. The token had already ended.\n", clean(o.API))
+		case fateNotAsked:
+			a.printf("Signed out of %s.\n", clean(o.API))
+			a.eprintf("warning: the other tokens of this user at %s were NOT ended: %s.\n  They stay valid until they expire. Sign in, then run this again.\n", clean(o.API), o.Reason)
 		default:
 			a.printf("Signed out of %s.\n", clean(o.API))
+			if o.Everywhere {
+				a.eprintf("warning: the tokens of this user at %s were NOT ended: %s.\n  Anyone who copied one can use it until it expires (the one stored here: %s).\n", clean(o.API), o.Reason, endOf(o.ExpiresAt, now))
+				continue
+			}
 			a.eprintf("warning: the token for %s was NOT ended: %s.\n  Anyone who copied it can use it %s.\n", clean(o.API), o.Reason, validUntil(o.ExpiresAt, now))
 		}
 	}
@@ -692,5 +740,13 @@ func validUntil(expiresAt, now time.Time) string {
 	if expiresAt.IsZero() {
 		return "until the API stops accepting it: the token states no end"
 	}
-	return fmt.Sprintf("until it expires (%s, %s)", ts(expiresAt), relTime(expiresAt, now))
+	return "until it expires (" + endOf(expiresAt, now) + ")"
+}
+
+// endOf says when a token ends by itself, as the token states it.
+func endOf(expiresAt, now time.Time) string {
+	if expiresAt.IsZero() {
+		return "it states no end"
+	}
+	return fmt.Sprintf("%s, %s", ts(expiresAt), relTime(expiresAt, now))
 }

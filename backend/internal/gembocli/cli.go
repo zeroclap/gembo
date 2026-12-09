@@ -46,7 +46,7 @@ Commands:
   pnl equity            each account's equity change against the P&L of its positions (-from, -to)
   auth login            sign in to the API and keep the session (-email, -password-stdin)
   auth status           who is signed in to the API, and until when
-  auth logout           end the stored token at the API, and forget it (-all)
+  auth logout           end the stored token at the API, and forget it (-all, -everywhere)
   guard                the order guard: mode, kill switch, caps and what is in use
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch

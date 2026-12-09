@@ -614,3 +614,157 @@ func TestAHandlerWithNoUserStoreChecksNoUser(t *testing.T) {
 		t.Errorf("the same token once ended: status = %d, want 401", code)
 	}
 }
+
+// Logout everywhere (issue #112, scope item 3): one request ends every token of
+// the user, on every machine, and no one else's.
+
+func TestLogoutEverywhereEndsEveryTokenOfTheUserOnEveryRoute(t *testing.T) {
+	f := newAuthFixture(t)
+	laptop, ci := f.login(t), f.login(t)
+	for _, tok := range []string{laptop, ci} {
+		if rec := f.do(http.MethodGet, "/v1/positions", tok, ""); rec.Code != http.StatusOK {
+			t.Fatalf("GET /v1/positions before: status = %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// Asked with one of them, and ended along with the rest.
+	rec := f.do(http.MethodPost, "/v1/auth/logout-all", laptop, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revoked":true`) {
+		t.Fatalf("logout-all: status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	for name, tok := range map[string]string{"the token that asked": laptop, "the token on another machine": ci} {
+		t.Run(name, func(t *testing.T) {
+			assertEveryAuthenticatedRouteRefuses(t, f, tok, "every token of this user was ended")
+		})
+	}
+	if len(f.deny.revoked) != 0 {
+		t.Errorf("logging out everywhere ended tokens one by one: %v", f.deny.revoked)
+	}
+}
+
+func TestLogoutEverywhereLeavesOtherUsersAlone(t *testing.T) {
+	f := newAuthFixture(t)
+	other := &domain.User{ID: "operator-2", Email: "second@example.test", CanResume: true}
+	f.users.usersByID[other.ID] = other
+	otherToken := tokenWithClaims(testJWTSecret, jwt.MapClaims{"sub": other.ID})
+	token := f.login(t)
+
+	if rec := f.do(http.MethodPost, "/v1/auth/logout-all", token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("logout-all: status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(http.MethodGet, "/v1/positions", token, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("the user's token: status = %d, want 401", rec.Code)
+	}
+	if rec := f.do(http.MethodGet, "/v1/positions", otherToken, ""); rec.Code != http.StatusOK {
+		t.Errorf("another user's token: status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// What the issue asked to be pinned. A token states when it was issued in whole
+// seconds, so one issued in the cutoff's own second cannot be told from one
+// issued before it: it is refused, the safe side. One issued a second later is
+// accepted.
+func TestATokenIssuedInTheCutoffSecondIsRefusedAndOneASecondLaterIsNot(t *testing.T) {
+	f := newAuthFixture(t)
+	token := f.login(t)
+	f.do(http.MethodPost, "/v1/auth/logout-all", token, "")
+	cutoff := f.deny.cutoff("operator-1")
+	if cutoff.IsZero() {
+		t.Fatal("no cutoff was recorded for the user")
+	}
+
+	issuedAt := func(sec int64) string {
+		return tokenWithClaims(testJWTSecret, jwt.MapClaims{"sub": "operator-1", "iat": sec})
+	}
+	for _, tc := range []struct {
+		name string
+		iat  int64
+		want int
+	}{
+		{"a day before", cutoff.Unix() - 86400, http.StatusUnauthorized},
+		{"the second before", cutoff.Unix() - 1, http.StatusUnauthorized},
+		{"the cutoff's own second", cutoff.Unix(), http.StatusUnauthorized},
+		{"the second after", cutoff.Unix() + 1, http.StatusOK},
+		{"a day after", cutoff.Unix() + 86400, http.StatusOK},
+	} {
+		if rec := f.do(http.MethodGet, "/v1/positions", issuedAt(tc.iat), ""); rec.Code != tc.want {
+			t.Errorf("a token issued %s: status = %d, want %d: %s", tc.name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+
+	// A real login a second later is accepted, which is what an operator does.
+	time.Sleep(time.Until(cutoff.Add(time.Second)) + 20*time.Millisecond)
+	fresh := f.login(t)
+	if rec := f.do(http.MethodGet, "/v1/positions", fresh, ""); rec.Code != http.StatusOK {
+		t.Errorf("a login a second after logging out everywhere: status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.do(http.MethodGet, "/v1/positions", token, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("the token from before: status = %d, want 401", rec.Code)
+	}
+}
+
+// Without an issue time a token cannot be told from one issued after the cutoff.
+func TestATokenWithNoIssueTimeIsRefused(t *testing.T) {
+	f := newAuthFixture(t)
+	tok := tokenWithClaims(testJWTSecret, jwt.MapClaims{"sub": "operator-1", "iat": nil})
+	rec := f.do(http.MethodGet, "/v1/positions", tok, "")
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "sign in again") {
+		t.Fatalf("a token with no issue time: status = %d, want 401 saying to sign in again: %s", rec.Code, rec.Body.String())
+	}
+	if f.deny.readCount() != 0 {
+		t.Error("the list was read for a token that has no issue time")
+	}
+}
+
+func TestLogoutEverywhereKeepsTheCutoffForTheTokenLifetime(t *testing.T) {
+	f := newAuthFixture(t)
+	token := f.login(t)
+	f.do(http.MethodPost, "/v1/auth/logout-all", token, "")
+	if got := f.deny.keptFor["operator-1"]; got != f.h.tokenTTL || got <= 0 {
+		t.Errorf("cutoff kept for %v, want the token lifetime %v", got, f.h.tokenTTL)
+	}
+}
+
+// If the cutoff cannot be recorded every token is still valid, and the reply
+// must not say they were ended.
+func TestLogoutEverywhereThatCannotRecordTheCutoffIsRefusedAndTokensStayValid(t *testing.T) {
+	f := newAuthFixture(t)
+	token := f.login(t)
+	f.deny.writeErr = errors.New("redis: connection pool timeout")
+
+	rec := f.do(http.MethodPost, "/v1/auth/logout-all", token, "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("logout-all: status = %d, want 503: %s", rec.Code, rec.Body.String())
+	}
+	if code := errorCode(t, rec); code != "auth_unavailable" {
+		t.Errorf("error code = %q, want auth_unavailable", code)
+	}
+	if !strings.Contains(rec.Body.String(), "stay valid") {
+		t.Errorf("reply %q does not say the tokens stay valid", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "pool timeout") {
+		t.Errorf("reply leaks the store's error: %s", rec.Body.String())
+	}
+	if rec := f.do(http.MethodGet, "/v1/positions", token, ""); rec.Code != http.StatusOK {
+		t.Errorf("the token after a failed logout-all: status = %d, want 200", rec.Code)
+	}
+	if !f.deny.cutoff("operator-1").IsZero() {
+		t.Error("a cutoff was recorded though the write failed")
+	}
+}
+
+func TestLogoutEverywhereNeedsATokenOfAUserWhoExists(t *testing.T) {
+	f := newAuthFixture(t)
+	if rec := f.do(http.MethodPost, "/v1/auth/logout-all", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("logout-all with no token: status = %d, want 401", rec.Code)
+	}
+	token := f.login(t)
+	delete(f.users.usersByID, "operator-1")
+	if rec := f.do(http.MethodPost, "/v1/auth/logout-all", token, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("logout-all by a deleted user: status = %d, want 401", rec.Code)
+	}
+	if !f.deny.cutoff("operator-1").IsZero() {
+		t.Error("a cutoff was recorded for a user who does not exist")
+	}
+}

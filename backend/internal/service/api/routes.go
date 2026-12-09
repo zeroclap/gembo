@@ -131,6 +131,7 @@ func (h *Handler) registerRoutes() {
 	// Protected routes.
 	auth := h.requireAuth
 	h.mux.HandleFunc("POST /v1/auth/logout", auth(h.handleLogout))
+	h.mux.HandleFunc("POST /v1/auth/logout-all", auth(h.handleLogoutAll))
 	h.mux.HandleFunc("GET /v1/exchanges", auth(h.handleExchanges))
 	h.mux.HandleFunc("GET /v1/balances", auth(h.handleListAllBalances))
 	h.mux.HandleFunc("GET /v1/tickers", auth(h.handleListAllTickers))

@@ -30,7 +30,8 @@ Sign in once; every command after it uses the session (issue #108).
 gembo auth login                                 # asks for the email, then the password (not echoed)
 gembo -api https://gembo.example.com auth login  # another API
 gembo auth status                                # who is signed in, until when, and does the API agree
-gembo auth logout
+gembo auth logout                                # end this token at the API, then forget it
+gembo auth logout -everywhere                    # end every token of this user, on every machine
 ```
 
 `auth login` signs in with the API's own login (`POST /v1/auth/login`) and keeps
@@ -66,11 +67,30 @@ the token it gets in `sessions.json` in the user's config directory:
   1. `logout -all` does this for every API's session, and works on a file that
   cannot be read, by removing it; the tokens in a file that cannot be read are
   not asked to end.
+- **`auth logout -everywhere` ends every token of the user** (issue #112), on
+  every machine and for every sign-in, and not only the stored one: use it when
+  a token may have leaked and no one can tell which copy. The API
+  (`POST /v1/auth/logout-all`) records that every token of the user issued up to
+  now is refused, and the same check that reads the denylist reads it, so no
+  request costs more. It needs a token the API still accepts, since the API has
+  to know who is asking: with a token the API already refuses (ended, expired, or
+  a user that is gone) nothing is ended, the command says so (`not_asked` with
+  `-json`), forgets the session all the same, and exits 1. Sign in again and run
+  it again. `-all -everywhere` does it for every API's session, each with its own
+  token.
+  - Tokens carry their issue time in whole seconds, so everything issued in the
+    second of the logout is ended with the rest, a sign-in made then included:
+    wait a second, then sign in again. A token issued a second or more after is
+    accepted.
+  - It ends tokens issued up to the logout and no others: it is not a lock on
+    the account. Someone who has the password signs in again. Change the password
+    for that; there is no command for it yet.
+  - It is one API's record (Redis): a flush does not wipe it, and it is kept for
+    as long as a token lives.
 - **Deleting a user ends its tokens.** The API looks the user up on every
   request, so a token whose user is gone gets 401 (`account no longer exists`)
-  from every route on its next request, with no delay. There is no "log out
-  everywhere" for a user who still exists: `logout` ends the one token it is
-  given, and changing the API's `AUTH_JWT_SECRET` ends every user's.
+  from every route on its next request, with no delay. Changing the API's
+  `AUTH_JWT_SECRET` ends every user's tokens at once.
 - **A token issued before the API could end tokens carries no id** and is
   refused: sign in again once after the API is upgraded.
 
@@ -103,7 +123,7 @@ before its arguments: `gembo -json positions list -status open`.
 |---|---|
 | `auth login [-email E] [-password-stdin]` | Signs in and keeps the session (above). Asks for what it is not given, on a terminal; without one it needs `-email` and `-password-stdin`. |
 | `auth status` | The API in use, who is signed in, when the session ends, whether this user may `resume`, and the sessions of other APIs. Asks the API (`GET /v1/account`) whether it still accepts the session, and exits 1 unless it does. |
-| `auth logout [-all]` | Asks the API to end the stored token of the API in use, or of every API, then forgets it. Exits 1, after forgetting, when a token could not be ended, and says how long it stays valid. Exits 0 when there is no session. |
+| `auth logout [-all] [-everywhere]` | Asks the API to end the stored token of the API in use, or of every API, then forgets it. `-everywhere` asks it to end every token of the user instead, which needs a token the API still accepts. Exits 1, after forgetting, when a token could not be ended, and says how long it stays valid. Exits 0 when there is no session. |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, or `position-manager` is not listening. |
 | `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |

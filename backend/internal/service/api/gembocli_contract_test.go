@@ -545,8 +545,9 @@ func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
 	t.Cleanup(srv.Close)
 
+	// A machine is a config directory: its own sessions file.
 	dir := t.TempDir()
-	cli := func(stdin string, args ...string) cliRun {
+	cliAt := func(dir, stdin string, args ...string) cliRun {
 		t.Helper()
 		env := map[string]string{"GEMBO_API_URL": srv.URL, "GEMBO_CONFIG_DIR": dir}
 		var stdout, stderr bytes.Buffer
@@ -555,6 +556,10 @@ func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
 			Getenv: func(k string) string { return env[k] },
 		})
 		return cliRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
+	}
+	cli := func(stdin string, args ...string) cliRun {
+		t.Helper()
+		return cliAt(dir, stdin, args...)
 	}
 
 	cli("", "positions", "list").want(t, 1, "not signed in")
@@ -604,6 +609,53 @@ func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
 	if h.denylist == nil || len(h.denylist.(*fakeDenylist).revoked) != 1 {
 		t.Fatalf("denylist = %+v, want the one token that logged out", h.denylist)
 	}
+
+	// Logout everywhere (issue #112): the operator is signed in on two machines,
+	// the second's token is copied out as a leak would be, and one command from
+	// the first ends all of them. The real route reads who is asking from the
+	// real token, writes the user's cutoff, and the real middleware then refuses
+	// every token of the user, on a read route and on a write route.
+	laptop2 := t.TempDir()
+	cli(password+"\n", "auth", "login", "-email", email, "-password-stdin").want(t, 0, "Signed in to")
+	cliAt(laptop2, password+"\n", "auth", "login", "-email", email, "-password-stdin").want(t, 0, "Signed in to")
+	leaked := storedToken(t, laptop2)
+	cli("", "positions", "list").want(t, 0)
+	cliAt(laptop2, "", "positions", "list").want(t, 0)
+
+	cli("", "auth", "logout", "-everywhere").want(t, 0, "Signed out of "+srv.URL, "The API ended every token of this user, on every machine")
+	deny := current.Load().denylist.(*fakeDenylist)
+	cutoff := deny.cutoff(user.ID)
+	if cutoff.IsZero() {
+		t.Fatal("the API recorded no cutoff for the user")
+	}
+	if n := len(deny.revoked); n != 1 {
+		t.Errorf("revoked tokens = %d, want the one from the plain logout above and none added by logging out everywhere", n)
+	}
+	cli("", "positions", "list").want(t, 1, "not signed in")
+	// The other machine's session and the copied token are both refused, and the
+	// kill switch stays off: the write route does not get past the middleware.
+	cliAt(laptop2, "", "positions", "list").want(t, 1, "unauthorized", "every token of this user was ended", "auth login")
+	cliAt(laptop2, "", "halt").want(t, 1, "unauthorized", "every token of this user was ended")
+	runGemboWithToken(t, srv.URL, leaked, "", "positions", "list").want(t, 1, "unauthorized", "every token of this user was ended")
+	if ks, _ := current.Load().guardStore.KillSwitch(context.Background()); ks.Halted {
+		t.Fatal("a token that was ended by logging out everywhere set the kill switch")
+	}
+	// What the second machine is told to do works the second after: a sign-in
+	// made in the cutoff's own second would be ended with the rest.
+	time.Sleep(time.Until(cutoff.Add(time.Second)) + 50*time.Millisecond)
+	cliAt(laptop2, password+"\n", "auth", "login", "-email", email, "-password-stdin").want(t, 0, "Signed in to")
+	cliAt(laptop2, "", "positions", "list").want(t, 0)
+	runGemboWithToken(t, srv.URL, leaked, "", "positions", "list").want(t, 1, "every token of this user was ended")
+
+	// A machine whose stored token was ended from elsewhere cannot ask for
+	// anything: the API does not know who is asking. Logging out everywhere from
+	// it is a failure that says so, not a logout that is claimed to be finished,
+	// and the session is forgotten all the same.
+	cli(password+"\n", "auth", "login", "-email", email, "-password-stdin").want(t, 0, "Signed in to")
+	cliAt(laptop2, "", "auth", "logout", "-everywhere").want(t, 0, "The API ended every token of this user")
+	cli("", "auth", "logout", "-everywhere").want(t, 1,
+		"the other tokens of this user at "+srv.URL+" were NOT ended", "no longer accepts the stored token", "Sign in, then run this again")
+	cli("", "positions", "list").want(t, 1, "not signed in")
 }
 
 // storedToken reads the token "gembo auth login" kept in the sessions file.
