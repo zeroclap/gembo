@@ -313,18 +313,26 @@ func (t *Trader) positionLedger(ctx context.Context, ref domain.PositionRef, see
 		return
 	}
 
-	for _, a := range []domain.LedgerAccount{
+	accounts := []domain.LedgerAccount{
 		{UserID: p.UserID, CredentialID: p.LongCredentialID, ExchangeID: p.LongExchangeID},
 		{UserID: p.UserID, CredentialID: p.ShortCredentialID, ExchangeID: p.ShortExchangeID},
-	} {
-		a.Currencies = []string{pnl.SettleCurrency(p.Symbol)}
-		if reason == domain.EquityReasonClose {
-			if err := t.syncLedger(ctx, a, now); err != nil {
-				t.logger.Warn("ledger sync", "position_id", p.ID, "exchange", a.ExchangeID, "error", err)
-			}
+	}
+	// Both balances are read before either ledger, and each snapshot carries the
+	// time of its own read: reading a ledger takes seconds, in which another
+	// position can trade, and a snapshot dated before that trade but holding the
+	// balance after it makes the equity comparison report a difference.
+	for i := range accounts {
+		accounts[i].Currencies = []string{pnl.SettleCurrency(p.Symbol)}
+		if err := t.snapshotEquity(ctx, accounts[i], reason, p.ID, time.Now()); err != nil {
+			t.logger.Warn("equity snapshot", "position_id", p.ID, "exchange", accounts[i].ExchangeID, "error", err)
 		}
-		if err := t.snapshotEquity(ctx, a, reason, p.ID, now); err != nil {
-			t.logger.Warn("equity snapshot", "position_id", p.ID, "exchange", a.ExchangeID, "error", err)
+	}
+	if reason != domain.EquityReasonClose {
+		return
+	}
+	for _, a := range accounts {
+		if err := t.syncLedger(ctx, a, now); err != nil {
+			t.logger.Warn("ledger sync", "position_id", p.ID, "exchange", a.ExchangeID, "error", err)
 		}
 	}
 }

@@ -395,6 +395,17 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 	}
 }
 
+func TestTheNextPositionWaitsForTheBalancesToBeRecorded(t *testing.T) {
+	w := newWorld()
+	spec := specOf(SuiteOpenClose)
+	spec.Timing.Snapshot = time.Second // too short for position-manager
+	rep := runIn(w, spec)
+	expectFail(t, rep, "account equity")
+	if !w.allFlat() || !rep.Flat() {
+		t.Errorf("an account is not flat:\n%s", summary(rep))
+	}
+}
+
 func TestCleanupSetsTheKillSwitchBeforeItClosesAnything(t *testing.T) {
 	w := newWorld()
 	w.f.closeLeaves = "okx" // a leg the cleanup has to close at the venue
