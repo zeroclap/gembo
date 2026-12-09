@@ -104,6 +104,9 @@ func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol
 func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error) {
 	return c.ex.FetchTrades(ctx, q)
 }
+func (c *Client) FetchLedger(ctx context.Context, q base.LedgerQuery) (base.LedgerPage, error) {
+	return c.ex.FetchLedger(ctx, q)
+}
 func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.ExchangePosition, error) {
 	return c.ex.FetchPosition(ctx, symbol)
 }

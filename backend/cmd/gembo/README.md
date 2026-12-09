@@ -51,6 +51,8 @@ before its arguments: `gembo -json positions list -status open`.
 | `pnl show ID [-fills]` | One position's realized net P&L (`GET /v1/positions/{id}/pnl`): price P&L, funding and fees, per leg, beside what the opportunity snapshot expected. `-fills` lists the venue fills it was computed from. Exits 1 when the report is incomplete. |
 | `pnl summary [-from DAY] [-to DAY]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. Exits 1 when it leaves a position out or holds one that is incomplete. |
 | `pnl recompute` | Computes every stored P&L again from the stored fills and funding payments (`POST /v1/pnl/recompute`). Asks no venue. |
+| `pnl reconcile ID [-entries]` | One position's P&L against what each venue's own ledger says (`GET /v1/positions/{id}/reconciliation`): price P&L, funding and fees per leg, and the net, each with the tolerance. `-entries` lists the ledger rows matched to it. Exits 1 unless the ledgers agree and could be judged. |
+| `pnl equity [-from DAY] [-to DAY] [-entries]` | Each account's equity change over a period against the net P&L of Gembo's positions on it, with what no position owns taken out (`GET /v1/pnl/reconciliation`); and the positions closed in the period that do not match their ledger. With no days, the last 7. Exits 1 unless everything agrees and could be judged. |
 | `guard` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, kill switch, automatic paths, each cap with what is in use. |
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
@@ -84,6 +86,8 @@ not serve yet.
 gembo pnl show POSITION_ID -fills
 gembo pnl summary -from 2026-12-01 -to 2026-12-09
 gembo pnl recompute
+gembo pnl reconcile POSITION_ID -entries
+gembo pnl equity -from 2026-12-03 -to 2026-12-09
 ```
 
 What the API computed from the venues' own trades and funding payments (issue
@@ -104,6 +108,36 @@ funding and fees. A position with no snapshot says so.
 `pnl recompute` stores a new report per position from what is stored. It reads
 no venue and sends no order, so it asks nothing first. Fills themselves are
 collected by `position-manager`.
+
+#### Against the venues' ledgers
+
+`pnl reconcile` and `pnl equity` compare that P&L with what each venue says it
+charged and paid (issue #70): Bybit's transaction log, Binance's income history
+and OKX's bills, which `position-manager` reads for every account a recent or
+open position used. Both read what is stored and ask no venue.
+
+- `pnl reconcile` matches the ledger's rows to the position by trade ID, then
+  order ID, and funding rows by account, market and the time the leg held its
+  contract, and prints the two sums side by side, per leg: price P&L, funding,
+  fees and net. A row that belongs to no position (a transfer, a fee of an order
+  Gembo did not send) belongs to none and is not counted against it. A fee
+  paid in another currency than the net is in (BNB on Binance) is compared in
+  that currency and is not in the net; the command says so in a `note`.
+- `pnl equity` takes, per account, its first and last equity snapshot of the
+  period at which none of Gembo's positions held exposure on it, and explains
+  the change as the positions' net P&L, plus what the ledger moved that no
+  position owns, plus what is left, which is unexplained.
+
+A part is `OFF` when the two differ by more than the tolerance: the larger of
+0.001 in the settle currency and 0.1% of the larger amount. The command then
+exits 1. A comparison that cannot be judged says why under `issue` and exits 1
+too: the position is not closed, its own P&L is incomplete, a ledger was not
+read for the whole time the position was held, a fill has no row, a position was
+open at a snapshot (a venue may count its unrealized P&L in the balance), or a
+funding row could belong to two positions on the same account and market. Both
+commands print what they have in either case; a verdict is only given when none
+of these applies. Venue ledgers go back about a week, so no older position can
+be compared.
 
 ### Open
 
@@ -240,5 +274,5 @@ already `closing` and was not waited for.
 | | |
 |---|---|
 | 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something. |
+| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged. |
 | 2 | The command line is wrong. Nothing was sent. |

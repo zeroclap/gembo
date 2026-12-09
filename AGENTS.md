@@ -156,6 +156,12 @@ Every order carries a client order ID, and the order is stored with it before it
 - Every order that is sent gets an `orders` row holding the venue's order ID, or its fills are never collected.
 - Nothing is estimated: a missing fill or a fee with no recorded price makes the report incomplete and is named in its issues.
 
+`position-manager` also reads each venue's own ledger (Bybit's transaction log, Binance's income, OKX's bills) and records each account's equity, and the API compares the two with the P&L (issue #70). `internal/pkg/reconcile` does the comparing and its package doc has the rules.
+
+- A ledger row is stored once per account; a ledger is claimed as read for a span only when every page of it came back, so a comparison over a span that was not read says so instead of treating a missing row as zero.
+- A row that matches no position is shown as unowned, never dropped: the balance moved by it.
+- A new venue's ledger reader needs a recorded reply file, a canned-reply test for each call and a `reconciletest.Run` test beside the others in its package.
+
 ### Operator CLI
 
 `cmd/gembo` (logic in `internal/gembocli`, issue #71) is a thin client of the API: it has no database, Redis or venue access and sends no order itself, so what it causes passes the API and then the guard. Keep it that way: do not import `internal/exchanges`, `internal/store` or `internal/pkg/orderguard` into it (read the guard's JSON with local types), and add a command only with a test against the fake API in `internal/gembocli`. Its sign-in is by environment variable only, and plain `http` is refused except to this machine. See `cmd/gembo/README.md`.

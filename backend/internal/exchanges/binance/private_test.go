@@ -16,6 +16,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
+	"github.com/zeroclap/gembo/internal/pkg/reconcile/reconciletest"
 )
 
 // btc and eth are declared in merge_test.go.
@@ -189,5 +190,132 @@ func TestPrivateFetchTrades(t *testing.T) {
 	}
 	if trades[1].FeeCurrency != "BNB" {
 		t.Errorf("fee currency = %q, want BNB", trades[1].FeeCurrency)
+	}
+}
+
+func TestPrivateFetchLedger(t *testing.T) {
+	const route = "GET fapi.binance.com/fapi/v1/income"
+	c, v := privateClient(t)
+	v.File(route, "income.json")
+	since := time.Now().Add(-2 * time.Hour)
+	until := time.Now()
+
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{Since: since, Until: until})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	q := v.Only(route).Query
+	for key, want := range map[string]string{
+		"limit": "1000", "startTime": strconv.FormatInt(since.UnixMilli(), 10), "endTime": strconv.FormatInt(until.UnixMilli(), 10),
+	} {
+		if got := q.Get(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if page.Full || len(page.Entries) != 6 {
+		t.Fatalf("page = %d entries, full %v, want 6 and not full", len(page.Entries), page.Full)
+	}
+
+	// The rows share one time, so they are found by their transaction.
+	byType := map[string][]base.LedgerEntry{}
+	for _, e := range page.Entries {
+		byType[e.Type] = append(byType[e.Type], e)
+	}
+	if len(byType["COMMISSION"]) != 3 {
+		t.Fatalf("commissions = %+v", byType["COMMISSION"])
+	}
+	for _, e := range byType["COMMISSION"] {
+		// Binance's income is signed: a commission paid is negative and a rebate
+		// positive, and the row is in the currency it was charged in.
+		wantFee, wantCurrency := map[string][2]string{"101": {"-0.038", "USDT"}, "102": {"-0.0003", "BNB"}, "103": {"0.0095", "USDT"}}[e.TradeID][0],
+			map[string][2]string{"101": {"-0.038", "USDT"}, "102": {"-0.0003", "BNB"}, "103": {"0.0095", "USDT"}}[e.TradeID][1]
+		if e.Fee.String() != wantFee || e.Change.String() != wantFee || e.Currency != wantCurrency || e.Symbol != btc ||
+			!e.PricePnL.IsZero() || !e.Funding.IsZero() || !e.Other().IsZero() || e.OrderID != "" {
+			t.Errorf("commission %s = %+v", e.TradeID, e)
+		}
+	}
+	pnl := byType["REALIZED_PNL"]
+	if len(pnl) != 1 || pnl[0].PricePnL.String() != "0.3" || pnl[0].TradeID != "104" || !pnl[0].Fee.IsZero() || !pnl[0].Other().IsZero() {
+		t.Errorf("realized pnl = %+v", pnl)
+	}
+	funding := byType["FUNDING_FEE"]
+	if len(funding) != 1 || funding[0].Funding.String() != "-0.0123" || funding[0].TradeID != "" || funding[0].Symbol != btc {
+		t.Errorf("funding = %+v", funding)
+	}
+	// A transfer names no market, and none of it is a position's.
+	transfer := byType["TRANSFER"]
+	if len(transfer) != 1 || transfer[0].Symbol != "" || transfer[0].Other().String() != "100" {
+		t.Errorf("transfer = %+v", transfer)
+	}
+	keys := map[string]bool{}
+	for _, e := range page.Entries {
+		if e.Key == "" || keys[e.Key] || len(e.Raw) == 0 || time.Since(e.Timestamp) > 2*time.Hour {
+			t.Errorf("key %q (seen %v) raw %q at %s", e.Key, keys[e.Key], e.Raw, e.Timestamp)
+		}
+		keys[e.Key] = true
+	}
+}
+
+func TestPrivateFetchLedgerSaysWhenThePageIsFull(t *testing.T) {
+	const route = "GET fapi.binance.com/fapi/v1/income"
+	c, v := privateClient(t)
+	rows := make([]map[string]any, ledgerFetchLimit)
+	for i := range rows {
+		rows[i] = map[string]any{
+			"symbol": "BTCUSDT", "incomeType": "COMMISSION", "income": "-0.01", "asset": "USDT",
+			"time": 1700000000000 + i, "tranId": 9000 + i, "tradeId": strconv.Itoa(i),
+		}
+	}
+	v.Reply(route, 200, privatetest.Encode(t, rows))
+
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.Full || len(page.Entries) != ledgerFetchLimit {
+		t.Fatalf("page = %d entries, full %v", len(page.Entries), page.Full)
+	}
+}
+
+func TestPrivateFetchLedgerReportsAVenueError(t *testing.T) {
+	const route = "GET fapi.binance.com/fapi/v1/income"
+	c, v := privateClient(t)
+	v.Reply(route, 400, `{"code":-2015,"msg":"Invalid API-key, IP, or permissions for action."}`)
+
+	if _, err := c.FetchLedger(context.Background(), base.LedgerQuery{}); err == nil {
+		t.Fatal("a refused read was taken as an empty ledger")
+	}
+}
+
+// The recorded income history, read as a position that traded it. Binance states
+// no order ID, so the rows are found by trade ID, and the funding row by the time
+// the leg held its contract. One fee is paid in BNB, so it is compared in BNB.
+func TestRecordedLedgerReconcilesWithItsPosition(t *testing.T) {
+	c, v := privateClient(t)
+	v.File("GET fapi.binance.com/fapi/v1/income", "income.json")
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{Since: time.Now().Add(-2 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := reconciletest.Run(t, "binance", btc, page, []reconciletest.Fill{
+		{TradeID: "101", Fee: "0.038"},
+		{TradeID: "102", Fee: "0.0003", FeeCurrency: "BNB"},
+		{TradeID: "103", Fee: "-0.0095", Close: true},
+		{TradeID: "104", Fee: "0", Close: true},
+	}, "0.3", "-0.0123")
+
+	if got.Position.Status != domain.ReconcileMatches || len(got.Position.Issues) != 0 {
+		t.Fatalf("status = %s, issues = %v, want matches", got.Position.Status, got.Position.Issues)
+	}
+	if n := len(got.Position.Entries); n != 5 {
+		t.Errorf("matched %d rows, want the 4 trades and the funding", n)
+	}
+	if len(got.Position.Notes) != 1 || !strings.Contains(got.Position.Notes[0], "BNB") {
+		t.Errorf("notes = %v, want one about the BNB fee", got.Position.Notes)
+	}
+	if len(got.Unowned) != 1 || got.Unowned[0].Type != "TRANSFER" {
+		t.Errorf("unowned = %+v, want the transfer", got.Unowned)
 	}
 }

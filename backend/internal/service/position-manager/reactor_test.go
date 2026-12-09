@@ -303,7 +303,14 @@ type mockTradingExchange struct {
 	trades          []base.Trade
 	tradesErr       error
 	tradeQueries    []base.TradeQuery
-	mu              sync.Mutex
+	ledger          base.LedgerPage
+	ledgerErr       error
+	// ledgerFn, when set, answers a ledger request instead of ledger.
+	ledgerFn      func(base.LedgerQuery) (base.LedgerPage, error)
+	ledgerQueries []base.LedgerQuery
+	balances      []base.Balance
+	balanceErr    error
+	mu            sync.Mutex
 }
 
 type mockOrderCall struct {
@@ -376,7 +383,19 @@ func (m *mockTradingExchange) FetchPosition(_ context.Context, _ string) (*base.
 	return m.fetchedPosition, nil
 }
 func (m *mockTradingExchange) FetchBalance(_ context.Context) ([]base.Balance, error) {
-	return nil, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.balances, m.balanceErr
+}
+
+func (m *mockTradingExchange) FetchLedger(_ context.Context, q base.LedgerQuery) (base.LedgerPage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ledgerQueries = append(m.ledgerQueries, q)
+	if m.ledgerFn != nil {
+		return m.ledgerFn(q)
+	}
+	return m.ledger, m.ledgerErr
 }
 
 func (m *mockTradingExchange) Positions(_ context.Context) (<-chan []base.ExchangePosition, error) {
@@ -1135,6 +1154,9 @@ func (m *mockZeroFillExchange) TransferIsolatedMargin(_ context.Context, _ strin
 func (m *mockZeroFillExchange) FetchTrades(_ context.Context, _ base.TradeQuery) ([]base.Trade, error) {
 	return nil, nil
 }
+func (m *mockZeroFillExchange) FetchLedger(_ context.Context, _ base.LedgerQuery) (base.LedgerPage, error) {
+	return base.LedgerPage{}, nil
+}
 func (m *mockZeroFillExchange) HasCredentials() bool { return true }
 
 var _ base.PrivateExchange = (*mockZeroFillExchange)(nil)
@@ -1775,6 +1797,9 @@ func (m *mockAlreadyClosedExchange) TransferIsolatedMargin(_ context.Context, _ 
 }
 func (m *mockAlreadyClosedExchange) FetchTrades(_ context.Context, _ base.TradeQuery) ([]base.Trade, error) {
 	return nil, nil
+}
+func (m *mockAlreadyClosedExchange) FetchLedger(_ context.Context, _ base.LedgerQuery) (base.LedgerPage, error) {
+	return base.LedgerPage{}, nil
 }
 func (m *mockAlreadyClosedExchange) HasCredentials() bool { return true }
 

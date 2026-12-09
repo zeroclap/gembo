@@ -41,6 +41,9 @@ type Trader struct {
 	guard *orderguard.Guard
 	// pnl keeps fills and P&L (issue #69). Nil records neither.
 	pnl store.PnLStore
+	// ledger keeps the venues' ledger rows and equity snapshots (issue #70). Nil
+	// reads neither.
+	ledger store.LedgerStore
 
 	// reactMu is held while the reactor handles an event, and held lists the
 	// positions it leaves alone; see holdPosition.
@@ -75,6 +78,12 @@ func WithGuard(g *orderguard.Guard) Option {
 // recorded.
 func WithPnLStore(ps store.PnLStore) Option {
 	return func(t *Trader) { t.pnl = ps }
+}
+
+// WithLedgerStore sets where the venues' ledgers and equity snapshots are kept.
+// Without one neither is read.
+func WithLedgerStore(ls store.LedgerStore) Option {
+	return func(t *Trader) { t.ledger = ls }
 }
 
 // WithUserStore sets the user store used for runtime credential resolution.
@@ -154,6 +163,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.pnl != nil {
 		g.Go(func() error {
 			return t.runFillSync(ctx)
+		})
+	}
+
+	if t.ledger != nil {
+		g.Go(func() error {
+			return t.runLedgerSync(ctx)
 		})
 	}
 

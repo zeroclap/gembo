@@ -44,6 +44,7 @@ type fakeReader struct {
 	balance  func() error
 	position func(symbol string) error
 	trades   func(q base.TradeQuery) error
+	ledger   func(q base.LedgerQuery) error
 }
 
 func (f fakeReader) FetchBalance(context.Context) ([]base.Balance, error) {
@@ -67,6 +68,13 @@ func (f fakeReader) FetchTrades(_ context.Context, q base.TradeQuery) ([]base.Tr
 	return nil, f.trades(q)
 }
 
+func (f fakeReader) FetchLedger(_ context.Context, q base.LedgerQuery) (base.LedgerPage, error) {
+	if f.ledger == nil {
+		return base.LedgerPage{}, nil
+	}
+	return base.LedgerPage{}, f.ledger(q)
+}
+
 // noisyOpen gives an adapter that prints account data every way a library can.
 func noisyOpen(domain.ExchangeCredential) (reader, error) {
 	shout := func() error {
@@ -80,6 +88,7 @@ func noisyOpen(domain.ExchangeCredential) (reader, error) {
 		balance:  shout,
 		position: func(string) error { return shout() },
 		trades:   func(base.TradeQuery) error { return shout() },
+		ledger:   func(base.LedgerQuery) error { return shout() },
 	}, nil
 }
 
@@ -106,6 +115,7 @@ func testOptions(venues ...string) options {
 func TestRunPrintsOnlyVerdicts(t *testing.T) {
 	var symbols []string
 	var queries []base.TradeQuery
+	var ledgerQueries []base.LedgerQuery
 	open := func(cred domain.ExchangeCredential) (reader, error) {
 		f := fakeReader{position: func(symbol string) error {
 			symbols = append(symbols, symbol)
@@ -124,15 +134,22 @@ func TestRunPrintsOnlyVerdicts(t *testing.T) {
 			}
 			return nil
 		}
+		f.ledger = func(q base.LedgerQuery) error {
+			ledgerQueries = append(ledgerQueries, q)
+			if cred.ExchangeID == "binance" {
+				return errors.New(accountData)
+			}
+			return nil
+		}
 		return f, nil
 	}
 
 	var out strings.Builder
 	passed := run(context.Background(), testOptions("bybit", "binance", "okx"), lookup(allKeys()), open, &out)
 
-	want := "bybit balance ok\nbybit position ok\nbybit trades fail\n" +
-		"binance balance ok\nbinance position fail\nbinance trades ok\n" +
-		"okx balance fail\nokx position ok\nokx trades ok\n"
+	want := "bybit balance ok\nbybit position ok\nbybit trades fail\nbybit ledger ok\n" +
+		"binance balance ok\nbinance position fail\nbinance trades ok\nbinance ledger fail\n" +
+		"okx balance fail\nokx position ok\nokx trades ok\nokx ledger ok\n"
 	if out.String() != want {
 		t.Errorf("output:\n%s\nwant:\n%s", out.String(), want)
 	}
@@ -150,6 +167,15 @@ func TestRunPrintsOnlyVerdicts(t *testing.T) {
 	if len(queries) != 3 {
 		t.Errorf("trades read %d times, want 3", len(queries))
 	}
+	// The ledger is read over the same span, with no upper end and no market.
+	for _, q := range ledgerQueries {
+		if age := time.Since(q.Since); age < tradesSince || age > tradesSince+time.Minute || !q.Until.IsZero() {
+			t.Errorf("ledger read with %+v", q)
+		}
+	}
+	if len(ledgerQueries) != 3 {
+		t.Errorf("ledger read %d times, want 3", len(ledgerQueries))
+	}
 }
 
 func TestRunPasses(t *testing.T) {
@@ -159,7 +185,7 @@ func TestRunPasses(t *testing.T) {
 	if !run(context.Background(), testOptions("okx"), lookup(allKeys()), open, &out) {
 		t.Errorf("run failed:\n%s", out.String())
 	}
-	if want := "okx balance ok\nokx position ok\nokx trades ok\n"; out.String() != want {
+	if want := "okx balance ok\nokx position ok\nokx trades ok\nokx ledger ok\n"; out.String() != want {
 		t.Errorf("output %q, want %q", out.String(), want)
 	}
 }
@@ -216,7 +242,7 @@ func TestRunAdapterThatCannotBeBuiltFails(t *testing.T) {
 	if run(context.Background(), testOptions("bybit"), lookup(allKeys()), open, &out) {
 		t.Error("run passed")
 	}
-	if want := "bybit balance fail\nbybit position fail\nbybit trades fail\n"; out.String() != want {
+	if want := "bybit balance fail\nbybit position fail\nbybit trades fail\nbybit ledger fail\n"; out.String() != want {
 		t.Errorf("output %q, want %q", out.String(), want)
 	}
 }
@@ -244,11 +270,11 @@ func TestRunSurvivesPanicAndOverrun(t *testing.T) {
 			if run(context.Background(), o, lookup(allKeys()), open, &out) {
 				t.Error("run passed")
 			}
-			if want := "bybit balance fail\nbybit position ok\nbybit trades ok\n"; out.String() != want {
+			if want := "bybit balance fail\nbybit position ok\nbybit trades ok\nbybit ledger ok\n"; out.String() != want {
 				t.Errorf("output %q, want %q", out.String(), want)
 			}
-			if n := opened.Load(); n != 3 {
-				t.Errorf("opened %d adapters, want 3", n)
+			if n := opened.Load(); n != 4 {
+				t.Errorf("opened %d adapters, want 4", n)
 			}
 		})
 	}
@@ -288,7 +314,7 @@ func TestRunEgressIP(t *testing.T) {
 
 			want := "egress_ip fail\n"
 			if tc.ok {
-				want = "egress_ip ok\nbybit balance ok\nbybit position ok\nbybit trades ok\n"
+				want = "egress_ip ok\nbybit balance ok\nbybit position ok\nbybit trades ok\nbybit ledger ok\n"
 			}
 			if out.String() != want {
 				t.Errorf("output %q, want %q", out.String(), want)
@@ -343,7 +369,7 @@ func TestRunWaitsForTheEgressIP(t *testing.T) {
 	if !run(context.Background(), o, lookup(allKeys()), open, &out) {
 		t.Error("run failed")
 	}
-	if want := "egress_ip ok\nbybit balance ok\nbybit position ok\nbybit trades ok\n"; out.String() != want {
+	if want := "egress_ip ok\nbybit balance ok\nbybit position ok\nbybit trades ok\nbybit ledger ok\n"; out.String() != want {
 		t.Errorf("output %q, want %q", out.String(), want)
 	}
 }
@@ -406,7 +432,7 @@ func process(t *testing.T, mode string, env map[string]string, args ...string) (
 func TestProcessKeepsLibraryOutputToItself(t *testing.T) {
 	stdout, stderr, code := process(t, "noisy", allKeys(), "-exchanges", "bybit")
 
-	if want := "bybit balance fail\nbybit position fail\nbybit trades fail\n"; stdout != want {
+	if want := "bybit balance fail\nbybit position fail\nbybit trades fail\nbybit ledger fail\n"; stdout != want {
 		t.Errorf("stdout %q, want %q", stdout, want)
 	}
 	if stderr != "" {

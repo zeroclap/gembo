@@ -1,0 +1,101 @@
+package okx
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+
+	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+)
+
+// ledgerFetchLimit is the most rows OKX's bills return for one request.
+const ledgerFetchLimit = 100
+
+// billFundingFee is the type OKX gives a funding payment in its bills.
+const billFundingFee = "8"
+
+// FetchLedger returns one page of the account's bills for perpetual swaps
+// (GET /api/v5/account/bills), which OKX keeps for seven days.
+func (c *Client) FetchLedger(ctx context.Context, q base.LedgerQuery) (base.LedgerPage, error) {
+	params := map[string]any{"type": "swap"}
+	if !q.Until.IsZero() {
+		params["until"] = q.Until.UnixMilli()
+	}
+	opts := []ccxt.FetchLedgerOptions{ccxt.WithFetchLedgerLimit(ledgerFetchLimit)}
+	if !q.Since.IsZero() {
+		// CCXT does not send the start of the span to OKX, only filters by it, so
+		// the venue would answer with its latest rows whatever the span.
+		params["begin"] = q.Since.UnixMilli()
+		opts = append(opts, ccxt.WithFetchLedgerSince(q.Since.UnixMilli()))
+	}
+	opts = append(opts, ccxt.WithFetchLedgerParams(params))
+	rows, err := c.api.FetchLedger(opts...)
+	if err != nil {
+		return base.LedgerPage{}, fmt.Errorf("okx fetch ledger: %w", err)
+	}
+	return base.LedgerPage{
+		Entries: mapLedger(rows, c.unifiedSymbol),
+		Full:    len(rows) >= ledgerFetchLimit,
+	}, nil
+}
+
+// unifiedSymbol is the CCXT symbol of a swap's instrument ID.
+func (c *Client) unifiedSymbol(instID string) string {
+	if m := c.api.SafeMarket(instID, nil, "-", "swap"); m != nil {
+		if s, _ := m["symbol"].(string); s != "" {
+			return s
+		}
+	}
+	return instID
+}
+
+// mapLedger converts bills. A bill states the balance change, the realized P&L
+// and the fee, each signed as it moves the balance: OKX writes a fee paid as a
+// negative number. A funding bill carries the payment as its balance change.
+// A row that cannot be read is dropped, so that the caller sees the ledger as
+// incomplete and not as zero.
+func mapLedger(rows []ccxt.LedgerEntry, symbolOf func(string) string) []base.LedgerEntry {
+	out := make([]base.LedgerEntry, 0, len(rows))
+	for _, row := range rows {
+		info := row.Info
+		if row.Timestamp == nil || info == nil {
+			continue
+		}
+		billID := base.InfoString(info, "billId")
+		rowType := base.InfoString(info, "type")
+		change, okChange := base.InfoDecimal(info, "balChg")
+		pnl, okPnL := base.InfoDecimal(info, "pnl")
+		fee, okFee := base.InfoDecimal(info, "fee")
+		if billID == "" || rowType == "" || !okChange || !okPnL || !okFee || base.InfoString(info, "balChg") == "" {
+			continue
+		}
+		e := base.LedgerEntry{
+			Key:           billID,
+			Type:          rowType,
+			Currency:      base.FirstNonEmpty(ccxtutil.DerefString(row.Currency), base.InfoString(info, "ccy")),
+			Change:        change,
+			PricePnL:      pnl,
+			Fee:           fee,
+			OrderID:       base.InfoString(info, "ordId"),
+			TradeID:       base.InfoString(info, "tradeId"),
+			ClientOrderID: base.InfoString(info, "clOrdId"),
+			Timestamp:     time.UnixMilli(*row.Timestamp).UTC(),
+			Raw:           base.RawInfo(info),
+		}
+		if id := base.InfoString(info, "instId"); id != "" {
+			e.Symbol = id
+			if base.InfoString(info, "instType") == "SWAP" {
+				e.Symbol = symbolOf(id)
+			}
+		}
+		if rowType == billFundingFee {
+			e.Funding = change.Sub(pnl).Sub(fee)
+			e.PricePnL = pnl
+		}
+		out = append(out, e)
+	}
+	return out
+}

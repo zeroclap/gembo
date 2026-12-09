@@ -36,6 +36,7 @@ egress_ip ok
 bybit balance ok
 bybit position ok
 bybit trades ok
+bybit ledger ok
 binance credentials fail
 ```
 
@@ -46,6 +47,7 @@ binance credentials fail
 | `<venue> balance` | The balance read returned an error or overran `-timeout`. |
 | `<venue> position` | The same, for the position read of `-symbol`. No open position is a normal answer. |
 | `<venue> trades` | The same, for the account's trades of `-symbol` over the last 24 hours. No trade is a normal answer. |
+| `<venue> ledger` | The same, for the venue's own ledger of the account (Bybit's transaction log, Binance's income history, OKX's bills) over the last 24 hours, which the P&L reconciliation reads (issue #70). An empty ledger is a normal answer. It says only that the request and the reply were understood, not that the rows were read right: that is compared against the test accounts' real positions. |
 
 The egress check keeps asking until it sees the expected address, because a
 job behind a VPC network can start before it can reach anything. No key is used
