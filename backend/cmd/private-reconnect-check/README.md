@@ -18,6 +18,22 @@ environment (the ones `private-smoke` and `e2e-private` read, see
 Binance) and cgo. Run it only when the owner says so, and only with the test
 accounts' keys.
 
+## On the private CI job
+
+The test accounts' keys are bound to the address of the private CI job
+([`infra/ci-private`](../../../infra/ci-private/README.md)), so that is where to
+run it. The workflow builds the image (`make docker-build-private-reconnect-check`,
+with the race detector compiled in) from the commit it is started on:
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=private-reconnect-check
+```
+
+A run from another branch (`--ref BRANCH`) waits for the owner's approval. The
+job passes `-expect-ip`, and the address is checked before any key is used. The
+workflow shows only whether it passed. The lines it printed are in the private
+log bucket: step 4 of that README has the command that reads them.
+
 It sends no order and cannot: the adapters are built with no order guard, and
 the only calls it makes are the venue's public markets, a private position
 subscription (`WatchPositions`) and a REST read of the open positions. It prints

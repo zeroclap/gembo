@@ -7,6 +7,9 @@ import (
 	"flag"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -330,6 +333,61 @@ func TestTheResultNeverHoldsAKeyOrWhatAVenueSaid(t *testing.T) {
 	}
 	if len(failures) != 1 || failures[0] != "okx: the adapter could not be built" {
 		t.Errorf("failures %v", failures)
+	}
+}
+
+func TestTheAddressIsCheckedBeforeAnyKeyIsUsed(t *testing.T) {
+	const expected = "203.0.113.7"
+	for name, seen := range map[string]string{"the expected address": expected, "another address": "198.51.100.1"} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, seen+"\n")
+			}))
+			defer srv.Close()
+			var built []string
+			e := testEnv(map[string]*fakeVenue{"bybit": newVenue()}, &built)
+			keys, keyReads := e.getenv, 0
+			e.getenv = func(name string) string {
+				keyReads++
+				return keys(name)
+			}
+			cfg := quickConfig("bybit")
+			cfg.expectIP, cfg.ipURL, cfg.ipWait = net.ParseIP(expected), srv.URL, 200*time.Millisecond
+
+			failures, out := runQuick(t, cfg, e)
+
+			if seen == expected {
+				if len(failures) != 0 || !strings.HasPrefix(out, "egress_ip ok\n") || len(built) != 1 {
+					t.Errorf("failures %v, built %v\n%s", failures, built, out)
+				}
+				return
+			}
+			if len(failures) != 1 || !strings.Contains(failures[0], "no key was used") || out != "egress_ip fail\n" {
+				t.Errorf("failures %v\n%s", failures, out)
+			}
+			if keyReads != 0 || len(built) != 0 {
+				t.Errorf("%d key reads and adapters %v with the wrong address", keyReads, built)
+			}
+		})
+	}
+}
+
+// The private CI job starts every private image with -expect-ip and -exchanges, so
+// both must be taken, and an address that is missing must not switch the check off.
+func TestTheFlagsOfThePrivateCIJob(t *testing.T) {
+	getenv := func(string) string { return "" }
+
+	cfg, err := parseFlags([]string{"-expect-ip=203.0.113.7", "-exchanges=bybit,okx"}, getenv, io.Discard)
+	if err != nil || !cfg.expectIP.Equal(net.ParseIP("203.0.113.7")) || strings.Join(cfg.exchanges, ",") != "bybit,okx" {
+		t.Errorf("config %+v, error %v", cfg, err)
+	}
+	if cfg, err := parseFlags(nil, getenv, io.Discard); err != nil || cfg.expectIP != nil {
+		t.Errorf("without -expect-ip: address %v, error %v", cfg.expectIP, err)
+	}
+	for _, args := range [][]string{{"-expect-ip="}, {"-expect-ip", "gembo.example"}} {
+		if _, err := parseFlags(args, getenv, io.Discard); err == nil {
+			t.Errorf("%q: accepted", args)
+		}
 	}
 }
 

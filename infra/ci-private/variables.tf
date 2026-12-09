@@ -18,8 +18,9 @@ variable "image" {
     Image the job is created with: private-smoke built from main and pushed to
     this configuration's repository (see the README). Only creation uses it.
     Later changes to the job's image are ignored, because the workflow sets it
-    before every execution: private-smoke, e2e-private or private-flatten. It has
-    no default, so that the job never starts life with an image nobody here built.
+    before every execution: private-smoke, e2e-private, private-flatten or
+    private-reconnect-check. It has no default, so that the job never starts life
+    with an image nobody here built.
   EOT
   type        = string
 }

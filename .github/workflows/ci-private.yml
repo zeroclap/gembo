@@ -6,7 +6,10 @@ name: Private CI (test accounts)
 #     the trade list and the ledger, and places nothing;
 #   - e2e-private (issue #74): REAL ORDERS on the test accounts, ending flat;
 #   - private-flatten: closes whatever the test accounts hold, the emergency
-#     command after an e2e-private run that ended NOT FLAT.
+#     command after an e2e-private run that ended NOT FLAT;
+#   - private-reconnect-check (issue #68): cuts the connections of each account's
+#     position stream and checks that it comes back, under the race detector. It
+#     places nothing.
 # Only a manual run chooses the image. A pull request run is always smoke: using
 # the defaults of e2e-private on a label is the owner's decision, not made here.
 #
@@ -40,9 +43,9 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: "smoke: read-only check. e2e-private: REAL ORDERS on the test accounts. private-flatten: close what they hold"
+        description: "smoke: read-only check. e2e-private: REAL ORDERS on the test accounts. private-flatten: close what they hold. private-reconnect-check: cut the position streams, no orders"
         type: choice
-        options: [smoke, e2e-private, private-flatten]
+        options: [smoke, e2e-private, private-flatten, private-reconnect-check]
         default: smoke
       # The next four are the run flags of e2e-private (backend/cmd/e2e-private/
       # README.md). They are refused for any other image, so that a run is never
@@ -129,8 +132,9 @@ jobs:
             smoke) name=private-smoke ;;
             e2e-private) name=e2e-private ;;
             private-flatten) name=private-flatten ;;
+            private-reconnect-check) name=private-reconnect-check ;;
             *)
-              echo "::error::image must be smoke, e2e-private or private-flatten."
+              echo "::error::image must be smoke, e2e-private, private-flatten or private-reconnect-check."
               exit 1
               ;;
           esac
