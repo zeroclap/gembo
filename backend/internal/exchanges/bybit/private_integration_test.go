@@ -23,6 +23,7 @@ func TestPrivateIntegration(t *testing.T) {
 			Client:         c,
 			CCXT:           c.CCXT(),
 			FundingHistory: c.FundingHistoryOnce,
+			Settings:       c.PositionSettings,
 		}
 	})
 }

@@ -46,6 +46,10 @@ type Client struct {
 	secret     string
 	passphrase string
 
+	// marginModes is the margin mode SetMarginMode last gave each symbol, for the
+	// orders to be sent in (see orderMarginMode).
+	marginModes sync.Map
+
 	wsTiming wsfeed.Timing // zero: the defaults, except in tests
 	// positionStats counts the sessions of the position stream (issue #68).
 	positionStats wsfeed.Stats

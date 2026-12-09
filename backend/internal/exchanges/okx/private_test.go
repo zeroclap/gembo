@@ -32,6 +32,8 @@ func privateClient(t *testing.T) (*Client, *privatetest.Venue) {
 		"code": "0", "msg": "", "data": privatetest.RawMarkets(t, "testdata/fixtures/markets.json"),
 	}))
 	v.Reply("GET www.okx.com/api/v5/asset/currencies", 200, `{"code":"0","msg":"","data":[]}`)
+	// An order reads the position for its margin mode; none is open.
+	v.Reply(routePositions, 200, positionList())
 
 	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)),
 		WithAPIKey("key"), WithSecret("secret"), WithPassphrase("passphrase"))

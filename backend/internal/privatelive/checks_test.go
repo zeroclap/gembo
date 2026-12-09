@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,9 @@ type venue struct {
 	leftover         bool  // a position is open before the run
 	hidePosition     bool  // FetchPosition never shows what is held
 	acceptsNoopClose bool  // a reduce-only close with nothing to close succeeds
+	partialStream    bool  // the stream reports only part of a fill
+	silentOnMargin   bool  // the stream says nothing about added margin
+	statesNoSettings bool  // a position states no margin mode or leverage
 
 	mu      sync.Mutex
 	held    decimal.Decimal
@@ -47,10 +51,14 @@ func newVenue() *venue {
 func (v *venue) ID() string { return "bybit" }
 
 func (v *venue) position() base.ExchangePosition {
-	return base.ExchangePosition{
+	p := base.ExchangePosition{
 		Symbol: symbol, Side: domain.PositionSideLong, Contracts: v.held,
 		EntryPrice: decimal.RequireFromString("0.12"), Leverage: decimal.NewFromInt(leverage), MarginMode: marginMode,
 	}
+	if v.statesNoSettings {
+		p.Leverage, p.MarginMode = decimal.Zero, ""
+	}
+	return p
 }
 
 func (v *venue) FetchBalance(context.Context) ([]base.Balance, error) {
@@ -98,6 +106,9 @@ func (v *venue) TransferIsolatedMargin(context.Context, string, domain.PositionS
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.sent = append(v.sent, "add_margin")
+	if v.updates != nil && !v.silentOnMargin {
+		v.updates <- []base.ExchangePosition{v.position()}
+	}
 	return nil
 }
 
@@ -113,7 +124,11 @@ func (v *venue) fill(side domain.OrderSide, amount decimal.Decimal, clientID str
 		FeeCost: decimal.RequireFromString("0.003"), FeeCurrency: "USDT", Timestamp: time.Now(),
 	})
 	if v.updates != nil {
-		v.updates <- []base.ExchangePosition{v.position()}
+		p := v.position()
+		if v.partialStream {
+			p.Contracts = p.Contracts.Div(decimal.NewFromInt(5))
+		}
+		v.updates <- []base.ExchangePosition{p}
 	}
 	return o
 }
@@ -195,7 +210,7 @@ func testConfig(t *testing.T) *config.Config {
 
 // runChecks runs the checks on v behind a real guard, and returns each check's
 // outcome by name.
-func runChecks(t *testing.T, v *venue) map[string]error {
+func runChecks(t *testing.T, v *venue, with ...func(*Account)) map[string]error {
 	t.Helper()
 	price := decimal.RequireFromString("0.12")
 	guard, approve, err := newGuard(testConfig(t), "bybit", func(context.Context, string) (*domain.Ticker, error) {
@@ -205,12 +220,16 @@ func runChecks(t *testing.T, v *venue) map[string]error {
 		t.Fatal(err)
 	}
 	results := map[string]error{}
-	Run(context.Background(), Account{
+	account := Account{
 		Client:         orderguard.Wrap(v, guard),
 		Approve:        approve,
 		FundingHistory: func(context.Context) ([]base.FundingHistoryEntry, error) { return nil, nil },
 		Pick:           func(context.Context) (Market, error) { return testMarket, nil },
-	}, Timing{
+	}
+	for _, set := range with {
+		set(&account)
+	}
+	Run(context.Background(), account, Timing{
 		Poll: time.Millisecond, Venue: 20 * time.Millisecond, Stream: 200 * time.Millisecond,
 		Ledger: 20 * time.Millisecond,
 	}, func(name string, check func() error) {
@@ -295,6 +314,54 @@ func TestRunFailsAVenueThatTakesACloseWithNothingToClose(t *testing.T) {
 	v.acceptsNoopClose = true
 	if got := failed(runChecks(t, v)); !slices.Contains(got, "CloseOrder_nothing_to_close") {
 		t.Errorf("failed checks %v, want CloseOrder_nothing_to_close among them", got)
+	}
+}
+
+// The updates of an order filled in parts arrive together and only the first is
+// delivered, so the stream has until the margin is added to show the position.
+func TestWatchPositionsTakesTheReportOfTheAddedMargin(t *testing.T) {
+	v := newVenue()
+	v.partialStream = true
+	if err := runChecks(t, v)["WatchPositions"]; err != nil {
+		t.Errorf("WatchPositions: %v", err)
+	}
+}
+
+func TestWatchPositionsFailsOnAStreamThatNeverShowsThePosition(t *testing.T) {
+	v := newVenue()
+	v.partialStream, v.silentOnMargin = true, true
+	err := runChecks(t, v)["WatchPositions"]
+	if err == nil || !strings.Contains(err.Error(), "10 contracts, want 50") {
+		t.Errorf("WatchPositions = %v, want a failure that says what was reported", err)
+	}
+}
+
+// A venue whose position does not state them has them read elsewhere.
+func TestSettingsInForceAreReadFromTheVenue(t *testing.T) {
+	for name, tc := range map[string]struct {
+		leverage int64
+		passes   bool
+	}{
+		"as set":          {leverage, true},
+		"never took hold": {10, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newVenue()
+			v.statesNoSettings = true
+			results := runChecks(t, v, func(a *Account) {
+				a.Settings = func(context.Context, base.ExchangePosition) (string, decimal.Decimal, error) {
+					return marginMode, decimal.NewFromInt(tc.leverage), nil
+				}
+			})
+			if err := results["SetMarginMode_in_force"]; (err == nil) != tc.passes {
+				t.Errorf("SetMarginMode_in_force = %v, want a pass: %v", err, tc.passes)
+			}
+		})
+	}
+	v := newVenue()
+	v.statesNoSettings = true
+	if runChecks(t, v)["SetMarginMode_in_force"] == nil {
+		t.Error("SetMarginMode_in_force passed on a position that states nothing")
 	}
 }
 

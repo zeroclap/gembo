@@ -44,13 +44,61 @@ func (c *Client) HasCredentials() bool {
 const duplicateCode = "51016"
 
 // orderParams are the CCXT params of a market order. CCXT sends "clientOrderId"
-// as `clOrdId`.
-func orderParams(clientOrderID string, reduceOnly bool) map[string]any {
+// as `clOrdId` and "marginMode" as `tdMode`, which is cross when there is none.
+func orderParams(clientOrderID string, reduceOnly bool, marginMode string) map[string]any {
 	params := map[string]any{"clientOrderId": clientOrderID}
 	if reduceOnly {
 		params["reduceOnly"] = true
 	}
+	if marginMode != "" {
+		params["marginMode"] = marginMode
+	}
 	return params
+}
+
+// orderMarginMode is the margin mode to send an order in. OKX keeps no such
+// setting for a symbol: each order says its own, and a position of one mode is
+// not touched by an order of the other.
+//
+// A close takes the mode of the position it reduces, read from the venue: in the
+// wrong mode OKX answers that there is nothing to close, and the position would
+// be taken for closed. An open takes the mode SetMarginMode was last given, and
+// after a restart, which forgets it, that of the position it adds to. Empty
+// means neither says.
+func (c *Client) orderMarginMode(ctx context.Context, symbol string, side domain.OrderSide, reduceOnly bool) (string, error) {
+	var set string
+	if v, ok := c.marginModes.Load(symbol); ok {
+		set, _ = v.(string)
+	}
+	if set != "" && !reduceOnly {
+		return set, nil
+	}
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		return "", fmt.Errorf("read the position's margin mode: %w", err)
+	}
+	positions, err := c.api.FetchPositions(ccxt.WithFetchPositionsSymbols([]string{symbol}))
+	if err != nil {
+		return "", fmt.Errorf("read the position's margin mode: %w", err)
+	}
+	// A sell reduces a long and adds to a short.
+	target := domain.PositionSideLong
+	if (side == domain.OrderSideSell) != reduceOnly {
+		target = domain.PositionSideShort
+	}
+	var found string
+	for _, p := range base.OpenPositions(positions) {
+		if p.Side != target || p.MarginMode == "" {
+			continue
+		}
+		if p.MarginMode == set {
+			return set, nil
+		}
+		found = p.MarginMode
+	}
+	if found != "" {
+		return found, nil
+	}
+	return set, nil
 }
 
 // CreateMarketOrder places a market order on OKX. A call that fails with
@@ -61,8 +109,12 @@ func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side doma
 	if err := clientorder.Check(exchangeID, clientOrderID); err != nil {
 		return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderRejected, err)
 	}
+	marginMode, err := c.orderMarginMode(ctx, symbol, side, false)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
 	order, err := c.api.CreateOrder(symbol, "market", string(side), amount,
-		ccxt.WithCreateOrderParams(orderParams(clientOrderID, false)))
+		ccxt.WithCreateOrderParams(orderParams(clientOrderID, false, marginMode)))
 	if err != nil {
 		return nil, base.OrderError(what, err, duplicateCode)
 	}
@@ -76,8 +128,12 @@ func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domai
 	if err := clientorder.Check(exchangeID, clientOrderID); err != nil {
 		return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderRejected, err)
 	}
+	marginMode, err := c.orderMarginMode(ctx, symbol, side, true)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
 	order, err := c.api.CreateOrder(symbol, "market", string(side), amount,
-		ccxt.WithCreateOrderParams(orderParams(clientOrderID, true)))
+		ccxt.WithCreateOrderParams(orderParams(clientOrderID, true, marginMode)))
 	if err != nil {
 		// An ID in use means that an earlier call of this order got through, which
 		// is not the same as a position with nothing to reduce.
@@ -161,7 +217,8 @@ func (c *Client) FetchBalance(ctx context.Context) ([]base.Balance, error) {
 	return base.MapBalances(balances), nil
 }
 
-// SetMarginMode sets the margin mode ("cross" or "isolated") for a symbol.
+// SetMarginMode sets the leverage of a symbol in a margin mode ("cross" or
+// "isolated"), and keeps the mode for the orders that follow.
 func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, leverage int) error {
 	_, err := c.api.SetMarginMode(
 		mode,
@@ -173,13 +230,19 @@ func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, 
 	if err != nil {
 		return fmt.Errorf("okx set margin mode %s %s: %w", symbol, mode, err)
 	}
+	c.marginModes.Store(symbol, mode)
 	return nil
 }
 
 // TransferIsolatedMargin adjusts the isolated margin for a position.
 // A positive amount adds margin; a negative amount removes margin.
 func (c *Client) TransferIsolatedMargin(ctx context.Context, symbol string, side domain.PositionSide, amount float64) error {
-	_, err := c.api.SetMargin(symbol, amount)
+	var err error
+	if amount < 0 {
+		err = (<-c.api.ReduceMarginAsync(symbol, -amount)).Err
+	} else {
+		err = (<-c.api.AddMarginAsync(symbol, amount)).Err
+	}
 	if err != nil {
 		return fmt.Errorf("okx transfer isolated margin %s %.4f: %w", symbol, amount, err)
 	}

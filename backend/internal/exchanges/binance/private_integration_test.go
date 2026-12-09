@@ -24,6 +24,7 @@ func TestPrivateIntegration(t *testing.T) {
 			CCXT:           c.CCXT(),
 			FundingHistory: c.FundingHistoryOnce,
 			BookTicker:     true,
+			Settings:       c.PositionSettings,
 		}
 	})
 }

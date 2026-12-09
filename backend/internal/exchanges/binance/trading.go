@@ -7,6 +7,7 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -24,13 +25,23 @@ const (
 )
 
 // isPositionAlreadyClosed checks whether a CCXT error from Binance indicates
-// that a reduce-only order was rejected because the position is already at zero.
+// that a reduce-only order was rejected because the position is already at zero:
+// code -2022, "ReduceOnly Order is rejected", which CCXT types as a plain
+// ExchangeError. Its InvalidOrder is not that: it is what a size or price filter
+// answers, with the position still open.
 func isPositionAlreadyClosed(err error) bool {
 	ccxtErr, ok := err.(*ccxt.Error)
 	if !ok {
 		return false
 	}
-	return ccxtErr.Type == "InvalidOrder"
+	return strings.Contains(ccxtErr.Message, "\"code\":-2022")
+}
+
+// isMarginModeAlreadySet checks for Binance's refusal to change a symbol to the
+// margin mode it is already in (code -4046).
+func isMarginModeAlreadySet(err error) bool {
+	ccxtErr, ok := err.(*ccxt.Error)
+	return ok && ccxtErr.Type == "MarginModeAlreadySet"
 }
 
 func isAuthOrPermissionError(err error) bool {
@@ -181,17 +192,17 @@ func (c *Client) FetchBalance(ctx context.Context) ([]base.Balance, error) {
 	return base.MapBalances(balances), nil
 }
 
-// SetMarginMode sets the margin mode ("cross" or "isolated") for a symbol.
+// SetMarginMode sets the margin mode ("cross" or "isolated") for a symbol, and
+// then its leverage, which Binance takes in a request of its own.
 func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, leverage int) error {
-	opts := []ccxt.SetMarginModeOptions{ccxt.WithSetMarginModeSymbol(symbol)}
-	if leverage > 0 {
-		opts = append(opts, ccxt.WithSetMarginModeParams(map[string]any{
-			"leverage": leverage,
-		}))
-	}
-	_, err := c.api.SetMarginMode(mode, opts...)
-	if err != nil {
+	_, err := c.api.SetMarginMode(mode, ccxt.WithSetMarginModeSymbol(symbol))
+	if err != nil && !isMarginModeAlreadySet(err) {
 		return fmt.Errorf("binance set margin mode %s %s: %w", symbol, mode, err)
+	}
+	if leverage > 0 {
+		if _, err := c.api.SetLeverage(int64(leverage), ccxt.WithSetLeverageSymbol(symbol)); err != nil {
+			return fmt.Errorf("binance set leverage %s %d: %w", symbol, leverage, err)
+		}
 	}
 	return nil
 }
@@ -199,9 +210,28 @@ func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, 
 // TransferIsolatedMargin adjusts the isolated margin for a position.
 // A positive amount adds margin; a negative amount removes margin.
 func (c *Client) TransferIsolatedMargin(ctx context.Context, symbol string, side domain.PositionSide, amount float64) error {
-	_, err := c.api.SetMargin(symbol, amount)
+	what := fmt.Sprintf("binance transfer isolated margin %s %.4f", symbol, amount)
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	id, err := ccxtutil.MarketID(c.api, symbol)
 	if err != nil {
-		return fmt.Errorf("binance transfer isolated margin %s %.4f: %w", symbol, amount, err)
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	// Not CCXT's AddMargin and ReduceMargin, which round the margin, an amount of
+	// USDT, to the contract's amount step.
+	margin := decimal.NewFromFloat(amount)
+	direction := 1 // add
+	if margin.IsNegative() {
+		direction = 2 // reduce
+	}
+	res := <-c.api.FapiPrivatePostPositionMargin(map[string]any{
+		"symbol": id,
+		"amount": margin.Abs().Truncate(8).String(),
+		"type":   direction,
+	})
+	if res.Err != nil {
+		return fmt.Errorf("%s: %w", what, res.Err)
 	}
 	return nil
 }

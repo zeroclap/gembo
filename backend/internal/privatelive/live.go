@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/config"
@@ -53,6 +54,8 @@ type Adapter struct {
 	// BookTicker says that FetchTickers holds no bid or ask, so they are read
 	// with FetchBidsAsks (Binance).
 	BookTicker bool
+	// Settings is Account.Settings, for a venue that needs it.
+	Settings func(ctx context.Context, p base.ExchangePosition) (mode string, leverage decimal.Decimal, err error)
 }
 
 // Test makes the checks on a venue's test account, each as a subtest of t. It
@@ -97,6 +100,7 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 		Client:         client,
 		Approve:        approve,
 		FundingHistory: a.FundingHistory,
+		Settings:       a.Settings,
 		Pick: func(ctx context.Context) (Market, error) {
 			return pick(ctx, e2eprivate.DefaultRules(), a.data(venue))
 		},

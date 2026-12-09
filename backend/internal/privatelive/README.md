@@ -28,7 +28,9 @@ with the `CI_*` variables `private-smoke` reads.
 3. Sets isolated margin at 2x, buys the smallest size worth 5.50 to 10 USDT,
    reads the order and the position every way the adapter can, adds 0.50 USDT of
    margin, closes with a reduce-only order, closes again with nothing open, and
-   reads the trades, the ledger and the funding history.
+   reads the trades, the ledger and the funding history. The position stream is
+   subscribed before the order and has until after the margin is added to report
+   the position.
 4. Closes whatever is still open and checks that the account is flat.
 
 The opening order goes through a live order guard with the `ci` caps of
@@ -68,6 +70,10 @@ They are written to `internal/exchanges/<venue>/testdata/private/recorded/`.
 
 - The funding history may be empty: the run holds a position for under a minute,
   and checks that the call succeeds and that any payment listed is readable.
+- Removing margin: the order guard refuses it, so nothing in Gembo sends it.
+- Every update of the position stream arriving. CCXT delivers only the first of
+  updates that arrive together, so the stream can show part of a position until
+  its next change; the REST read beside it corrects that.
 - The Bybit position stream's first message with two positions open, and the sign
   of Bybit's funding amounts (both listed on issue #73).
 - `FetchOrderBook` is public and has its own integration test.

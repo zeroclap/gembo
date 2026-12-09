@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -61,6 +62,9 @@ type Account struct {
 	FundingHistory func(ctx context.Context) ([]base.FundingHistoryEntry, error)
 	// Pick chooses the market to trade.
 	Pick func(ctx context.Context) (Market, error)
+	// Settings reads the margin mode and leverage a position is held at, for a
+	// venue whose position does not state both. Nil reads them off the position.
+	Settings func(ctx context.Context, p base.ExchangePosition) (mode string, leverage decimal.Decimal, err error)
 }
 
 // Timing is how long a venue is given for what it does not show at once.
@@ -236,10 +240,10 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 	// to report.
 	watchCtx, stopWatching := context.WithCancel(r.ctx)
 	defer stopWatching()
-	var seen <-chan struct{}
+	var stream *watched
 	var watchErr error
 	if approved {
-		seen, watchErr = watch(watchCtx, c, m)
+		stream, watchErr = watch(watchCtx, c, m)
 		r.pause(r.tm.StreamWarmup)
 	}
 
@@ -291,9 +295,15 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 		})
 	})
 	r.check("SetMarginMode_in_force", held, func() error {
-		if position.MarginMode != marginMode || !position.Leverage.Equal(decimal.NewFromInt(leverage)) {
-			return fmt.Errorf("the position is %q at leverage %s, want %q at %d",
-				position.MarginMode, position.Leverage, marginMode, leverage)
+		mode, lev := position.MarginMode, position.Leverage
+		if r.a.Settings != nil {
+			var err error
+			if mode, lev, err = r.a.Settings(r.ctx, *position); err != nil {
+				return err
+			}
+		}
+		if mode != marginMode || !lev.Equal(decimal.NewFromInt(leverage)) {
+			return fmt.Errorf("the position is %q at leverage %s, want %q at %d", mode, lev, marginMode, leverage)
 		}
 		return nil
 	})
@@ -307,21 +317,25 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 		}
 		return checkPosition(open[0], m)
 	})
+	r.check("TransferIsolatedMargin_add", held, func() error {
+		return c.TransferIsolatedMargin(r.ctx, m.Symbol, domain.PositionSideLong, marginAdd)
+	})
+	// After the margin, which is a second change for the stream to report: of
+	// updates that arrive together, as those of an order filled in parts do, CCXT
+	// delivers only the first, which shows part of the position. The REST read
+	// beside the stream is what makes that up (internal/pkg/positionfeed).
 	r.check("WatchPositions", sent, func() error {
 		if watchErr != nil {
 			return watchErr
 		}
 		select {
-		case <-seen:
+		case <-stream.seen:
 			return nil
 		case <-time.After(r.tm.Stream):
-			return fmt.Errorf("the stream did not report the position within %s", r.tm.Stream)
+			return fmt.Errorf("the stream did not report the position within %s: %w", r.tm.Stream, stream.last())
 		case <-r.ctx.Done():
 			return r.ctx.Err()
 		}
-	})
-	r.check("TransferIsolatedMargin_add", held, func() error {
-		return c.TransferIsolatedMargin(r.ctx, m.Symbol, domain.PositionSideLong, marginAdd)
 	})
 
 	closeID := clientorder.ID(runID, "long", "close", 1)
@@ -402,27 +416,51 @@ func (r *run) endFlat() {
 	})
 }
 
-// watch subscribes to the position stream and closes the returned channel once
-// it reports the position.
-func watch(ctx context.Context, c base.PrivateExchange, m Market) (<-chan struct{}, error) {
+// watched is what the position stream has said about the market.
+type watched struct {
+	seen chan struct{} // closed once it reports the position
+
+	mu    sync.Mutex
+	wrong error // why its latest report of the market was not the position
+}
+
+// last says what the stream reported instead of the position.
+func (w *watched) last() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.wrong == nil {
+		return errors.New("it reported nothing for the market")
+	}
+	return fmt.Errorf("its latest report of the market: %w", w.wrong)
+}
+
+// watch subscribes to the position stream.
+func watch(ctx context.Context, c base.PrivateExchange, m Market) (*watched, error) {
 	updates, err := c.Positions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	seen := make(chan struct{})
+	w := &watched{seen: make(chan struct{})}
 	go func() {
 		found := false
 		// Read to the end, so that the adapter is never left blocked on a send.
 		for positions := range updates {
 			for _, p := range positions {
-				if !found && p.Symbol == m.Symbol && checkPosition(p, m) == nil {
-					found = true
-					close(seen)
+				if found || p.Symbol != m.Symbol {
+					continue
 				}
+				if err := checkPosition(p, m); err != nil {
+					w.mu.Lock()
+					w.wrong = err
+					w.mu.Unlock()
+					continue
+				}
+				found = true
+				close(w.seen)
 			}
 		}
 	}()
-	return seen, nil
+	return w, nil
 }
 
 func orElse(err error, text string) error {

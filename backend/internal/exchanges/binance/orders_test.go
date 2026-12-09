@@ -99,30 +99,32 @@ func TestOrderWithAnIDBinanceWouldNotTakeIsNotSent(t *testing.T) {
 
 // What a failed call says about the order: only a refusal and a duplicate say
 // anything; a lost reply, a gateway error and a refusal that CCXT has no type
-// for leave the order unknown, to be looked up.
+// for leave the order unknown, to be looked up. A close that had nothing to
+// reduce is told apart from all of these.
 func TestOrderErrors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reply         func(v *privatetest.Venue)
 		rejected, dup bool
+		closed        bool // a close reads it as ErrPositionAlreadyClosed
 	}{
-		"order rejected": {func(v *privatetest.Venue) { v.Reply(routePlace, 400, `{"code":-2010,"msg":"NEW_ORDER_REJECTED"}`) }, true, false},
-		"bad quantity": {func(v *privatetest.Venue) {
+		"order rejected": {reply: func(v *privatetest.Venue) { v.Reply(routePlace, 400, `{"code":-2010,"msg":"NEW_ORDER_REJECTED"}`) }, rejected: true},
+		"bad quantity": {reply: func(v *privatetest.Venue) {
 			v.Reply(routePlace, 400, `{"code":-4003,"msg":"Quantity less than zero."}`)
-		}, true, false},
-		"duplicate ID": {func(v *privatetest.Venue) {
+		}, rejected: true},
+		"duplicate ID": {reply: func(v *privatetest.Venue) {
 			v.Reply(routePlace, 400, `{"code":-4116,"msg":"ClientOrderId is duplicated."}`)
-		}, false, true},
+		}, dup: true},
 		// CCXT types these two as a plain ExchangeError, the type of a reply it
 		// could not read, so neither says that no order exists. A lookup does.
-		"insufficient margin": {func(v *privatetest.Venue) { v.Reply(routePlace, 400, `{"code":-2019,"msg":"Margin is insufficient."}`) }, false, false},
-		"reduce-only refused": {func(v *privatetest.Venue) {
+		"insufficient margin": {reply: func(v *privatetest.Venue) { v.Reply(routePlace, 400, `{"code":-2019,"msg":"Margin is insufficient."}`) }},
+		"reduce-only refused": {reply: func(v *privatetest.Venue) {
 			v.Reply(routePlace, 400, `{"code":-2022,"msg":"ReduceOnly Order is rejected."}`)
-		}, false, false},
-		"lost reply":    {func(v *privatetest.Venue) { v.Lose(routePlace) }, false, false},
-		"gateway error": {func(v *privatetest.Venue) { v.Reply(routePlace, 502, `<html>Bad Gateway</html>`) }, false, false},
-		"status unknown": {func(v *privatetest.Venue) {
+		}, closed: true},
+		"lost reply":    {reply: func(v *privatetest.Venue) { v.Lose(routePlace) }},
+		"gateway error": {reply: func(v *privatetest.Venue) { v.Reply(routePlace, 502, `<html>Bad Gateway</html>`) }},
+		"status unknown": {reply: func(v *privatetest.Venue) {
 			v.Reply(routePlace, 503, `{"code":-1007,"msg":"Timeout waiting for response from backend server. Send status unknown; execution status unknown."}`)
-		}, false, false},
+		}},
 	} {
 		for _, action := range []string{"open", "close"} {
 			t.Run(name+"/"+action, func(t *testing.T) {
@@ -138,12 +140,12 @@ func TestOrderErrors(t *testing.T) {
 				if err == nil {
 					t.Fatal("no error")
 				}
-				// A close reads an InvalidOrder as a position that is already closed
-				// (isPositionAlreadyClosed), which says as much about the order: none.
-				refused := errors.Is(err, base.ErrOrderRejected) ||
-					action == "close" && errors.Is(err, base.ErrPositionAlreadyClosed)
-				if refused != tc.rejected {
-					t.Errorf("a refusal is %v, want %v: %v", refused, tc.rejected, err)
+				if got := errors.Is(err, base.ErrOrderRejected); got != tc.rejected {
+					t.Errorf("ErrOrderRejected is %v, want %v: %v", got, tc.rejected, err)
+				}
+				wantClosed := tc.closed && action == "close"
+				if got := errors.Is(err, base.ErrPositionAlreadyClosed); got != wantClosed {
+					t.Errorf("ErrPositionAlreadyClosed is %v, want %v: %v", got, wantClosed, err)
 				}
 				if got := errors.Is(err, base.ErrDuplicateClientOrderID); got != tc.dup {
 					t.Errorf("ErrDuplicateClientOrderID is %v, want %v: %v", got, tc.dup, err)
