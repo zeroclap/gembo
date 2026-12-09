@@ -23,6 +23,7 @@ reads the real accounts.
 | OKX `positions.json` | yes |
 | Binance `position_risk.json`, `leverage_bracket.json` | no: written from the fields CCXT's parser reads |
 | Bybit `executions.json`, Binance `user_trades.json`, OKX `fills.json` | no: written from the fields CCXT's parser reads. Binance's sign for `commission` is not settled |
+| Bybit `transaction_log.json`, Binance `income.json`, OKX `bills.json` | no: CCXT's documented sample rows plus invented ones (issue #70). The signs of fees, which page a venue returns first, and whether a funding row names a trade have not been seen on a real account |
 
 ## Orders
 

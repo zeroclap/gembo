@@ -25,6 +25,7 @@ type Handler struct {
 	signals    signaler
 	guardStore store.OrderGuardStore // nil if PostgreSQL is not configured.
 	pnlStore   store.PnLStore        // nil if PostgreSQL is not configured.
+	ledger     store.LedgerStore     // nil if PostgreSQL is not configured.
 	jwtSecret  string
 	tokenTTL   time.Duration
 	quality    domain.QualityPolicy
@@ -78,6 +79,11 @@ func WithOrderGuardStore(gs store.OrderGuardStore) HandlerOption {
 // WithPnLStore sets the store behind the P&L endpoints.
 func WithPnLStore(ps store.PnLStore) HandlerOption {
 	return func(h *Handler) { h.pnlStore = ps }
+}
+
+// WithLedgerStore sets the store behind the reconciliation endpoints.
+func WithLedgerStore(ls store.LedgerStore) HandlerOption {
+	return func(h *Handler) { h.ledger = ls }
 }
 
 // WithQualityPolicy sets the thresholds used to flag stale or invalid quotes.
@@ -153,6 +159,10 @@ func (h *Handler) registerRoutes() {
 	h.mux.HandleFunc("GET /v1/positions/{id}/pnl", auth(h.handleGetPositionPnL))
 	h.mux.HandleFunc("GET /v1/pnl/summary", auth(h.handlePnLSummary))
 	h.mux.HandleFunc("POST /v1/pnl/recompute", auth(h.handleRecomputePnL))
+
+	// P&L against the venues' own ledgers (issue #70).
+	h.mux.HandleFunc("GET /v1/positions/{id}/reconciliation", auth(h.handleGetPositionReconciliation))
+	h.mux.HandleFunc("GET /v1/pnl/reconciliation", auth(h.handlePnLReconciliation))
 
 	// Order guard: state, halt and resume (issue #66).
 	h.mux.HandleFunc("GET /v1/order-guard", auth(h.handleGetOrderGuard))

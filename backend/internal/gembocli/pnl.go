@@ -19,6 +19,8 @@ const pnlUsage = `Usage:
   gembo pnl show ID [-fills]           one position's net P&L: price, funding and fees, per leg, beside what was expected
   gembo pnl summary [-from D] [-to D]  net P&L by UTC day, venue and strategy
   gembo pnl recompute                  compute the stored P&L again from the stored fills; asks no venue
+  gembo pnl reconcile ID [-entries]    one position's P&L against what each venue's own ledger says
+  gembo pnl equity [-from D] [-to D]   each account's equity change against the P&L of its positions
 `
 
 func (a *app) pnl(ctx context.Context, args []string) error {
@@ -33,6 +35,10 @@ func (a *app) pnl(ctx context.Context, args []string) error {
 		return a.pnlSummary(ctx, rest)
 	case "recompute":
 		return a.pnlRecompute(ctx, rest)
+	case "reconcile":
+		return a.pnlReconcile(ctx, rest)
+	case "equity":
+		return a.pnlEquity(ctx, rest)
 	}
 	return usagef("unknown pnl subcommand %q\n\n%s", sub, pnlUsage)
 }

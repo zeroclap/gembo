@@ -1,0 +1,47 @@
+{
+  "retCode": 0,
+  "retMsg": "OK",
+  "result": {
+    "nextPageCursor": "",
+    "list": [
+      {
+        "symbol": "BTCUSDT", "side": "Buy", "funding": "", "orderLinkId": "", "orderId": "order-1",
+        "fee": "0.05225", "change": "-0.05225", "cashFlow": "0", "transactionTime": "1700000000000",
+        "type": "TRADE", "feeRate": "0.00055", "size": "0.001", "qty": "0.001", "cashBalance": "5086.5",
+        "currency": "USDT", "category": "linear", "tradePrice": "95000", "tradeId": "exec-1"
+      },
+      {
+        "symbol": "BTCUSDT", "side": "Buy", "funding": "", "orderLinkId": "", "orderId": "order-1",
+        "fee": "-0.019", "change": "0.019", "cashFlow": "0", "transactionTime": "1700000000000",
+        "type": "TRADE", "feeRate": "-0.0001", "size": "0.003", "qty": "0.002", "cashBalance": "5086.519",
+        "currency": "USDT", "category": "linear", "tradePrice": "95010", "tradeId": "exec-2"
+      },
+      {
+        "symbol": "BTCUSDT", "side": "Sell", "funding": "", "orderLinkId": "gembo-close", "orderId": "order-2",
+        "fee": "0.1569", "change": "0.1431", "cashFlow": "0.3", "transactionTime": "1700000000000",
+        "type": "TRADE", "feeRate": "0.00055", "size": "0", "qty": "0.003", "cashBalance": "5086.6621",
+        "currency": "USDT", "category": "linear", "tradePrice": "95100", "tradeId": "exec-3"
+      },
+      {
+        "symbol": "BTCUSDT", "side": "Buy", "funding": "-0.0123", "orderLinkId": "", "orderId": "1700000000-8-592324-1-2",
+        "fee": "0.00000000", "change": "-0.0123", "cashFlow": "0", "transactionTime": "1700000000000",
+        "type": "SETTLEMENT", "feeRate": "0.0001", "size": "0.003", "qty": "0.003", "cashBalance": "5086.6498",
+        "currency": "USDT", "category": "linear", "tradePrice": "95050", "tradeId": "settle-1"
+      },
+      {
+        "symbol": "", "side": "", "funding": "", "orderLinkId": "", "orderId": "",
+        "fee": "", "change": "100", "cashFlow": "0", "transactionTime": "1700000000000",
+        "type": "TRANSFER_IN", "feeRate": "", "size": "0", "qty": "0", "cashBalance": "5186.6498",
+        "currency": "USDT", "category": "", "tradePrice": "0", "tradeId": ""
+      },
+      {
+        "symbol": "BTCUSDT", "side": "Buy", "funding": "", "orderLinkId": "", "orderId": "spot-order",
+        "fee": "0.01", "change": "-0.01", "cashFlow": "0", "transactionTime": "1700000000000",
+        "type": "TRADE", "feeRate": "0.001", "size": "0.0001", "qty": "0.0001", "cashBalance": "5186.6398",
+        "currency": "USDT", "category": "spot", "tradePrice": "95000", "tradeId": "spot-exec"
+      }
+    ]
+  },
+  "retExtInfo": {},
+  "time": 1700000000000
+}

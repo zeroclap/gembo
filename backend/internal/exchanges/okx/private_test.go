@@ -16,6 +16,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
+	"github.com/zeroclap/gembo/internal/pkg/reconcile/reconciletest"
 )
 
 const (
@@ -150,5 +151,143 @@ func TestPrivateFetchTrades(t *testing.T) {
 	}
 	if maker.FeeCost.String() != "-0.019" || maker.Liquidity != "maker" {
 		t.Errorf("maker trade = %+v", maker)
+	}
+}
+
+func TestPrivateFetchLedger(t *testing.T) {
+	const route = "GET www.okx.com/api/v5/account/bills"
+	c, v := privateClient(t)
+	v.File(route, "bills.json")
+	since := time.Now().Add(-2 * time.Hour)
+
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	q := v.Only(route).Query
+	for key, want := range map[string]string{
+		"instType": "SWAP", "limit": "100", "begin": strconv.FormatInt(since.UnixMilli(), 10),
+	} {
+		if got := q.Get(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if page.Full || len(page.Entries) != 5 {
+		t.Fatalf("page = %d entries, full %v, want 5 and not full", len(page.Entries), page.Full)
+	}
+
+	byID := map[string]base.LedgerEntry{}
+	for _, e := range page.Entries {
+		byID[e.Key] = e
+	}
+	for what, want := range map[string]struct {
+		key, symbol, change, pnl, funding, fee, order, trade, client string
+	}{
+		// OKX writes a fee paid as a negative number, which is how it moves the balance.
+		"open":     {"b1", btc, "-0.95", "0", "0", "-0.95", "700", "101", ""},
+		"close":    {"b2", btc, "-0.65", "0.3", "0", "-0.95", "701", "102", "gembo-close"},
+		"funding":  {"b3", btc, "-0.0123", "0", "-0.0123", "0", "", "", ""},
+		"transfer": {"b4", "", "100", "0", "0", "0", "", "", ""},
+		// A spot bill of the same coin is not the perpetual.
+		"spot": {"b5", "BTC-USDT", "-0.1", "0", "0", "-0.1", "spot-order", "spot-trade", ""},
+	} {
+		e, ok := byID[want.key]
+		if !ok {
+			t.Errorf("%s: no row %s", what, want.key)
+			continue
+		}
+		got := []string{e.Symbol, e.Change.String(), e.PricePnL.String(), e.Funding.String(), e.Fee.String(), e.OrderID, e.TradeID, e.ClientOrderID, e.Currency}
+		wantAll := []string{want.symbol, want.change, want.pnl, want.funding, want.fee, want.order, want.trade, want.client, "USDT"}
+		for i := range got {
+			if got[i] != wantAll[i] {
+				t.Errorf("%s: field %d = %q, want %q (%+v)", what, i, got[i], wantAll[i], e)
+			}
+		}
+		if what == "transfer" {
+			if !e.Other().Equal(e.Change) {
+				t.Errorf("transfer: other = %s", e.Other())
+			}
+		} else if !e.Other().IsZero() {
+			t.Errorf("%s: %s of the change is unexplained", what, e.Other())
+		}
+		if e.Type == "" || len(e.Raw) == 0 || time.Since(e.Timestamp) > 2*time.Hour {
+			t.Errorf("%s: type %q raw %q at %s", what, e.Type, e.Raw, e.Timestamp)
+		}
+	}
+}
+
+func TestPrivateFetchLedgerSaysWhenThePageIsFull(t *testing.T) {
+	const route = "GET www.okx.com/api/v5/account/bills"
+	c, v := privateClient(t)
+	rows := make([]map[string]any, ledgerFetchLimit)
+	for i := range rows {
+		rows[i] = map[string]any{
+			"balChg": "-0.01", "billId": "b" + strconv.Itoa(i), "ccy": "USDT", "fee": "-0.01", "pnl": "0",
+			"instId": "BTC-USDT-SWAP", "instType": "SWAP", "ordId": "o", "ts": strconv.Itoa(1700000000000 + i), "type": "2",
+		}
+	}
+	v.Reply(route, 200, privatetest.Encode(t, map[string]any{"code": "0", "msg": "", "data": rows}))
+
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.Full {
+		t.Fatalf("a page of %d rows was not called full", len(page.Entries))
+	}
+}
+
+func TestPrivateFetchLedgerDropsABillItCannotRead(t *testing.T) {
+	const route = "GET www.okx.com/api/v5/account/bills"
+	c, v := privateClient(t)
+	v.Reply(route, 200, privatetest.Encode(t, map[string]any{"code": "0", "msg": "", "data": []map[string]any{
+		{"balChg": "lots", "billId": "bad", "ccy": "USDT", "fee": "0", "pnl": "0", "instId": "BTC-USDT-SWAP", "instType": "SWAP", "ts": "1700000000000", "type": "2"},
+		{"balChg": "-0.5", "billId": "good", "ccy": "USDT", "fee": "-0.5", "pnl": "0", "instId": "BTC-USDT-SWAP", "instType": "SWAP", "ts": "1700000000000", "type": "2"},
+	}}))
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) != 1 || page.Entries[0].Key != "good" {
+		t.Fatalf("entries = %+v, want only the bill that can be read", page.Entries)
+	}
+}
+
+func TestPrivateFetchLedgerReportsAVenueError(t *testing.T) {
+	const route = "GET www.okx.com/api/v5/account/bills"
+	c, v := privateClient(t)
+	v.Reply(route, 200, `{"code":"50111","msg":"Invalid OK-ACCESS-KEY","data":[]}`)
+
+	if _, err := c.FetchLedger(context.Background(), base.LedgerQuery{}); err == nil {
+		t.Fatal("a refused read was taken as an empty ledger")
+	}
+}
+
+// The recorded bills, read as a position that traded them: OKX states the order
+// ID and the trade ID, and funding is a bill of its own. The transfer and the
+// spot trade belong to no position.
+func TestRecordedLedgerReconcilesWithItsPosition(t *testing.T) {
+	c, v := privateClient(t)
+	v.File("GET www.okx.com/api/v5/account/bills", "bills.json")
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{Since: time.Now().Add(-2 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := reconciletest.Run(t, "okx", btc, page, []reconciletest.Fill{
+		{TradeID: "101", OrderID: "700", Fee: "0.95"},
+		{TradeID: "102", OrderID: "701", Fee: "0.95", Close: true},
+	}, "0.3", "-0.0123")
+
+	if got.Position.Status != domain.ReconcileMatches || len(got.Position.Issues) != 0 {
+		t.Fatalf("status = %s, issues = %v, want matches", got.Position.Status, got.Position.Issues)
+	}
+	if n := len(got.Position.Entries); n != 3 {
+		t.Errorf("matched %d rows, want the 2 trades and the funding", n)
+	}
+	keys := got.UnownedKeys()
+	if len(keys) != 2 || keys[0] != "b4" || keys[1] != "b5" {
+		t.Errorf("unowned = %v, want the transfer b4 and the spot trade b5", keys)
 	}
 }

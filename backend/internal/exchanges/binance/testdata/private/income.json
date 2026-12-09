@@ -1,0 +1,8 @@
+[
+  {"symbol": "BTCUSDT", "incomeType": "COMMISSION", "income": "-0.038", "asset": "USDT", "time": 1700000000000, "info": "101", "tranId": 9001, "tradeId": "101"},
+  {"symbol": "BTCUSDT", "incomeType": "COMMISSION", "income": "-0.0003", "asset": "BNB", "time": 1700000000000, "info": "102", "tranId": 9002, "tradeId": "102"},
+  {"symbol": "BTCUSDT", "incomeType": "COMMISSION", "income": "0.0095", "asset": "USDT", "time": 1700000000000, "info": "103", "tranId": 9003, "tradeId": "103"},
+  {"symbol": "BTCUSDT", "incomeType": "REALIZED_PNL", "income": "0.3", "asset": "USDT", "time": 1700000000000, "info": "104", "tranId": 9004, "tradeId": "104"},
+  {"symbol": "BTCUSDT", "incomeType": "FUNDING_FEE", "income": "-0.0123", "asset": "USDT", "time": 1700000000000, "info": "FUNDING_FEE", "tranId": 9005, "tradeId": ""},
+  {"symbol": "", "incomeType": "TRANSFER", "income": "100.00000000", "asset": "USDT", "time": 1700000000000, "info": "TRANSFER", "tranId": 9006, "tradeId": ""}
+]

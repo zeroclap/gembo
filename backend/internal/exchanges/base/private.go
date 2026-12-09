@@ -129,6 +129,11 @@ type PrivateExchange interface {
 	// that they add up to what it expects.
 	FetchTrades(ctx context.Context, q TradeQuery) ([]Trade, error)
 
+	// FetchLedger returns one page of the account's own ledger, which the venue
+	// keeps apart from Gembo's records (issue #70). Rows are in the settle
+	// currency of the venue's contracts and of any other currency it charged in.
+	FetchLedger(ctx context.Context, q LedgerQuery) (LedgerPage, error)
+
 	// FetchPosition returns the current position for a symbol, or nil if none.
 	FetchPosition(ctx context.Context, symbol string) (*ExchangePosition, error)
 

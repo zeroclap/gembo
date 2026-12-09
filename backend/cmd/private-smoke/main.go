@@ -1,5 +1,6 @@
-// private-smoke reads each venue's balance, one position and the trade list with
-// the key CI keeps for it, and prints only ok or fail (issue #72). See README.md.
+// private-smoke reads each venue's balance, one position, the trade list and the
+// ledger with the key CI keeps for it, and prints only ok or fail (issues #72,
+// #70). See README.md.
 //
 // It cannot place, change or cancel anything: reader holds the only calls it
 // can make on an adapter.
@@ -62,6 +63,7 @@ type reader interface {
 	FetchBalance(ctx context.Context) ([]base.Balance, error)
 	FetchPosition(ctx context.Context, symbol string) (*base.ExchangePosition, error)
 	FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error)
+	FetchLedger(ctx context.Context, q base.LedgerQuery) (base.LedgerPage, error)
 }
 
 type opener func(domain.ExchangeCredential) (reader, error)
@@ -218,6 +220,10 @@ func run(ctx context.Context, o options, getenv func(string) string, open opener
 		})
 		check("trades", func(ctx context.Context, r reader) error {
 			_, err := r.FetchTrades(ctx, base.TradeQuery{Symbol: o.symbol, Since: time.Now().Add(-tradesSince)})
+			return err
+		})
+		check("ledger", func(ctx context.Context, r reader) error {
+			_, err := r.FetchLedger(ctx, base.LedgerQuery{Since: time.Now().Add(-tradesSince)})
 			return err
 		})
 	}

@@ -93,7 +93,7 @@ func main() {
 		}
 		log.Info("postgres connected and migrated")
 		handlerOpts = append(handlerOpts, serviceapi.WithPositionStore(ps), serviceapi.WithOrderGuardStore(ps))
-		handlerOpts = append(handlerOpts, serviceapi.WithPnLStore(ps))
+		handlerOpts = append(handlerOpts, serviceapi.WithPnLStore(ps), serviceapi.WithLedgerStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithUserStore(ps))
 	}
 

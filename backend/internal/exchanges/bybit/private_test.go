@@ -3,6 +3,7 @@ package bybit
 import (
 	"context"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
+	"github.com/zeroclap/gembo/internal/pkg/reconcile/reconciletest"
 )
 
 // btc and privateClient are declared in orders_test.go.
@@ -67,5 +70,174 @@ func TestPrivateFetchTradesReportsAVenueError(t *testing.T) {
 
 	if _, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc}); err == nil {
 		t.Fatal("a refused read was taken as no trades")
+	}
+}
+
+const (
+	routeUserQuery      = "GET api.bybit.com/v5/user/query-api"
+	routeAccountInfo    = "GET api.bybit.com/v5/account/info"
+	routeTransactionLog = "GET api.bybit.com/v5/account/transaction-log"
+)
+
+// ledgerClient also answers what CCXT asks before it reads the transaction log:
+// whether the account is unified.
+func ledgerClient(t *testing.T) (*Client, *privatetest.Venue) {
+	t.Helper()
+	c, v := privateClient(t)
+	v.Reply(routeUserQuery, 200, `{"retCode":0,"retMsg":"","result":{"unified":0,"uta":1},"time":1700000000000}`)
+	v.Reply(routeAccountInfo, 200, `{"retCode":0,"retMsg":"OK","result":{"unifiedMarginStatus":5},"time":1700000000000}`)
+	return c, v
+}
+
+func TestPrivateFetchLedger(t *testing.T) {
+	c, v := ledgerClient(t)
+	v.File(routeTransactionLog, "transaction_log.json")
+	since := time.Now().Add(-2 * time.Hour)
+
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	q := v.Only(routeTransactionLog).Query
+	for key, want := range map[string]string{"limit": "50", "startTime": strconv.FormatInt(since.UnixMilli(), 10)} {
+		if got := q.Get(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if page.Full || len(page.Entries) != 6 {
+		t.Fatalf("page = %d entries, full %v, want 6 and not full", len(page.Entries), page.Full)
+	}
+
+	// The rows share one time, so they are found by what they say, not by place.
+	byTrade := map[string]base.LedgerEntry{}
+	for _, e := range page.Entries {
+		byTrade[e.TradeID] = e
+	}
+	for what, want := range map[string]struct {
+		trade, symbol, change, pnl, funding, fee, order, client string
+	}{
+		"taker open":   {"exec-1", btc, "-0.05225", "0", "0", "-0.05225", "order-1", ""},
+		"maker rebate": {"exec-2", btc, "0.019", "0", "0", "0.019", "order-1", ""},
+		"close":        {"exec-3", btc, "0.1431", "0.3", "0", "-0.1569", "order-2", "gembo-close"},
+		"funding":      {"settle-1", btc, "-0.0123", "0", "-0.0123", "0", "1700000000-8-592324-1-2", ""},
+		// A spot row of the same market ID is not the perpetual.
+		"spot": {"spot-exec", "BTCUSDT", "-0.01", "0", "0", "-0.01", "spot-order", ""},
+	} {
+		e, ok := byTrade[want.trade]
+		if !ok {
+			t.Errorf("%s: no row for trade %s", what, want.trade)
+			continue
+		}
+		got := []string{e.Symbol, e.Change.String(), e.PricePnL.String(), e.Funding.String(), e.Fee.String(), e.OrderID, e.ClientOrderID, e.Currency}
+		wantAll := []string{want.symbol, want.change, want.pnl, want.funding, want.fee, want.order, want.client, "USDT"}
+		for i := range got {
+			if got[i] != wantAll[i] {
+				t.Errorf("%s: field %d = %q, want %q (%+v)", what, i, got[i], wantAll[i], e)
+			}
+		}
+		if !e.Other().IsZero() {
+			t.Errorf("%s: %s of the change is unexplained", what, e.Other())
+		}
+		if !strings.HasPrefix(e.Key, "sha256:") || e.Type == "" || len(e.Raw) == 0 || time.Since(e.Timestamp) > 2*time.Hour {
+			t.Errorf("%s: key %q type %q raw %q at %s", what, e.Key, e.Type, e.Raw, e.Timestamp)
+		}
+	}
+	// A transfer names no market and moves the balance with no part of a position.
+	transfer := byTrade[""]
+	if transfer.Type != "TRANSFER_IN" || transfer.Symbol != "" || !transfer.Other().Equal(decimal.NewFromInt(100)) {
+		t.Errorf("transfer = %+v", transfer)
+	}
+	keys := map[string]bool{}
+	for _, e := range page.Entries {
+		if keys[e.Key] {
+			t.Errorf("two rows share the key %s", e.Key)
+		}
+		keys[e.Key] = true
+	}
+}
+
+func TestPrivateFetchLedgerSaysWhenThePageIsFull(t *testing.T) {
+	c, v := ledgerClient(t)
+	rows := make([]map[string]any, ledgerFetchLimit)
+	for i := range rows {
+		rows[i] = map[string]any{
+			"symbol": "BTCUSDT", "side": "Buy", "funding": "", "orderLinkId": "", "orderId": "o", "fee": "0.01",
+			"change": "-0.01", "cashFlow": "0", "transactionTime": strconv.Itoa(1700000000000 + i), "type": "TRADE",
+			"currency": "USDT", "category": "linear", "tradeId": "t" + strconv.Itoa(i),
+		}
+	}
+	v.Reply(routeTransactionLog, 200, privatetest.Encode(t, map[string]any{
+		"retCode": 0, "retMsg": "OK", "result": map[string]any{"list": rows}, "time": 1700000000000,
+	}))
+
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.Full {
+		t.Fatalf("a page of %d rows was not called full", len(page.Entries))
+	}
+}
+
+func TestPrivateFetchLedgerDropsARowItCannotRead(t *testing.T) {
+	c, v := ledgerClient(t)
+	v.Reply(routeTransactionLog, 200, privatetest.Encode(t, map[string]any{
+		"retCode": 0, "retMsg": "OK", "time": 1700000000000,
+		"result": map[string]any{"list": []map[string]any{
+			{"symbol": "BTCUSDT", "fee": "0.01", "change": "lots", "cashFlow": "0", "transactionTime": "1700000000000", "type": "TRADE", "currency": "USDT", "category": "linear", "tradeId": "bad"},
+			{"symbol": "BTCUSDT", "fee": "0.01", "change": "-0.01", "cashFlow": "0", "transactionTime": "1700000000000", "type": "TRADE", "currency": "USDT", "category": "linear", "tradeId": "good"},
+		}},
+	}))
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) != 1 || page.Entries[0].TradeID != "good" {
+		t.Fatalf("entries = %+v, want only the row that can be read", page.Entries)
+	}
+}
+
+func TestPrivateFetchLedgerReportsAVenueError(t *testing.T) {
+	c, v := ledgerClient(t)
+	v.Reply(routeTransactionLog, 200, `{"retCode":10004,"retMsg":"error sign!","result":{},"time":1700000000000}`)
+
+	if _, err := c.FetchLedger(context.Background(), base.LedgerQuery{}); err == nil {
+		t.Fatal("a refused read was taken as an empty ledger")
+	}
+}
+
+// The recorded ledger, read as a position that traded it: its trades, its fees
+// and its funding agree with what Gembo recorded, and the transfer and the spot
+// trade belong to no position.
+func TestRecordedLedgerReconcilesWithItsPosition(t *testing.T) {
+	c, v := ledgerClient(t)
+	v.File(routeTransactionLog, "transaction_log.json")
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{Since: time.Now().Add(-2 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := reconciletest.Run(t, "bybit", btc, page, []reconciletest.Fill{
+		{TradeID: "exec-1", OrderID: "order-1", Fee: "0.05225"},
+		{TradeID: "exec-2", OrderID: "order-1", Fee: "-0.019"},
+		{TradeID: "exec-3", OrderID: "order-2", Fee: "0.1569", Close: true},
+	}, "0.3", "-0.0123")
+
+	if got.Position.Status != domain.ReconcileMatches || len(got.Position.Issues) != 0 {
+		t.Fatalf("status = %s, issues = %v, want matches", got.Position.Status, got.Position.Issues)
+	}
+	if n := len(got.Position.Entries); n != 4 {
+		t.Errorf("matched %d rows, want the 3 trades and the settlement", n)
+	}
+	if len(got.Unowned) != 2 {
+		t.Fatalf("unowned = %v, want the transfer and the spot trade", got.UnownedKeys())
+	}
+	types := map[string]bool{}
+	for _, e := range got.Unowned {
+		types[e.Type+"/"+e.TradeID] = true
+	}
+	if !types["TRANSFER_IN/"] || !types["TRADE/spot-exec"] {
+		t.Errorf("unowned = %v", types)
 	}
 }

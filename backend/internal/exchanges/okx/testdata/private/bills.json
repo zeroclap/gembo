@@ -1,0 +1,36 @@
+{
+  "code": "0",
+  "msg": "",
+  "data": [
+    {
+      "bal": "5000.05", "balChg": "-0.95", "billId": "b1", "ccy": "USDT", "clOrdId": "", "fee": "-0.95",
+      "from": "", "instId": "BTC-USDT-SWAP", "instType": "SWAP", "mgnMode": "cross", "notes": "",
+      "ordId": "700", "pnl": "0", "posBal": "2", "posBalChg": "2", "subType": "3", "sz": "2", "to": "",
+      "tradeId": "101", "ts": "1700000000000", "type": "2"
+    },
+    {
+      "bal": "5000.35", "balChg": "-0.65", "billId": "b2", "ccy": "USDT", "clOrdId": "gembo-close", "fee": "-0.95",
+      "from": "", "instId": "BTC-USDT-SWAP", "instType": "SWAP", "mgnMode": "cross", "notes": "",
+      "ordId": "701", "pnl": "0.3", "posBal": "0", "posBalChg": "-2", "subType": "6", "sz": "2", "to": "",
+      "tradeId": "102", "ts": "1700000000000", "type": "2"
+    },
+    {
+      "bal": "5000.3377", "balChg": "-0.0123", "billId": "b3", "ccy": "USDT", "clOrdId": "", "fee": "0",
+      "from": "", "instId": "BTC-USDT-SWAP", "instType": "SWAP", "mgnMode": "cross", "notes": "",
+      "ordId": "", "pnl": "0", "posBal": "2", "posBalChg": "0", "subType": "173", "sz": "2", "to": "",
+      "tradeId": "", "ts": "1700000000000", "type": "8"
+    },
+    {
+      "bal": "5100.3377", "balChg": "100", "billId": "b4", "ccy": "USDT", "clOrdId": "", "fee": "0",
+      "from": "6", "instId": "", "instType": "", "mgnMode": "", "notes": "",
+      "ordId": "", "pnl": "0", "posBal": "", "posBalChg": "", "subType": "11", "sz": "", "to": "18",
+      "tradeId": "", "ts": "1700000000000", "type": "1"
+    },
+    {
+      "bal": "5100.2377", "balChg": "-0.1", "billId": "b5", "ccy": "USDT", "clOrdId": "", "fee": "-0.1",
+      "from": "", "instId": "BTC-USDT", "instType": "SPOT", "mgnMode": "cash", "notes": "",
+      "ordId": "spot-order", "pnl": "0", "posBal": "", "posBalChg": "", "subType": "1", "sz": "1", "to": "",
+      "tradeId": "spot-trade", "ts": "1700000000000", "type": "2"
+    }
+  ]
+}
