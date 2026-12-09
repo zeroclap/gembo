@@ -12,6 +12,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 )
 
 // venue is an account whose closes take effect as the test says.
@@ -22,6 +23,7 @@ type venue struct {
 	closeErr  map[string]error // by symbol
 	keeps     map[string]bool  // symbols that stay open after a close
 	calls     []string
+	ids       []string // client order ID of each close
 	reads     int
 }
 
@@ -35,8 +37,9 @@ func (v *venue) FetchPositions(context.Context) ([]base.ExchangePosition, error)
 	return slices.Clone(v.positions), nil
 }
 
-func (v *venue) CloseMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (v *venue) CloseMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
 	v.calls = append(v.calls, string(side)+" "+symbol)
+	v.ids = append(v.ids, clientOrderID)
 	err := v.closeErr[symbol]
 	if err != nil && !errors.Is(err, base.ErrPositionAlreadyClosed) {
 		return nil, err
@@ -160,8 +163,8 @@ func TestFlattenIsFlatWhenACloseFailedButTheReadIsEmpty(t *testing.T) {
 // closesThenFails removes the position and still returns the venue's error.
 type closesThenFails struct{ *venue }
 
-func (c *closesThenFails) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
-	_, err := c.venue.CloseMarketOrder(ctx, symbol, side, amount)
+func (c *closesThenFails) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
+	_, err := c.venue.CloseMarketOrder(ctx, symbol, side, amount, clientOrderID)
 	c.positions = nil
 	return nil, errors.New("rejected: " + err.Error())
 }
@@ -194,5 +197,33 @@ func TestCloseSymbolReportsAFailedClose(t *testing.T) {
 	}
 	if err := CloseSymbol(context.Background(), v, "BTC/USDT:USDT"); err == nil {
 		t.Error("a close the venue refused was reported as done")
+	}
+}
+
+// Every order carries a client order ID that the venue takes, and a close that
+// is sent again is not the same order (issue #67).
+func TestEveryCloseCarriesAClientOrderIDEachVenueTakes(t *testing.T) {
+	for _, id := range []string{"bybit", "binance", "okx"} {
+		v := &venue{id: id, keeps: map[string]bool{"BTC/USDT:USDT": true}, positions: []base.ExchangePosition{
+			pos("BTC/USDT:USDT", domain.PositionSideLong, "2"),
+			pos("ETH/USDT:USDT", domain.PositionSideShort, "3"),
+		}}
+		// The first position stays open, so a second flatten closes it again.
+		Flatten(context.Background(), v, quick)
+		Flatten(context.Background(), v, quick)
+
+		if len(v.ids) != 3 {
+			t.Fatalf("%s: %d closes, want 3: %v", id, len(v.ids), v.calls)
+		}
+		seen := map[string]bool{}
+		for _, got := range v.ids {
+			if err := clientorder.Check(id, got); err != nil {
+				t.Errorf("%s: %v", id, err)
+			}
+			if seen[got] {
+				t.Errorf("%s: client order ID %s sent twice", id, got)
+			}
+			seen[got] = true
+		}
 	}
 }

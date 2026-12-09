@@ -23,6 +23,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -41,7 +42,7 @@ const (
 type Venue interface {
 	ID() string
 	FetchPositions(ctx context.Context) ([]base.ExchangePosition, error)
-	CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error)
+	CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error)
 }
 
 // Options tune the wait for a venue to show the account flat. Zero values take
@@ -155,12 +156,21 @@ func closeOne(ctx context.Context, v Venue, p base.ExchangePosition) error {
 	default:
 		return fmt.Errorf("%s close %s: the position states no side", v.ID(), p.Symbol)
 	}
-	_, err := v.CloseMarketOrder(ctx, p.Symbol, side, p.Contracts.InexactFloat64())
+	_, err := v.CloseMarketOrder(ctx, p.Symbol, side, p.Contracts.InexactFloat64(), closeOrderID(v.ID(), p))
 	switch {
 	case err == nil, errors.Is(err, base.ErrPositionAlreadyClosed):
 		return nil
 	}
 	return fmt.Errorf("%s close %s: %w", v.ID(), p.Symbol, err)
+}
+
+// closeOrderID is the client order ID of one close. An adapter sends no order
+// without one (issue #67), and a venue refuses a second order with an ID it has
+// seen. It is made from the moment of the call, since nothing here is stored: a
+// flatten that asks again, after a close that did not take, is a new order,
+// decided on what the venue then reports it holds.
+func closeOrderID(venueID string, p base.ExchangePosition) string {
+	return clientorder.ID("flatten:"+venueID+":"+p.Symbol, string(p.Side), "close", int(time.Now().UnixNano()))
 }
 
 // CloseSymbol closes what the account holds in one market, with the same

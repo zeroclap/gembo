@@ -29,7 +29,7 @@ func (a *account) ID() string { return a.id }
 func (a *account) FetchPositions(context.Context) ([]base.ExchangePosition, error) {
 	return slices.Clone(a.positions), a.readErr
 }
-func (a *account) CloseMarketOrder(_ context.Context, symbol string, side domain.OrderSide, _ float64) (*domain.ExchangeOrder, error) {
+func (a *account) CloseMarketOrder(_ context.Context, symbol string, side domain.OrderSide, _ float64, _ string) (*domain.ExchangeOrder, error) {
 	a.closed = append(a.closed, string(side)+" "+symbol)
 	if !a.keeps {
 		a.positions = nil
