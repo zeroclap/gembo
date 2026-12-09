@@ -58,6 +58,24 @@ FROM deps AS build-private-smoke
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/private-smoke ./cmd/private-smoke
 
+# private-flatten (issue #74) closes whatever the CI test accounts hold, with
+# nothing but their keys: the emergency command after a private run that failed.
+FROM deps AS build-private-flatten
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/private-flatten ./cmd/private-flatten
+
+# e2e-private (issue #74) runs every service under the ci profile, with real
+# orders on the CI test accounts. The replay collector is never built here either.
+FROM deps AS build-e2e-private
+ARG COMMIT=unknown
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api && \
+    go build -trimpath -ldflags="-s -w" -o /out/market-data-collector ./cmd/market-data-collector && \
+    go build -trimpath -ldflags="-s -w" -o /out/account-data-collector ./cmd/account-data-collector && \
+    go build -trimpath -ldflags="-s -w" -o /out/arbitrage-worker ./cmd/arbitrage-worker && \
+    go build -trimpath -ldflags="-s -w" -o /out/position-manager ./cmd/position-manager && \
+    go build -trimpath -ldflags="-s -w -X main.commit=${COMMIT}" -o /out/e2e-private ./cmd/e2e-private
+
 # e2e-public (issue #7) runs the real collector and API with a throwaway Redis
 # against the live exchange, so it needs all three binaries. The replay
 # collector (build tag e2ereplay) is deliberately never built here: nothing in
@@ -111,3 +129,22 @@ COPY --from=build-e2e-public /out/ /usr/local/bin/
 COPY configs/config.yaml /configs/config.yaml
 USER e2e
 ENTRYPOINT ["/usr/local/bin/e2e-public", "-mode", "live", "-bin-dir", "/usr/local/bin", "-config", "/configs/config.yaml"]
+
+# Closes everything the CI test accounts hold (issue #74). Its keys arrive as
+# environment variables when it runs; the image holds none, and no config file.
+FROM gcr.io/distroless/static-debian12:nonroot AS private-flatten
+COPY --from=build-private-flatten /out/private-flatten /private-flatten
+ENTRYPOINT ["/private-flatten"]
+
+# The private e2e (issue #74). It starts its own throwaway Redis and Postgres, so
+# the image carries both servers (neither runs as root, so neither does this).
+# The test accounts' keys arrive as environment variables when it runs; the image
+# holds none. The processes it starts never see them: the run stores them
+# through the API, as an operator would.
+FROM alpine:3.21 AS e2e-private
+RUN apk add --no-cache redis postgresql17 ca-certificates && adduser -D -u 10001 e2e
+COPY --from=build-e2e-private /out/ /usr/local/bin/
+COPY configs/config.yaml /configs/config.yaml
+USER e2e
+WORKDIR /home/e2e
+ENTRYPOINT ["/usr/local/bin/e2e-private", "-bin-dir", "/usr/local/bin", "-config", "/configs/config.yaml"]

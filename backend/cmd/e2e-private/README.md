@@ -1,0 +1,184 @@
+# e2e-private
+
+The private end-to-end run (issue #74, part of #64): the whole path an operator
+uses, on the CI test accounts, **with real orders**. It starts every service,
+picks the cheapest markets that pass the owner's rules, opens and closes
+positions through the API, and checks what the API, the database and each venue
+say. Whatever happens, it ends with every account flat.
+
+Nothing runs it for you. No schedule and no push trigger starts it; the owner
+runs it, or the private CI job (`infra/ci-private/`) does on demand once that job
+is pointed at the image (see "Not wired" below).
+
+## What it starts
+
+Redis, Postgres, `market-data-collector`, `account-data-collector`, `api`,
+`arbitrage-worker` and `position-manager`, all under `GEMBO_ENV=ci`, so they are
+held to the same startup checks as production and to the `ci` caps of
+`configs/config.yaml` (order $10, leg $15, venue gross $20, 2 positions, leverage
+2). Every automatic path is on, in `live` mode (owner decision 8).
+
+- Redis and Postgres are throwaway and bound to loopback. With `-postgres-url` the
+  run creates and drops a database on a server you name instead of starting one.
+- The processes get a clean environment: the keys of the test accounts are **not**
+  in it. The run stores them through `POST /v1/account/credentials`, as an
+  operator would, and they are encrypted in the throwaway database.
+- The run signs in as an operator it created (`users.can_resume` on, so that it
+  can clear the kill switch), and uses the same REST routes as `cmd/gembo`.
+- Every read and every close the run makes at a venue itself uses a close-only
+  order guard (`orderguard.NewCloseOnly`): it cannot open or increase exposure
+  whatever it is asked.
+
+## Use
+
+```
+e2e-private [-suites all|open_close,auto_paths,negative,funding]
+            [-pairs all|cover|one] [-symbol SYM] [-close-leftovers]
+            [-exchanges bybit,binance,okx] [-deadline D] [-min-free-usdt N]
+            [-bin-dir DIR] [-config FILE] [-redis-server PATH]
+            [-postgres-url URL | -postgres-bin DIR]
+```
+
+From `backend/`: `make e2e-private` builds the five services and the command and
+runs it; `E2E_PRIVATE_ARGS="-suites open_close -pairs one"` narrows it. The image
+is `make docker-build-e2e-private`.
+
+Keys come from the environment, the variables `private-smoke` reads
+(`CI_<VENUE>_API_KEY`, `_API_SECRET`, and `_API_PASSPHRASE` for OKX). Only the CI
+sub-accounts' keys go there.
+
+| Flag | |
+|---|---|
+| `-suites` | What to run. A suite **named** here must run: one that cannot (no market in time, no settlement soon) is a failure, not a skip. Without the flag, or with `all`, a suite that cannot run is skipped, and a skip is never reported as a pass. |
+| `-pairs` | The pairs of venues the two-venue suites cover. `all`: every pair. `cover`: the two cheapest pairs that together trade every venue. `one`: the cheapest pair. A pair with no market that passes the rules is a failure under `all`, and under `cover` and `one` the mode is met or nothing is sent. |
+| `-symbol` | Restrict the selection to one market, to repeat a run. It must still pass the rules. |
+| `-close-leftovers` | Close a position found open on a test account at the start, and go on. Without it a leftover fails the run **and nothing is closed**: it may not be this run's. |
+| `-deadline` | How long the suites may take. `0` allows for the suites chosen (20 minutes, more with `funding`). The cleanup runs after it with a time of its own. |
+| `-min-free-usdt` | The free balance each derivatives wallet needs to start (default 10). The balance is never printed: the check says `ok` or `fail`. |
+
+Exit code: 0 when the run passed, 1 when it did not, or could not start, 2 for a
+bad command line.
+
+## Suites
+
+All checks read what the venue says, with the account's own key, not only what
+Gembo's records say.
+
+**`open_close`**: for every chosen pair, one funding and one spread position.
+Preflight agrees that the size can be opened. Open through the API; the position
+becomes `open`; each venue holds its leg (the long on the long venue, the short on
+the short one, the size that was sent); the API's orders have the venue's own
+order IDs and are `filled`. Close through the API; the position is `closed` with
+reason `normal`; both accounts are flat; the close orders are recorded.
+
+**`auto_paths`**: on the cheapest pair.
+- The reactor: one leg is closed **at the venue**, past Gembo, and position-manager
+  must see it, close the other leg and record `auto_close`.
+- The spread monitor: a spread position with a target and stop-loss a few hundredths
+  of a point either side of the exit spread and a 45 s max hold. A target cannot be
+  forced (the API refuses a threshold that is already met, issue #61), so the
+  max hold is the backstop: the step says which of target, stop-loss or timeout
+  closed it. When only the timeout did, the target and stop-loss path was **not
+  tested**, and that is a skip.
+
+**`negative`**: on the cheapest pair, each refused with nothing reaching a venue.
+An order three times the size (over the order cap); an open under the kill
+switch; any open with `position-manager` restarted in `dry_run`. It also checks
+that a **close** goes through under the kill switch. The kill switch is cleared
+again, and the mode put back to `live`, whatever happens.
+
+**`funding`**: holds a funding position through a settlement. It needs a market
+whose two venues settle within two minutes of each other, at least a minute from
+now. A default run takes one settling within 5 minutes and skips the suite if
+there is none; `-suites funding` waits for one up to 10 minutes and fails if there
+is none. It checks that the funding paid is recorded for both legs and that the
+P&L's funding is the sum of the payments.
+
+**At the end, for every position of the run**: the P&L is complete, each leg
+opened and closed the same quantity, fees were paid and are plausible, and net is
+price plus funding less fees; the reconciliation against the venue's own ledger
+says `matches` (it waits up to 8 minutes for the ledgers to be read); and each
+account's equity change against the net P&L of its positions agrees, with no
+position of the run differing.
+
+## Which markets
+
+Chosen automatically, never by hand, from what the stores hold. Owner decision of
+2026-12-05; the values are `DefaultRules()` in `internal/e2eprivate/selection.go`
+and may be adjusted if too few markets pass.
+
+- crypto, trading (not pre-market), listed on both venues at least 30 days;
+- 24 h volume at least 1,000,000 USDT on each venue; bid-ask spread at most 0.05%;
+  the two venues' prices within 1%;
+- at least 100 times the order's value resting within 0.1% of the best price, on
+  both sides of the book, on each venue (read at the venue, one REST call);
+- no funding settlement within 10 minutes (except the funding suite), and both
+  venues must say when the next one is;
+- the order is the smallest that both venues take (a whole number of steps on
+  each, above each venue's minimum with 10% headroom on a minimum given in money),
+  worth at least 5.50 and at most 10 USDT. **The same size is used on every
+  venue.** Nothing is rounded to pass the check (`internal/pkg/ordersize`);
+- the cheapest by estimated cost: fees on both sides plus the spread.
+
+## What it spends
+
+What the order guard's `ci` caps allow and what the orders cost in fees: cents.
+It adds no limit of its own and keeps no account of money.
+
+## Failure and cleanup
+
+After the suites, always, with a time of its own, and also after a failed step,
+the run's deadline or an interrupt (Ctrl-C):
+
+1. a kill switch the run left on is cleared;
+2. position-manager is put back in `live` if a step left it in `dry_run`;
+3. each position of the run that is still open is closed through the API;
+4. every account is read at the venue and, if it holds anything, flattened with
+   reduce-only orders that need neither the API nor the database, and read again.
+
+An account that still holds a position at the end fails the run, loudly (`NOT
+FLAT`). If that happens, or the process was killed outright, close the accounts by
+hand:
+
+```
+private-flatten            # see cmd/private-flatten/README.md; make docker-build-private-flatten
+```
+
+## Output
+
+One line per step, then how each account ended, then `PASS` or `FAIL`. A
+step names the suite, the pair and what it checked. A failing step says why. For a
+failed run the last lines of each service's log follow. It holds no key, account
+ID or balance.
+
+```
+pass open_close / bybit/okx / funding open (6.0s)
+fail open_close / bybit/okx / spread legs at the venues: okx holds no short leg of SOL/USDT:USDT
+cleanup bybit flat ok (found 0)
+cleanup okx flat ok (found 1)
+FAIL
+```
+
+## Not verified, and not wired
+
+Verified, with no key and no order:
+
+- the suites, selection, cleanup and exit paths, against fakes that play the API,
+  the venues and the clock and break one thing at a time (`internal/e2eprivate`'s
+  tests, under the race detector);
+- the venues' **public** order book calls, live (`make test-integration`);
+- that the real stack starts under the `ci` profile in the `e2e-private` image:
+  Redis, Postgres, all five services, the operator signing in, position-manager in
+  `live` with every automatic path on and the `ci` order cap, the kill switch set
+  and cleared, and a restart into `dry_run` (`TestStackStartsUnderTheCIProfile`,
+  build tag `e2e`; set `E2E_PRIVATE_BIN` to the directory of the built binaries).
+
+Not verified: no order has been sent and no private key has been used by this
+code. The first real run will show what the fakes could not: how long each venue
+takes to list a fill, a position and a ledger row, whether the timeouts in
+`DefaultTiming()` are right, and whether the account collector sees a leg closed
+at the venue in time for the reactor test.
+
+The private CI job (`infra/ci-private/`) still runs `private-smoke`. Pointing it
+at the `e2e-private` image, and giving the job the time and the egress this needs,
+is the owner's to apply.

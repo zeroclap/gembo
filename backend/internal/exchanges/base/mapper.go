@@ -52,6 +52,21 @@ func SinglePosition(positions []ccxt.Position) (*ExchangePosition, error) {
 	return open, nil
 }
 
+// OpenPositions converts the positions a venue lists for the whole account to
+// base.ExchangePosition values. A venue lists an entry of zero contracts for a
+// symbol that was traded and is flat now, and for the empty side of a hedge-mode
+// pair: those are not positions and are left out, so that an empty result means
+// the account is flat. The order is the venue's.
+func OpenPositions(positions []ccxt.Position) []ExchangePosition {
+	out := make([]ExchangePosition, 0, len(positions))
+	for _, p := range positions {
+		if ep := MapPosition(p); !ep.Contracts.IsZero() {
+			out = append(out, *ep)
+		}
+	}
+	return out
+}
+
 // MapBalances converts CCXT Balances to a slice of base.Balance.
 func MapBalances(b ccxt.Balances) []Balance {
 	var out []Balance

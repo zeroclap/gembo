@@ -291,3 +291,52 @@ func TestRecordedLedgerReconcilesWithItsPosition(t *testing.T) {
 		t.Errorf("unowned = %v, want the transfer b4 and the spot trade b5", keys)
 	}
 }
+
+// The account-wide read lists every open position and leaves out the entries of
+// zero contracts, so that an empty list means the account is flat (issue #74).
+func TestPrivateFetchPositions(t *testing.T) {
+	c, v := privateClient(t)
+	v.Reply(routePositions, 200, positionList(
+		positionRow("net", "-0.01"),
+		`{"instType":"SWAP","instId":"ETH-USDT-SWAP","mgnMode":"cross","posSide":"net","pos":"0","avgPx":"0","markPx":"3000"}`,
+		`{"instType":"SWAP","instId":"BTC-USDT-SWAP","mgnMode":"cross","posSide":"long","pos":"0.02","avgPx":"95000","markPx":"95100"}`,
+	))
+
+	got, err := c.FetchPositions(context.Background())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v, %v; want the two open entries", got, err)
+	}
+	if q := v.Only(routePositions).Query; q.Get("instId") != "" {
+		t.Errorf("a symbol was named: %v", q)
+	}
+	if got[0].Symbol != btc || got[0].Side != domain.PositionSideShort || got[0].Contracts.String() != "0.01" {
+		t.Errorf("first: got %+v", got[0])
+	}
+	if got[1].Symbol != btc || got[1].Side != domain.PositionSideLong || got[1].Contracts.String() != "0.02" {
+		t.Errorf("second: got %+v", got[1])
+	}
+}
+
+func TestPrivateFetchPositionsWhenFlat(t *testing.T) {
+	c, v := privateClient(t)
+	for name, body := range map[string]string{
+		"empty list": positionList(),
+		"flat entry": positionList(positionRow("net", "0")),
+	} {
+		v.Reply(routePositions, 200, body)
+		if got, err := c.FetchPositions(context.Background()); err != nil || len(got) != 0 {
+			t.Errorf("%s: got %+v, %v; want none", name, got, err)
+		}
+	}
+}
+
+// A refused read is an error, never an empty list: a caller would take the
+// account for flat.
+func TestPrivateFetchPositionsReportsAVenueError(t *testing.T) {
+	c, v := privateClient(t)
+	v.Reply(routePositions, 401, `{"code":"50111","msg":"Invalid OK-ACCESS-KEY"}`)
+	got, err := c.FetchPositions(context.Background())
+	if err == nil || got != nil || !strings.Contains(err.Error(), "50111") {
+		t.Errorf("got %+v, %v; want an error with 50111", got, err)
+	}
+}

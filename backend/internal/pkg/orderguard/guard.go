@@ -10,6 +10,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 )
@@ -66,6 +67,16 @@ func New(settings Settings, state State, positions Positions, prices Prices, opt
 		o(g)
 	}
 	return g
+}
+
+// NewCloseOnly returns a Guard in live mode that lets a reduce-only close
+// through and nothing that opens or increases exposure. It has no state to check
+// the kill switch or the caps against, so Approve always refuses, and it needs
+// no database. It is for the commands that flatten an account with nothing but
+// the venue's own keys (internal/accountflat, issue #74): a caller names
+// PathOperator, because someone asked for it.
+func NewCloseOnly(env config.Env) *Guard {
+	return &Guard{settings: Settings{Env: env, Mode: ModeLive}, now: time.Now, logger: slog.Default()}
 }
 
 // Leg is what a request sends to one venue.
@@ -169,6 +180,9 @@ func (g *Guard) Approve(ctx context.Context, req Request) (context.Context, erro
 
 // check applies the kill switch and the caps.
 func (g *Guard) check(ctx context.Context, req Request) error {
+	if g.state == nil || g.positions == nil || g.prices == nil {
+		return refuse(RuleStateUnavailable, "this guard has no state to check the kill switch and the caps against: it only allows a close")
+	}
 	ks, err := g.state.KillSwitch(ctx)
 	if err != nil {
 		return refuse(RuleStateUnavailable, "cannot read the kill switch: %v", err)
@@ -293,7 +307,7 @@ func (g *Guard) orderPrice(ctx context.Context, venue, symbol string) (decimal.D
 // RecordRealized counts the price P&L of a reduce-only fill, and sets the kill
 // switch when the day's realized loss reaches its cap.
 func (g *Guard) RecordRealized(ctx context.Context, r domain.RealizedPnL) error {
-	if g == nil {
+	if g == nil || g.state == nil {
 		return nil
 	}
 	if r.At.IsZero() {

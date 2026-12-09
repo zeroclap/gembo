@@ -381,3 +381,27 @@ func TestIntegrationTickers(t *testing.T) {
 		t.Logf("merged ticker %s: %d complete quotes, %d without a price before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
 	}
 }
+
+// TestIntegrationFetchOrderBook asserts the order book call the private e2e sizes
+// its markets by (issue #74): both sides hold levels, best price first, and the
+// best bid is below the best ask.
+func TestIntegrationFetchOrderBook(t *testing.T) {
+	c := newIntegrationClient(t)
+
+	for _, symbol := range venuetest.Symbols {
+		ob, err := c.FetchOrderBook(context.Background(), symbol, 100)
+		if err != nil {
+			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
+		}
+		if err := ob.Validate(); err != nil {
+			t.Errorf("order book %s: %v", symbol, err)
+		}
+		if ob.Symbol != symbol {
+			t.Errorf("order book symbol = %q, want %q", ob.Symbol, symbol)
+		}
+		// A liquid market has more than the top of the book to sum depth over.
+		if len(ob.Bids) < 5 || len(ob.Asks) < 5 {
+			t.Errorf("order book %s has %d bids and %d asks, want at least 5 of each", symbol, len(ob.Bids), len(ob.Asks))
+		}
+	}
+}
