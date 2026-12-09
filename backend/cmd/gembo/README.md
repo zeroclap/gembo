@@ -1,7 +1,7 @@
 # gembo
 
-The operator's command line for Gembo's API (issue #71): positions, the order
-guard's halt and resume, flatten, and P&L.
+The operator's command line for Gembo's API (issue #71): sign-in, positions, the
+order guard's halt and resume, flatten, and P&L.
 
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
@@ -24,16 +24,66 @@ go run ./cmd/gembo -h
 
 ## Sign-in
 
-By environment variable only. A flag would put a secret in the shell history
-and the process list.
+Sign in once; every command after it uses the session (issue #108).
+
+```
+gembo auth login                                 # asks for the email, then the password (not echoed)
+gembo -api https://gembo.example.com auth login  # another API
+gembo auth status                                # who is signed in, until when, and does the API agree
+gembo auth logout
+```
+
+`auth login` signs in with the API's own login (`POST /v1/auth/login`) and keeps
+the token it gets in `sessions.json` in the user's config directory:
+`~/.config/gembo` on Linux, `~/Library/Application Support/gembo` on macOS,
+`%AppData%\gembo` on Windows.
+
+- **One session per API address.** A token is sent only to the API it was issued
+  by. Every run names its API (`-api`, `GEMBO_API_URL`, or this machine), and
+  nothing is remembered as "the current one": a command never goes to
+  production because an earlier sign-in was there. `auth status` lists the
+  sessions of the other APIs.
+- **The file is private.** Mode 0600 in a 0700 directory, replaced whole by a
+  rename so that a crash leaves the old one. A file that other users can read is
+  refused (as `ssh` does a key) with the `chmod` that fixes it. A file that is
+  corrupt or from a newer `gembo` is an error, and no sign-in replaces it.
+- **It lasts as long as the API's token.** 24 hours by default (the API's
+  `AUTH_TOKEN_TTL`), with no refresh: sign in again after it. A session that has
+  ended is refused before anything is sent, with the command to run. If the API
+  refuses a session that has not ended (its signing key was changed, say), the
+  error says to sign in again.
+- **The password is typed, never kept.** It is read without echo, or from stdin
+  with `-password-stdin`, and is sent only to the API. It is never read from a
+  flag or the environment, so none reaches a shell history, a process list or a
+  child process.
+- **`auth logout` does not revoke the token.** The API has no way to revoke a
+  single token: the one that was kept stays valid until it ends, for anyone who
+  copied it. `logout` forgets it here and says when it ends. The only way to end
+  tokens early is to change the API's `AUTH_JWT_SECRET`, which ends every user's.
+  Deleting a user does not: the API checks a token's signature and expiry, and
+  only the account route and `resume` look the user up.
+  `logout -all` forgets every API's session, and works on a file that cannot be
+  read, by removing it.
+
+For a script, either sign in without a terminal:
+
+```
+pass show gembo/operator | gembo auth login -email me@example.com -password-stdin
+```
+
+or give it a token the API issued in `GEMBO_TOKEN`, which is used instead of any
+session (as `GH_TOKEN` is for `gh`), also an ended one, so a script is never
+signed in as whoever last used the machine. `auth login` and `auth logout` say
+when `GEMBO_TOKEN` is set and would still win.
 
 | Variable | Meaning |
 |---|---|
 | `GEMBO_API_URL` | The API. Default `http://localhost:8080`. Plain `http` is accepted only for this machine (`localhost`, `127.0.0.1`, `::1`): reach any other API over `https`, or through a tunnel to localhost. Redirects are not followed. |
-| `GEMBO_TOKEN` | A token the API issued. |
-| `GEMBO_EMAIL`, `GEMBO_PASSWORD` | Used to sign in for this run when there is no token. |
+| `GEMBO_TOKEN` | A token the API issued, used instead of the stored session. |
+| `GEMBO_CONFIG_DIR` | Where the sessions are kept, as an absolute path. Default: `gembo` in the user's config directory. |
 
-`-api URL` overrides `GEMBO_API_URL`.
+`-api URL` overrides `GEMBO_API_URL`. `GEMBO_EMAIL` and `GEMBO_PASSWORD` are no
+longer read; a run that finds them set and no sign-in says so.
 
 ## Commands
 
@@ -42,6 +92,9 @@ before its arguments: `gembo -json positions list -status open`.
 
 | Command | What it does |
 |---|---|
+| `auth login [-email E] [-password-stdin]` | Signs in and keeps the session (above). Asks for what it is not given, on a terminal; without one it needs `-email` and `-password-stdin`. |
+| `auth status` | The API in use, who is signed in, when the session ends, whether this user may `resume`, and the sessions of other APIs. Asks the API (`GET /v1/account`) whether it still accepts the session, and exits 1 unless it does. |
+| `auth logout [-all]` | Forgets the stored session of the API in use, or of every API. Exits 0 when there is none. |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, or `position-manager` is not listening. |
 | `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
@@ -258,7 +311,8 @@ retry (`automatic.reconcile` is off by default), it puts the position back to
 ## Output
 
 Readable text, or with `-json` the API's own `data` and nothing else on
-stdout. Commands that ask a question (`positions open`, `flatten`) refuse
+stdout. (`auth login`, `auth status` and `auth logout` print a result of their
+own, which never holds a token.) Commands that ask a question (`positions open`, `flatten`) refuse
 `-json` without `-yes`, because there is no room for the question. Prompts and
 errors go to stderr. Text from the API, a venue or an operator is printed with
 control characters replaced by `?`.
@@ -274,5 +328,5 @@ already `closing` and was not waited for.
 | | |
 |---|---|
 | 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged. |
+| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged. |
 | 2 | The command line is wrong. Nothing was sent. |

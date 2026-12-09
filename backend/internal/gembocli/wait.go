@@ -100,8 +100,8 @@ func (a *app) look(ctx context.Context, w *waited, want domain.PositionStatus) b
 // for at most timeout. What it found is on each of them. It fails only when it
 // cannot sign in.
 func (a *app) await(ctx context.Context, want domain.PositionStatus, timeout time.Duration, positions []*waited) error {
-	// Signed in first, so that a missing password is not retried until timeout.
-	if _, err := a.api(ctx); err != nil {
+	// Signed in first, so that a missing or ended sign-in is not retried until timeout.
+	if _, err := a.api(); err != nil {
 		return err
 	}
 	limited, cancel := context.WithTimeout(ctx, timeout)

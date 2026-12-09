@@ -11,35 +11,6 @@ import (
 	"testing"
 )
 
-func TestSignsInOnceAndSendsTheTokenAfterwards(t *testing.T) {
-	f := newFakeAPI(t)
-	f.onData("GET /v1/positions", http.StatusOK, []any{})
-
-	r := f.run("", "positions", "list")
-	wantCode(t, r, 0)
-
-	logins := 0
-	for _, c := range f.calls {
-		if c.Path == "/v1/auth/login" {
-			logins++
-			if c.Auth != "" {
-				t.Errorf("the login carried an Authorization header: %q", c.Auth)
-			}
-			body := decodeBody(t, c)
-			if body["email"] != testEmail || body["password"] != testPassword {
-				t.Errorf("login body = %v", body)
-			}
-		}
-	}
-	if logins != 1 {
-		t.Fatalf("logins = %d, want 1", logins)
-	}
-	got := f.asked()
-	if len(got) != 1 || got[0].Auth != "Bearer "+testToken {
-		t.Fatalf("requests after login = %+v, want one with the bearer token", got)
-	}
-}
-
 func TestATokenFromTheEnvironmentSkipsTheLogin(t *testing.T) {
 	f := newFakeAPI(t)
 	f.onData("GET /v1/positions", http.StatusOK, []any{})
@@ -60,18 +31,10 @@ func TestWithoutCredentialsNothingIsSent(t *testing.T) {
 	f := newFakeAPI(t)
 	r := f.runEnv("", nil, "positions", "list")
 	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, envToken, envEmail, envPassword)
+	mustContain(t, "stderr", r.stderr, "not signed in", "auth login", envToken)
 	if len(f.calls) != 0 {
 		t.Fatalf("requests = %+v, want none", f.calls)
 	}
-}
-
-func TestAFailedLoginNeverPrintsThePassword(t *testing.T) {
-	f := newFakeAPI(t)
-	r := f.runEnv("", map[string]string{envEmail: testEmail, envPassword: "wrong password"}, "positions", "list")
-	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, "log in", "invalid_credentials")
-	mustNotContain(t, "output", r.stdout+r.stderr, "wrong password")
 }
 
 func TestPlainHTTPIsAcceptedOnlyForThisMachine(t *testing.T) {
@@ -218,7 +181,7 @@ func TestHelpExitsZero(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"-h"}, []string{"Usage:", "gembo [-api URL]", "-api", "-json", "-timeout"}},
+		{[]string{"-h"}, []string{"Usage:", "gembo [-api URL]", "-api", "-json", "-timeout", "pnl reconcile ID", "pnl equity"}},
 		{[]string{"positions", "open", "-h"}, []string{"Usage: gembo positions open [flags]", "-long-credential", "-yes"}},
 		{[]string{"positions", "show", "-h"}, []string{"Usage: gembo positions show ID"}},
 		{[]string{"pnl", "show", "-h"}, []string{"Usage: gembo pnl show ID [-fills]", "-fills", "exits 1"}},
@@ -270,10 +233,7 @@ func TestPositionIDsCannotEscapeTheirPath(t *testing.T) {
 func TestAPIAddressWithAPathPrefixKeepsIt(t *testing.T) {
 	f := newFakeAPI(t)
 	f.on("GET /gembo/v1/positions", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, []any{}) })
-	f.on("POST /gembo/v1/auth/login", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, http.StatusOK, map[string]string{"token": testToken})
-	})
-	r := f.runEnv("", map[string]string{envAPIURL: f.srv.URL + "/gembo/", envEmail: testEmail, envPassword: testPassword}, "positions", "list")
+	r := f.runEnv("", map[string]string{envAPIURL: f.srv.URL + "/gembo/", envToken: testToken}, "positions", "list")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "no positions")
 }
@@ -296,7 +256,7 @@ func TestAResultThatCannotBeWrittenIsNotASuccess(t *testing.T) {
 	f.onData("GET /v1/positions", http.StatusOK, []any{})
 
 	var stderr bytes.Buffer
-	env := map[string]string{envAPIURL: f.srv.URL, envEmail: testEmail, envPassword: testPassword}
+	env := map[string]string{envAPIURL: f.srv.URL, envToken: testToken}
 	code := Run(context.Background(), []string{"positions", "list"}, Process{
 		Stdin:  strings.NewReader(""),
 		Stdout: brokenPipe{},
