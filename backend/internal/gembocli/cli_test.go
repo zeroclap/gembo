@@ -181,7 +181,7 @@ func TestHelpExitsZero(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"-h"}, []string{"Usage:", "gembo [-api URL]", "-api", "-json", "-timeout"}},
+		{[]string{"-h"}, []string{"Usage:", "gembo [-api URL]", "-api", "-json", "-timeout", "pnl reconcile ID", "pnl equity"}},
 		{[]string{"positions", "open", "-h"}, []string{"Usage: gembo positions open [flags]", "-long-credential", "-yes"}},
 		{[]string{"positions", "show", "-h"}, []string{"Usage: gembo positions show ID"}},
 		{[]string{"pnl", "show", "-h"}, []string{"Usage: gembo pnl show ID [-fills]", "-fills", "exits 1"}},

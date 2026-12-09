@@ -42,6 +42,8 @@ Commands:
   pnl show ID           one position's net P&L: price, funding and fees, per leg (-fills)
   pnl summary           net P&L by UTC day, venue and strategy (-from, -to)
   pnl recompute         compute the stored P&L again from the stored fills; asks no venue
+  pnl reconcile ID      one position's P&L against what each venue's own ledger says (-entries)
+  pnl equity            each account's equity change against the P&L of its positions (-from, -to)
   auth login            sign in to the API and keep the session (-email, -password-stdin)
   auth status           who is signed in to the API, and until when
   auth logout           forget the stored session (-all)
