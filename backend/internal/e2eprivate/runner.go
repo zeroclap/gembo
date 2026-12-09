@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -72,9 +73,9 @@ type runner struct {
 // says it was aborted and why.
 //
 // Whatever happens, an account that this run may have traded on is flattened
-// at the end, with a cleanup that has its own time and needs neither the API nor
-// the database. Nothing is closed that was already open when the run started,
-// unless the spec says so.
+// at the end, with a cleanup that has its own time and needs neither gembo, the
+// API nor the database. Nothing is closed that was already open when the run
+// started, unless the spec says so.
 func Run(ctx context.Context, env Env, spec Spec) (report Report) {
 	r := &runner{
 		env: env, spec: spec, t: spec.Timing.withDefaults(), clk: env.Clock, out: env.Out,
@@ -256,19 +257,10 @@ func (r *runner) leftovers(ctx context.Context, venue string) bool {
 // waitReady waits for position-manager to take requests with the settings the
 // run needs, and for the collectors to have filled the store.
 func (r *runner) waitReady(ctx context.Context) bool {
-	var last GuardView
 	ready := r.step("stack", "", "order guard live with the ci caps", func() (string, error) {
-		err := r.until(ctx, r.t.Listening, r.t.Poll, func() (bool, error) {
-			g, err := r.env.API.Guard(ctx)
-			if err != nil {
-				return false, nil
-			}
-			last = g
-			return g.Listening && g.Published && g.Mode == orderguard.ModeLive, nil
-		})
+		last, err := r.waitListening(ctx, orderguard.ModeLive)
 		if err != nil {
-			return "", fmt.Errorf("position-manager is not listening in live mode (listening=%v, published=%v, mode=%q)",
-				last.Listening, last.Published, last.Mode)
+			return "", err
 		}
 		var off []string
 		for name, on := range map[string]bool{
@@ -431,59 +423,80 @@ func summarize(why map[string]int) string {
 	return strings.Join(parts, "; ")
 }
 
-// ---- waits on a position -----------------------------------------------------
+// ---- opening, and waits ------------------------------------------------------
 
-// create stores a position and notes it for the cleanup.
+// create asks gembo to open a position and notes it for the cleanup.
 func (r *runner) create(ctx context.Context, req OpenRequest) (domain.Position, error) {
+	return r.noteCreated(ctx, r.env.Gembo.Open, req)
+}
+
+// createPastGembo asks the API for the open itself, for the one open that gembo
+// will not ask for.
+func (r *runner) createPastGembo(ctx context.Context, req OpenRequest) (domain.Position, error) {
+	return r.noteCreated(ctx, r.env.API.Create, req)
+}
+
+func (r *runner) noteCreated(ctx context.Context, open func(context.Context, OpenRequest) (domain.Position, error), req OpenRequest) (domain.Position, error) {
 	// An order may be sent from the moment the API answers; the cleanup has to
 	// know, also when the answer is an error that says it may have arrived.
 	r.mayHold = true
-	p, err := r.env.API.Create(ctx, req)
+	p, err := open(ctx, req)
 	if p.ID != "" {
 		r.created = append(r.created, p.ID)
 	}
 	return p, err
 }
 
-// waitStatus waits for a position to have a status. It fails at once for a
-// position that will not get there: one that failed, or that a close left held.
+// waitStatus waits, with `gembo positions wait`, for a position to be open or
+// closed. gembo gives up at once on a position that will not get there: one that
+// failed, or that a close left held.
 func (r *runner) waitStatus(ctx context.Context, id string, want domain.PositionStatus, timeout time.Duration) (domain.Position, error) {
+	return r.env.Gembo.Wait(ctx, id, want, timeout)
+}
+
+// waitFailed waits for a position to be failed, reading it with `gembo positions
+// show`: positions wait waits for open and closed only.
+func (r *runner) waitFailed(ctx context.Context, id string, timeout time.Duration) (domain.Position, []domain.ExchangeOrder, error) {
 	var last domain.Position
-	var lastErr error
+	var orders []domain.ExchangeOrder
 	err := r.until(ctx, timeout, r.t.Poll, func() (bool, error) {
-		p, err := r.env.API.Position(ctx, id)
+		p, o, err := r.env.Gembo.Show(ctx, id)
 		if err != nil {
-			var ae *APIError
-			if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != 429 {
-				return false, err
-			}
-			lastErr = err
+			return false, err
+		}
+		last, orders = p, o
+		switch p.Status {
+		case domain.PositionStatusFailed:
+			return true, nil
+		case domain.PositionStatusPending, domain.PositionStatusOpening:
 			return false, nil
 		}
-		last, lastErr = p, nil
-		switch {
-		case p.Status == want:
-			return true, nil
-		case p.Status == domain.PositionStatusFailed:
-			return false, fmt.Errorf("the position failed: %s", clip(p.ErrorMessage))
-		case want == domain.PositionStatusClosed && p.CloseReason == domain.CloseReasonFailed:
-			return false, fmt.Errorf("the close did not complete and the position is still held: %s", clip(p.ErrorMessage))
-		case want == domain.PositionStatusOpen && (p.Status == domain.PositionStatusClosing || p.Status == domain.PositionStatusClosed):
-			return false, fmt.Errorf("the position is %s, it was to open", p.Status)
-		}
-		return false, nil
+		return false, fmt.Errorf("the position is %s", p.Status)
 	})
-	switch {
-	case errors.Is(err, errTimeout):
-		msg := fmt.Sprintf("still %s after %s", last.Status, timeout)
-		if lastErr != nil {
-			msg += fmt.Sprintf("; the last read failed: %v", lastErr)
-		}
-		return last, errors.New(msg)
-	case err != nil:
-		return last, err
+	if errors.Is(err, errTimeout) {
+		return last, orders, fmt.Errorf("still %s after %s", last.Status, timeout)
 	}
-	return last, nil
+	return last, orders, err
+}
+
+// waitListening waits for position-manager to take requests with the order guard
+// in a mode, as `gembo guard` reports it. A gembo command that fails is not tried
+// again.
+func (r *runner) waitListening(ctx context.Context, mode orderguard.Mode) (GuardView, error) {
+	var last GuardView
+	err := r.until(ctx, r.t.Listening, r.t.Poll, func() (bool, error) {
+		g, err := r.env.Gembo.Guard(ctx)
+		if err != nil {
+			return false, err
+		}
+		last = g
+		return g.Listening && g.Published && g.Mode == mode, nil
+	})
+	if errors.Is(err, errTimeout) {
+		return last, fmt.Errorf("position-manager is not listening in %s mode (listening=%v, published=%v, mode=%q)",
+			mode, last.Listening, last.Published, last.Mode)
+	}
+	return last, err
 }
 
 // clip keeps a message short enough for a line.
@@ -498,9 +511,9 @@ func clip(s string) string {
 // ---- cleanup -----------------------------------------------------------------
 
 // cleanup closes whatever the run may have left open and confirms that every
-// account is flat. It runs with a context of its own, after the deadline, and
-// needs neither the API nor the database for the part that matters: what the
-// venues hold.
+// account is flat. It runs with a context of its own, after the deadline. It does
+// not use gembo, which may be what is broken, and needs neither the API nor the
+// database for the part that matters: what the venues hold.
 func (r *runner) cleanup() {
 	defer func() { r.rep.CleanupRan = true }()
 	if !r.mayHold {
@@ -536,6 +549,7 @@ func (r *runner) cleanup() {
 // closeActive asks for the close of each position of this run that is still
 // open, and waits for them for as long as the cleanup allows.
 func (r *runner) closeActive(ctx context.Context) {
+	r.noteActive(ctx)
 	for _, id := range r.created {
 		p, err := r.env.API.Position(ctx, id)
 		if err != nil {
@@ -564,6 +578,22 @@ func (r *runner) closeActive(ctx context.Context) {
 			}
 			return false, nil
 		})
+	}
+}
+
+// noteActive adds every position that is neither closed nor failed to the run's:
+// an open that stored one and was then reported as failed left no ID behind. The
+// run's user and database are its own, so every position in it is this run's.
+func (r *runner) noteActive(ctx context.Context) {
+	active, err := r.env.API.Active(ctx)
+	if err != nil {
+		r.progress("cleanup: the open positions could not be listed: %v", err)
+		return
+	}
+	for _, p := range active {
+		if !slices.Contains(r.created, p.ID) {
+			r.created = append(r.created, p.ID)
+		}
 	}
 }
 

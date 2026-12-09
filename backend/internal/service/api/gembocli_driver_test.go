@@ -1,0 +1,254 @@
+package api_test
+
+// The private e2e drives the gembo binary and reads what it prints (issue #119,
+// e2eprivate.GemboCLI). Its own tests use a fake gembo. These run it with the
+// built binary against the real handlers, so that a flag, an exit status or a
+// field the two disagree on fails here and not in a run with real orders.
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/e2eprivate"
+	"github.com/zeroclap/gembo/internal/service/api"
+)
+
+func driver(a *api.DriverAPI) *e2eprivate.GemboCLI {
+	return e2eprivate.NewGemboCLI(a.Binary, a.URL, a.Token)
+}
+
+func TestGemboCLIDriverOfTheE2EOnPositions(t *testing.T) {
+	a := api.NewDriverTradingAPI(t)
+	g, ctx := driver(a), context.Background()
+	req := e2eprivate.OpenRequest{
+		Symbol: api.DriverSymbol, Long: "bybit", Short: "okx",
+		Quantity: decimal.RequireFromString("0.5"), Leverage: 2,
+	}
+
+	a.Do(func() {
+		pf, err := g.Preflight(ctx, req)
+		if err != nil || !pf.CanOpen {
+			t.Fatalf("preflight: %+v, %v", pf, err)
+		}
+		// A size under the venue's minimum is an answer, not a failure.
+		small := req
+		small.Quantity = decimal.RequireFromString("0.0001")
+		pf, err = g.Preflight(ctx, small)
+		if err != nil || pf.CanOpen || len(pf.Problems) == 0 {
+			t.Fatalf("preflight of a size no venue takes: %+v, %v", pf, err)
+		}
+		_, err = g.Open(ctx, small)
+		if err == nil || !strings.Contains(err.Error(), "the preflight refuses it") {
+			t.Fatalf("open of a size no venue takes: %v", err)
+		}
+	})
+
+	var id string
+	a.Do(func() {
+		p, err := g.Open(ctx, req)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		id = p.ID
+		if p.Status != domain.PositionStatusPending || p.LongExchangeID != "bybit" || p.ShortExchangeID != "okx" {
+			t.Errorf("opened %+v", p)
+		}
+	})
+	if n, p := a.Stored(id); n != 1 || p.LongCredentialID != "cred-long" || p.ShortCredentialID != "cred-short" ||
+		!p.RequestedSize.Equal(req.Quantity) || p.Leverage != 2 {
+		t.Fatalf("%d stored, %+v", n, p)
+	}
+
+	a.Do(func() {
+		for _, tc := range []struct {
+			statuses []domain.PositionStatus
+			want     int
+		}{
+			{nil, 1},
+			{[]domain.PositionStatus{domain.PositionStatusPending, domain.PositionStatusOpen}, 1},
+			{[]domain.PositionStatus{domain.PositionStatusOpen}, 0},
+		} {
+			list, err := g.List(ctx, tc.statuses...)
+			if err != nil || len(list) != tc.want {
+				t.Errorf("list %v: %d positions, %v; want %d", tc.statuses, len(list), err, tc.want)
+			}
+		}
+		p, orders, err := g.Show(ctx, id)
+		if err != nil || p.ID != id || len(orders) != 0 {
+			t.Errorf("show: %+v, %v, %v", p, orders, err)
+		}
+		var ae *e2eprivate.APIError
+		if _, _, err := g.Show(ctx, "missing"); !errors.As(err, &ae) || ae.Status != 404 || ae.Code != "not_found" {
+			t.Errorf("show a position that does not exist: %v", err)
+		}
+	})
+
+	a.Change(id, func(p *domain.Position) { p.Status = domain.PositionStatusOpen })
+	a.Do(func() {
+		if p, err := g.Wait(ctx, id, domain.PositionStatusOpen, time.Minute); err != nil || p.Status != domain.PositionStatusOpen {
+			t.Errorf("wait for open: %+v, %v", p, err)
+		}
+		if err := g.Close(ctx, id); err != nil {
+			t.Errorf("close: %v", err)
+		}
+		// Nothing closes it, so the wait runs out.
+		if _, err := g.Wait(ctx, id, domain.PositionStatusClosed, time.Second); err == nil || !strings.Contains(err.Error(), "still closing") {
+			t.Errorf("a wait that ran out: %v", err)
+		}
+	})
+	if _, p := a.Stored(id); p.Status != domain.PositionStatusClosing {
+		t.Fatalf("status after close = %s", p.Status)
+	}
+
+	a.Change(id, func(p *domain.Position) {
+		p.Status, p.CloseReason = domain.PositionStatusClosed, domain.CloseReasonNormal
+	})
+	a.Do(func() {
+		p, err := g.Wait(ctx, id, domain.PositionStatusClosed, time.Minute)
+		if err != nil || p.CloseReason != domain.CloseReasonNormal {
+			t.Errorf("wait for closed: %+v, %v", p, err)
+		}
+	})
+
+	a.Change(id, func(p *domain.Position) {
+		p.Status, p.ErrorMessage = domain.PositionStatusFailed, "order guard refused (dry_run)"
+	})
+	a.Do(func() {
+		_, err := g.Wait(ctx, id, domain.PositionStatusOpen, time.Minute)
+		if err == nil || !strings.Contains(err.Error(), "is not open") || !strings.Contains(err.Error(), "dry_run") {
+			t.Errorf("wait for a position that failed: %v", err)
+		}
+	})
+}
+
+func TestGemboCLIDriverOfTheE2EOnTheOrderGuard(t *testing.T) {
+	a := api.NewDriverTradingAPI(t)
+	g, ctx := driver(a), context.Background()
+	req := e2eprivate.OpenRequest{
+		Symbol: api.DriverSymbol, Long: "bybit", Short: "okx",
+		Quantity: decimal.RequireFromString("0.5"), Leverage: 2,
+	}
+	a.Do(func() {
+		v, err := g.Guard(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !v.Published || !v.Listening || v.Mode != "live" || v.Halted || !v.AutoClose || !v.Rebalance ||
+			!v.SpreadMonitor || !v.Reconcile || !v.MaxOrderNotional.Equal(decimal.NewFromInt(100000)) {
+			t.Errorf("guard: %+v", v)
+		}
+		if err := g.Halt(ctx, "e2e-private"); err != nil {
+			t.Fatalf("halt: %v", err)
+		}
+		if v, err := g.Guard(ctx); err != nil || !v.Halted {
+			t.Errorf("guard after halt: %+v, %v", v, err)
+		}
+		// The negative suite looks for these words.
+		if _, err := g.Open(ctx, req); err == nil || !strings.Contains(err.Error(), "kill switch is ON") {
+			t.Errorf("open under the kill switch: %v", err)
+		}
+	})
+	if n, _ := a.Stored(""); n != 0 {
+		t.Fatalf("%d positions stored under the kill switch", n)
+	}
+	a.Do(func() {
+		if err := g.Resume(ctx); err != nil {
+			t.Fatalf("resume: %v", err)
+		}
+		if v, err := g.Guard(ctx); err != nil || v.Halted {
+			t.Errorf("guard after resume: %+v, %v", v, err)
+		}
+	})
+}
+
+func TestGemboCLIDriverOfTheE2EOnSpreadLimits(t *testing.T) {
+	a := api.NewDriverTradingAPI(t)
+	a.SpreadBooks() // the exit spread is 0.50%
+	g, ctx := driver(a), context.Background()
+	req := e2eprivate.OpenRequest{
+		Symbol: api.DriverSymbol, Long: "bybit", Short: "okx",
+		Quantity: decimal.RequireFromString("0.5"), Leverage: 2,
+		Target: decimal.RequireFromString("0.6"),
+	}
+	a.Do(func() {
+		// The run asks again with new limits when the API says this.
+		var ae *e2eprivate.APIError
+		if _, err := g.Open(ctx, req); !errors.As(err, &ae) || ae.Code != "spread_threshold_met" || ae.Status != 400 {
+			t.Fatalf("a target already met: %v", err)
+		}
+	})
+	req.Target, req.StopLoss, req.MaxHold = decimal.RequireFromString("0.1"), decimal.RequireFromString("2"), 45*time.Second
+	var id string
+	a.Do(func() {
+		p, err := g.Open(ctx, req)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		id = p.ID
+	})
+	if _, p := a.Stored(id); !p.TargetSpreadPct.Equal(req.Target) || !p.StopLossSpreadPct.Equal(req.StopLoss) || p.MaxHoldDuration != 45 {
+		t.Errorf("stored %+v, want the limits", p)
+	}
+}
+
+// pnl exits 1 for an answer that is not a good one, and the driver takes it as
+// the answer.
+func TestGemboCLIDriverOfTheE2EOnPnL(t *testing.T) {
+	ctx := context.Background()
+	t.Run("complete and matching", func(t *testing.T) {
+		a := api.NewDriverPnLAPI(t)
+		g := driver(a)
+		a.Do(func() {
+			p, err := g.PnL(ctx, "pos-1")
+			if err != nil || !p.Complete || p.Net.String() != "4.6" || p.Long.ExchangeID != "bybit" || !p.Long.Fees.IsPositive() {
+				t.Errorf("P&L: %+v, %v", p, err)
+			}
+			rec, err := g.Reconciliation(ctx, "pos-1")
+			if err != nil || rec.Status != domain.ReconcileMatches {
+				t.Errorf("reconciliation: %+v, %v", rec, err)
+			}
+			if _, err := g.Equity(ctx); err != nil {
+				t.Errorf("equity: %v", err)
+			}
+		})
+	})
+	t.Run("incomplete", func(t *testing.T) {
+		a := api.NewDriverPnLAPI(t)
+		a.LoseAFill()
+		g := driver(a)
+		a.Do(func() {
+			p, err := g.PnL(ctx, "pos-1")
+			if err != nil || p.Complete || len(p.Issues) == 0 {
+				t.Errorf("P&L: %+v, %v", p, err)
+			}
+		})
+	})
+	t.Run("a ledger that differs", func(t *testing.T) {
+		a := api.NewDriverPnLAPI(t)
+		a.ChargeMore()
+		g := driver(a)
+		a.Do(func() {
+			rec, err := g.Reconciliation(ctx, "pos-1")
+			if err != nil || rec.Status != domain.ReconcileDiffers {
+				t.Errorf("reconciliation: %+v, %v", rec, err)
+			}
+		})
+	})
+	t.Run("an account that does not add up", func(t *testing.T) {
+		a := api.NewDriverPnLAPI(t)
+		a.MoveEquity()
+		g := driver(a)
+		a.Do(func() {
+			rec, err := g.Equity(ctx)
+			if err != nil || len(rec.Accounts) == 0 || rec.Accounts[0].Status == domain.ReconcileMatches {
+				t.Errorf("equity: %+v, %v", rec, err)
+			}
+		})
+	})
+}

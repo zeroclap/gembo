@@ -33,9 +33,12 @@ const (
 	binAccount   = "account-data-collector"
 	binWorker    = "arbitrage-worker"
 	binPositions = "position-manager"
+	// binGembo is the operator CLI, built from ../cli. It is not a service: the
+	// run drives it.
+	binGembo = "gembo"
 )
 
-var stackBinaries = []string{binAPI, binMarket, binAccount, binWorker, binPositions}
+var stackBinaries = []string{binAPI, binMarket, binAccount, binWorker, binPositions, binGembo}
 
 // passthroughEnv is the only part of the operator's environment the processes
 // under test inherit: enough to find tools, certificates and an HTTP proxy. It
@@ -51,7 +54,7 @@ var passthroughEnv = []string{
 
 // StackConfig says what to start.
 type StackConfig struct {
-	// BinDir holds the five service binaries.
+	// BinDir holds the five service binaries and gembo.
 	BinDir string
 	// ConfigPath is the config.yaml the processes load; its ci caps are the ones
 	// the run is held to.
@@ -269,6 +272,9 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	}
 	return s, nil
 }
+
+// GemboPath is the gembo binary the run drives.
+func (s *Stack) GemboPath() string { return filepath.Join(s.bin, binGembo) }
 
 // StartOrderServices starts the two processes that read the stored credentials,
 // once the keys are stored: the account collector, and position-manager with the

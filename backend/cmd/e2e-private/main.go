@@ -1,9 +1,9 @@
 // e2e-private runs the whole path an operator uses on the CI test accounts, with
 // real orders (issue #74): it starts Redis, Postgres, both collectors, the API,
 // the worker and position-manager under the ci profile, picks the cheapest markets
-// that pass the owner's rules, opens and closes positions through the API, and
-// checks what the API, the database and each venue say. Whatever happens, it ends
-// with every account flat. See README.md.
+// that pass the owner's rules, opens and closes positions with the gembo CLI
+// (issue #119), and checks what gembo prints against what each venue says.
+// Whatever happens, it ends with every account flat. See README.md.
 //
 // It needs the keys of the test accounts in the environment (the ones
 // private-smoke reads) and nothing else. It prints no key, no account ID and no
@@ -147,7 +147,7 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (op
 	deadline := fs.Duration("deadline", 0, "how long the suites may take; 0 allows for the suites chosen. The cleanup runs after it")
 	minFree := fs.Int("min-free-usdt", e2eprivate.DefaultSpec().MinFreeUSD, "free USDT each derivatives wallet needs to start; the balance is never printed")
 	o := options{}
-	fs.StringVar(&o.binDir, "bin-dir", "bin/e2e-private-bin", "directory with the five service binaries")
+	fs.StringVar(&o.binDir, "bin-dir", "bin/e2e-private-bin", "directory with the five service binaries and gembo")
 	fs.StringVar(&o.configPath, "config", "configs/config.yaml", "gembo config.yaml; its ci caps are the ones the run is held to")
 	fs.StringVar(&o.redisServer, "redis-server", "redis-server", "redis-server executable")
 	fs.StringVar(&o.postgresURL, "postgres-url", "", "a Postgres server the run may create and drop a database on; empty starts a server of its own")
@@ -203,7 +203,7 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (op
 }
 
 // run checks the address, starts the stack, stores the test accounts' keys through
-// the API, and runs the suites.
+// the API, and runs the suites with the gembo beside the services.
 func run(ctx context.Context, o options, getenv func(string) string, out io.Writer) (e2eprivate.Report, error) {
 	// First of all, so that no key is read from an address nobody expects.
 	if o.expectIP != nil {
@@ -247,7 +247,10 @@ func run(ctx context.Context, o options, getenv func(string) string, out io.Writ
 	}
 
 	env := e2eprivate.Env{
-		API: api, Venues: venues, Market: e2eprivate.NewPublicData(api, readers), Stack: stack,
+		// gembo is signed in as a script is, with GEMBO_TOKEN, so that no session
+		// file is written.
+		Gembo: e2eprivate.NewGemboCLI(stack.GemboPath(), stack.APIURL, api.Token()),
+		API:   api, Venues: venues, Market: e2eprivate.NewPublicData(api, readers), Stack: stack,
 		Commit: commit, Out: out,
 		LogTail: func() string { return stack.LogTail(25) },
 	}

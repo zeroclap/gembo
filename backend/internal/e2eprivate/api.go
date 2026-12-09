@@ -12,16 +12,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
-	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 // HTTPAPI is the API under test, reached over HTTP with a token that a sign-in
-// gave. It is the client of the e2e and nothing else: it holds no database, Redis
-// or venue access.
+// gave. It is what the run uses where gembo cannot (see API), to set itself up,
+// and to read the market data it selects from. It holds no database, Redis or
+// venue access.
 type HTTPAPI struct {
 	base  string
 	token string
@@ -110,6 +109,9 @@ func (c *HTTPAPI) SignIn(ctx context.Context, email, password string) error {
 	return nil
 }
 
+// Token is the token SignIn was given, which gembo gets as GEMBO_TOKEN.
+func (c *HTTPAPI) Token() string { return c.token }
+
 // Health reports whether the API answers its health route.
 func (c *HTTPAPI) Health(ctx context.Context) error {
 	var out struct {
@@ -147,7 +149,7 @@ func (c *HTTPAPI) AddCredential(ctx context.Context, cred domain.ExchangeCredent
 
 // ---- API ---------------------------------------------------------------------
 
-// openBody is the request body of a position, and of its preflight.
+// openBody is the request body of a position.
 func (c *HTTPAPI) openBody(req OpenRequest) (map[string]any, error) {
 	long, short := c.creds[req.Long], c.creds[req.Short]
 	if long == "" || short == "" {
@@ -169,28 +171,6 @@ func (c *HTTPAPI) openBody(req OpenRequest) (map[string]any, error) {
 		body["max_hold_duration"] = int64(req.MaxHold / time.Second)
 	}
 	return body, nil
-}
-
-func (c *HTTPAPI) Preflight(ctx context.Context, req OpenRequest) (Preflight, error) {
-	body, err := c.openBody(req)
-	if err != nil {
-		return Preflight{}, err
-	}
-	var out struct {
-		CanOpen bool `json:"can_open"`
-		Errors  []struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := c.do(ctx, http.MethodPost, "/v1/positions/preflight-open", body, &out); err != nil {
-		return Preflight{}, err
-	}
-	pf := Preflight{CanOpen: out.CanOpen}
-	for _, e := range out.Errors {
-		pf.Problems = append(pf.Problems, e.Code+": "+e.Message)
-	}
-	return pf, nil
 }
 
 func (c *HTTPAPI) Create(ctx context.Context, req OpenRequest) (domain.Position, error) {
@@ -223,77 +203,14 @@ func (c *HTTPAPI) Close(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/v1/positions/"+url.PathEscape(id)+"/close", nil, nil)
 }
 
-func (c *HTTPAPI) Orders(ctx context.Context, id string) ([]domain.ExchangeOrder, error) {
-	var out []domain.ExchangeOrder
-	err := c.do(ctx, http.MethodGet, "/v1/positions/"+url.PathEscape(id)+"/orders", nil, &out)
-	return out, err
-}
-
 func (c *HTTPAPI) Funding(ctx context.Context, id string) ([]domain.FundingPayment, error) {
 	var out []domain.FundingPayment
 	err := c.do(ctx, http.MethodGet, "/v1/positions/"+url.PathEscape(id)+"/funding", nil, &out)
 	return out, err
 }
 
-func (c *HTTPAPI) PnL(ctx context.Context, id string) (domain.PositionPnL, error) {
-	var out domain.PositionPnL
-	err := c.do(ctx, http.MethodGet, "/v1/positions/"+url.PathEscape(id)+"/pnl", nil, &out)
-	return out, err
-}
-
-func (c *HTTPAPI) Reconciliation(ctx context.Context, id string) (domain.PositionReconciliation, error) {
-	var out domain.PositionReconciliation
-	err := c.do(ctx, http.MethodGet, "/v1/positions/"+url.PathEscape(id)+"/reconciliation", nil, &out)
-	return out, err
-}
-
-// Equity asks for the reconciliation of today and yesterday (UTC), so that a run
-// that crosses midnight is covered.
-func (c *HTTPAPI) Equity(ctx context.Context) (domain.LedgerReconciliation, error) {
-	now := time.Now().UTC()
-	q := url.Values{
-		"from": {now.AddDate(0, 0, -1).Format(time.DateOnly)},
-		"to":   {now.Format(time.DateOnly)},
-	}
-	var out domain.LedgerReconciliation
-	err := c.do(ctx, http.MethodGet, "/v1/pnl/reconciliation?"+q.Encode(), nil, &out)
-	return out, err
-}
-
-// guardState is the part of the order guard's answer the run reads.
-type guardState struct {
-	Settings *struct {
-		Env       config.Env            `json:"env"`
-		Mode      orderguard.Mode       `json:"mode"`
-		Automatic config.AutomaticPaths `json:"automatic"`
-		Caps      config.OrderCaps      `json:"caps"`
-	} `json:"settings"`
-	KillSwitch               domain.KillSwitch `json:"kill_switch"`
-	PositionManagerListening *bool             `json:"position_manager_listening"`
-}
-
-func (c *HTTPAPI) Guard(ctx context.Context) (GuardView, error) {
-	var s guardState
-	if err := c.do(ctx, http.MethodGet, "/v1/order-guard", nil, &s); err != nil {
-		return GuardView{}, err
-	}
-	v := GuardView{Halted: s.KillSwitch.Halted, Listening: s.PositionManagerListening != nil && *s.PositionManagerListening}
-	if s.Settings != nil {
-		v.Published = true
-		v.Mode = s.Settings.Mode
-		v.AutoClose, v.Rebalance = s.Settings.Automatic.AutoClose, s.Settings.Automatic.Rebalance
-		v.SpreadMonitor, v.Reconcile = s.Settings.Automatic.SpreadMonitor, s.Settings.Automatic.Reconcile
-		v.MaxOrderNotional = s.Settings.Caps.MaxOrderNotional
-	}
-	return v, nil
-}
-
 func (c *HTTPAPI) Halt(ctx context.Context, reason string) error {
 	return c.do(ctx, http.MethodPost, "/v1/order-guard/halt", map[string]string{"reason": reason}, nil)
-}
-
-func (c *HTTPAPI) Resume(ctx context.Context) error {
-	return c.do(ctx, http.MethodPost, "/v1/order-guard/resume", nil, nil)
 }
 
 // ---- market data --------------------------------------------------------------

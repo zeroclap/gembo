@@ -14,7 +14,6 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
-	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 // fakeAPI is the REST API's routes, as far as the client uses them.
@@ -159,27 +158,7 @@ func TestAnErrorOfTheAPIKeepsItsCodeAndStatus(t *testing.T) {
 	}
 }
 
-func TestGuardView(t *testing.T) {
-	c, f := signedIn(t)
-	f.answers["GET /v1/order-guard"] = `{"settings":{"env":"ci","mode":"live","automatic":{"auto_close":true,"rebalance":true,"spread_monitor":false,"reconcile":true},
-		"caps":{"max_order_notional_usd":"10"}},"kill_switch":{"halted":true},"position_manager_listening":true}`
-	g, err := c.Guard(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !g.Published || !g.Listening || !g.Halted || g.Mode != orderguard.ModeLive || !g.AutoClose || g.SpreadMonitor ||
-		!g.MaxOrderNotional.Equal(dec("10")) {
-		t.Errorf("got %+v", g)
-	}
-	// Before position-manager has started once, nothing is published.
-	f.answers["GET /v1/order-guard"] = `{"settings":null,"kill_switch":{"halted":false},"position_manager_listening":null}`
-	g, err = c.Guard(context.Background())
-	if err != nil || g.Published || g.Listening {
-		t.Errorf("got %+v, %v", g, err)
-	}
-}
-
-func TestHaltResumeCloseAndEquityRoutes(t *testing.T) {
+func TestHaltCloseActiveAndFundingRoutes(t *testing.T) {
 	c, f := signedIn(t)
 	ctx := context.Background()
 	if err := c.Halt(ctx, "e2e"); err != nil {
@@ -188,21 +167,25 @@ func TestHaltResumeCloseAndEquityRoutes(t *testing.T) {
 	if f.bodies["POST /v1/order-guard/halt"]["reason"] != "e2e" {
 		t.Errorf("halt body %v", f.bodies["POST /v1/order-guard/halt"])
 	}
-	if err := c.Resume(ctx); err != nil {
-		t.Fatal(err)
-	}
 	f.status["POST /v1/positions/p1/close"] = 202
 	if err := c.Close(ctx, "p1"); err != nil {
 		t.Fatal(err)
 	}
-	f.answers["GET /v1/pnl/reconciliation"] = `{"accounts":[{"exchange_id":"okx","judged":true,"status":"matches"}],"positions":[]}`
-	rec, err := c.Equity(ctx)
-	if err != nil || len(rec.Accounts) != 1 || rec.Accounts[0].Status != domain.ReconcileMatches {
-		t.Fatalf("got %+v, %v", rec, err)
+	f.answers["GET /v1/positions"] = `[{"id":"p1","status":"closing"}]`
+	active, err := c.Active(ctx)
+	if err != nil || len(active) != 1 {
+		t.Fatalf("got %+v, %v", active, err)
 	}
-	q := f.query["GET /v1/pnl/reconciliation"]
-	if !strings.Contains(q, "from=") || !strings.Contains(q, "to=") {
-		t.Errorf("query %q, want a period", q)
+	if q := f.query["GET /v1/positions"]; !strings.Contains(q, "pending") || strings.Contains(q, "closed") || strings.Contains(q, "failed") {
+		t.Errorf("query %q, want every status but closed and failed", q)
+	}
+	f.answers["GET /v1/positions/p1/funding"] = `[{"position_id":"p1","leg":"long","payment":"-0.1"}]`
+	paid, err := c.Funding(ctx, "p1")
+	if err != nil || len(paid) != 1 || !paid[0].Payment.Equal(dec("-0.1")) {
+		t.Errorf("got %+v, %v", paid, err)
+	}
+	if c.Token() != "tok" {
+		t.Errorf("token %q, want the one the sign-in gave", c.Token())
 	}
 }
 
