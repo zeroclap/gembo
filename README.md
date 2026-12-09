@@ -32,6 +32,7 @@ gembo/
 | `e2e-public` | Starts Redis + collector + API and verifies the served public market data (live or replay) | none |
 | `account-data-collector` | Positions, balances, funding payments | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
+| `gembo` | Operator CLI over the API: positions, order guard halt/resume, flatten (see `backend/cmd/gembo/README.md`) | API login |
 | `create-user` | Creates an API user in Postgres | DB |
 | `ccxt-raw-positions` | Prints raw authenticated positions | exchange keys |
 

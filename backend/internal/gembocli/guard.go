@@ -1,0 +1,326 @@
+package gembocli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+// guardState is what GET /v1/order-guard serves, read here without the order
+// guard's own package, which would bring the venue adapters into this binary.
+type guardState struct {
+	Settings    *guardSettings `json:"settings"`
+	SettingsAt  *time.Time     `json:"settings_at"`
+	MissingCaps []string       `json:"missing_caps"`
+	KillSwitch  killSwitch     `json:"kill_switch"`
+	Usage       guardUsage     `json:"usage"`
+}
+
+type guardSettings struct {
+	Env       string          `json:"env"`
+	Mode      string          `json:"mode"`
+	Automatic map[string]bool `json:"automatic"`
+	Caps      guardCaps       `json:"caps"`
+}
+
+type guardCaps struct {
+	MaxOrderNotional      decimal.Decimal `json:"max_order_notional_usd"`
+	MaxLegNotional        decimal.Decimal `json:"max_leg_notional_usd"`
+	MaxVenueGrossNotional decimal.Decimal `json:"max_venue_gross_notional_usd"`
+	MaxOpenPositions      int             `json:"max_open_positions"`
+	MaxLeverage           int             `json:"max_leverage"`
+	MaxDailyRealizedLoss  decimal.Decimal `json:"max_daily_realized_loss_usd"`
+}
+
+type killSwitch struct {
+	Halted bool      `json:"halted"`
+	Reason string    `json:"reason"`
+	Since  time.Time `json:"since"`
+}
+
+type guardUsage struct {
+	OpenPositions      int                        `json:"open_positions"`
+	VenueGrossNotional map[string]decimal.Decimal `json:"venue_gross_notional_usd"`
+	RealizedPnLToday   decimal.Decimal            `json:"realized_pnl_today_usd"`
+	Unpriced           []string                   `json:"unpriced"`
+}
+
+func (a *app) readGuard(ctx context.Context) (guardState, json.RawMessage, error) {
+	var g guardState
+	raw, err := a.call(ctx, http.MethodGet, "/v1/order-guard", nil, nil)
+	if err != nil {
+		return g, nil, err
+	}
+	if err := json.Unmarshal(raw, &g); err != nil {
+		return g, nil, fmt.Errorf("read order guard: %w", err)
+	}
+	return g, raw, nil
+}
+
+func (a *app) guard(ctx context.Context, args []string) error {
+	fs := a.flags("guard", "gembo guard", "Show the order guard: its mode, the kill switch, the caps and how much of them is in use.\nThis is what position-manager enforces, as it published it.\n")
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("guard takes no arguments, not %q", rest[0])
+	}
+	g, raw, err := a.readGuard(ctx)
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		return a.emit(raw)
+	}
+	var out bytes.Buffer
+	g.render(&out)
+	a.write(out.Bytes())
+	return nil
+}
+
+func (g guardState) render(out *bytes.Buffer) {
+	fmt.Fprintln(out, "Order guard")
+	if g.Settings == nil {
+		fmt.Fprintln(out, "  mode          unknown: position-manager has not published its settings, so it is not running or has never started")
+	} else {
+		s := g.Settings
+		note := ""
+		switch s.Mode {
+		case "off":
+			note = " (nothing is sent)"
+		case "dry_run":
+			note = " (nothing is sent; what would be is recorded)"
+		}
+		fmt.Fprintf(out, "  mode          %s%s; env %s; published %s\n", clean(s.Mode), note, clean(s.Env), tsPtr(g.SettingsAt))
+		paths := make([]string, 0, len(s.Automatic))
+		for _, name := range slices.Sorted(maps.Keys(s.Automatic)) {
+			paths = append(paths, fmt.Sprintf("%s %s", clean(name), onOff(s.Automatic[name])))
+		}
+		fmt.Fprintf(out, "  automatic     %s\n", orDash(strings.Join(paths, ", ")))
+	}
+	if g.KillSwitch.Halted {
+		fmt.Fprintf(out, "  kill switch   ON since %s: %s\n", ts(g.KillSwitch.Since), orDash(g.KillSwitch.Reason))
+		fmt.Fprintln(out, "                nothing that opens or increases exposure is sent; closes are not held back")
+	} else {
+		fmt.Fprintln(out, "  kill switch   off")
+	}
+	if len(g.MissingCaps) > 0 {
+		fmt.Fprintf(out, "  missing caps  %s: while any is unset, nothing that opens or increases exposure is approved\n",
+			clean(strings.Join(g.MissingCaps, ", ")))
+	}
+
+	u := g.Usage
+	venues := make([]string, 0, len(u.VenueGrossNotional))
+	for _, v := range slices.Sorted(maps.Keys(u.VenueGrossNotional)) {
+		venues = append(venues, fmt.Sprintf("%s %s", clean(v), u.VenueGrossNotional[v]))
+	}
+	limit := func(set bool, v any) string {
+		if !set {
+			return "NOT SET"
+		}
+		return fmt.Sprint(v)
+	}
+	var c guardCaps
+	if g.Settings != nil {
+		c = g.Settings.Caps
+	}
+	fmt.Fprintln(out, "  caps (USDT)")
+	tw := newTable(out)
+	tw.row("    CAP\tLIMIT\tIN USE")
+	tw.row("    max_order_notional_usd\t%s\t-", limit(c.MaxOrderNotional.IsPositive(), c.MaxOrderNotional))
+	tw.row("    max_leg_notional_usd\t%s\t-", limit(c.MaxLegNotional.IsPositive(), c.MaxLegNotional))
+	tw.row("    max_venue_gross_notional_usd\t%s\t%s", limit(c.MaxVenueGrossNotional.IsPositive(), c.MaxVenueGrossNotional), orDash(strings.Join(venues, ", ")))
+	tw.row("    max_open_positions\t%s\t%d", limit(c.MaxOpenPositions > 0, c.MaxOpenPositions), u.OpenPositions)
+	tw.row("    max_leverage\t%s\t-", limit(c.MaxLeverage > 0, c.MaxLeverage))
+	tw.row("    max_daily_realized_loss_usd\t%s\trealized P&L today %s", limit(c.MaxDailyRealizedLoss.IsPositive(), c.MaxDailyRealizedLoss), u.RealizedPnLToday)
+	tw.flush()
+	if g.Settings == nil {
+		fmt.Fprintln(out, "  (limits are unknown until position-manager has published its settings)")
+	}
+	if len(u.Unpriced) > 0 {
+		fmt.Fprintf(out, "  unpriced      %s: exposure with no usable price is not in the venue totals\n", clean(strings.Join(u.Unpriced, ", ")))
+	}
+	fmt.Fprintln(out, "  note          realized P&L is the price P&L of the reduce-only fills Gembo sent this UTC day; fees and funding are not in it")
+}
+
+func (a *app) halt(ctx context.Context, args []string) error {
+	var reason string
+	fs := a.flags("halt", "gembo halt [-reason TEXT]", "Set the kill switch. Nothing that opens or increases exposure is sent until resume;\nclosing is never held back.\n")
+	fs.StringVar(&reason, "reason", "", "why, kept with the halt and shown by guard")
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("halt takes flags only, not %q", rest[0])
+	}
+	raw, err := a.call(ctx, http.MethodPost, "/v1/order-guard/halt", nil, map[string]string{"reason": reason})
+	if err != nil {
+		return err
+	}
+	return a.printKillSwitch(raw)
+}
+
+func (a *app) resume(ctx context.Context, args []string) error {
+	fs := a.flags("resume", "gembo resume", "Clear the kill switch. Whether anything is then sent still depends on the mode, the\ncaps and the switch of each automatic path: see guard.\n")
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("resume takes no arguments, not %q", rest[0])
+	}
+	raw, err := a.call(ctx, http.MethodPost, "/v1/order-guard/resume", nil, nil)
+	if err != nil {
+		return err
+	}
+	return a.printKillSwitch(raw)
+}
+
+func (a *app) printKillSwitch(raw json.RawMessage) error {
+	if a.asJSON {
+		return a.emit(raw)
+	}
+	var ks killSwitch
+	if err := json.Unmarshal(raw, &ks); err != nil {
+		return fmt.Errorf("read kill switch: %w", err)
+	}
+	if ks.Halted {
+		a.printf("Kill switch ON since %s: %s\nNothing that opens or increases exposure will be sent; closes are not held back. Clear it with: gembo resume\n",
+			ts(ks.Since), orDash(ks.Reason))
+		return nil
+	}
+	a.println("Kill switch off. Run gembo guard to see the mode and caps that now apply.")
+	return nil
+}
+
+// Results of one position in flatten.
+const (
+	flattenRequested     = "close_requested"
+	flattenAlreadyClosed = "already_closing"
+	flattenNotClosable   = "not_closable"
+	flattenFailed        = "failed"
+)
+
+type flattenResult struct {
+	PositionID string                `json:"position_id"`
+	Symbol     string                `json:"symbol"`
+	Status     domain.PositionStatus `json:"status"` // before the request
+	Result     string                `json:"result"`
+	Error      string                `json:"error,omitempty"`
+}
+
+func (a *app) flatten(ctx context.Context, args []string) error {
+	var yes bool
+	fs := a.flags("flatten", "gembo flatten [-yes]", "Ask position-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported.\nflatten does not halt: run halt first to stop new opens.\n")
+	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("flatten takes flags only, not %q", rest[0])
+	}
+	if err := a.needYesForJSON(yes); err != nil {
+		return err
+	}
+
+	names := make([]string, len(activeStatuses))
+	for i, s := range activeStatuses {
+		names[i] = string(s)
+	}
+	raw, err := a.call(ctx, http.MethodGet, "/v1/positions", url.Values{"status": {strings.Join(names, ",")}}, nil)
+	if err != nil {
+		return fmt.Errorf("list positions: %w", err)
+	}
+	var active []domain.Position
+	if err := json.Unmarshal(raw, &active); err != nil {
+		return fmt.Errorf("read positions: %w", err)
+	}
+	if len(active) == 0 {
+		if a.asJSON {
+			return a.emit([]flattenResult{})
+		}
+		a.println("No open positions: nothing to flatten.")
+		return nil
+	}
+
+	closable := 0
+	for _, p := range active {
+		if p.Status == domain.PositionStatusOpen || p.Status == domain.PositionStatusPartiallyOpen {
+			closable++
+		}
+	}
+	if !a.asJSON {
+		var out bytes.Buffer
+		tw := newTable(&out)
+		tw.row("ID\tSTATUS\tSYMBOL\tLONG\tSHORT")
+		for _, p := range active {
+			tw.row("%s\t%s\t%s\t%s\t%s", clean(p.ID), p.Status, clean(p.Symbol), clean(p.LongExchangeID), clean(p.ShortExchangeID))
+		}
+		tw.flush()
+		a.write(out.Bytes())
+	}
+	if closable > 0 && !yes {
+		if err := a.confirm(fmt.Sprintf("Ask position-manager to close %d position(s)?", closable)); err != nil {
+			return err
+		}
+	}
+
+	results := make([]flattenResult, 0, len(active))
+	for _, p := range active {
+		r := flattenResult{PositionID: p.ID, Symbol: p.Symbol, Status: p.Status}
+		switch p.Status {
+		case domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen:
+			if _, err := a.requestClose(ctx, p.ID); err != nil {
+				r.Result, r.Error = flattenFailed, err.Error()
+			} else {
+				r.Result = flattenRequested
+			}
+		case domain.PositionStatusClosing:
+			r.Result = flattenAlreadyClosed
+		default:
+			r.Result = flattenNotClosable
+			r.Error = fmt.Sprintf("a %s position cannot be closed yet", p.Status)
+		}
+		results = append(results, r)
+	}
+
+	problems := 0
+	for _, r := range results {
+		if r.Result == flattenFailed || r.Result == flattenNotClosable {
+			problems++
+		}
+	}
+	if a.asJSON {
+		if err := a.emit(results); err != nil {
+			return err
+		}
+	} else {
+		for _, r := range results {
+			line := fmt.Sprintf("%s %s: %s", clean(r.PositionID), clean(r.Symbol), strings.ReplaceAll(r.Result, "_", " "))
+			if r.Error != "" {
+				line += " (" + clean(r.Error) + ")"
+			}
+			a.println(line)
+		}
+		a.printf("%d position(s): %d needing attention. A requested close is done when the position is closed: gembo positions list -status open,partially_open,closing\n",
+			len(results), problems)
+	}
+	if problems > 0 {
+		return errReported
+	}
+	return nil
+}

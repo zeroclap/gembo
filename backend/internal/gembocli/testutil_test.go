@@ -1,0 +1,191 @@
+package gembocli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const (
+	testEmail    = "operator@example.test"
+	testPassword = "correct horse battery staple"
+	testToken    = "token-from-login"
+)
+
+// recorded is one request the fake API received.
+type recorded struct {
+	Method string
+	Path   string // with the query
+	Auth   string
+	Body   string
+}
+
+// fakeAPI is a stand-in for the Gembo API: the routes the CLI uses, the
+// envelope they answer in, and a record of what was asked.
+type fakeAPI struct {
+	t   *testing.T
+	srv *httptest.Server
+	mux *http.ServeMux
+
+	mu       sync.Mutex
+	calls    []recorded
+	handlers map[string]http.HandlerFunc
+}
+
+func newFakeAPI(t *testing.T) *fakeAPI {
+	t.Helper()
+	f := &fakeAPI{t: t, mux: http.NewServeMux(), handlers: map[string]http.HandlerFunc{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.calls = append(f.calls, recorded{Method: r.Method, Path: r.URL.RequestURI(), Auth: r.Header.Get("Authorization"), Body: string(body)})
+		f.mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		f.mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(f.srv.Close)
+	f.on("POST /v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Email, Password string }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Email != testEmail || req.Password != testPassword {
+			fail(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
+			return
+		}
+		reply(w, http.StatusOK, map[string]string{"token": testToken})
+	})
+	return f
+}
+
+// on sets the handler of a route, replacing an earlier one: a test starts from
+// a working API and changes the route it is about.
+func (f *fakeAPI) on(pattern string, h http.HandlerFunc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.handlers[pattern]; !ok {
+		f.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			f.mu.Lock()
+			current := f.handlers[pattern]
+			f.mu.Unlock()
+			current(w, r)
+		})
+	}
+	f.handlers[pattern] = h
+}
+
+// onData answers a route with the same data every time.
+func (f *fakeAPI) onData(pattern string, status int, data any) {
+	f.on(pattern, func(w http.ResponseWriter, _ *http.Request) { reply(w, status, data) })
+}
+
+// asked returns what was requested, without the login.
+func (f *fakeAPI) asked() []recorded {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []recorded
+	for _, c := range f.calls {
+		if c.Path != "/v1/auth/login" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// askedFor returns the requests that match "METHOD /path-prefix".
+func (f *fakeAPI) askedFor(method, prefix string) []recorded {
+	var out []recorded
+	for _, c := range f.asked() {
+		if c.Method == method && strings.HasPrefix(c.Path, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func reply(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "error": nil, "ts": "2026-12-06T10:00:00Z"})
+}
+
+func fail(w http.ResponseWriter, status int, code, message string, details ...ErrorDetail) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"data":  nil,
+		"error": map[string]any{"code": code, "message": message, "details": details},
+		"ts":    "2026-12-06T10:00:00Z",
+	})
+}
+
+// result is what one run of the CLI did.
+type result struct {
+	code           int
+	stdout, stderr string
+}
+
+// run executes the CLI against the fake API, signed in by email and password.
+func (f *fakeAPI) run(stdin string, args ...string) result {
+	return f.runEnv(stdin, map[string]string{envEmail: testEmail, envPassword: testPassword}, args...)
+}
+
+func (f *fakeAPI) runEnv(stdin string, env map[string]string, args ...string) result {
+	f.t.Helper()
+	merged := map[string]string{envAPIURL: f.srv.URL}
+	for k, v := range env {
+		merged[k] = v
+	}
+	return runCLI(f.t, stdin, merged, args...)
+}
+
+func runCLI(t *testing.T, stdin string, env map[string]string, args ...string) result {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), args, Process{
+		Stdin:  strings.NewReader(stdin),
+		Stdout: &stdout,
+		Stderr: &stderr,
+		Getenv: func(k string) string { return env[k] },
+	})
+	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
+}
+
+func mustContain(t *testing.T, what, text string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(text, w) {
+			t.Errorf("%s does not contain %q:\n%s", what, w, text)
+		}
+	}
+}
+
+func mustNotContain(t *testing.T, what, text string, unwanted ...string) {
+	t.Helper()
+	for _, u := range unwanted {
+		if strings.Contains(text, u) {
+			t.Errorf("%s contains %q:\n%s", what, u, text)
+		}
+	}
+}
+
+func wantCode(t *testing.T, r result, code int) {
+	t.Helper()
+	if r.code != code {
+		t.Fatalf("exit status = %d, want %d\nstdout:\n%s\nstderr:\n%s", r.code, code, r.stdout, r.stderr)
+	}
+}
+
+// decodeBody reads a recorded JSON request body.
+func decodeBody(t *testing.T, c recorded) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(c.Body), &m); err != nil {
+		t.Fatalf("request body is not JSON: %q: %v", c.Body, err)
+	}
+	return m
+}

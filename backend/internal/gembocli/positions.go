@@ -1,0 +1,640 @@
+package gembocli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+const positionsUsage = `Usage:
+  gembo positions preflight [flags]   check an open against both venues' limits; sends nothing
+  gembo positions open [flags]        preflight, ask, then create a position for position-manager to open
+  gembo positions list [flags]        list positions
+  gembo positions show ID             one position and its orders
+  gembo positions close ID            ask position-manager to close a position
+`
+
+func (a *app) positions(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return usagef("positions needs a subcommand\n\n%s", positionsUsage)
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "preflight":
+		return a.preflight(ctx, rest)
+	case "open":
+		return a.open(ctx, rest)
+	case "list":
+		return a.list(ctx, rest)
+	case "show":
+		return a.show(ctx, rest)
+	case "close":
+		return a.closePosition(ctx, rest)
+	}
+	return usagef("unknown positions subcommand %q\n\n%s", sub, positionsUsage)
+}
+
+// openFlags are the flags that describe an open. preflight reads the first
+// part; open adds the credentials and the exit and price limits.
+type openFlags struct {
+	symbol, long, short       string
+	sizeType, size, portion   string
+	leverage                  int
+	marginCapital, marginMode string
+
+	longCred, shortCred string
+	priceMin, priceMax  string
+	slippage            string
+	target, stopLoss    string
+	maxHold             time.Duration
+
+	yes bool
+}
+
+func (o *openFlags) register(fs *flag.FlagSet, forOpen bool) {
+	fs.StringVar(&o.symbol, "symbol", "", "the perpetual, like BTC/USDT:USDT (required)")
+	fs.StringVar(&o.long, "long", "", "the exchange to go long on (required)")
+	fs.StringVar(&o.short, "short", "", "the exchange to go short on (required)")
+	fs.StringVar(&o.sizeType, "size-type", string(domain.SizeTypeQuantity), "what -size is: quantity (base units) or price (money, floored to whole steps)")
+	fs.StringVar(&o.size, "size", "", "the total size (required)")
+	fs.StringVar(&o.portion, "portion", "", "the size of each step; empty sends it in one order")
+	fs.IntVar(&o.leverage, "leverage", 0, "leverage; 0 is the configured default")
+	fs.StringVar(&o.marginCapital, "margin-capital", "", "declared collateral in USD; empty is unchecked")
+	fs.StringVar(&o.marginMode, "margin-mode", "", "cross or isolated; the preflight warns about a mismatch with the configuration")
+	if !forOpen {
+		return
+	}
+	fs.StringVar(&o.longCred, "long-credential", "", "credential ID of the long account; empty takes the only one stored for that exchange")
+	fs.StringVar(&o.shortCred, "short-credential", "", "credential ID of the short account; empty takes the only one stored for that exchange")
+	fs.StringVar(&o.priceMin, "price-min", "", "stop stepping below this price")
+	fs.StringVar(&o.priceMax, "price-max", "", "stop stepping above this price")
+	fs.StringVar(&o.slippage, "slippage", "", "stop stepping when a step's slippage exceeds this percent")
+	fs.StringVar(&o.target, "target-spread", "", "a spread position: close when the spread falls to this percent")
+	fs.StringVar(&o.stopLoss, "stop-loss-spread", "", "a spread position: close when the spread widens to this percent")
+	fs.DurationVar(&o.maxHold, "max-hold", 0, "a spread position: close after this long, like 4h; 0 has no limit")
+	fs.BoolVar(&o.yes, "yes", false, "do not ask for confirmation")
+}
+
+// check refuses what cannot be a request, before anything is asked of the API.
+// The API checks all of it again: this only saves a round trip for a typo.
+func (o *openFlags) check(forOpen bool) error {
+	o.long = strings.ToLower(strings.TrimSpace(o.long))
+	o.short = strings.ToLower(strings.TrimSpace(o.short))
+	o.symbol = strings.TrimSpace(o.symbol)
+	switch {
+	case o.symbol == "":
+		return usagef("-symbol is required")
+	case o.long == "" || o.short == "":
+		return usagef("-long and -short are required")
+	case o.long == o.short:
+		return usagef("-long and -short must be different exchanges")
+	case o.size == "":
+		return usagef("-size is required")
+	case o.sizeType != string(domain.SizeTypeQuantity) && o.sizeType != string(domain.SizeTypePrice):
+		return usagef("-size-type must be %s or %s", domain.SizeTypeQuantity, domain.SizeTypePrice)
+	case o.leverage < 0:
+		return usagef("-leverage must not be negative")
+	case o.maxHold < 0:
+		return usagef("-max-hold must not be negative")
+	case o.maxHold%time.Second != 0:
+		// The API counts whole seconds, and 0 means no limit: a fraction would
+		// be cut off, and under a second would silently remove the limit.
+		return usagef("-max-hold must be a whole number of seconds, like 90s or 4h")
+	}
+	for _, n := range []struct{ flag, value string }{
+		{"size", o.size}, {"portion", o.portion}, {"margin-capital", o.marginCapital},
+		{"price-min", o.priceMin}, {"price-max", o.priceMax}, {"slippage", o.slippage},
+		{"target-spread", o.target}, {"stop-loss-spread", o.stopLoss},
+	} {
+		if n.value == "" {
+			continue
+		}
+		if _, err := decimal.NewFromString(n.value); err != nil {
+			return usagef("-%s %q is not a number", n.flag, n.value)
+		}
+	}
+	return nil
+}
+
+type preflightRequest struct {
+	Symbol          string `json:"symbol"`
+	LongExchangeID  string `json:"long_exchange_id"`
+	ShortExchangeID string `json:"short_exchange_id"`
+	SizeType        string `json:"size_type"`
+	RequestedSize   string `json:"requested_size"`
+	PortionSize     string `json:"portion_size,omitempty"`
+	Leverage        int    `json:"leverage,omitempty"`
+	MarginCapital   string `json:"margin_capital,omitempty"`
+	MarginMode      string `json:"margin_mode,omitempty"`
+}
+
+func (o *openFlags) preflightRequest() preflightRequest {
+	return preflightRequest{
+		Symbol: o.symbol, LongExchangeID: o.long, ShortExchangeID: o.short,
+		SizeType: o.sizeType, RequestedSize: o.size, PortionSize: o.portion,
+		Leverage: o.leverage, MarginCapital: o.marginCapital, MarginMode: o.marginMode,
+	}
+}
+
+type createRequest struct {
+	Symbol            string `json:"symbol"`
+	LongExchangeID    string `json:"long_exchange_id"`
+	LongCredentialID  string `json:"long_credential_id"`
+	ShortExchangeID   string `json:"short_exchange_id"`
+	ShortCredentialID string `json:"short_credential_id"`
+	SizeType          string `json:"size_type"`
+	RequestedSize     string `json:"requested_size"`
+	PortionSize       string `json:"portion_size,omitempty"`
+	PriceMin          string `json:"price_min,omitempty"`
+	PriceMax          string `json:"price_max,omitempty"`
+	SlippagePct       string `json:"slippage_pct,omitempty"`
+	Leverage          int    `json:"leverage,omitempty"`
+	MarginCapital     string `json:"margin_capital,omitempty"`
+	TargetSpreadPct   string `json:"target_spread_pct,omitempty"`
+	StopLossSpreadPct string `json:"stop_loss_spread_pct,omitempty"`
+	MaxHoldDuration   int64  `json:"max_hold_duration,omitempty"`
+}
+
+func (o *openFlags) createRequest(longCred, shortCred string) createRequest {
+	return createRequest{
+		Symbol: o.symbol, LongExchangeID: o.long, LongCredentialID: longCred,
+		ShortExchangeID: o.short, ShortCredentialID: shortCred,
+		SizeType: o.sizeType, RequestedSize: o.size, PortionSize: o.portion,
+		PriceMin: o.priceMin, PriceMax: o.priceMax, SlippagePct: o.slippage,
+		Leverage: o.leverage, MarginCapital: o.marginCapital,
+		TargetSpreadPct: o.target, StopLossSpreadPct: o.stopLoss,
+		MaxHoldDuration: int64(o.maxHold / time.Second),
+	}
+}
+
+type preflightLeg struct {
+	ExchangeID     string          `json:"exchange_id"`
+	Price          decimal.Decimal `json:"price"`
+	ContractsTotal decimal.Decimal `json:"contracts_total"`
+	NotionalTotal  decimal.Decimal `json:"notional_total"`
+}
+
+type preflightResult struct {
+	Symbol          string            `json:"symbol"`
+	LongExchangeID  string            `json:"long_exchange_id"`
+	ShortExchangeID string            `json:"short_exchange_id"`
+	SizeType        string            `json:"size_type"`
+	RequestedSize   decimal.Decimal   `json:"requested_size"`
+	Steps           int               `json:"steps"`
+	BaseQtyTotal    decimal.Decimal   `json:"base_qty_total"`
+	OrderBaseQtys   []decimal.Decimal `json:"order_base_qtys"`
+	Long            preflightLeg      `json:"long"`
+	Short           preflightLeg      `json:"short"`
+	Errors          []ErrorDetail     `json:"errors"`
+	Warnings        []ErrorDetail     `json:"warnings"`
+	CanOpen         bool              `json:"can_open"`
+}
+
+func (r preflightResult) render(out *bytes.Buffer) {
+	fmt.Fprintf(out, "Open %s: long %s, short %s\n", clean(r.Symbol), clean(r.LongExchangeID), clean(r.ShortExchangeID))
+	fmt.Fprintf(out, "  size      %s (%s); base quantity %s in %d order(s)\n",
+		r.RequestedSize, clean(r.SizeType), r.BaseQtyTotal, len(r.OrderBaseQtys))
+	if len(r.OrderBaseQtys) > 0 {
+		qtys := make([]string, len(r.OrderBaseQtys))
+		for i, q := range r.OrderBaseQtys {
+			qtys[i] = q.String()
+		}
+		fmt.Fprintf(out, "  orders    %s (base quantity each, per leg)\n", strings.Join(qtys, ", "))
+	}
+	for _, leg := range []struct {
+		name string
+		leg  preflightLeg
+	}{{"long", r.Long}, {"short", r.Short}} {
+		fmt.Fprintf(out, "  %-9s %s: price %s, %s contracts, notional %s\n", leg.name,
+			clean(leg.leg.ExchangeID), leg.leg.Price, leg.leg.ContractsTotal, leg.leg.NotionalTotal)
+	}
+	for _, w := range r.Warnings {
+		fmt.Fprintf(out, "  warning   %s\n", describeItem(w))
+	}
+	for _, e := range r.Errors {
+		fmt.Fprintf(out, "  error     %s\n", describeItem(e))
+	}
+	fmt.Fprintf(out, "  can open  %s\n", yesNo(r.CanOpen))
+}
+
+func (a *app) preflight(ctx context.Context, args []string) error {
+	var o openFlags
+	fs := a.flags("positions preflight", "gembo positions preflight [flags]", "Check an open against both venues' limits. It sends nothing and creates nothing.\n")
+	o.register(fs, false)
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("positions preflight takes flags only, not %q", rest[0])
+	}
+	if err := o.check(false); err != nil {
+		return err
+	}
+	raw, res, err := a.runPreflight(ctx, o)
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		if err := a.emit(raw); err != nil {
+			return err
+		}
+	} else {
+		var out bytes.Buffer
+		res.render(&out)
+		a.write(out.Bytes())
+	}
+	if !res.CanOpen {
+		return errReported
+	}
+	return nil
+}
+
+func (a *app) runPreflight(ctx context.Context, o openFlags) (json.RawMessage, preflightResult, error) {
+	var res preflightResult
+	raw, err := a.call(ctx, http.MethodPost, "/v1/positions/preflight-open", nil, o.preflightRequest())
+	if err != nil {
+		return nil, res, err
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, res, fmt.Errorf("read preflight reply: %w", err)
+	}
+	return raw, res, nil
+}
+
+// credentialView is the part of a stored credential that is needed to pick one.
+// The API serves no secret, and none is read here.
+type credentialView struct {
+	ID         string `json:"id"`
+	ExchangeID string `json:"exchange_id"`
+	Title      string `json:"title"`
+}
+
+func (c credentialView) String() string {
+	return fmt.Sprintf("%s (%s, id %s)", orDash(c.Title), clean(c.ExchangeID), clean(c.ID))
+}
+
+// pickCredential finds the account that trades one leg. A flag names it by ID.
+// With none, the one stored for the exchange is used, and with two or more the
+// operator is asked to name one, because a guess would trade the wrong account.
+func pickCredential(creds []credentialView, exchange, id, flagName string) (credentialView, error) {
+	if id != "" {
+		for _, c := range creds {
+			if c.ID != id {
+				continue
+			}
+			if c.ExchangeID != exchange {
+				return credentialView{}, fmt.Errorf("-%s %s is a %s credential, not %s", flagName, clean(id), clean(c.ExchangeID), exchange)
+			}
+			return c, nil
+		}
+		return credentialView{}, fmt.Errorf("-%s %s is not one of your stored credentials", flagName, clean(id))
+	}
+	var matches []credentialView
+	for _, c := range creds {
+		if c.ExchangeID == exchange {
+			matches = append(matches, c)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return credentialView{}, fmt.Errorf("no credential is stored for %s", exchange)
+	case 1:
+		return matches[0], nil
+	}
+	names := make([]string, len(matches))
+	for i, c := range matches {
+		names[i] = c.String()
+	}
+	return credentialView{}, fmt.Errorf("more than one credential is stored for %s, name one with -%s: %s", exchange, flagName, strings.Join(names, "; "))
+}
+
+// guardSummary says, for the confirmation, whether what is about to be asked
+// can be sent. It is best effort: a position can still be created while the
+// guard cannot be read, and position-manager decides when it opens it.
+func (a *app) guardSummary(ctx context.Context) string {
+	g, _, err := a.readGuard(ctx)
+	if err != nil {
+		return "order guard: could not be read (" + clean(err.Error()) + ")"
+	}
+	switch {
+	case g.Settings == nil:
+		return "order guard: position-manager has not published its settings, so nothing is enforced or sent yet"
+	case g.KillSwitch.Halted:
+		return "order guard: kill switch is ON, so position-manager will not open this"
+	case g.Settings.Mode != "live":
+		return fmt.Sprintf("order guard: mode is %s, so nothing will be sent to a venue", clean(g.Settings.Mode))
+	case len(g.MissingCaps) > 0:
+		return "order guard: caps are not set (" + clean(strings.Join(g.MissingCaps, ", ")) + "), so position-manager will refuse this"
+	}
+	return "order guard: mode live, kill switch off"
+}
+
+func (a *app) open(ctx context.Context, args []string) error {
+	var o openFlags
+	fs := a.flags("positions open", "gembo positions open [flags]", "Check an open, ask, then create a position. position-manager opens it: this\ncommand only creates the request, and the order guard decides whether anything is sent.\n")
+	o.register(fs, true)
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("positions open takes flags only, not %q", rest[0])
+	}
+	if err := o.check(true); err != nil {
+		return err
+	}
+	if err := a.needYesForJSON(o.yes); err != nil {
+		return err
+	}
+
+	raw, err := a.call(ctx, http.MethodGet, "/v1/account/credentials", nil, nil)
+	if err != nil {
+		return fmt.Errorf("list credentials: %w", err)
+	}
+	var creds []credentialView
+	if err := json.Unmarshal(raw, &creds); err != nil {
+		return fmt.Errorf("read credentials: %w", err)
+	}
+	longCred, err := pickCredential(creds, o.long, o.longCred, "long-credential")
+	if err != nil {
+		return err
+	}
+	shortCred, err := pickCredential(creds, o.short, o.shortCred, "short-credential")
+	if err != nil {
+		return err
+	}
+
+	preRaw, pre, err := a.runPreflight(ctx, o)
+	if err != nil {
+		return err
+	}
+	guard := a.guardSummary(ctx)
+	if !a.asJSON {
+		var out bytes.Buffer
+		pre.render(&out)
+		fmt.Fprintf(&out, "  accounts  long %s; short %s\n", longCred, shortCred)
+		fmt.Fprintf(&out, "  %s\n", guard)
+		a.write(out.Bytes())
+	}
+	if !pre.CanOpen {
+		if a.asJSON {
+			if err := a.emit(map[string]any{"preflight": preRaw, "position": nil}); err != nil {
+				return err
+			}
+			return errReported
+		}
+		return errors.New("the preflight refuses this open, so nothing was created")
+	}
+	if !o.yes {
+		if err := a.confirm("Create this position?"); err != nil {
+			return err
+		}
+	}
+
+	posRaw, err := a.call(ctx, http.MethodPost, "/v1/positions", nil, o.createRequest(longCred.ID, shortCred.ID))
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		return a.emit(map[string]any{"preflight": preRaw, "position": posRaw})
+	}
+	var p domain.Position
+	if err := json.Unmarshal(posRaw, &p); err != nil {
+		return fmt.Errorf("read created position: %w", err)
+	}
+	a.printf("Created position %s (%s). position-manager opens it; follow it with: gembo positions show %s\n",
+		clean(p.ID), p.Status, clean(p.ID))
+	return nil
+}
+
+var knownStatuses = []domain.PositionStatus{
+	domain.PositionStatusPending, domain.PositionStatusOpening, domain.PositionStatusOpen,
+	domain.PositionStatusPartiallyOpen, domain.PositionStatusClosing, domain.PositionStatusClosed,
+	domain.PositionStatusFailed,
+}
+
+func statusNames() string {
+	names := make([]string, len(knownStatuses))
+	for i, s := range knownStatuses {
+		names[i] = string(s)
+	}
+	return strings.Join(names, ", ")
+}
+
+// parseStatuses checks a comma-separated list against the statuses a position
+// has, so that a typo is an error and not an empty list.
+func parseStatuses(list string) ([]string, error) {
+	var out []string
+	for _, s := range strings.Split(list, ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		known := false
+		for _, k := range knownStatuses {
+			known = known || string(k) == s
+		}
+		if !known {
+			return nil, usagef("-status %q is not a status: %s", s, statusNames())
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (a *app) list(ctx context.Context, args []string) error {
+	var status, symbol string
+	fs := a.flags("positions list", "gembo positions list [flags]", "List positions, newest first as the API returns them.\n")
+	fs.StringVar(&status, "status", "", "only these statuses, comma separated: "+statusNames())
+	fs.StringVar(&symbol, "symbol", "", "only this symbol")
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("positions list takes flags only, not %q", rest[0])
+	}
+	statuses, err := parseStatuses(status)
+	if err != nil {
+		return err
+	}
+	query := url.Values{}
+	if len(statuses) > 0 {
+		query.Set("status", strings.Join(statuses, ","))
+	}
+	if symbol != "" {
+		query.Set("symbol", symbol)
+	}
+	raw, err := a.call(ctx, http.MethodGet, "/v1/positions", query, nil)
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		return a.emit(raw)
+	}
+	var ps []domain.Position
+	if err := json.Unmarshal(raw, &ps); err != nil {
+		return fmt.Errorf("read positions: %w", err)
+	}
+	if len(ps) == 0 {
+		a.println("no positions")
+		return nil
+	}
+	var out bytes.Buffer
+	tw := newTable(&out)
+	tw.row("ID\tSTATUS\tTYPE\tSYMBOL\tLONG\tSHORT\tFILLED LONG/SHORT (BASE)\tCREATED")
+	for _, p := range ps {
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s/%s\t%s", clean(p.ID), p.Status, p.ArbitrageType,
+			clean(p.Symbol), clean(p.LongExchangeID), clean(p.ShortExchangeID),
+			p.LongFilledBaseQty, p.ShortFilledBaseQty, ts(p.CreatedAt))
+	}
+	tw.flush()
+	a.write(out.Bytes())
+	return nil
+}
+
+// oneID reads the position ID argument of show and close.
+func oneID(command string, rest []string) (string, error) {
+	if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
+		return "", usagef("%s takes one position ID", command)
+	}
+	return strings.TrimSpace(rest[0]), nil
+}
+
+func positionPath(id string, suffix string) string {
+	return "/v1/positions/" + url.PathEscape(id) + suffix
+}
+
+func (a *app) show(ctx context.Context, args []string) error {
+	fs := a.flags("positions show", "gembo positions show ID", "Show one position and its orders: what Gembo has stored about it.\n")
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := oneID("positions show", rest)
+	if err != nil {
+		return err
+	}
+	posRaw, err := a.call(ctx, http.MethodGet, positionPath(id, ""), nil, nil)
+	if err != nil {
+		return err
+	}
+	ordersRaw, err := a.call(ctx, http.MethodGet, positionPath(id, "/orders"), nil, nil)
+	if err != nil {
+		return fmt.Errorf("list orders: %w", err)
+	}
+	if a.asJSON {
+		return a.emit(map[string]any{"position": posRaw, "orders": ordersRaw})
+	}
+	var p domain.Position
+	if err := json.Unmarshal(posRaw, &p); err != nil {
+		return fmt.Errorf("read position: %w", err)
+	}
+	var orders []domain.ExchangeOrder
+	if err := json.Unmarshal(ordersRaw, &orders); err != nil {
+		return fmt.Errorf("read orders: %w", err)
+	}
+	var out bytes.Buffer
+	renderPosition(&out, p, orders)
+	a.write(out.Bytes())
+	return nil
+}
+
+func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.ExchangeOrder) {
+	fmt.Fprintf(out, "Position %s\n", clean(p.ID))
+	fmt.Fprintf(out, "  status      %s (%s arbitrage)\n", p.Status, p.ArbitrageType)
+	fmt.Fprintf(out, "  symbol      %s\n", clean(p.Symbol))
+	fmt.Fprintf(out, "  requested   %s (%s), base quantity %s; step %d of %d\n",
+		p.RequestedSize, p.SizeType, dec(p.RequestedBaseQty), p.StepsCompleted, p.StepsTotal)
+	for _, leg := range []struct {
+		name, exchange, cred string
+		entry, qty, mark     decimal.Decimal
+		upnl, liq            decimal.Decimal
+		exit                 decimal.Decimal
+	}{
+		{"long", p.LongExchangeID, p.LongCredentialID, p.LongEntryPrice, p.LongFilledBaseQty, p.LongMarkPrice, p.LongUnrealizedPnL, p.LongLiquidationPrice, p.LongExitPrice},
+		{"short", p.ShortExchangeID, p.ShortCredentialID, p.ShortEntryPrice, p.ShortFilledBaseQty, p.ShortMarkPrice, p.ShortUnrealizedPnL, p.ShortLiquidationPrice, p.ShortExitPrice},
+	} {
+		fmt.Fprintf(out, "  %-11s %s, credential %s: filled %s base at %s, mark %s, exit %s, unrealized P&L %s, liquidation %s\n",
+			leg.name, clean(leg.exchange), clean(leg.cred), dec(leg.qty), dec(leg.entry), dec(leg.mark), dec(leg.exit), dec(leg.upnl), dec(leg.liq))
+	}
+	fmt.Fprintf(out, "  funding     %s (total paid and received as the venues report it; not net of fees)\n", dec(p.TotalFundingPnL))
+	fmt.Fprintf(out, "  fees        long %s + %s, short %s + %s (entry + close, as the orders report them)\n",
+		dec(p.LongEntryFees), dec(p.LongCloseFees), dec(p.ShortEntryFees), dec(p.ShortCloseFees))
+	if p.ArbitrageType == domain.ArbitrageTypeSpread {
+		fmt.Fprintf(out, "  spread      entry %s%%, target %s%%, stop-loss %s%%, max hold %ds\n",
+			dec(p.EntrySpreadPct), dec(p.TargetSpreadPct), dec(p.StopLossSpreadPct), p.MaxHoldDuration)
+	}
+	if p.StopReason != domain.StopReasonNone {
+		fmt.Fprintf(out, "  stopped     %s\n", clean(string(p.StopReason)))
+	}
+	if p.CloseReason != "" {
+		fmt.Fprintf(out, "  closed by   %s\n", clean(string(p.CloseReason)))
+	}
+	if p.ErrorMessage != "" {
+		fmt.Fprintf(out, "  error       %s\n", clean(p.ErrorMessage))
+	}
+	fmt.Fprintf(out, "  created     %s, opened %s, closed %s\n", ts(p.CreatedAt), tsPtr(p.OpenedAt), tsPtr(p.ClosedAt))
+
+	if len(orders) == 0 {
+		fmt.Fprintln(out, "Orders: none")
+		return
+	}
+	fmt.Fprintln(out, "Orders:")
+	tw := newTable(out)
+	tw.row("  CREATED\tLEG\tACTION\tSIDE\tEXCHANGE\tFILLED/REQUESTED (BASE)\tAVG PRICE\tFEE\tSTATUS")
+	for _, o := range orders {
+		tw.row("  %s\t%s\t%s\t%s\t%s\t%s/%s\t%s\t%s\t%s", ts(o.CreatedAt), clean(o.Leg), clean(o.Action),
+			o.Side, clean(o.ExchangeID), o.FilledBaseQty, o.RequestedBaseQty, dec(o.AveragePrice), dec(o.FeeCost), clean(o.Status))
+	}
+	tw.flush()
+}
+
+func (a *app) closePosition(ctx context.Context, args []string) error {
+	fs := a.flags("positions close", "gembo positions close ID", "Ask position-manager to close a position with reduce-only orders on both legs.\nThe position becomes closing; follow it with positions show.\n")
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := oneID("positions close", rest)
+	if err != nil {
+		return err
+	}
+	raw, err := a.requestClose(ctx, id)
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		return a.emit(raw)
+	}
+	var p domain.Position
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return fmt.Errorf("read position: %w", err)
+	}
+	a.printf("Close requested for position %s (now %s). It is closed when position-manager has closed both legs: gembo positions show %s\n",
+		clean(p.ID), p.Status, clean(p.ID))
+	return nil
+}
+
+func (a *app) requestClose(ctx context.Context, id string) (json.RawMessage, error) {
+	return a.call(ctx, http.MethodPost, positionPath(id, "/close"), nil, nil)
+}
+
+// activeStatuses are the statuses of a position that still holds exposure or a
+// request for it.
+var activeStatuses = []domain.PositionStatus{
+	domain.PositionStatusPending, domain.PositionStatusOpening, domain.PositionStatusOpen,
+	domain.PositionStatusPartiallyOpen, domain.PositionStatusClosing,
+}
