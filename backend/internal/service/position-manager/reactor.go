@@ -281,25 +281,12 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 		slog.String("closed_leg", closedLeg),
 	)
 
-	// Determine the remaining leg.
-	var (
-		remainSide domain.OrderSide // Buy to close short, Sell to close long
-		remainQty  decimal.Decimal
-	)
-
-	switch closedLeg {
-	case "long":
-		// Long was closed externally. Close the short by buying.
-		remainSide = domain.OrderSideBuy
-		remainQty = p.ShortFilledQty
-	case "short":
-		// Short was closed externally. Close the long by selling.
-		remainSide = domain.OrderSideSell
-		remainQty = p.LongFilledQty
-	default:
+	if closedLeg != "long" && closedLeg != "short" {
 		logger.Error("reactor: unknown closed leg")
 		return
 	}
+	remainLeg := otherLeg(closedLeg)
+	remainQty := legContracts(p, remainLeg)
 
 	if remainQty.IsZero() {
 		// Both legs are already closed — just update status.
@@ -307,77 +294,56 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 		return
 	}
 
-	remainLeg := "short"
-	if closedLeg == "short" {
-		remainLeg = "long"
-	}
 	// Refused, the position stays open: the other leg is still at the venue.
 	if err := t.guard.AllowReduce(ctx); err != nil {
 		t.recordRefusal(ctx, p, fmt.Sprintf("auto-close of the %s leg", remainLeg), err,
 			orderIntent(p, remainLeg, "close", remainQty))
 		return
 	}
+	// From here the position is closed only if the remaining leg is. Otherwise it
+	// stays, holding that leg alone, for an operator to close.
+	keep := func(cause error) {
+		emptyOut(p, closedLeg)
+		cause = fmt.Errorf("auto-close of the %s leg, after the %s leg was closed at the venue: %w", remainLeg, closedLeg, cause)
+		logger.Error("reactor: auto-close failed", "error", cause)
+		_ = t.keepOpen(ctx, p, cause)
+	}
 	exch, err := t.tradingExchangeForLeg(ctx, p, remainLeg)
 	if err != nil {
-		logger.Error("reactor: get remaining exchange", "error", err)
-		t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger)
+		keep(fmt.Errorf("%s exchange: %w", remainLeg, err))
 		return
 	}
 
-	// Place market order to close remaining leg. Its record is stored first, with
-	// its client order ID (issue #67).
+	l := &closeLeg{name: remainLeg, exch: exch, record: orderIntent(p, remainLeg, "close", remainQty)}
+	// Stored with its client order ID before it is sent (issue #67): an order that
+	// cannot be asked for afterwards is not sent.
+	if err := t.storeOrder(ctx, &l.record); err != nil {
+		keep(fmt.Errorf("create auto-close order record: %w", err))
+		return
+	}
 	logger.Info("reactor: placing auto-close order",
 		"exchange", exch.ID(),
-		"side", remainSide,
-		"amount_contracts", remainQty.InexactFloat64(),
+		"side", l.record.Side,
+		"amount_contracts", remainQty,
 	)
+	t.sendClose(ctx, p, l)
 
-	rec := orderIntent(p, remainLeg, "close", remainQty)
-	rec.RequestedBaseQty = legBaseQty(p, remainLeg)
-	order, err := t.sendRecorded(ctx, exch, rec, true)
-	if err != nil {
-		// The order may exist and the venue could not be asked: the position is not
-		// closed, nor is the order sent again. The next start asks.
-		if isUnknown(err) {
-			logger.Error("reactor: auto-close order result unknown", "error", err)
-			p.ErrorMessage = fmt.Sprintf("auto-close %s leg: %v", closedLeg, err)
-			t.persistAndPublish(ctx, p)
-			return
-		}
-		// If the reduce-only order was rejected because the position is already
-		// closed on the exchange, this is expected (e.g. collector was down when
-		// it happened). Log at info level and close cleanly without an error.
-		if isPositionAlreadyClosed(err) {
-			logger.Info("reactor: remaining leg already closed on exchange, nothing to reduce",
-				"exchange", exch.ID(),
-			)
-			t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger)
-			return
-		}
-
-		logger.Error("reactor: auto-close order failed", "error", err)
-		// Still mark position as closed with error.
-		p.ErrorMessage = fmt.Sprintf("auto-close %s leg failed: %s", closedLeg, err)
-		t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger)
+	switch {
+	case l.fill != nil:
+		t.recordRealized(ctx, p, remainLeg, legEntryPrice(p, remainLeg), l.fill)
+		recordExit(p, remainLeg, l.fill)
+	case l.record.FilledQty.IsPositive(): // filled in part, then failed
+		t.recordRealized(ctx, p, remainLeg, legEntryPrice(p, remainLeg), &l.record)
+	}
+	if l.err != nil {
+		takeOffFilled(p, l)
+		// An order whose result is unknown is not sent again, nor is the position
+		// closed on it: it keeps the remaining leg, and the closed leg is off it, so
+		// that the reactor does not close again. The next start asks the venue
+		// (issue #67).
+		keep(l.err)
 		return
 	}
-
-	// Update exit prices.
-	switch closedLeg {
-	case "long":
-		p.ShortExitPrice = order.AveragePrice
-		p.ShortCloseFees = order.FeeCost
-	case "short":
-		p.LongExitPrice = order.AveragePrice
-		p.LongCloseFees = order.FeeCost
-	}
-
-	logger.Info("reactor: auto-close order placed",
-		"order_id", order.ExchangeOrderID,
-		"avg_price", order.AveragePrice,
-		"filled_qty", order.FilledQty,
-	)
-	t.recordRealized(ctx, p, remainLeg, legEntryPrice(p, remainLeg), t.fillOf(ctx, exch, p.Symbol, order))
 
 	t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger)
 }
@@ -418,6 +384,19 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 		originalQty = p.LongFilledQty
 	case "short":
 		originalQty = p.ShortFilledQty
+	}
+
+	// The other leg holds nothing: there is nothing to send, only to record.
+	if otherFilledQty.IsZero() {
+		base := contractsToBaseQty(remainingContracts, legContractSize(p, changedLeg))
+		if changedLeg == "long" {
+			p.LongFilledQty, p.LongFilledBaseQty = remainingContracts, base
+		} else {
+			p.ShortFilledQty, p.ShortFilledBaseQty = remainingContracts, base
+		}
+		p.Status = domain.PositionStatusPartiallyOpen
+		t.persistAndPublish(ctx, p)
+		return
 	}
 
 	exch, err := t.tradingExchangeForLeg(ctx, p, otherLeg(changedLeg))
@@ -542,6 +521,7 @@ func (t *Trader) closePosition(ctx context.Context, p *domain.Position, reason d
 	p.Status = domain.PositionStatusClosed
 	p.ClosedAt = &now
 	p.CloseReason = reason
+	clearCloseFailure(p)
 	clearGuardNote(p)
 
 	// Compute final funding P&L.

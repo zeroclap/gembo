@@ -43,7 +43,7 @@ before its arguments: `gembo -json positions list -status open`.
 | Command | What it does |
 |---|---|
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
-| `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). |
+| `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it. |
 | `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
 | `positions show ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
@@ -71,10 +71,19 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002
 - It asks `Create this position? [y/N]` on stderr. Only `y` or `yes` goes
   ahead: an empty answer or a closed stdin does not. `-yes` skips the question.
 - A preflight that refuses creates nothing.
-- It says when nothing will be sent: the guard's mode is `off` or `dry_run`,
-  the kill switch is on, a cap is not set, or `position-manager` has not
-  published its settings. The position is still created in those cases, and
-  `position-manager` records the refusal on it (`positions show`).
+- It says when nothing will be sent. When `position-manager` would refuse the
+  open outright (the kill switch is on, the mode is `off`, or a cap is not set)
+  it creates nothing and exits 1. In `dry_run`, and when the guard cannot be
+  read or `position-manager` has not published its settings, the position is
+  created and `position-manager` decides.
+
+### What a dry run shows
+
+In `dry_run` an open ends `failed`: `positions show` gives `order guard refused
+(dry_run)` as its error and lists the orders that would have been sent with
+status `dry_run`. It never becomes `open`, so a dry run cannot rehearse `close`
+or `flatten` on what it opened. (`stop_reason` `order_guard` is something else:
+a stepped open that the guard stopped at one of its portions.)
 
 ### Close and flatten
 
@@ -82,11 +91,43 @@ A close is a request: the position becomes `closing`, and it is closed when
 `position-manager` has closed both legs. Watch it with `positions show` or
 `positions list -status open,partially_open,closing`.
 
+The kill switch never holds a close back, but the guard's mode does. In `off`
+or `dry_run` both commands still ask (`dry_run` records the orders), say that
+nothing will be sent, and exit 1. When the mode cannot be told they warn and
+carry on.
+
 `flatten` lists what it will close, asks, then requests each close and goes on
 if one fails. A position that is still `pending` or `opening` cannot be closed
 yet: it is reported, and `flatten` exits 1 so that a script does not take
 "requested" for "flat". `flatten` does not halt. Run `halt` first to stop new
 opens.
+
+### A close that fails
+
+A close that `position-manager` cannot complete leaves the position `open` or
+`partially_open`, not `failed`, with `close failed: ...` as its error. What a
+leg's order filled is taken off that leg; the rest still counts against the
+caps and `flatten` still lists it. Nothing sends it again by itself, the spread
+monitor included: once the cause is gone, run `positions close` or `flatten`.
+An order whose result is unknown takes nothing off (issue #67), so check the
+venue.
+
+The same goes for the two other ways a leg can be left behind:
+
+- **An auto-close that fails.** One leg is gone at its venue and the order for
+  the other did not complete. The position holds that leg alone.
+- **An open that is not undone.** The rollback of a failed open or step did not
+  complete, or a venue could not say what it holds. The error starts with
+  `open failed and was not undone:`, and a leg the venue could not be asked
+  about is recorded as holding what was ordered.
+
+No order is sent for a leg recorded as empty. If its venue turns out to hold
+something there, the close says so and the position stays until it is closed at
+the venue.
+
+A position left `opening` by a restart, whose venue cannot be reached at the
+next start, stays `opening`. It counts against the caps, cannot be closed from
+here, and is looked at again at each start.
 
 ### A close that does not finish
 
@@ -126,5 +167,5 @@ was already `closing`.
 | | |
 |---|---|
 | 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`. |
+| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`. |
 | 2 | The command line is wrong. Nothing was sent. |

@@ -21,6 +21,7 @@ func closingAPI(t *testing.T, ps ...domain.Position) *fakeAPI {
 	t.Helper()
 	f := newFakeAPI(t)
 	f.onData("GET /v1/positions", http.StatusOK, ps)
+	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
 	return f
 }
 

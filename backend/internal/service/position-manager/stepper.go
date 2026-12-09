@@ -126,6 +126,10 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		// Set when a step's order may exist and the venue could not be asked
 		// (issue #67): nothing is rolled back or finalized on it.
 		unknownErr error
+
+		// What a step that failed left behind, and why.
+		left    []legFill
+		stepErr error
 	)
 
 	for step := range p.StepsTotal {
@@ -197,33 +201,15 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		}
 
 		// Create order records for this step.
-		longOrder := &domain.ExchangeOrder{
-			UserID:     p.UserID,
-			PositionID: p.ID,
-			ExchangeID: p.LongExchangeID,
-			Symbol:     p.Symbol,
-			Side:       domain.OrderSideBuy,
-			Leg:        "long",
-			Action:     "open",
-			Status:     "pending",
-		}
-		shortOrder := &domain.ExchangeOrder{
-			UserID:     p.UserID,
-			PositionID: p.ID,
-			ExchangeID: p.ShortExchangeID,
-			Symbol:     p.Symbol,
-			Side:       domain.OrderSideSell,
-			Leg:        "short",
-			Action:     "open",
-			Status:     "pending",
-		}
+		longOrder := orderIntent(p, "long", "open", longStepContracts)
+		shortOrder := orderIntent(p, "short", "open", shortStepContracts)
 
-		if err := t.storeOrder(ctx, longOrder); err != nil {
+		if err := t.storeOrder(ctx, &longOrder); err != nil {
 			p.StopReason = domain.StopReasonStepFailed
 			t.logger.Error("stepped execution: create long order record", "position_id", p.ID, "step", stepNum, "error", err)
 			break
 		}
-		if err := t.storeOrder(ctx, shortOrder); err != nil {
+		if err := t.storeOrder(ctx, &shortOrder); err != nil {
 			p.StopReason = domain.StopReasonStepFailed
 			t.logger.Error("stepped execution: create short order record", "position_id", p.ID, "step", stepNum, "error", err)
 			break
@@ -247,7 +233,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 				longStepContracts,
 				stepBaseQty,
 				longContractSize,
-				longOrder,
+				&longOrder,
 			)
 			longRes = orderResult{order: filled, err: err}
 			return nil
@@ -262,7 +248,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 				shortStepContracts,
 				stepBaseQty,
 				shortContractSize,
-				shortOrder,
+				&shortOrder,
 			)
 			shortRes = orderResult{order: filled, err: err}
 			return nil
@@ -274,12 +260,15 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 			// An order that may exist is not rolled back around: the other leg may be
 			// its pair, and the position is left for the next start to look at.
 			if isUnknown(longRes.err) || isUnknown(shortRes.err) {
-				unknownErr = fmt.Errorf("step %d: %w", stepNum, buildOpenError(longRes.err, shortRes.err))
+				unknownErr = fmt.Errorf("step %d: %w", stepNum, buildLegError(longRes.err, shortRes.err))
 				p.StopReason = domain.StopReasonStepFailed
 				break
 			}
 			// Step failed. Rollback this step's fills if needed.
-			t.attemptRollback(ctx, p, longExch, shortExch, longRes.order, shortRes.order)
+			var undoErr error
+			left, undoErr = t.attemptRollback(ctx, p,
+				&openLeg{exch: longExch, order: &longOrder}, &openLeg{exch: shortExch, order: &shortOrder})
+			stepErr = inOneLine(fmt.Errorf("step %d: %w", stepNum, buildLegError(longRes.err, shortRes.err)), undoErr)
 			p.StopReason = domain.StopReasonStepFailed
 			t.logger.Error("stepped execution: step failed",
 				"position_id", p.ID,
@@ -340,6 +329,9 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 	}
 
 	// Finalize the position based on how many steps completed.
+	if len(left) > 0 {
+		return t.keepHeld(ctx, p, left, stepErr)
+	}
 	if p.StepsCompleted == 0 {
 		if limitErr != nil {
 			return t.failPosition(ctx, p, limitErr)

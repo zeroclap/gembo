@@ -120,7 +120,9 @@ func (m *mockPositionStore) CreateOrder(_ context.Context, o *domain.ExchangeOrd
 			}
 		}
 	}
-	o.ID = fmt.Sprintf("order-%d", len(m.orders)+1)
+	if o.ID == "" {
+		o.ID = fmt.Sprintf("order-%d", len(m.orders)+1)
+	}
 	m.orders = append(m.orders, *o)
 	return nil
 }
