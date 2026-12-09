@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -149,19 +150,35 @@ type result struct {
 	stdout, stderr string
 }
 
-// run executes the CLI against the fake API, signed in with a token from the
-// environment, as a script is. The sign-in itself is tested in auth_test.go.
+// run executes the CLI against the fake API, signed in with a stored session.
+// The sign-in itself is tested in auth_test.go.
 func (f *fakeAPI) run(stdin string, args ...string) result {
-	return f.runEnv(stdin, map[string]string{envToken: testToken}, args...)
+	f.t.Helper()
+	return runCLI(f.t, stdin, map[string]string{envConfigDir: signedInDir(f.t, f.srv.URL)}, f.against(args...)...)
 }
 
-func (f *fakeAPI) runEnv(stdin string, env map[string]string, args ...string) result {
+// runSignedOut is run with no session.
+func (f *fakeAPI) runSignedOut(stdin string, args ...string) result {
 	f.t.Helper()
-	merged := map[string]string{envAPIURL: f.srv.URL}
-	for k, v := range env {
-		merged[k] = v
+	return runCLI(f.t, stdin, map[string]string{envConfigDir: f.t.TempDir()}, f.against(args...)...)
+}
+
+// against is a command line that names the fake API with -api. A later -api in
+// args wins.
+func (f *fakeAPI) against(args ...string) []string {
+	return append([]string{"-api", f.srv.URL}, args...)
+}
+
+// signedInDir is a config directory that holds a session for the API at address.
+func signedInDir(t *testing.T, address string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "config")
+	file := newSessionFile()
+	file.Sessions[mustParseURL(t, address)] = session{Email: testEmail, Token: testToken}
+	if err := (&sessionStore{dir: dir}).save(file); err != nil {
+		t.Fatal(err)
 	}
-	return runCLI(f.t, stdin, merged, args...)
+	return dir
 }
 
 func runCLI(t *testing.T, stdin string, env map[string]string, args ...string) result {

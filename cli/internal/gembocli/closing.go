@@ -89,7 +89,7 @@ func (a *app) explainRefusedClose(ctx context.Context, id string, refusal error)
 		return refusal
 	}
 	age := closingFor(p, now)
-	next := "Follow it with: gembo positions show " + clean(id)
+	next := "Follow it with: " + a.command("positions show "+clean(id))
 	if age.stale(staleAfterDefault) {
 		next = stuckAdvice
 	}

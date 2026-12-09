@@ -123,10 +123,10 @@ func (e *authEnv) setIssued(token string) {
 
 func (e *authEnv) run(stdin string, args ...string) result {
 	e.t.Helper()
-	env := map[string]string{envAPIURL: e.f.srv.URL, envConfigDir: e.dir}
+	env := map[string]string{envConfigDir: e.dir}
 	maps.Copy(env, e.env)
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), args, Process{
+	code := Run(context.Background(), e.f.against(args...), Process{
 		Stdin:        strings.NewReader(stdin),
 		Stdout:       &stdout,
 		Stderr:       &stderr,
@@ -434,14 +434,6 @@ func TestATokenThatStatesNoEndIsStoredAndUsed(t *testing.T) {
 	}
 }
 
-func TestLoginSaysWhenAnEnvironmentTokenStillWins(t *testing.T) {
-	e := newAuthEnv(t)
-	e.env[envToken] = "from-the-environment"
-	r := e.run(testPassword+"\n", "auth", "login", "-email", testEmail, "-password-stdin")
-	wantCode(t, r, 0)
-	mustContain(t, "stderr", r.stderr, envToken, "instead of this session")
-}
-
 func TestLoginJSONIsTheResultAndNotTheToken(t *testing.T) {
 	e := newAuthEnv(t)
 	r := e.run(testPassword+"\n", "-json", "auth", "login", "-email", testEmail, "-password-stdin")
@@ -464,10 +456,10 @@ func TestLoginNeedsAPlaceToKeepTheSessionBeforeItAsksForAnything(t *testing.T) {
 	// No config directory given, and none for the user: nowhere to keep it.
 	e := newAuthEnv(t)
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), []string{"auth", "login", "-email", testEmail, "-password-stdin"}, Process{
+	code := Run(context.Background(), e.f.against("auth", "login", "-email", testEmail, "-password-stdin"), Process{
 		Stdin:  strings.NewReader(testPassword + "\n"),
 		Stdout: &stdout, Stderr: &stderr,
-		Getenv: func(k string) string { return map[string]string{envAPIURL: e.f.srv.URL}[k] },
+		Getenv: func(string) string { return "" },
 	})
 	if code != 1 || !strings.Contains(stderr.String(), "no place to keep a session") {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
@@ -486,11 +478,11 @@ func TestTheSessionGoesInTheUserConfigDirectoryWhenNoneIsSet(t *testing.T) {
 	e := newAuthEnv(t)
 	userDir := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), []string{"auth", "login", "-email", testEmail, "-password-stdin"}, Process{
+	code := Run(context.Background(), e.f.against("auth", "login", "-email", testEmail, "-password-stdin"), Process{
 		Stdin:         strings.NewReader(testPassword + "\n"),
 		Stdout:        &stdout,
 		Stderr:        &stderr,
-		Getenv:        func(k string) string { return map[string]string{envAPIURL: e.f.srv.URL}[k] },
+		Getenv:        func(string) string { return "" },
 		UserConfigDir: func() (string, error) { return userDir, nil },
 		Now:           func() time.Time { return clock },
 	})
@@ -502,9 +494,9 @@ func TestTheSessionGoesInTheUserConfigDirectoryWhenNoneIsSet(t *testing.T) {
 	}
 
 	// A user with no config directory is told what to set.
-	code = Run(context.Background(), []string{"auth", "status"}, Process{
+	code = Run(context.Background(), e.f.against("auth", "status"), Process{
 		Stdout: &stdout, Stderr: &stderr,
-		Getenv:        func(k string) string { return map[string]string{envAPIURL: e.f.srv.URL}[k] },
+		Getenv:        func(string) string { return "" },
 		UserConfigDir: func() (string, error) { return "", errors.New("$HOME is not defined") },
 	})
 	if code != 1 || !strings.Contains(stderr.String(), envConfigDir) {
@@ -573,19 +565,6 @@ func TestWhenTheAPIRefusesAStoredSessionTheOperatorIsToldToSignInAgain(t *testin
 	mustNotContain(t, "stderr", r.stderr, e.token())
 }
 
-func TestWhenTheAPIRefusesTheEnvironmentTokenTheVariableIsNamed(t *testing.T) {
-	e := newAuthEnv(t)
-	e.env[envToken] = "stale-token"
-	e.f.on("GET /v1/positions", func(w http.ResponseWriter, _ *http.Request) {
-		fail(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
-	})
-
-	r := e.run("", "positions", "list")
-	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, "unauthorized", envToken)
-	mustNotContain(t, "stderr", r.stderr, "stale-token")
-}
-
 func TestAnotherErrorIsNotBlamedOnTheSignIn(t *testing.T) {
 	e := newAuthEnv(t)
 	e.login()
@@ -596,22 +575,6 @@ func TestAnotherErrorIsNotBlamedOnTheSignIn(t *testing.T) {
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "internal_error")
 	mustNotContain(t, "stderr", r.stderr, "auth login")
-}
-
-func TestTheEnvironmentTokenWinsOverAStoredSession(t *testing.T) {
-	e := newAuthEnv(t)
-	e.login()
-	e.env[envToken] = "script-token"
-
-	wantCode(t, e.run("", "positions", "list"), 0)
-	if got := e.f.askedFor("GET", "/v1/positions"); len(got) != 1 || got[0].Auth != "Bearer script-token" {
-		t.Fatalf("requests = %+v, want the environment's token", got)
-	}
-
-	// It wins even over a stored session that has ended: a script is not signed
-	// in as whoever last used the machine.
-	e.now = clock.Add(48 * time.Hour)
-	wantCode(t, e.run("", "positions", "list"), 0)
 }
 
 func TestTheOldSignInVariablesAreNotReadAndTheErrorSaysSo(t *testing.T) {
@@ -625,18 +588,6 @@ func TestTheOldSignInVariablesAreNotReadAndTheErrorSaysSo(t *testing.T) {
 	mustNotContain(t, "stderr", r.stderr, testPassword)
 	// Not even a login: the password in the environment is not used at all.
 	e.nothingSent()
-}
-
-func TestTheLoginCommandNamesThisAPIOnlyWhenItIsNotTheDefault(t *testing.T) {
-	dir := t.TempDir()
-	r := runCLI(t, "", map[string]string{envConfigDir: dir}, "positions", "list")
-	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, `run "gembo auth login"`)
-	mustNotContain(t, "stderr", r.stderr, "-api")
-
-	r = runCLI(t, "", map[string]string{envConfigDir: dir, envAPIURL: "https://gembo.example.com/"}, "positions", "list")
-	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, `run "gembo -api https://gembo.example.com auth login"`)
 }
 
 // A sessions file that others can read is not used, and the token is not shown.
@@ -675,7 +626,7 @@ func TestStatusSaysWhoIsSignedInUntilWhenAndAsksTheAPI(t *testing.T) {
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout,
 		"API         "+e.key(),
-		"Signed in   yes, as "+testEmail+" (stored session)",
+		"Signed in   yes, as "+testEmail+"",
 		"Ends        2026-12-10T10:00:00Z (in 23h 0m)",
 		"Can resume  yes")
 	mustNotContain(t, "output", r.stdout+r.stderr, e.token())
@@ -726,19 +677,6 @@ func TestStatusSaysWhenItCouldNotAskTheAPI(t *testing.T) {
 	mustContain(t, "stdout", r.stdout, "Signed in   NO: could not ask the API")
 }
 
-func TestStatusOfAnEnvironmentToken(t *testing.T) {
-	e := newAuthEnv(t)
-	e.env[envToken] = e.token()
-	r := e.run("", "auth", "status")
-	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "Signed in   yes, as "+testEmail+" ("+envToken+")", "Ends        2026-12-10T10:00:00Z")
-
-	e.env[envToken] = "not-the-one"
-	r = e.run("", "auth", "status")
-	wantCode(t, r, 1)
-	mustContain(t, "stdout", r.stdout, "does not accept the token in "+envToken)
-}
-
 func TestStatusListsTheSessionsOfOtherAPIs(t *testing.T) {
 	e := newAuthEnv(t)
 	e.login()
@@ -766,7 +704,6 @@ func TestStatusJSON(t *testing.T) {
 	var out struct {
 		API       string                 `json:"api"`
 		SignedIn  bool                   `json:"signed_in"`
-		Source    string                 `json:"source"`
 		Email     string                 `json:"email"`
 		ExpiresAt time.Time              `json:"expires_at"`
 		CanResume *bool                  `json:"can_resume"`
@@ -776,7 +713,7 @@ func TestStatusJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, r.stdout)
 	}
-	if out.API != e.key() || !out.SignedIn || out.Source != "session" || out.Email != testEmail || out.CanResume == nil || !*out.CanResume ||
+	if out.API != e.key() || !out.SignedIn || out.Email != testEmail || out.CanResume == nil || !*out.CanResume ||
 		!out.ExpiresAt.Equal(clock.Add(24*time.Hour)) || out.Problem != "" || len(out.Others) != 1 || out.Others[0].API != "https://gembo.example.com" {
 		t.Fatalf("status -json = %+v", out)
 	}
@@ -822,11 +759,13 @@ func TestLogoutEndsTheTokenAtTheAPIAndThenForgetsIt(t *testing.T) {
 	}
 
 	// A copy of the token is dead: the API no longer accepts it.
-	e.env[envToken] = token
+	e.seed(e.key(), session{Email: testEmail, Token: token})
 	r = e.run("", "auth", "status")
 	wantCode(t, r, 1)
-	mustContain(t, "stdout", r.stdout, "does not accept the token in "+envToken)
-	delete(e.env, envToken)
+	mustContain(t, "stdout", r.stdout, "does not accept the stored session")
+	if err := os.Remove(e.store().path()); err != nil {
+		t.Fatal(err)
+	}
 
 	r = e.run("", "positions", "list")
 	wantCode(t, r, 1)
@@ -1037,23 +976,6 @@ func TestLogoutAllRemovesAFileThatCannotBeRead(t *testing.T) {
 	mustContain(t, "stdout", r.stdout, "Removed the sessions file")
 	e.noSessionFile()
 	e.nothingSent()
-}
-
-// The token in GEMBO_TOKEN is the script's and is never sent to be ended: the
-// session that is forgotten is the stored one.
-func TestLogoutSaysWhenAnEnvironmentTokenStillSignsInAndSendsOnlyTheStoredOne(t *testing.T) {
-	e := newAuthEnv(t)
-	e.login()
-	stored := e.token()
-	e.env[envToken] = "script-token"
-
-	r := e.run("", "auth", "logout")
-	wantCode(t, r, 0)
-	mustContain(t, "stderr", r.stderr, envToken, "still signs this shell in")
-	asked := e.f.askedFor(http.MethodPost, "/v1/auth/logout")
-	if len(asked) != 1 || asked[0].Auth != "Bearer "+stored {
-		t.Fatalf("logout requests = %+v, want one with the stored token and not %s", asked, envToken)
-	}
 }
 
 func TestLogoutJSON(t *testing.T) {

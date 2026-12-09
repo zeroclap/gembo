@@ -14,8 +14,8 @@ import (
 )
 
 // "gembo auth" signs in once and keeps the session (issue #108), the way gcloud
-// and gh do. Every other command then finds its token without being told: see
-// resolve for the order.
+// and gh do. Every other command then uses the session stored for the API it
+// goes to.
 
 const authUsage = `Usage:
   gembo auth login [-email EMAIL] [-password-stdin]  sign in to the API and keep the session
@@ -46,41 +46,34 @@ func (a *app) auth(ctx context.Context, args []string) error {
 	return usagef("unknown auth subcommand %q\n\n%s", sub, authUsage)
 }
 
-// credSource is where a run's token comes from.
-type credSource string
-
-const (
-	sourceNone    credSource = "none"
-	sourceEnv     credSource = "environment"
-	sourceSession credSource = "session"
-)
-
-// credential is how a run signs in to one API.
-type credential struct {
-	source  credSource
-	token   string
-	session session // the stored one, when source is sourceSession
-}
-
-// store is the sessions directory, or nil when this process has nowhere to keep
-// one (a test or an embedder that gave no config directory).
-func (a *app) store() (*sessionStore, error) {
+// configDir is where gembo keeps its files, or "" when this process has
+// nowhere to keep them (a test or an embedder that gave no config directory).
+func (a *app) configDir() (string, error) {
 	if dir := strings.TrimSpace(a.p.Getenv(envConfigDir)); dir != "" {
 		// A relative path would keep a token in whatever directory this ran in,
 		// a repository's say.
 		if !filepath.IsAbs(dir) {
-			return nil, fmt.Errorf("%s must be an absolute path, not %q", envConfigDir, dir)
+			return "", fmt.Errorf("%s must be an absolute path, not %q", envConfigDir, dir)
 		}
-		return &sessionStore{dir: dir}, nil
+		return dir, nil
 	}
 	if a.p.UserConfigDir == nil {
-		return nil, nil
+		return "", nil
 	}
 	base, err := a.p.UserConfigDir()
 	if err != nil {
-		return nil, fmt.Errorf("find a place to keep sessions (set %s to one): %w", envConfigDir, err)
+		return "", fmt.Errorf("find a place to keep gembo's files (set %s to one): %w", envConfigDir, err)
 	}
-	return &sessionStore{dir: filepath.Join(base, "gembo")}, nil
+	return filepath.Join(base, "gembo"), nil
+}
+
+// store is the sessions directory, or nil when there is none.
+func (a *app) store() (*sessionStore, error) {
+	dir, err := a.configDir()
+	if err != nil || dir == "" {
+		return nil, err
+	}
+	return &sessionStore{dir: dir}, nil
 }
 
 // mustStore is store for a command that cannot work without one.
@@ -95,49 +88,25 @@ func (a *app) mustStore() (*sessionStore, error) {
 	return s, nil
 }
 
-// resolve finds how this run signs in to the API at base, in this order:
-//
-//  1. GEMBO_TOKEN, a token the API issued: for scripts and CI, as GH_TOKEN is
-//     for gh. It wins so that a script is never signed in as someone else.
-//  2. The session "gembo auth login" stored for this API's address.
-//
-// It does not judge whether the token still works: an expired session is
-// returned as it is, and callers decide what that means.
-func (a *app) resolve(base *url.URL) (credential, error) {
-	if token := strings.TrimSpace(a.p.Getenv(envToken)); token != "" {
-		return credential{source: sourceEnv, token: token}, nil
-	}
+// storedSession is the session "gembo auth login" kept for the API at base, and
+// whether there is one. It does not judge whether the token still works: an
+// ended session is returned as it is, and callers decide what that means.
+func (a *app) storedSession(base *url.URL) (session, bool, error) {
 	store, err := a.store()
-	if err != nil {
-		return credential{}, err
-	}
-	if store == nil {
-		return credential{source: sourceNone}, nil
+	if err != nil || store == nil {
+		return session{}, false, err
 	}
 	file, err := store.load()
 	if err != nil {
-		return credential{}, err
+		return session{}, false, err
 	}
 	s, ok := file.Sessions[sessionKey(base)]
-	if !ok || s.Token == "" {
-		return credential{source: sourceNone}, nil
-	}
-	return credential{source: sourceSession, token: s.Token, session: s}, nil
+	return s, ok && s.Token != "", nil
 }
 
-// loginCommand is the command that signs in to the API at base, for an error
-// to tell the operator.
-func loginCommand(base *url.URL) string {
-	key := sessionKey(base)
-	if key == defaultAPIURL {
-		return "gembo auth login"
-	}
-	return "gembo -api " + clean(key) + " auth login"
-}
-
-// notSignedIn is the error of a run that has no token.
-func (a *app) notSignedIn(base *url.URL) error {
-	msg := fmt.Sprintf("not signed in to %s: run %q, or set %s", sessionKey(base), loginCommand(base), envToken)
+// notSignedIn is the error of a run that has no session.
+func (a *app) notSignedIn() error {
+	msg := fmt.Sprintf("not signed in to %s: run %q", a.target, a.command("auth login"))
 	if a.p.Getenv(legacyEnvEmail) != "" || a.p.Getenv(legacyEnvPassword) != "" {
 		msg += fmt.Sprintf("\n(%s and %s are no longer read: sign in with \"gembo auth login\")", legacyEnvEmail, legacyEnvPassword)
 	}
@@ -146,8 +115,8 @@ func (a *app) notSignedIn(base *url.URL) error {
 
 // sessionEnded is the error of a stored session whose token says it is dead.
 // Nothing is sent with it.
-func (a *app) sessionEnded(base *url.URL, s session) error {
-	return fmt.Errorf("the session for %s ended %s (%s): run %q", sessionKey(base), ts(s.ExpiresAt), relTime(s.ExpiresAt, a.now()), loginCommand(base))
+func (a *app) sessionEnded(s session) error {
+	return fmt.Errorf("the session for %s ended %s (%s): run %q", a.target, ts(s.ExpiresAt), relTime(s.ExpiresAt, a.now()), a.command("auth login"))
 }
 
 // withSignInHint tells the operator what to do about a 401, which is the API
@@ -157,13 +126,7 @@ func (a *app) withSignInHint(err error) error {
 	if a.client == nil || !errors.As(err, &ae) || ae.Status != http.StatusUnauthorized {
 		return err
 	}
-	switch a.cred.source {
-	case sourceSession:
-		return fmt.Errorf("%w\nthe API does not accept the stored session: run %q", err, loginCommand(a.client.base))
-	case sourceEnv:
-		return fmt.Errorf("%w\nthe API does not accept the token in %s", err, envToken)
-	}
-	return err
+	return fmt.Errorf("%w\nthe API does not accept the stored session: run %q", err, a.command("auth login"))
 }
 
 // relTime says how far t is from now: "in 23h 59m" or "2h 5m ago".
@@ -198,7 +161,7 @@ every other command to use. The password is asked for without echo, and is
 sent only to the API. The API's token lasts 24 hours: sign in again after it.
 
 For a script, -email and -password-stdin take them without a terminal:
-  printf '%s\n' "$PASSWORD" | gembo auth login -email me@example.com -password-stdin
+  printf '%s\n' "$PASSWORD" | gembo -api prod auth login -email me@example.com -password-stdin
 `
 
 type loginResult struct {
@@ -225,7 +188,7 @@ func (a *app) authLogin(ctx context.Context, args []string) error {
 	}
 	// Everything that can fail without the operator's password fails before it
 	// is asked for.
-	base, err := parseAPIURL(a.apiURL)
+	t, err := a.chooseAPI()
 	if err != nil {
 		return err
 	}
@@ -237,11 +200,13 @@ func (a *app) authLogin(ctx context.Context, args []string) error {
 		return err
 	}
 
+	// The operator knows where the password goes before typing it.
+	a.eprintf("Signing in to %s\n", t)
 	email, password, err := a.loginCredentials(email, passwordStdin)
 	if err != nil {
 		return err
 	}
-	c := newClient(base, a.timeout)
+	c := newClient(t.base, a.timeout)
 	if err := c.login(ctx, email, password); err != nil {
 		return err
 	}
@@ -262,22 +227,19 @@ func (a *app) authLogin(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	file.Sessions[sessionKey(base)] = s
+	file.Sessions[t.address()] = s
 	if err := store.save(file); err != nil {
 		return err
 	}
 
 	if a.asJSON {
-		return a.emit(loginResult{API: sessionKey(base), Email: email, ExpiresAt: s.ExpiresAt})
+		return a.emit(loginResult{API: t.address(), Email: email, ExpiresAt: s.ExpiresAt})
 	}
-	a.printf("Signed in to %s as %s.\n", sessionKey(base), clean(email))
+	a.printf("Signed in to %s as %s.\n", t, clean(email))
 	if s.ExpiresAt.IsZero() {
 		a.println("The token states no end: sign in again when the API stops accepting it.")
 	} else {
 		a.printf("The session ends %s (%s): sign in again then.\n", ts(s.ExpiresAt), relTime(s.ExpiresAt, now))
-	}
-	if strings.TrimSpace(a.p.Getenv(envToken)) != "" {
-		a.eprintf("note: %s is set in this environment and is used instead of this session: unset it to use the session\n", envToken)
 	}
 	return nil
 }
@@ -336,9 +298,13 @@ func (a *app) readLine() (string, error) {
 
 // authReport is what "auth status" says about the API in use.
 type authReport struct {
-	API       string         `json:"api"`
+	API string `json:"api"`
+	// Name is the name the API was chosen by, if it was.
+	Name     string   `json:"name,omitempty"`
+	ChosenBy chosenBy `json:"chosen_by"`
+	// Current is the stored current API, whether or not this run uses it.
+	Current   *apiRef        `json:"current_api,omitempty"`
 	SignedIn  bool           `json:"signed_in"`
-	Source    credSource     `json:"source"`
 	Email     string         `json:"email,omitempty"`
 	ExpiresAt time.Time      `json:"expires_at,omitzero"`
 	CanResume *bool          `json:"can_resume,omitempty"`
@@ -355,7 +321,7 @@ type otherSession struct {
 }
 
 func (a *app) authStatus(ctx context.Context, args []string) error {
-	fs := a.flags("auth status", "gembo auth status", "Show who is signed in to the API this run would use, and until when, and ask\nthe API whether it still accepts the session. Exits 1 unless it does.\n")
+	fs := a.flags("auth status", "gembo auth status", "Show the API this run would use and how it was chosen, the current API, who is\nsigned in and until when, and ask the API whether it still accepts the session.\nExits 1 unless it does.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -363,33 +329,33 @@ func (a *app) authStatus(ctx context.Context, args []string) error {
 	if len(rest) != 0 {
 		return usagef("auth status takes no arguments, got %q", rest[0])
 	}
-	base, err := parseAPIURL(a.apiURL)
+	t, err := a.chooseAPI()
 	if err != nil {
 		return err
 	}
-	cred, err := a.resolve(base)
+	s, stored, err := a.storedSession(t.base)
 	if err != nil {
 		return err
 	}
 	now := a.now()
-	rep := authReport{API: sessionKey(base), Source: cred.source}
-	if exp, ok := tokenExpiry(cred.token); ok {
-		rep.ExpiresAt = exp
+	rep := authReport{API: t.address(), Name: t.name, ChosenBy: t.by}
+	if file, err := a.config(); err != nil {
+		a.eprintf("gembo: warning: the current API cannot be told: %s\n", clean(err.Error()))
+	} else if file.Current != "" {
+		rep.Current = &apiRef{Name: file.Current, Address: file.APIs[file.Current].URL}
 	}
 
 	switch {
-	case cred.source == sourceNone:
-		rep.Problem = fmt.Sprintf("not signed in: run %q", loginCommand(base))
-	case cred.source == sourceSession && cred.session.expired(now):
-		rep.Email, rep.ExpiresAt = cred.session.Email, cred.session.ExpiresAt
-		rep.Problem = fmt.Sprintf("the session ended %s (%s): run %q", ts(rep.ExpiresAt), relTime(rep.ExpiresAt, now), loginCommand(base))
+	case !stored:
+		rep.Problem = fmt.Sprintf("not signed in: run %q", a.command("auth login"))
+	case s.expired(now):
+		rep.Email, rep.ExpiresAt = s.Email, s.ExpiresAt
+		rep.Problem = fmt.Sprintf("the session ended %s (%s): run %q", ts(rep.ExpiresAt), relTime(rep.ExpiresAt, now), a.command("auth login"))
 	default:
-		if cred.source == sourceSession {
-			rep.Email, rep.ExpiresAt = cred.session.Email, cred.session.ExpiresAt
-		}
-		a.checkWithAPI(ctx, base, cred, &rep)
+		rep.Email, rep.ExpiresAt = s.Email, s.ExpiresAt
+		a.checkWithAPI(ctx, s.Token, &rep)
 	}
-	rep.Others = a.otherSessions(base, now)
+	rep.Others = a.otherSessions(t.base, now)
 
 	if a.asJSON {
 		if err := a.emit(rep); err != nil {
@@ -407,20 +373,16 @@ func (a *app) authStatus(ctx context.Context, args []string) error {
 // checkWithAPI asks the API whether it accepts the token, with a request that
 // reads the signed-in user and nothing else. The answer is the API's: a token
 // can look fine here and still be refused, after its signing key was changed.
-func (a *app) checkWithAPI(ctx context.Context, base *url.URL, cred credential, rep *authReport) {
-	c := newClient(base, a.timeout)
-	c.token = cred.token
+func (a *app) checkWithAPI(ctx context.Context, token string, rep *authReport) {
+	c := newClient(a.target.base, a.timeout)
+	c.token = token
 	raw, err := c.call(ctx, http.MethodGet, "/v1/account", nil, nil)
 	var ae *APIError
 	switch {
 	case errors.As(err, &ae) && ae.Status == http.StatusUnauthorized:
 		// The API's own words say why: an ended or wrongly signed token, or an
 		// account that is gone.
-		if cred.source == sourceEnv {
-			rep.Problem = fmt.Sprintf("the API does not accept the token in %s (%s)", envToken, clean(ae.Message))
-		} else {
-			rep.Problem = fmt.Sprintf("the API does not accept the stored session (%s): run %q", clean(ae.Message), loginCommand(base))
-		}
+		rep.Problem = fmt.Sprintf("the API does not accept the stored session (%s): run %q", clean(ae.Message), a.command("auth login"))
 		return
 	case err != nil:
 		rep.Problem = fmt.Sprintf("could not ask the API whether it accepts the session: %s", clean(err.Error()))
@@ -461,13 +423,14 @@ func (a *app) otherSessions(base *url.URL, now time.Time) []otherSession {
 
 func (a *app) renderStatus(rep authReport, now time.Time) {
 	var buf strings.Builder
-	fmt.Fprintf(&buf, "API         %s\n", rep.API)
+	fmt.Fprintf(&buf, "API         %s\n", describeAPI(rep.Name, rep.API))
+	fmt.Fprintf(&buf, "Chosen by   %s\n", howChosen(rep.ChosenBy))
+	// When the run uses the current API the two lines above have said it.
+	if rep.Current != nil && rep.ChosenBy != byCurrent {
+		fmt.Fprintf(&buf, "Current API %s\n", describeAPI(rep.Current.Name, rep.Current.Address))
+	}
 	if rep.SignedIn {
-		how := "stored session"
-		if rep.Source == sourceEnv {
-			how = envToken
-		}
-		fmt.Fprintf(&buf, "Signed in   yes, as %s (%s)\n", clean(rep.Email), how)
+		fmt.Fprintf(&buf, "Signed in   yes, as %s\n", clean(rep.Email))
 		if rep.ExpiresAt.IsZero() {
 			fmt.Fprintf(&buf, "Ends        not stated by the token\n")
 		} else {
@@ -494,6 +457,14 @@ func (a *app) renderStatus(rep authReport, now time.Time) {
 		}
 	}
 	a.print(buf.String())
+}
+
+// howChosen says why this run goes to the API it does.
+func howChosen(by chosenBy) string {
+	if by == byFlag {
+		return "-api"
+	}
+	return `it is the current API ("gembo api use")`
 }
 
 // ---- logout ----
@@ -564,9 +535,13 @@ func (a *app) authLogout(ctx context.Context, args []string) error {
 	if len(rest) != 0 {
 		return usagef("auth logout takes no arguments, got %q", rest[0])
 	}
-	base, err := parseAPIURL(a.apiURL)
-	if err != nil {
-		return err
+	// -all is every session, so it chooses no API: nothing about the config file
+	// can stand in the way of signing out.
+	var t *apiTarget
+	if !all {
+		if t, err = a.chooseAPI(); err != nil {
+			return err
+		}
 	}
 	store, err := a.mustStore()
 	if err != nil {
@@ -586,8 +561,8 @@ func (a *app) authLogout(ctx context.Context, args []string) error {
 		}
 		slices.Sort(keys)
 	case loadErr == nil:
-		if _, ok := file.Sessions[sessionKey(base)]; ok {
-			keys = []string{sessionKey(base)}
+		if _, ok := file.Sessions[t.address()]; ok {
+			keys = []string{t.address()}
 		}
 	case all:
 		// Getting out must not depend on the file being whole.
@@ -632,10 +607,7 @@ func (a *app) authLogout(ctx context.Context, args []string) error {
 			return err
 		}
 	} else {
-		a.renderLogout(outcomes, all, base, unreadable)
-	}
-	if strings.TrimSpace(a.p.Getenv(envToken)) != "" {
-		a.eprintf("note: %s is set in this environment and still signs this shell in\n", envToken)
+		a.renderLogout(outcomes, all, unreadable)
 	}
 	if failed {
 		return errReported
@@ -697,7 +669,7 @@ func (a *app) endToken(ctx context.Context, key string, s session, everywhere bo
 	return out
 }
 
-func (a *app) renderLogout(outcomes []loggedOut, all bool, base *url.URL, unreadable bool) {
+func (a *app) renderLogout(outcomes []loggedOut, all, unreadable bool) {
 	now := a.now()
 	switch {
 	case len(outcomes) == 0 && unreadable:
@@ -705,7 +677,7 @@ func (a *app) renderLogout(outcomes []loggedOut, all bool, base *url.URL, unread
 	case len(outcomes) == 0 && all:
 		a.println("No stored session: nothing was removed.")
 	case len(outcomes) == 0:
-		a.printf("Not signed in to %s: nothing to remove.\n", sessionKey(base))
+		a.printf("Not signed in to %s: nothing to remove.\n", a.target)
 	}
 	for _, o := range outcomes {
 		switch o.Token {

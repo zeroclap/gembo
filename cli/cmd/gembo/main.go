@@ -1,6 +1,6 @@
 // Command gembo is the operator's command line for Gembo's API: sign-in,
-// positions, the order guard's halt and resume, flatten, and P&L. See README.md
-// next to this file.
+// positions, the order guard's halt and resume, flatten, P&L, and named APIs.
+// See README.md next to this file.
 package main
 
 import (

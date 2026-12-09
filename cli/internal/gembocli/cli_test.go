@@ -11,27 +11,11 @@ import (
 	"testing"
 )
 
-func TestATokenFromTheEnvironmentSkipsTheLogin(t *testing.T) {
-	f := newFakeAPI(t)
-	f.onData("GET /v1/positions", http.StatusOK, []any{})
-
-	r := f.runEnv("", map[string]string{envToken: "given-token"}, "positions", "list")
-	wantCode(t, r, 0)
-	for _, c := range f.calls {
-		if c.Path == "/v1/auth/login" {
-			t.Fatal("logged in although a token was given")
-		}
-	}
-	if got := f.asked(); len(got) != 1 || got[0].Auth != "Bearer given-token" {
-		t.Fatalf("requests = %+v", got)
-	}
-}
-
 func TestWithoutCredentialsNothingIsSent(t *testing.T) {
 	f := newFakeAPI(t)
-	r := f.runEnv("", nil, "positions", "list")
+	r := f.runSignedOut("", "positions", "list")
 	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, "not signed in", "auth login", envToken)
+	mustContain(t, "stderr", r.stderr, "not signed in", "auth login")
 	if len(f.calls) != 0 {
 		t.Fatalf("requests = %+v, want none", f.calls)
 	}
@@ -66,7 +50,7 @@ func TestPlainHTTPIsAcceptedOnlyForThisMachine(t *testing.T) {
 }
 
 func TestAnInsecureAddressIsRefusedBeforeAnythingIsSent(t *testing.T) {
-	r := runCLI(t, "", map[string]string{envToken: "t", envAPIURL: "http://gembo.example.com"}, "positions", "list")
+	r := runCLI(t, "", nil, "-api", "http://gembo.example.com", "positions", "list")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "plain http")
 }
@@ -181,7 +165,7 @@ func TestHelpExitsZero(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"-h"}, []string{"Usage:", "gembo [-api URL]", "-api", "-json", "-timeout", "pnl reconcile ID", "pnl equity"}},
+		{[]string{"-h"}, []string{"Usage:", "gembo [-api NAME|URL]", "-api", "-json", "-timeout", "pnl reconcile ID", "pnl equity"}},
 		{[]string{"positions", "open", "-h"}, []string{"Usage: gembo positions open [flags]", "-long-credential", "-yes"}},
 		{[]string{"positions", "show", "-h"}, []string{"Usage: gembo positions show ID"}},
 		{[]string{"pnl", "show", "-h"}, []string{"Usage: gembo pnl show ID [-fills]", "-fills", "exits 1"}},
@@ -233,7 +217,8 @@ func TestPositionIDsCannotEscapeTheirPath(t *testing.T) {
 func TestAPIAddressWithAPathPrefixKeepsIt(t *testing.T) {
 	f := newFakeAPI(t)
 	f.on("GET /gembo/v1/positions", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, []any{}) })
-	r := f.runEnv("", map[string]string{envAPIURL: f.srv.URL + "/gembo/", envToken: testToken}, "positions", "list")
+	prefixed := f.srv.URL + "/gembo/"
+	r := runCLI(t, "", map[string]string{envConfigDir: signedInDir(t, prefixed)}, "-api", prefixed, "positions", "list")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "no positions")
 }
@@ -256,8 +241,8 @@ func TestAResultThatCannotBeWrittenIsNotASuccess(t *testing.T) {
 	f.onData("GET /v1/positions", http.StatusOK, []any{})
 
 	var stderr bytes.Buffer
-	env := map[string]string{envAPIURL: f.srv.URL, envToken: testToken}
-	code := Run(context.Background(), []string{"positions", "list"}, Process{
+	env := map[string]string{envConfigDir: signedInDir(t, f.srv.URL)}
+	code := Run(context.Background(), f.against("positions", "list"), Process{
 		Stdin:  strings.NewReader(""),
 		Stdout: brokenPipe{},
 		Stderr: &stderr,

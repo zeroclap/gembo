@@ -19,18 +19,12 @@ import (
 	"time"
 )
 
-const (
-	envAPIURL = "GEMBO_API_URL"
-	envToken  = "GEMBO_TOKEN"
-
-	defaultAPIURL  = "http://localhost:8080"
-	defaultTimeout = 30 * time.Second
-)
+const defaultTimeout = 30 * time.Second
 
 const usageText = `gembo: the operator's command line for Gembo's API.
 
 Usage:
-  gembo [-api URL] [-json] [-timeout 30s] <command> [flags] [arguments]
+  gembo [-api NAME|URL] [-json] [-timeout 30s] <command> [flags] [arguments]
 
 Commands:
   positions preflight   check an open against both venues' limits; sends nothing
@@ -47,6 +41,11 @@ Commands:
   auth login            sign in to the API and keep the session (-email, -password-stdin)
   auth status           who is signed in to the API, and until when
   auth logout           end the stored token at the API, and forget it (-all, -everywhere)
+  api add NAME URL      name an API
+  api use NAME          make it the current API, for runs that name none
+  api list              the named APIs, the current one marked, and who is signed in to each
+  api current           the current API
+  api remove NAME       forget a name
   guard                the order guard: mode, kill switch, caps and what is in use
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch
@@ -55,13 +54,16 @@ Commands:
 -api, -json and -timeout go before the command; a command's own flags go before
 its arguments: gembo -json positions list -status open
 
+-api takes the name of an API or its address. Without it a command goes to the
+current API ("gembo api use") and says so on stderr; with no current one,
+nothing is sent. An address is https, or plain http only to this machine.
+
 Sign in once with "gembo auth login". The session is kept for that API in your
 config directory and lasts as long as the API's token (24 hours by default). A password is
 never read from a flag or the environment, so that none reaches a shell history
-or a process list. For scripts and CI, GEMBO_TOKEN is used instead.
-  GEMBO_API_URL      the API (default http://localhost:8080); plain http only to this machine
-  GEMBO_TOKEN        a token the API issued, used instead of the stored session
-  GEMBO_CONFIG_DIR   where sessions are kept (default: gembo in the user config directory)
+or a process list. A script signs in with -password-stdin, and names its API
+with -api.
+  GEMBO_CONFIG_DIR   where sessions and named APIs are kept (default: gembo in the user config directory)
 
 Exit status: 0 done, 1 failed or not confirmed, 2 wrong usage.
 Run "gembo <command> -h" for the flags of a command.
@@ -80,7 +82,8 @@ type Process struct {
 	ReadPassword func() (string, error)
 	// UserConfigDir is where a user's configuration goes, os.UserConfigDir for
 	// the binary. Nil, and GEMBO_CONFIG_DIR unset, leaves nowhere to keep a
-	// session: a test is never signed in by the machine it runs on.
+	// session or a named API: a test is never signed in, or pointed anywhere, by
+	// the machine it runs on.
 	UserConfigDir func() (string, error)
 	// Now is the time on this machine. Nil is time.Now.
 	Now func() time.Time
@@ -108,13 +111,16 @@ type app struct {
 	p      Process
 	stdin  *bufio.Reader
 	asJSON bool
-	apiURL string
 	now    func() time.Time
+
+	// apiFlag is -api, and apiFlagSet whether it was given at all.
+	apiFlag    string
+	apiFlagSet bool
+	// target is the API of this run, nil until chooseAPI has settled it.
+	target *apiTarget
 
 	timeout time.Duration
 	client  *apiClient
-	// cred is how client signed in, for the hint that goes with a 401.
-	cred credential
 
 	// writeErr is the first failure to write to stdout or stderr.
 	writeErr error
@@ -134,10 +140,11 @@ func Run(ctx context.Context, args []string, p Process) int {
 	a := &app{p: p, stdin: bufio.NewReader(p.Stdin), now: p.Now}
 
 	fs := a.flags("gembo", "", "")
-	fs.StringVar(&a.apiURL, "api", orDefault(p.Getenv(envAPIURL), defaultAPIURL), "the API's address")
+	fs.StringVar(&a.apiFlag, "api", "", "the API: a name or an address (without it: the current API)")
 	fs.BoolVar(&a.asJSON, "json", false, "print the API's data as JSON and nothing else; commands that ask first then need -yes")
 	fs.DurationVar(&a.timeout, "timeout", defaultTimeout, "how long one request may take")
 	rest, err := a.parse(fs, args)
+	fs.Visit(func(f *flag.Flag) { a.apiFlagSet = a.apiFlagSet || f.Name == "api" })
 	if err == nil {
 		if len(rest) == 0 {
 			err = usagef("no command given")
@@ -192,13 +199,6 @@ func (a *app) eprintln(args ...any) {
 func (a *app) eprint(args ...any) {
 	_, err := fmt.Fprint(a.p.Stderr, args...)
 	a.track(err)
-}
-
-func orDefault(s, def string) string {
-	if strings.TrimSpace(s) == "" {
-		return def
-	}
-	return s
 }
 
 func (a *app) exit(err error) int {
@@ -259,6 +259,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.pnl(ctx, rest)
 	case "auth":
 		return a.auth(ctx, rest)
+	case "api":
+		return a.apiCommand(rest)
 	case "guard":
 		return a.guard(ctx, rest)
 	case "halt":
@@ -275,29 +277,29 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 }
 
 // api returns the client, signed in. It is made on first use, so that a command
-// that fails on its flags asks nothing of the API. A run that has no token, or
+// that fails on its flags asks nothing of the API. A run that has no session, or
 // only one that says it ended, stops here: nothing is sent to find out.
 func (a *app) api() (*apiClient, error) {
 	if a.client != nil {
 		return a.client, nil
 	}
-	base, err := parseAPIURL(a.apiURL)
+	t, err := a.chooseAPI()
 	if err != nil {
 		return nil, err
 	}
-	cred, err := a.resolve(base)
+	s, ok, err := a.storedSession(t.base)
 	if err != nil {
 		return nil, err
 	}
 	switch {
-	case cred.source == sourceNone:
-		return nil, a.notSignedIn(base)
-	case cred.source == sourceSession && cred.session.expired(a.now()):
-		return nil, a.sessionEnded(base, cred.session)
+	case !ok:
+		return nil, a.notSignedIn()
+	case s.expired(a.now()):
+		return nil, a.sessionEnded(s)
 	}
-	c := newClient(base, a.timeout)
-	c.token = cred.token
-	a.client, a.cred = c, cred
+	c := newClient(t.base, a.timeout)
+	c.token = s.Token
+	a.client = c
 	return c, nil
 }
 

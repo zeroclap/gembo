@@ -86,7 +86,7 @@ func TestHaltSendsTheReasonAndSaysWhatItDoes(t *testing.T) {
 
 	r := f.run("", "halt", "-reason", "venue incident")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "Kill switch ON", "venue incident", "closes are not held back", "gembo resume")
+	mustContain(t, "stdout", r.stdout, "Kill switch ON", "venue incident", "closes are not held back", "gembo -api "+f.srv.URL+" resume")
 	got := f.askedFor("POST", "/v1/order-guard/halt")
 	if len(got) != 1 {
 		t.Fatalf("halt calls = %d", len(got))
@@ -116,7 +116,7 @@ func TestResumeClearsTheKillSwitch(t *testing.T) {
 	f.onData("POST /v1/order-guard/resume", http.StatusOK, killSwitch{})
 	r := f.run("", "resume")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "Kill switch off", "gembo guard")
+	mustContain(t, "stdout", r.stdout, "Kill switch off", "gembo -api "+f.srv.URL+" guard")
 	if got := f.askedFor("POST", "/v1/order-guard/resume"); len(got) != 1 {
 		t.Fatalf("resume calls = %d", len(got))
 	}
@@ -156,7 +156,7 @@ func TestFlattenClosesEveryOpenPositionAfterConfirmation(t *testing.T) {
 	r := f.run("y\n", "flatten")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "pos-a BTC/USDT:USDT: close requested", "pos-b BTC/USDT:USDT: close requested", "0 needing attention")
-	mustContain(t, "stderr", r.stderr, "close 2 position(s)?")
+	mustContain(t, "stderr", r.stderr, "close 2 position(s) on "+f.srv.URL+"?")
 	if got := closeCalls(f); len(got) != 2 {
 		t.Fatalf("close calls = %v, want 2", got)
 	}

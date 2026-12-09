@@ -233,7 +233,7 @@ func TestAHugeFileIsNotReadWhole(t *testing.T) {
 	if err := os.MkdirAll(st.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	big := `{"version":1,"sessions":{},"pad":"` + strings.Repeat("x", maxSessionsFileBytes) + `"}`
+	big := `{"version":1,"sessions":{},"pad":"` + strings.Repeat("x", maxPrivateFileBytes) + `"}`
 	if err := os.WriteFile(st.path(), []byte(big), 0o600); err != nil {
 		t.Fatal(err)
 	}

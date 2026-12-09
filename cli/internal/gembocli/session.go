@@ -5,38 +5,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"math"
 	"net/url"
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
 
 // A session is what "gembo auth login" keeps: the token the API issued, for the
-// API that issued it (issue #108). Sessions live in one file in the user's
-// config directory, keyed by the API's address, so that a token is only ever
-// sent to the API it came from.
+// API that issued it (issue #108). Sessions live in one file in gembo's config
+// directory, keyed by the API's address, so that a token is only ever sent to
+// the API it came from. A name for an API (apis.go) is not part of the key:
+// pointing a name elsewhere takes no token with it.
 //
-// The file holds a bearer token that can halt trading and close positions. It
-// is created with mode 0600 in a 0700 directory and written by renaming a
-// finished temporary file over it, so a crash leaves the old one whole. A file
-// that other users can read is refused, as ssh does with a key: the token is
-// already out, so the operator is told to take that back before it is used.
-// The token lives as long as the API says (24 hours, no refresh): it is a
-// convenience for the day's work, not an identity that outlasts it.
+// The file holds a bearer token that can halt trading and close positions, so it
+// is a privateFile. The token lives as long as the API says (24 hours, no
+// refresh): it is a convenience for the day's work, not an identity that
+// outlasts it.
 const (
-	envConfigDir = "GEMBO_CONFIG_DIR"
-
 	sessionsFileName = "sessions.json"
 	sessionsVersion  = 1
-
-	// maxSessionsFileBytes bounds what is read, so that a wrong file at that
-	// path cannot fill memory.
-	maxSessionsFileBytes = 1 << 20
 )
 
 // session is one stored sign-in.
@@ -75,40 +63,23 @@ func sessionKey(u *url.URL) string {
 // sessionStore is the directory holding the sessions file.
 type sessionStore struct{ dir string }
 
-func (s *sessionStore) path() string { return filepath.Join(s.dir, sessionsFileName) }
+func (s *sessionStore) file() privateFile {
+	return privateFile{dir: s.dir, name: sessionsFileName, what: "sessions file",
+		ifRead: "sign in again if others may have read it"}
+}
+
+func (s *sessionStore) path() string { return s.file().path() }
 
 // load reads the file. A file that does not exist is an empty one. A file that
 // is unreadable, too open, corrupt or from a newer gembo is an error, and
 // nothing replaces it: another API's session in it is not ours to lose.
 func (s *sessionStore) load() (*sessionFile, error) {
-	f, err := os.Open(s.path())
+	raw, err := s.file().read()
 	if errors.Is(err, fs.ErrNotExist) {
 		return newSessionFile(), nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open sessions file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	// The mode is read from the open file, not from its path, so that it cannot
-	// be swapped between the check and the read.
-	info, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("stat sessions file %s: %w", s.path(), err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("sessions file %s is not a regular file", s.path())
-	}
-	// Windows has no group or other bits to read.
-	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
-		return nil, fmt.Errorf("sessions file %s can be read by other users (mode %04o): run chmod 600 %s, and sign in again if others may have read it", s.path(), perm, s.path())
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxSessionsFileBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read sessions file %s: %w", s.path(), err)
-	}
-	if len(raw) > maxSessionsFileBytes {
-		return nil, fmt.Errorf("sessions file %s is larger than %d bytes: it is not a sessions file", s.path(), maxSessionsFileBytes)
+		return nil, err
 	}
 	var file sessionFile
 	if err := json.Unmarshal(raw, &file); err != nil {
@@ -128,52 +99,15 @@ func (s *sessionStore) save(file *sessionFile) error {
 	if len(file.Sessions) == 0 {
 		return s.remove()
 	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return fmt.Errorf("create sessions directory: %w", err)
-	}
 	raw, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode sessions: %w", err)
 	}
-	// CreateTemp makes the file 0600, and it is renamed over the real one only
-	// once it is whole and on disk.
-	tmp, err := os.CreateTemp(s.dir, "sessions-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create sessions file: %w", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := func(cause error) error {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return cause
-	}
-	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
-		return cleanup(fmt.Errorf("protect sessions file: %w", err))
-	}
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
-		return cleanup(fmt.Errorf("write sessions file: %w", err))
-	}
-	if err := tmp.Sync(); err != nil {
-		return cleanup(fmt.Errorf("write sessions file: %w", err))
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("write sessions file: %w", err)
-	}
-	if err := os.Rename(tmpName, s.path()); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("replace sessions file: %w", err)
-	}
-	return nil
+	return s.file().write(raw)
 }
 
 // remove deletes the file. A file that is not there is already removed.
-func (s *sessionStore) remove() error {
-	if err := os.Remove(s.path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("remove sessions file: %w", err)
-	}
-	return nil
-}
+func (s *sessionStore) remove() error { return s.file().remove() }
 
 // tokenExpiry reads the expiry a JWT states about itself. It does not verify
 // the signature, since the CLI has no key: the answer is only used to say when
