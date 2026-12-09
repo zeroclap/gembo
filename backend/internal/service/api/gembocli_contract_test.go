@@ -130,6 +130,33 @@ func runGemboWithToken(t *testing.T, apiURL, token, stdin string, args ...string
 	return runGemboWithEnv(t, map[string]string{"GEMBO_API_URL": apiURL, "GEMBO_TOKEN": token}, stdin, args...)
 }
 
+// gemboOrder gives the race detector an ordering it cannot see on its own. A
+// test sets up what the handlers read (a stored position, the guard's settings),
+// runs the CLI, which asks for it over HTTP, and then reads what the handlers
+// wrote. When the client ran inside the test, its socket write and the server's
+// read ordered the two for the detector. A subprocess is not part of the
+// program it watches, so the same code reported a race that is not there: the
+// CLI starts only after the setup is done and the test reads only after it has
+// exited. Each run bumps the counter before it starts and reads it after it
+// ends, and the server reads it before it handles a request and bumps it
+// after, which are release and acquire operations on one variable: the test's
+// setup is ordered before the handlers' reads, and the handlers' writes before
+// the test's reads.
+var gemboOrder atomic.Int64
+
+// gemboServer serves h to the CLI, under gemboOrder, and closes it when the
+// test ends.
+func gemboServer(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gemboOrder.Load()
+		defer gemboOrder.Add(1)
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // runGemboWithEnv runs the built CLI with exactly the environment given: nothing
 // of the developer's own, such as a session kept by "gembo auth login" in their
 // home, reaches it.
@@ -145,7 +172,10 @@ func runGemboWithEnv(t *testing.T, env map[string]string, stdin string, args ...
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &stdout, &stderr
 	code := 0
-	if err := cmd.Run(); err != nil {
+	gemboOrder.Add(1)
+	err := cmd.Run()
+	gemboOrder.Load()
+	if err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
 			t.Fatalf("run gembo %v: %v\nstderr:\n%s", args, err, stderr.String())
@@ -176,8 +206,7 @@ func statusOf(ps *mockPositionStore, id string) domain.PositionStatus {
 func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 	gs := &fakeGuardStore{pnl: dec("-4")}
 	h, ps := newGuardHandler(gs)
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
+	srv := gemboServer(t, h)
 	cli := func(stdin string, args ...string) cliRun { return runGembo(t, srv.URL, stdin, args...) }
 
 	size := []string{"-symbol", sizedBTC, "-long", "bybit", "-short", "okx", "-size", "0.5"}
@@ -367,8 +396,7 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 // gembo serves h over HTTP and returns a way to run the CLI against it.
 func gembo(t *testing.T, h http.Handler) func(args ...string) cliRun {
 	t.Helper()
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
+	srv := gemboServer(t, h)
 	return func(args ...string) cliRun { return runGembo(t, srv.URL, "", args...) }
 }
 
@@ -405,8 +433,7 @@ func TestGemboCLIWithATokenTheAPIRefuses(t *testing.T) {
 	gs := &fakeGuardStore{}
 	h, ps := newGuardHandler(gs)
 	openPositionFor(ps)
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
+	srv := gemboServer(t, h)
 
 	for name, token := range map[string]string{
 		"expired":        expired,
@@ -642,8 +669,7 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	}
 	var current atomic.Pointer[Handler]
 	current.Store(build(testJWTSecret))
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
-	t.Cleanup(srv.Close)
+	srv := gemboServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
 
 	// A machine is a config directory: its own sessions file.
 	dir := t.TempDir()
