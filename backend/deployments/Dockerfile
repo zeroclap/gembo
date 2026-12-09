@@ -64,6 +64,17 @@ FROM deps AS build-private-flatten
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/private-flatten ./cmd/private-flatten
 
+# private-integration (issue #73) is each venue's private integration tests,
+# compiled, and the command that runs them in turn on the CI test accounts.
+FROM deps AS build-private-integration
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/private-integration ./cmd/private-integration && \
+    for v in bybit binance okx; do \
+      go test -c -tags private_integration -trimpath -ldflags="-s -w" -o /out/$v.test ./internal/exchanges/$v || exit 1; \
+      # With no test files in the context, go test -c writes nothing and succeeds.
+      test -x /out/$v.test || { echo "no tests were compiled for $v: see .dockerignore"; exit 1; }; \
+    done
+
 # private-reconnect-check (issue #68) cuts the connections of the CI test
 # accounts' position streams and watches them come back, under the race detector.
 # -race needs cgo, so unlike the others it does not start from deps: it is built
@@ -155,6 +166,15 @@ ENTRYPOINT ["/usr/local/bin/e2e-public", "-mode", "live", "-bin-dir", "/usr/loca
 FROM gcr.io/distroless/static-debian12:nonroot AS private-flatten
 COPY --from=build-private-flatten /out/private-flatten /private-flatten
 ENTRYPOINT ["/private-flatten"]
+
+# Makes every private call on the CI test accounts, with a real order on each
+# (issue #73). Its keys arrive as environment variables when it runs; the image
+# holds none. The config file is where the order guard's ci caps come from.
+FROM gcr.io/distroless/static-debian12:nonroot AS private-integration
+COPY --from=build-private-integration /out/ /usr/local/bin/
+COPY configs/config.yaml /configs/config.yaml
+ENV GEMBO_PRIVATE_CONFIG=/configs/config.yaml
+ENTRYPOINT ["/usr/local/bin/private-integration"]
 
 # The private e2e (issue #74). It starts its own throwaway Redis and Postgres, so
 # the image carries both servers (neither runs as root, so neither does this).

@@ -337,7 +337,9 @@ func (c *Client) FundingHistory(ctx context.Context) (<-chan []base.FundingHisto
 	return ch, nil
 }
 
-func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []base.FundingHistoryEntry) {
+// fetchFundingHistory is one read of the funding paid and received over the last
+// 48 hours.
+func (c *Client) fetchFundingHistory(ctx context.Context) ([]base.FundingHistoryEntry, error) {
 	since := time.Now().UTC().Add(-48 * time.Hour)
 	opts := []ccxt.FetchFundingHistoryOptions{
 		ccxt.WithFetchFundingHistorySince(since.UTC().UnixMilli()),
@@ -348,13 +350,19 @@ func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []bas
 		return c.api.FetchFundingHistory(opts...)
 	})
 	if err != nil {
+		return nil, err
+	}
+	return base.MapFundingHistory(rows), nil
+}
+
+func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []base.FundingHistoryEntry) {
+	out, err := c.fetchFundingHistory(ctx)
+	if err != nil {
 		if ctx.Err() == nil {
 			c.logger.Warn("fetch funding history error", "error", err)
 		}
 		return
 	}
-
-	out := base.MapFundingHistory(rows)
 	if len(out) == 0 {
 		return
 	}

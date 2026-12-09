@@ -3,6 +3,9 @@
 bin/
 **/testdata/
 **/*_test.go
+# Except what the private-integration image compiles into its tests (issue #73).
+!**/private_integration_test.go
+!**/export_private_integration_test.go
 **/*.md
 **/.env
 **/.env.*

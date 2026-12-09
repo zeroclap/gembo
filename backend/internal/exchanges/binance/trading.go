@@ -322,7 +322,9 @@ func (c *Client) FundingHistory(ctx context.Context) (<-chan []base.FundingHisto
 	return ch, nil
 }
 
-func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []base.FundingHistoryEntry) {
+// fetchFundingHistory is one read of the funding paid and received over the last
+// 48 hours. The error is CCXT's own, unwrapped: isAuthOrPermissionError reads it.
+func (c *Client) fetchFundingHistory(ctx context.Context) ([]base.FundingHistoryEntry, error) {
 	since := time.Now().UTC().Add(-48 * time.Hour)
 	opts := []ccxt.FetchFundingHistoryOptions{
 		ccxt.WithFetchFundingHistorySince(since.UTC().UnixMilli()),
@@ -332,6 +334,14 @@ func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []bas
 	rows, err := fetchFundingHistoryWithContext(ctx, func() ([]ccxt.FundingHistory, error) {
 		return c.api.FetchFundingHistory(opts...)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return base.MapFundingHistory(rows), nil
+}
+
+func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []base.FundingHistoryEntry) {
+	out, err := c.fetchFundingHistory(ctx)
 	if isAuthOrPermissionError(err) {
 		c.logger.Debug("binance funding history unavailable due to auth/permissions", "error", err)
 		return
@@ -342,8 +352,6 @@ func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []bas
 		}
 		return
 	}
-
-	out := base.MapFundingHistory(rows)
 	if len(out) == 0 {
 		return
 	}

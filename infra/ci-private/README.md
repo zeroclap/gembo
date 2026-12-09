@@ -1,7 +1,7 @@
 # Private CI runner (issue #72)
 
 A Cloud Run Job that holds the keys of the CI test accounts and reaches the
-venues from one fixed address. It runs one of four images, chosen by the run:
+venues from one fixed address. It runs one of five images, chosen by the run:
 
 | Image | What it does |
 |---|---|
@@ -9,6 +9,7 @@ venues from one fixed address. It runs one of four images, chosen by the run:
 | `e2e-private` | **real orders** on the test accounts, always ending flat (issue #74). [README](../../backend/cmd/e2e-private/README.md) |
 | `private-flatten` | closes whatever the test accounts hold: the emergency command. [README](../../backend/cmd/private-flatten/README.md) |
 | `private-reconnect-check` | cuts the connections of each account's position stream and checks that it comes back, under the race detector; no orders (issue #68). [README](../../backend/cmd/private-reconnect-check/README.md) |
+| `private-integration` | one test for each private call, with a **real order** on each test account, ending flat (issue #73). [README](../../backend/internal/privatelive/README.md) |
 
 The owner applies it.
 [`ci-private.yml`](../../.github/workflows/ci-private.yml) runs it, only when
@@ -449,13 +450,13 @@ Nothing starts by itself: there is no schedule and no run on push.
 
 | Run | Image | Approval |
 |---|---|---|
-| Manual run on `main` | the `image` input: `smoke` (default), `e2e-private`, `private-flatten` or `private-reconnect-check` | none |
+| Manual run on `main` | the `image` input: `smoke` (default), `e2e-private`, `private-flatten`, `private-reconnect-check` or `private-integration` | none |
 | Manual run from another branch | the same | the `ci-private` environment |
 | Same-repository PR labelled `private-ci` | `smoke`, always | the `ci-private` environment |
 | Fork PR | never runs | |
 
 A run on `main` needs no approval **whichever image it runs**, `e2e-private`
-included: whoever may start a workflow here may start real orders on the test
+and `private-integration` included: whoever may start a workflow here may start real orders on the test
 accounts, within the order guard's `ci` caps. Using the defaults of `e2e-private`
 for a label, or asking for approval of it on `main` too, is the owner's decision
 and is not made here.
@@ -482,6 +483,17 @@ and fits its time and size (at most 423 MiB under the race detector, measured on
 2026-12-09 on all three venues with made-up keys). A pass is the last line,
 `private-reconnect-check: PASS`; what else to read is in
 [its README](../../backend/cmd/private-reconnect-check/README.md).
+
+**The private integration tests** (issue #73) send **real orders**, one position
+on each test account:
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=private-integration
+```
+
+A pass is the last line, `PASS`. What each result line means, and what to do with
+the recorded replies, is in
+[their README](../../backend/internal/privatelive/README.md).
 
 **How the flags reach the job.** The job's own arguments carry the address check
 (`-expect-ip`) and the venues, and a `gcloud run jobs execute --args` replaces

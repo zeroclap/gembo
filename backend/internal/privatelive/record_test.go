@@ -1,0 +1,138 @@
+package privatelive
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
+)
+
+func TestRedactHidesBalancesAndAccountIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name, body   string
+		gone, stayed []string
+	}{
+		{
+			name:   "FetchBalance__GET_v5_account_wallet-balance",
+			body:   `{"retCode":0,"result":{"list":[{"totalEquity":"123.45","accountType":"UNIFIED","coin":[{"coin":"USDT","walletBalance":"98.76","usdValue":"98.70"}]}]}}`,
+			gone:   []string{"123.45", "98.76", "98.70"},
+			stayed: []string{`"retCode": 0`, `"coin": "USDT"`},
+		},
+		{
+			name:   "FetchOrder_by_id__GET_v5_order_realtime",
+			body:   `{"retCode":0,"result":{"list":[{"orderId":"abc-1","price":"0.12345","qty":"50","uid":"55501234","userId":99887766,"cashBalance":"77.7"}]}}`,
+			gone:   []string{"55501234", "99887766", "77.7"},
+			stayed: []string{"abc-1", "0.12345", `"qty": "50"`},
+		},
+		{
+			name:   "FetchPosition_open__GET_api_v5_account_positions",
+			body:   `{"code":"0","data":[{"instId":"DOGE-USDT-SWAP","pos":"50","avgPx":"0.12345","availEq":"41.41","acctId":"314159"}]}`,
+			gone:   []string{"41.41", "314159"},
+			stayed: []string{"DOGE-USDT-SWAP", `"code": "0"`, `"pos": "50"`, "0.12345"},
+		},
+		{
+			name:   "FetchBalance__GET_api_v5_account_balance",
+			body:   `{"code":"0","data":[{"details":[{"ccy":"USDT","frozenAmt":"12.12"}]}]}`,
+			gone:   []string{"12.12"},
+			stayed: []string{`"ccy": "USDT"`},
+		},
+		{
+			name:   "FetchBalance__GET_fapi_v3_account",
+			body:   `{"assets":[{"asset":"USDT","maxAmount":"13.13"}]}`,
+			gone:   []string{"13.13"},
+			stayed: []string{`"asset": "USDT"`},
+		},
+	} {
+		got, err := Redact(tc.name, []byte(tc.body))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		for _, s := range tc.gone {
+			if bytes.Contains(got, []byte(s)) {
+				t.Errorf("%s: %q is still there:\n%s", tc.name, s, got)
+			}
+		}
+		for _, s := range tc.stayed {
+			if !bytes.Contains(got, []byte(s)) {
+				t.Errorf("%s: %q is gone:\n%s", tc.name, s, got)
+			}
+		}
+	}
+}
+
+type answer string
+
+func (a answer) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(a)))}, nil
+}
+
+func TestRecorderKeepsSignedRepliesAndTheyExtract(t *testing.T) {
+	rec := &Recorder{next: answer(`{"orderId":"abc-1"}`)}
+	rec.Step("CreateOrder_market")
+	send := func(url, header string) {
+		req, err := http.NewRequest(http.MethodPost, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header != "" {
+			req.Header[header] = []string{"the-key"}
+		}
+		resp, err := rec.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || string(body) != `{"orderId":"abc-1"}` {
+			t.Fatalf("the reply did not get through: %q, %v", body, err)
+		}
+	}
+	send("https://api.bybit.com/v5/order/create?signature=zzz", "X-BAPI-API-KEY")
+	send("https://api.bybit.com/v5/market/tickers", "")
+	// Signed by CCXT of its own accord, and they list what the account holds.
+	send("https://api.binance.com/sapi/v1/capital/config/getall", "X-MBX-APIKEY")
+	send("https://api.bybit.com/v5/asset/coin/query-info", "X-BAPI-API-KEY")
+	send("https://www.okx.com/api/v5/asset/currencies", "OK-ACCESS-KEY")
+
+	var log bytes.Buffer
+	log.WriteString("result bybit CreateOrder_market pass\n")
+	if err := rec.Write(&log, "bybit", "the-key"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	n, err := Extract(&log, dir)
+	if err != nil || n != 1 {
+		t.Fatalf("extracted %d, %v, want the one signed reply", n, err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "internal/exchanges/bybit/testdata/private/recorded/CreateOrder_market__POST_v5_order_create.json"))
+	if err != nil || !bytes.Contains(got, []byte("abc-1")) {
+		t.Fatalf("recording: %q, %v", got, err)
+	}
+}
+
+func TestRecorderWritesNothingThatHoldsAKey(t *testing.T) {
+	rec := &Recorder{replies: map[string][]byte{"s__GET_x": []byte(`{"echo":"the-secret"}`)}}
+	var out bytes.Buffer
+	if err := rec.Write(&out, "bybit", "the-secret"); err == nil || out.Len() != 0 {
+		t.Fatalf("wrote %q, err %v", out.String(), err)
+	}
+}
+
+func TestExtractRefusesAPathInARecordingName(t *testing.T) {
+	if _, err := Extract(strings.NewReader("recording bybit ../../x aaaa\n"), t.TempDir()); err == nil {
+		t.Fatal("a name with a path in it was accepted")
+	}
+}
+
+// A CCXT upgrade that moves the HTTP client fails here, not on the job.
+func TestRecorderInstallsOnEveryVenue(t *testing.T) {
+	for _, api := range []any{ccxtpro.NewBybit(nil), ccxtpro.NewBinance(nil), ccxtpro.NewOkx(nil)} {
+		if err := (&Recorder{}).Install(api); err != nil {
+			t.Error(err)
+		}
+	}
+}

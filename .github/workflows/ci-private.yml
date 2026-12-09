@@ -9,7 +9,9 @@ name: Private CI (test accounts)
 #     command after an e2e-private run that ended NOT FLAT;
 #   - private-reconnect-check (issue #68): cuts the connections of each account's
 #     position stream and checks that it comes back, under the race detector. It
-#     places nothing.
+#     places nothing;
+#   - private-integration (issue #73): every private call, one test each, with a
+#     REAL ORDER on each test account, ending flat.
 # Only a manual run chooses the image. A pull request run is always smoke: using
 # the defaults of e2e-private on a label is the owner's decision, not made here.
 #
@@ -43,9 +45,9 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: "smoke: read-only check. e2e-private: REAL ORDERS on the test accounts. private-flatten: close what they hold. private-reconnect-check: cut the position streams, no orders"
+        description: "smoke: read-only check. e2e-private: REAL ORDERS on the test accounts. private-flatten: close what they hold. private-reconnect-check: cut the position streams, no orders. private-integration: every private call, REAL ORDERS"
         type: choice
-        options: [smoke, e2e-private, private-flatten, private-reconnect-check]
+        options: [smoke, e2e-private, private-flatten, private-reconnect-check, private-integration]
         default: smoke
       # The next four are the run flags of e2e-private (backend/cmd/e2e-private/
       # README.md). They are refused for any other image, so that a run is never
@@ -133,8 +135,9 @@ jobs:
             e2e-private) name=e2e-private ;;
             private-flatten) name=private-flatten ;;
             private-reconnect-check) name=private-reconnect-check ;;
+            private-integration) name=private-integration ;;
             *)
-              echo "::error::image must be smoke, e2e-private, private-flatten or private-reconnect-check."
+              echo "::error::image must be smoke, e2e-private, private-flatten, private-reconnect-check or private-integration."
               exit 1
               ;;
           esac
@@ -202,8 +205,8 @@ jobs:
           fi
           if ! gcloud "${args[@]}"; then
             echo "::error::the private job did not pass. Its lines are in the private log bucket: infra/ci-private/README.md, steps 4 and 8."
-            if [ "${IMAGE_KIND}" = e2e-private ]; then
-              echo "::error::an e2e-private run that fails may have left an account open. Look for NOT FLAT in its lines, and then run this workflow with image private-flatten."
+            if [ "${IMAGE_KIND}" = e2e-private ] || [ "${IMAGE_KIND}" = private-integration ]; then
+              echo "::error::an ${IMAGE_KIND} run that fails may have left an account open. Look for NOT FLAT in its lines, and then run this workflow with image private-flatten."
             fi
             exit 1
           fi
