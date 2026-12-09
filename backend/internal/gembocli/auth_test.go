@@ -31,13 +31,16 @@ type authEnv struct {
 	// readPassword is what the terminal gives; nil is no terminal.
 	readPassword func() (string, error)
 
-	mu     sync.Mutex
-	issued string
+	mu      sync.Mutex
+	issued  string
+	revoked map[string]bool
+	// onLogout, when set, runs as the API receives a logout, before it answers.
+	onLogout func()
 }
 
 func newAuthEnv(t *testing.T) *authEnv {
 	t.Helper()
-	e := &authEnv{t: t, f: newFakeAPI(t), dir: filepath.Join(t.TempDir(), "config"), now: clock, env: map[string]string{}}
+	e := &authEnv{t: t, f: newFakeAPI(t), dir: filepath.Join(t.TempDir(), "config"), now: clock, env: map[string]string{}, revoked: map[string]bool{}}
 	e.setIssued(fakeJWT(clock.Add(24 * time.Hour)))
 	e.f.on("POST /v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Email, Password string }
@@ -50,11 +53,29 @@ func newAuthEnv(t *testing.T) *authEnv {
 	})
 	// The account route is what "auth status" asks: it knows the token it issued.
 	e.f.on("GET /v1/account", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+e.token() {
+		if !e.accepts(r) {
 			fail(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
 			return
 		}
 		reply(w, http.StatusOK, map[string]any{"id": "user-1", "email": testEmail, "can_resume": true})
+	})
+	// Logout ends the token it is given, and the account route then refuses it,
+	// as the API does (issue #112).
+	e.f.on("POST /v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		if !e.accepts(r) {
+			fail(w, http.StatusUnauthorized, "unauthorized", "token was ended: sign in again")
+			return
+		}
+		e.mu.Lock()
+		hook := e.onLogout
+		e.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+		e.mu.Lock()
+		e.revoked[e.issued] = true
+		e.mu.Unlock()
+		reply(w, http.StatusOK, map[string]bool{"revoked": true})
 	})
 	e.f.onData("GET /v1/positions", http.StatusOK, []any{})
 	return e
@@ -64,6 +85,13 @@ func (e *authEnv) token() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.issued
+}
+
+// accepts is whether the API takes the token this request carries.
+func (e *authEnv) accepts(r *http.Request) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return r.Header.Get("Authorization") == "Bearer "+e.issued && !e.revoked[e.issued]
 }
 
 func (e *authEnv) setIssued(token string) {
@@ -742,20 +770,124 @@ func TestStatusJSON(t *testing.T) {
 
 // ---- logout ----
 
-func TestLogoutForgetsTheSessionAndSaysTheTokenIsNotRevoked(t *testing.T) {
+func TestLogoutEndsTheTokenAtTheAPIAndThenForgetsIt(t *testing.T) {
 	e := newAuthEnv(t)
 	e.login()
+	token := e.token()
+
+	// The API is asked while the session is still kept: a copy that is forgotten
+	// first could not be asked again if the API cannot be reached.
+	var keptWhenAsked bool
+	e.onLogout = func() {
+		_, err := os.Stat(e.store().path())
+		keptWhenAsked = err == nil
+	}
 
 	r := e.run("", "auth", "logout")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "Signed out of "+e.key(),
-		"cannot revoke a token", "stays valid until it ends (2026-12-10T10:00:00Z, in 1d 0h)")
-	mustNotContain(t, "output", r.stdout+r.stderr, e.token())
+	mustContain(t, "stdout", r.stdout, "Signed out of "+e.key(), "The API ended the token")
+	mustNotContain(t, "output", r.stdout+r.stderr, token, "cannot revoke", "NOT ended")
+	if !keptWhenAsked {
+		t.Error("the session was forgotten before the API was asked to end its token")
+	}
 	e.noSessionFile() // the last session takes the file with it
+
+	asked := e.f.askedFor(http.MethodPost, "/v1/auth/logout")
+	if len(asked) != 1 || asked[0].Auth != "Bearer "+token {
+		t.Fatalf("logout requests = %+v, want one carrying the stored token", asked)
+	}
+	if got := len(e.f.asked()); got != 1 {
+		t.Errorf("requests = %+v, want only the logout", e.f.asked())
+	}
+
+	// A copy of the token is dead: the API no longer accepts it.
+	e.env[envToken] = token
+	r = e.run("", "auth", "status")
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout, "does not accept the token in "+envToken)
+	delete(e.env, envToken)
 
 	r = e.run("", "positions", "list")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "not signed in")
+}
+
+func TestLogoutWhenTheAPICannotBeReachedForgetsTheSessionAndSaysTheTokenStaysValid(t *testing.T) {
+	e := newAuthEnv(t)
+	e.login()
+	token := e.token()
+	e.f.srv.Close()
+
+	r := e.run("", "auth", "logout")
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout, "Signed out of "+e.key())
+	mustContain(t, "stderr", r.stderr, "the token for "+e.key()+" was NOT ended",
+		"Anyone who copied it can use it until it expires (2026-12-10T10:00:00Z, in 1d 0h)")
+	mustNotContain(t, "output", r.stdout+r.stderr, token, "The API ended the token")
+	e.noSessionFile()
+}
+
+func TestLogoutWhenTheAPIWillNotEndTheTokenSaysSoInItsOwnWords(t *testing.T) {
+	e := newAuthEnv(t)
+	e.login()
+	e.f.on("POST /v1/auth/logout", func(w http.ResponseWriter, _ *http.Request) {
+		fail(w, http.StatusServiceUnavailable, "auth_unavailable", "the token could not be ended: it stays valid until it expires")
+	})
+
+	r := e.run("", "auth", "logout")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "NOT ended", "auth_unavailable", "it stays valid until it expires", "in 1d 0h")
+	e.noSessionFile()
+}
+
+func TestLogoutOfATokenTheAPIAlreadyRefusesIsNotAFailure(t *testing.T) {
+	e := newAuthEnv(t)
+	e.login()
+	// Ended before, or signed with a key the API no longer has: dead either way.
+	e.f.on("POST /v1/auth/logout", func(w http.ResponseWriter, _ *http.Request) {
+		fail(w, http.StatusUnauthorized, "unauthorized", "token was ended: sign in again")
+	})
+
+	r := e.run("", "auth", "logout")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Signed out of "+e.key(), "The token had already ended")
+	mustNotContain(t, "output", r.stdout+r.stderr, "NOT ended")
+	e.noSessionFile()
+}
+
+func TestLogoutAsksNothingOfAnAPIWhoseTokenHasEnded(t *testing.T) {
+	e := newAuthEnv(t)
+	e.seed(e.key(), session{Email: testEmail, Token: fakeJWT(clock.Add(-time.Hour)), ExpiresAt: clock.Add(-time.Hour)})
+
+	r := e.run("", "auth", "logout")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Signed out of "+e.key(), "The token had already ended")
+	e.nothingSent()
+	e.noSessionFile()
+}
+
+func TestLogoutOfAnAPIThatHasNoLogoutRouteSaysItIsOlder(t *testing.T) {
+	e := newAuthEnv(t)
+	e.login()
+	e.f.on("POST /v1/auth/logout", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+
+	r := e.run("", "auth", "logout")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "NOT ended", "no logout route", "older than this gembo")
+	e.noSessionFile()
+}
+
+func TestLogoutOfATokenThatStatesNoEndSaysSo(t *testing.T) {
+	e := newAuthEnv(t)
+	e.setIssued(strings.Join([]string{"e30", "eyJzdWIiOiJ1c2VyLTEifQ", "c2ln"}, ".")) // {} . {"sub":"user-1"} . sig
+	e.login()
+	e.f.on("POST /v1/auth/logout", func(w http.ResponseWriter, _ *http.Request) {
+		fail(w, http.StatusServiceUnavailable, "auth_unavailable", "try again")
+	})
+
+	r := e.run("", "auth", "logout")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "NOT ended", "the token states no end")
 }
 
 func TestLogoutLeavesTheSessionsOfOtherAPIs(t *testing.T) {
@@ -767,6 +899,36 @@ func TestLogoutLeavesTheSessionsOfOtherAPIs(t *testing.T) {
 	sessions := e.sessions()
 	if len(sessions) != 1 || sessions["https://gembo.example.com"].Token != "prod-token" {
 		t.Fatalf("sessions after logout = %+v", sessions)
+	}
+	// Nothing was sent to the other API: it is not the one in use.
+	for _, c := range e.f.asked() {
+		if strings.Contains(c.Auth, "prod-token") {
+			t.Errorf("the other API's token was sent to this API: %+v", c)
+		}
+	}
+}
+
+// The API is asked over the network, and for as long as the timeout. A sign-in
+// to another API made in that time is in the file the logout saves.
+func TestLogoutDoesNotLoseASignInMadeWhileTheAPIWasBeingAsked(t *testing.T) {
+	e := newAuthEnv(t)
+	e.login()
+	e.onLogout = func() {
+		file, err := e.store().load()
+		if err != nil {
+			t.Errorf("load sessions: %v", err)
+			return
+		}
+		file.Sessions["https://gembo.example.com"] = session{Email: "prod@example.test", Token: "prod-token"}
+		if err := e.store().save(file); err != nil {
+			t.Errorf("save sessions: %v", err)
+		}
+	}
+
+	wantCode(t, e.run("", "auth", "logout"), 0)
+	sessions := e.sessions()
+	if len(sessions) != 1 || sessions["https://gembo.example.com"].Token != "prod-token" {
+		t.Fatalf("sessions after logout = %+v, want only the one signed in meanwhile", sessions)
 	}
 }
 
@@ -782,24 +944,62 @@ func TestLogoutWhenNotSignedInIsNotAnError(t *testing.T) {
 	if len(e.sessions()) != 1 {
 		t.Fatalf("a logout of an API with no session removed another: %+v", e.sessions())
 	}
+	e.nothingSent()
 }
 
-func TestLogoutAllForgetsEverySession(t *testing.T) {
+// Each token goes only to the API it was issued by, also when every session is
+// ended at once.
+func TestLogoutAllEndsEverySessionAtItsOwnAPI(t *testing.T) {
 	e := newAuthEnv(t)
 	e.login()
-	e.seed("https://gembo.example.com", session{Email: "prod@example.test", Token: "prod-token", ExpiresAt: clock.Add(3 * time.Hour)})
+	token := e.token()
+
+	other := newFakeAPI(t)
+	other.onData("POST /v1/auth/logout", http.StatusOK, map[string]bool{"revoked": true})
+	otherKey := mustParseURL(t, other.srv.URL)
+	e.seed(otherKey, session{Email: "prod@example.test", Token: "prod-token", ExpiresAt: clock.Add(3 * time.Hour)})
 
 	r := e.run("", "auth", "logout", "-all")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "Signed out of "+e.key(), "Signed out of https://gembo.example.com", "cannot revoke a token")
+	mustContain(t, "stdout", r.stdout, "Signed out of "+e.key()+". The API ended the token",
+		"Signed out of "+otherKey+". The API ended the token")
 	e.noSessionFile()
+
+	if asked := e.f.askedFor(http.MethodPost, "/v1/auth/logout"); len(asked) != 1 || asked[0].Auth != "Bearer "+token {
+		t.Errorf("requests to the first API = %+v, want one with its own token", asked)
+	}
+	if asked := other.askedFor(http.MethodPost, "/v1/auth/logout"); len(asked) != 1 || asked[0].Auth != "Bearer prod-token" {
+		t.Errorf("requests to the other API = %+v, want one with its own token", asked)
+	}
 
 	r = e.run("", "auth", "logout", "-all")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "nothing was removed")
 }
 
-// Getting out must not depend on the file being whole or private.
+// One API that cannot end its token does not stop the others from being ended,
+// and every session is forgotten all the same.
+func TestLogoutAllSaysWhichAPIDidNotEndItsToken(t *testing.T) {
+	e := newAuthEnv(t)
+	e.login()
+	other := newFakeAPI(t)
+	other.on("POST /v1/auth/logout", func(w http.ResponseWriter, _ *http.Request) {
+		fail(w, http.StatusServiceUnavailable, "auth_unavailable", "redis is down")
+	})
+	otherKey := mustParseURL(t, other.srv.URL)
+	e.seed(otherKey, session{Email: "prod@example.test", Token: "prod-token", ExpiresAt: clock.Add(3 * time.Hour)})
+
+	r := e.run("", "auth", "logout", "-all")
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout, "Signed out of "+e.key()+". The API ended the token", "Signed out of "+otherKey)
+	mustContain(t, "stderr", r.stderr, "the token for "+otherKey+" was NOT ended", "redis is down", "in 3h 0m")
+	mustNotContain(t, "stderr", r.stderr, "the token for "+e.key()+" was NOT ended")
+	e.noSessionFile()
+}
+
+// Getting out must not depend on the file being whole or private. The tokens in
+// a file that cannot be read are not known, so they are not asked to end, and
+// that is said.
 func TestLogoutAllRemovesAFileThatCannotBeRead(t *testing.T) {
 	e := newAuthEnv(t)
 	if err := os.MkdirAll(e.dir, 0o700); err != nil {
@@ -811,17 +1011,28 @@ func TestLogoutAllRemovesAFileThatCannotBeRead(t *testing.T) {
 	// The one-API logout cannot tell which session is whose, and says why.
 	wantCode(t, e.run("", "auth", "logout"), 1)
 
-	wantCode(t, e.run("", "auth", "logout", "-all"), 0)
+	r := e.run("", "auth", "logout", "-all")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Removed the sessions file")
 	e.noSessionFile()
+	e.nothingSent()
 }
 
-func TestLogoutSaysWhenAnEnvironmentTokenStillSignsIn(t *testing.T) {
+// The token in GEMBO_TOKEN is the script's and is never sent to be ended: the
+// session that is forgotten is the stored one.
+func TestLogoutSaysWhenAnEnvironmentTokenStillSignsInAndSendsOnlyTheStoredOne(t *testing.T) {
 	e := newAuthEnv(t)
 	e.login()
+	stored := e.token()
 	e.env[envToken] = "script-token"
+
 	r := e.run("", "auth", "logout")
 	wantCode(t, r, 0)
 	mustContain(t, "stderr", r.stderr, envToken, "still signs this shell in")
+	asked := e.f.askedFor(http.MethodPost, "/v1/auth/logout")
+	if len(asked) != 1 || asked[0].Auth != "Bearer "+stored {
+		t.Fatalf("logout requests = %+v, want one with the stored token and not %s", asked, envToken)
+	}
 }
 
 func TestLogoutJSON(t *testing.T) {
@@ -830,14 +1041,48 @@ func TestLogoutJSON(t *testing.T) {
 	r := e.run("", "-json", "auth", "logout")
 	wantCode(t, r, 0)
 	var out struct {
-		Removed []string `json:"removed"`
+		Removed  []string `json:"removed"`
+		Sessions []struct {
+			API       string    `json:"api"`
+			Token     string    `json:"token"`
+			Reason    string    `json:"reason"`
+			ExpiresAt time.Time `json:"expires_at"`
+		} `json:"sessions"`
 	}
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || len(out.Removed) != 1 || out.Removed[0] != e.key() {
 		t.Fatalf("logout -json = %q, %v", r.stdout, err)
 	}
+	if len(out.Sessions) != 1 || out.Sessions[0].API != e.key() || out.Sessions[0].Token != "revoked" {
+		t.Fatalf("sessions = %+v, want the one signed out, revoked", out.Sessions)
+	}
+	mustNotContain(t, "stdout", r.stdout, e.token())
+
 	r = e.run("", "-json", "auth", "logout")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, `"removed": []`)
+	mustContain(t, "stdout", r.stdout, `"removed": []`, `"sessions": []`)
+}
+
+func TestLogoutJSONSaysWhenATokenIsStillValid(t *testing.T) {
+	e := newAuthEnv(t)
+	e.login()
+	e.f.srv.Close()
+
+	r := e.run("", "-json", "auth", "logout")
+	wantCode(t, r, 1)
+	var out struct {
+		Sessions []struct {
+			Token     string    `json:"token"`
+			Reason    string    `json:"reason"`
+			ExpiresAt time.Time `json:"expires_at"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || len(out.Sessions) != 1 {
+		t.Fatalf("logout -json = %q, %v", r.stdout, err)
+	}
+	got := out.Sessions[0]
+	if got.Token != "still_valid" || got.Reason == "" || !got.ExpiresAt.Equal(clock.Add(24*time.Hour)) {
+		t.Fatalf("session = %+v, want still_valid with a reason and the token's end", got)
+	}
 }
 
 // ---- usage ----

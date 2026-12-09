@@ -282,7 +282,7 @@ func newTestHandler(ps *mockPositionStore, st *mockStore) *Handler {
 		opts = append(opts, WithPositionStore(ps))
 	}
 	opts = append(opts, WithUserStore(us))
-	opts = append(opts, WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour))
+	opts = append(opts, WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))
 	h := NewHandler(reg, st, opts...)
 	// position-manager is listening unless a test says otherwise.
 	h.signals = &fakeSignaler{listeners: 1}

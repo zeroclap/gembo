@@ -174,9 +174,18 @@ func (m *mockUserStore) SaveWorkspaces(_ context.Context, _ string, _ []domain.A
 var _ store.UserStore = (*mockUserStore)(nil)
 
 func newAccountHandler(us store.UserStore) *Handler {
+	// The token these tests send is for this user, and requireAuth looks the user
+	// up (issue #112): a test that does not say otherwise has one.
+	if m, ok := us.(*mockUserStore); ok {
+		m.mu.Lock()
+		if m.usersByID["test-user-id"] == nil {
+			m.usersByID["test-user-id"] = &domain.User{ID: "test-user-id", Email: "test@example.com"}
+		}
+		m.mu.Unlock()
+	}
 	reg := base.NewRegistry()
 	st := &mockStore{}
-	return NewHandler(reg, st, WithUserStore(us), WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour))
+	return NewHandler(reg, st, WithUserStore(us), WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))
 }
 
 func TestGetAccount(t *testing.T) {

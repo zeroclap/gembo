@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -20,11 +21,13 @@ var ErrNotFound = errors.New("not found")
 
 // MintToken signs a short-lived HS256 token the API will accept. The e2e runs
 // the API without Postgres, so there is no login; the API accepts any token
-// signed with its (ephemeral, random) AUTH_JWT_SECRET.
+// signed with its (ephemeral, random) AUTH_JWT_SECRET that states when it ends
+// and carries an id, as every token the API issues does (issue #112).
 func MintToken(secret string, ttl time.Duration, now time.Time) (string, error) {
 	claims := jwt.MapClaims{
 		"sub":   "e2e-public",
 		"email": "e2e-public@localhost",
+		"jti":   "e2e-public-" + strconv.FormatInt(now.UnixNano(), 36),
 		"iat":   now.Unix(),
 		"exp":   now.Add(ttl).Unix(),
 	}

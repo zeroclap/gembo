@@ -62,6 +62,9 @@ func main() {
 	handlerOpts = append(handlerOpts, serviceapi.WithRedis(rc))
 	handlerOpts = append(handlerOpts, serviceapi.WithJWTSecret(cfg.Auth.JWTSecret))
 	handlerOpts = append(handlerOpts, serviceapi.WithTokenTTL(cfg.Auth.TokenTTL))
+	// Logout ends a token by writing its id here, so the api refuses every token
+	// until this is set (issue #112).
+	handlerOpts = append(handlerOpts, serviceapi.WithTokenDenylist(st))
 
 	if cfg.Database.URL != "" {
 		ctx := context.Background()

@@ -152,7 +152,7 @@ func command(t *testing.T, ctx context.Context, env map[string]string) *exec.Cmd
 // Database creates an empty database for one test on the server at
 // GEMBO_TEST_DATABASE_URL (a postgres:// URL), returns its URL and drops it
 // afterwards. Without the variable the test is skipped.
-func Database(t *testing.T) string {
+func Database(t testing.TB) string {
 	t.Helper()
 	admin := os.Getenv(databaseEnv)
 	if admin == "" {

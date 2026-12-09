@@ -98,7 +98,7 @@ func newBalanceTestHandler(st store.Store, exchangeIDs ...string) *Handler {
 	for _, id := range exchangeIDs {
 		reg.Register(&staticExchange{id: id})
 	}
-	return NewHandler(reg, st, WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour))
+	return NewHandler(reg, st, WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))
 }
 
 func TestListAllBalances(t *testing.T) {

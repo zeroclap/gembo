@@ -56,14 +56,23 @@ the token it gets in `sessions.json` in the user's config directory:
   with `-password-stdin`, and is sent only to the API. It is never read from a
   flag or the environment, so none reaches a shell history, a process list or a
   child process.
-- **`auth logout` does not revoke the token.** The API has no way to revoke a
-  single token: the one that was kept stays valid until it ends, for anyone who
-  copied it. `logout` forgets it here and says when it ends. The only way to end
-  tokens early is to change the API's `AUTH_JWT_SECRET`, which ends every user's.
-  Deleting a user does not: the API checks a token's signature and expiry, and
-  only the account route and `resume` look the user up.
-  `logout -all` forgets every API's session, and works on a file that cannot be
-  read, by removing it.
+- **`auth logout` ends the token at the API, then forgets it** (issue #112). It
+  asks the API (`POST /v1/auth/logout`) to refuse that token from now on, on
+  every route, and then removes the stored copy, so a copy that someone made
+  stops working too. Only that token is ended: a session on another machine goes
+  on. When the API cannot be reached or will not end it (an API older than this
+  `gembo` has no such route), the session is forgotten all the same, and the
+  command says the token stays valid until it expires, with the time, and exits
+  1. `logout -all` does this for every API's session, and works on a file that
+  cannot be read, by removing it; the tokens in a file that cannot be read are
+  not asked to end.
+- **Deleting a user ends its tokens.** The API looks the user up on every
+  request, so a token whose user is gone gets 401 (`account no longer exists`)
+  from every route on its next request, with no delay. There is no "log out
+  everywhere" for a user who still exists: `logout` ends the one token it is
+  given, and changing the API's `AUTH_JWT_SECRET` ends every user's.
+- **A token issued before the API could end tokens carries no id** and is
+  refused: sign in again once after the API is upgraded.
 
 For a script, either sign in without a terminal:
 
@@ -94,7 +103,7 @@ before its arguments: `gembo -json positions list -status open`.
 |---|---|
 | `auth login [-email E] [-password-stdin]` | Signs in and keeps the session (above). Asks for what it is not given, on a terminal; without one it needs `-email` and `-password-stdin`. |
 | `auth status` | The API in use, who is signed in, when the session ends, whether this user may `resume`, and the sessions of other APIs. Asks the API (`GET /v1/account`) whether it still accepts the session, and exits 1 unless it does. |
-| `auth logout [-all]` | Forgets the stored session of the API in use, or of every API. Exits 0 when there is none. |
+| `auth logout [-all]` | Asks the API to end the stored token of the API in use, or of every API, then forgets it. Exits 1, after forgetting, when a token could not be ended, and says how long it stays valid. Exits 0 when there is no session. |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, or `position-manager` is not listening. |
 | `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |

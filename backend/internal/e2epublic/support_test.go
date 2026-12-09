@@ -35,6 +35,30 @@ type memStore struct {
 	funding map[string]domain.FundingRate
 }
 
+// memDenylist is a store.TokenDenylist in memory, for the real API handler the
+// mini stack serves (issue #112): it refuses a token it was told to end and
+// nothing else.
+type memDenylist struct {
+	mu      sync.Mutex
+	revoked map[string]bool
+}
+
+func (d *memDenylist) Revoke(_ context.Context, tokenID string, _ time.Time) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.revoked == nil {
+		d.revoked = map[string]bool{}
+	}
+	d.revoked[tokenID] = true
+	return nil
+}
+
+func (d *memDenylist) Revoked(_ context.Context, tokenID string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.revoked[tokenID], nil
+}
+
 func newMemStore() *memStore {
 	return &memStore{
 		markets: map[string]domain.Market{},
@@ -194,6 +218,7 @@ func startMiniStack(t *testing.T, spec Spec, dir string) *miniStack {
 	handler := serviceapi.NewHandler(reg, st,
 		serviceapi.WithJWTSecret(testSecret),
 		serviceapi.WithTokenTTL(time.Hour),
+		serviceapi.WithTokenDenylist(&memDenylist{}),
 		serviceapi.WithQualityPolicy(spec.Policy()))
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)

@@ -14,6 +14,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -571,14 +573,56 @@ func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
 	cli("", "auth", "status").want(t, 1, "NO: the API does not accept the stored session")
 	cli("", "positions", "list").want(t, 1, "unauthorized", "stored session", "auth login")
 
-	// The account route also notices an account that no longer exists, and the
-	// API says so. Other routes check only the token, so the status command is
-	// where this shows.
+	// The user is deleted while the session is stored. Every route notices, not
+	// only the account one: a read (positions) and a write (halt, which is also
+	// refused and sets nothing) both fail, with the operator told to sign in
+	// again, and the API says why.
 	current.Store(build(testJWTSecret))
 	cli("", "positions", "list").want(t, 0)
 	delete(users.usersByID, user.ID)
 	cli("", "auth", "status").want(t, 1, "NO: the API does not accept the stored session (account no longer exists)")
+	cli("", "positions", "list").want(t, 1, "unauthorized", "account no longer exists", "stored session", "auth login")
+	cli("", "halt").want(t, 1, "unauthorized", "account no longer exists", "auth login")
+	if ks, _ := current.Load().guardStore.KillSwitch(context.Background()); ks.Halted {
+		t.Fatal("a deleted user's session set the kill switch")
+	}
+	// The account is back (restored from a backup, say) and so is the session:
+	// the token was never ended, its user was missing.
+	users.usersByID[user.ID] = user
+	cli("", "positions", "list").want(t, 0)
 
-	cli("", "auth", "logout").want(t, 0, "Signed out of "+srv.URL, "cannot revoke a token")
+	// Logout asks the real API to end the token, and then the CLI forgets it. A
+	// copy of the token, as someone who read the file would hold it, no longer
+	// works: the real middleware refuses it on a read route and on a write route,
+	// and the CLI tells the operator who holds it to sign in again.
+	copied := storedToken(t, dir)
+	h := current.Load()
+	cli("", "auth", "logout").want(t, 0, "Signed out of "+srv.URL, "The API ended the token")
 	cli("", "positions", "list").want(t, 1, "not signed in")
+	runGemboWithToken(t, srv.URL, copied, "", "positions", "list").want(t, 1, "unauthorized", "token was ended", "GEMBO_TOKEN")
+	runGemboWithToken(t, srv.URL, copied, "", "auth", "status").want(t, 1, "does not accept the token")
+	if h.denylist == nil || len(h.denylist.(*fakeDenylist).revoked) != 1 {
+		t.Fatalf("denylist = %+v, want the one token that logged out", h.denylist)
+	}
+}
+
+// storedToken reads the token "gembo auth login" kept in the sessions file.
+func storedToken(t *testing.T, dir string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "sessions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Sessions map[string]struct {
+			Token string `json:"token"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil || len(file.Sessions) != 1 {
+		t.Fatalf("sessions file = %s (%v), want one session", raw, err)
+	}
+	for _, s := range file.Sessions {
+		return s.Token
+	}
+	return ""
 }

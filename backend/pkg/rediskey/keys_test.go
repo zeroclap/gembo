@@ -1,6 +1,9 @@
 package rediskey
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPositionKeys(t *testing.T) {
 	tests := []struct {
@@ -147,5 +150,18 @@ func TestUserPositionFeed(t *testing.T) {
 		if got == other {
 			t.Errorf("%q collides with %q", got, other)
 		}
+	}
+}
+
+func TestRevokedTokenKeyIsUnderTheAuthPrefix(t *testing.T) {
+	got := RevokedToken("abc123")
+	if got != "gembo:auth:revoked:abc123" {
+		t.Errorf("RevokedToken = %q, want gembo:auth:revoked:abc123", got)
+	}
+	if !strings.HasPrefix(got, AuthPrefix) {
+		t.Errorf("%q is not under AuthPrefix %q, so a flush would not know to keep it", got, AuthPrefix)
+	}
+	if !strings.HasPrefix(AuthPrefix, Prefix+":") {
+		t.Errorf("AuthPrefix %q is outside the gembo namespace", AuthPrefix)
 	}
 }
