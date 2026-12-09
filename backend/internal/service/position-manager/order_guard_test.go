@@ -546,11 +546,11 @@ type beforeOrderExchange struct {
 	beforeCreate func() error
 }
 
-func (h beforeOrderExchange) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (h beforeOrderExchange) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
 	if err := h.beforeCreate(); err != nil {
 		return nil, err
 	}
-	return h.mockTradingExchange.CreateMarketOrder(ctx, symbol, side, amount)
+	return h.mockTradingExchange.CreateMarketOrder(ctx, symbol, side, amount, clientOrderID)
 }
 
 // The kill switch set between two portions stops the second.

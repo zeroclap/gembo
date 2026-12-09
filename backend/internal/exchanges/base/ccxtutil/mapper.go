@@ -183,6 +183,7 @@ func MapOrder(o ccxt.Order, exchangeID string) *domain.ExchangeOrder {
 	return &domain.ExchangeOrder{
 		ExchangeID:      exchangeID,
 		ExchangeOrderID: DerefString(o.Id),
+		ClientOrderID:   DerefString(o.ClientOrderId),
 		Symbol:          DerefString(o.Symbol),
 		Side:            NormalizeOrderSide(DerefString(o.Side)),
 		RequestedQty:    FloatToDecimal(o.Amount),

@@ -935,7 +935,7 @@ type mockReconcileAlreadyClosedExchange struct {
 	mockReconcileExchange
 }
 
-func (m *mockReconcileAlreadyClosedExchange) CloseMarketOrder(_ context.Context, _ string, _ domain.OrderSide, _ float64) (*domain.ExchangeOrder, error) {
+func (m *mockReconcileAlreadyClosedExchange) CloseMarketOrder(_ context.Context, _ string, _ domain.OrderSide, _ float64, _ string) (*domain.ExchangeOrder, error) {
 	return nil, fmt.Errorf("reduce-only rejected: %w", base.ErrPositionAlreadyClosed)
 }
 

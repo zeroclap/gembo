@@ -30,22 +30,22 @@ func Wrap(ex base.PrivateExchange, g *Guard) base.PrivateExchange {
 }
 
 // CreateMarketOrder opens or increases exposure, so it needs an approval.
-func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
 	if err := c.guard.sendable(ctx); err != nil {
 		return nil, err
 	}
 	if err := c.guard.takeOrder(ctx, c.ex.ID(), symbol, side, amount); err != nil {
 		return nil, err
 	}
-	return c.ex.CreateMarketOrder(ctx, symbol, side, amount)
+	return c.ex.CreateMarketOrder(ctx, symbol, side, amount, clientOrderID)
 }
 
 // CloseMarketOrder is reduce-only.
-func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
 	if err := c.guard.sendable(ctx); err != nil {
 		return nil, err
 	}
-	return c.ex.CloseMarketOrder(ctx, symbol, side, amount)
+	return c.ex.CloseMarketOrder(ctx, symbol, side, amount, clientOrderID)
 }
 
 // SetMarginMode sets the leverage new exposure is held at, so it needs an
@@ -96,6 +96,9 @@ func (c *Client) FundingHistory(ctx context.Context) (<-chan []base.FundingHisto
 }
 func (c *Client) FetchOrder(ctx context.Context, orderID, symbol string) (*domain.ExchangeOrder, error) {
 	return c.ex.FetchOrder(ctx, orderID, symbol)
+}
+func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol string) (*domain.ExchangeOrder, error) {
+	return c.ex.FetchOrderByClientID(ctx, clientOrderID, symbol)
 }
 func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.ExchangePosition, error) {
 	return c.ex.FetchPosition(ctx, symbol)

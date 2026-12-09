@@ -324,16 +324,26 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 		return
 	}
 
-	// Place market order to close remaining leg.
-	amount := remainQty.InexactFloat64()
+	// Place market order to close remaining leg. Its record is stored first, with
+	// its client order ID (issue #67).
 	logger.Info("reactor: placing auto-close order",
 		"exchange", exch.ID(),
 		"side", remainSide,
-		"amount_contracts", amount,
+		"amount_contracts", remainQty.InexactFloat64(),
 	)
 
-	order, err := exch.CloseMarketOrder(ctx, p.Symbol, remainSide, amount)
+	rec := orderIntent(p, remainLeg, "close", remainQty)
+	rec.RequestedBaseQty = legBaseQty(p, remainLeg)
+	order, err := t.sendRecorded(ctx, exch, rec, true)
 	if err != nil {
+		// The order may exist and the venue could not be asked: the position is not
+		// closed, nor is the order sent again. The next start asks.
+		if isUnknown(err) {
+			logger.Error("reactor: auto-close order result unknown", "error", err)
+			p.ErrorMessage = fmt.Sprintf("auto-close %s leg: %v", closedLeg, err)
+			t.persistAndPublish(ctx, p)
+			return
+		}
 		// If the reduce-only order was rejected because the position is already
 		// closed on the exchange, this is expected (e.g. collector was down when
 		// it happened). Log at info level and close cleanly without an error.
@@ -350,31 +360,6 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 		p.ErrorMessage = fmt.Sprintf("auto-close %s leg failed: %s", closedLeg, err)
 		t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger)
 		return
-	}
-
-	// Record the close order.
-	orderRec := &domain.ExchangeOrder{
-		UserID:           p.UserID,
-		PositionID:       p.ID,
-		ExchangeID:       exch.ID(),
-		ExchangeOrderID:  order.ExchangeOrderID,
-		Symbol:           p.Symbol,
-		Side:             remainSide,
-		Leg:              otherLeg(closedLeg),
-		Action:           "close",
-		RequestedQty:     remainQty,
-		ContractSize:     legContractSize(p, otherLeg(closedLeg)),
-		RequestedBaseQty: legBaseQty(p, otherLeg(closedLeg)),
-		FilledQty:        order.FilledQty,
-		FilledBaseQty:    contractsToBaseQty(order.FilledQty, legContractSize(p, otherLeg(closedLeg))),
-		AveragePrice:     order.AveragePrice,
-		Cost:             order.Cost,
-		FeeCost:          order.FeeCost,
-		Status:           order.Status,
-		RawResponse:      order.RawResponse,
-	}
-	if err := t.store.CreateOrder(ctx, orderRec); err != nil {
-		logger.Warn("reactor: create auto-close order record", "error", err)
 	}
 
 	// Update exit prices.
@@ -479,9 +464,18 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 		"delta_base_qty", baseDelta,
 	)
 
-	amount := otherDeltaContracts.InexactFloat64()
-	order, err := exch.CloseMarketOrder(ctx, p.Symbol, otherSide, amount)
+	rec := orderIntent(p, otherLeg(changedLeg), "close", otherDeltaContracts)
+	rec.RequestedBaseQty = baseDelta
+	order, err := t.sendRecorded(ctx, exch, rec, true)
 	if err != nil {
+		// The order may exist and the venue could not be asked: the recorded
+		// quantities stay as they are, and the next position event looks again.
+		if isUnknown(err) {
+			logger.Error("reactor: rebalance order result unknown", "error", err)
+			p.ErrorMessage = fmt.Sprintf("rebalance of the %s leg: %v", otherLeg(changedLeg), err)
+			t.persistAndPublish(ctx, p)
+			return
+		}
 		// If the position is already closed on this exchange, the reduce-only
 		// order is correctly rejected. Log at info and skip.
 		if isPositionAlreadyClosed(err) {
@@ -497,31 +491,6 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 
 	t.recordRealized(ctx, p, otherLeg(changedLeg), legEntryPrice(p, otherLeg(changedLeg)),
 		t.fillOf(ctx, exch, p.Symbol, order))
-
-	// Record the rebalance order.
-	orderRec := &domain.ExchangeOrder{
-		UserID:           p.UserID,
-		PositionID:       p.ID,
-		ExchangeID:       exch.ID(),
-		ExchangeOrderID:  order.ExchangeOrderID,
-		Symbol:           p.Symbol,
-		Side:             otherSide,
-		Leg:              otherLeg(changedLeg),
-		Action:           "close",
-		RequestedQty:     otherDeltaContracts,
-		RequestedBaseQty: baseDelta,
-		ContractSize:     otherContractSize,
-		FilledQty:        order.FilledQty,
-		FilledBaseQty:    contractsToBaseQty(order.FilledQty, otherContractSize),
-		AveragePrice:     order.AveragePrice,
-		Cost:             order.Cost,
-		FeeCost:          order.FeeCost,
-		Status:           order.Status,
-		RawResponse:      order.RawResponse,
-	}
-	if err := t.store.CreateOrder(ctx, orderRec); err != nil {
-		logger.Warn("reactor: create rebalance order record", "error", err)
-	}
 
 	// Update filled quantities in the position.
 	// The changed leg's qty comes from the event; the other leg is reduced by

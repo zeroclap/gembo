@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 )
 
 // What OKX reads from a signed request must arrive as text and match the
@@ -89,7 +90,7 @@ func TestSignedRequestHeaders(t *testing.T) {
 	// The replies to these two are too thin to say whether the calls succeed;
 	// only what they sent is checked.
 	_, _ = c.FetchPosition(ctx, "BTC/USDT:USDT")
-	_, _ = c.CreateMarketOrder(ctx, "BTC/USDT:USDT", domain.OrderSideBuy, 0.01)
+	_, _ = c.CreateMarketOrder(ctx, "BTC/USDT:USDT", domain.OrderSideBuy, 0.01, clientorder.ID("pos", "long", "open", 1))
 
 	mu.Lock()
 	defer mu.Unlock()

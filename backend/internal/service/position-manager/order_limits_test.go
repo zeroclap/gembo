@@ -367,8 +367,8 @@ type hookedExchange struct {
 	afterCreate func()
 }
 
-func (h *hookedExchange) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
-	order, err := h.mockTradingExchange.CreateMarketOrder(ctx, symbol, side, amount)
+func (h *hookedExchange) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
+	order, err := h.mockTradingExchange.CreateMarketOrder(ctx, symbol, side, amount, clientOrderID)
 	if h.afterCreate != nil {
 		h.afterCreate()
 	}

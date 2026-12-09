@@ -174,11 +174,18 @@ type Position struct {
 // ExchangeOrder represents an individual order placed on an exchange
 // as part of opening or closing a position leg.
 type ExchangeOrder struct {
-	ID               string          `json:"id"`
-	UserID           string          `json:"user_id"`
-	PositionID       string          `json:"position_id"`
-	ExchangeID       string          `json:"exchange_id"`
-	ExchangeOrderID  string          `json:"exchange_order_id"`
+	ID              string `json:"id"`
+	UserID          string `json:"user_id"`
+	PositionID      string `json:"position_id"`
+	ExchangeID      string `json:"exchange_id"`
+	ExchangeOrderID string `json:"exchange_order_id"`
+	// ClientOrderID is chosen before the order is sent, derived from the position,
+	// leg, action and Step, and stored first (issue #67). It is how an order whose
+	// call failed is asked for. Empty for an order that was never sent (dry_run)
+	// and for records made before it existed.
+	ClientOrderID string `json:"client_order_id,omitempty"`
+	// Step counts the orders of one leg and action of one position, from 1.
+	Step             int             `json:"step,omitempty"`
 	Symbol           string          `json:"symbol"`
 	Side             OrderSide       `json:"side"`          // Buy or Sell
 	Leg              string          `json:"leg"`           // "long" or "short"
@@ -191,10 +198,14 @@ type ExchangeOrder struct {
 	AveragePrice     decimal.Decimal `json:"average_price"`
 	Cost             decimal.Decimal `json:"cost"`
 	FeeCost          decimal.Decimal `json:"fee_cost"`
-	Status           string          `json:"status"` // "pending", "submitted", "filled", "cancelled", "failed"
-	RawResponse      json.RawMessage `json:"raw_response,omitempty"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	// Status is "pending" (stored, not yet sent), "submitted", "unknown" (sent,
+	// and the call failed with no answer to whether the venue has it), the venue's
+	// own status once it has answered ("open", "closed" for filled, "canceled"...),
+	// "failed" (the venue does not have it) or "dry_run" (never sent).
+	Status      string          `json:"status"`
+	RawResponse json.RawMessage `json:"raw_response,omitempty"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
 }
 
 // FundingPayment represents a single funding fee payment received or paid

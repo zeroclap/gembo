@@ -79,16 +79,27 @@ type PrivateExchange interface {
 	FundingHistory(ctx context.Context) (<-chan []FundingHistoryEntry, error)
 
 	// Order execution.
+	//
+	// Every order carries a client order ID, which the caller derived and stored
+	// before the call (internal/pkg/clientorder, issue #67). An adapter sends no
+	// order whose ID its venue would not take, and none without one. A call that
+	// fails does not say whether the order exists, unless the error wraps
+	// ErrOrderRejected (it does not) or ErrDuplicateClientOrderID (it does,
+	// from an earlier call): the caller asks with FetchOrderByClientID.
 
 	// CreateMarketOrder places a market order on the exchange.
-	CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error)
+	CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error)
 
 	// CloseMarketOrder places a reduce-only market order on the exchange.
 	// Returns ErrPositionAlreadyClosed when the position is already at zero.
-	CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error)
+	CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error)
 
 	// FetchOrder retrieves the current state of an order by exchange-assigned ID.
 	FetchOrder(ctx context.Context, orderID, symbol string) (*domain.ExchangeOrder, error)
+
+	// FetchOrderByClientID retrieves an order by the client order ID it was sent
+	// with. It returns ErrOrderNotFound when the venue says it has none.
+	FetchOrderByClientID(ctx context.Context, clientOrderID, symbol string) (*domain.ExchangeOrder, error)
 
 	// FetchPosition returns the current position for a symbol, or nil if none.
 	FetchPosition(ctx context.Context, symbol string) (*ExchangePosition, error)

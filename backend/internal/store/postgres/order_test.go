@@ -1,0 +1,182 @@
+package postgres_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/startuptest"
+	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
+)
+
+// ordersFixture is a store with a user and a position to hang orders on.
+func ordersFixture(t *testing.T) (*pgstore.Store, *domain.Position) {
+	t.Helper()
+	ctx := context.Background()
+	db := startuptest.Database(t)
+	startuptest.SeedCredential(t, db, false)
+
+	ps, err := pgstore.New(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ps.Close)
+	if err := ps.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	user, err := ps.GetUserByEmail(ctx, "startup@example.test")
+	if err != nil || user == nil {
+		t.Fatalf("seeded user: %v, %v", user, err)
+	}
+	creds, err := ps.ListExchangeCredentialsByUserID(ctx, user.ID)
+	if err != nil || len(creds) != 1 {
+		t.Fatalf("seeded credentials: %v, %v", creds, err)
+	}
+	// A position's two legs sit on different credentials.
+	short := &domain.ExchangeCredential{
+		UserID: user.ID, ExchangeID: "okx", Title: "short leg",
+		APIKey: "test-key", APISecret: "test-secret", Passphrase: "test-passphrase",
+	}
+	if err := ps.CreateExchangeCredential(ctx, short); err != nil {
+		t.Fatal(err)
+	}
+	p := &domain.Position{
+		UserID: user.ID, Symbol: "BTC/USDT:USDT", Status: domain.PositionStatusOpening,
+		SizeType: "contracts", RequestedSize: decimal.NewFromInt(1), ArbitrageType: "funding",
+		Leverage: 1, StepsTotal: 1,
+		LongExchangeID: "gate", LongCredentialID: creds[0].ID,
+		ShortExchangeID: "okx", ShortCredentialID: short.ID,
+		Snapshot: json.RawMessage(`{}`),
+	}
+	if err := ps.CreatePosition(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	return ps, p
+}
+
+func newOrder(p *domain.Position, clientID string, step int, status string) *domain.ExchangeOrder {
+	return &domain.ExchangeOrder{
+		UserID: p.UserID, PositionID: p.ID, ExchangeID: "gate", Symbol: p.Symbol,
+		Side: domain.OrderSideBuy, Leg: "long", Action: "open",
+		RequestedQty: decimal.NewFromInt(1), Status: status,
+		ClientOrderID: clientID, Step: step,
+	}
+}
+
+// Needs PostgreSQL (GEMBO_TEST_DATABASE_URL).
+func TestOrderKeepsItsClientOrderID(t *testing.T) {
+	ctx := context.Background()
+	ps, p := ordersFixture(t)
+
+	o := newOrder(p, "gabc", 3, "pending")
+	if err := ps.CreateOrder(ctx, o); err != nil || o.ID == "" {
+		t.Fatalf("create: %v, id %q", err, o.ID)
+	}
+
+	// What the call returned is written over the record, ID and step kept.
+	o.ExchangeOrderID = "venue-1"
+	o.FilledQty = decimal.NewFromInt(1)
+	o.AveragePrice = decimal.NewFromInt(95000)
+	o.FeeCost = decimal.RequireFromString("0.05")
+	o.Status = "closed"
+	o.RawResponse = json.RawMessage(`{"id":"venue-1"}`)
+	if err := ps.UpdateOrder(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+
+	orders, err := ps.ListOrdersByPosition(ctx, p.UserID, p.ID)
+	if err != nil || len(orders) != 1 {
+		t.Fatalf("list: %v, %v", orders, err)
+	}
+	got := orders[0]
+	if got.ClientOrderID != "gabc" || got.Step != 3 || got.ExchangeOrderID != "venue-1" || got.Status != "closed" ||
+		!got.FilledQty.Equal(decimal.NewFromInt(1)) || !got.AveragePrice.Equal(decimal.NewFromInt(95000)) ||
+		!got.FeeCost.Equal(decimal.RequireFromString("0.05")) {
+		t.Errorf("got %+v", got)
+	}
+	var raw map[string]string
+	if err := json.Unmarshal(got.RawResponse, &raw); err != nil || raw["id"] != "venue-1" {
+		t.Errorf("raw response %s, %v", got.RawResponse, err)
+	}
+}
+
+// An order from before client order IDs has neither, and still reads.
+func TestOrderWithNoClientOrderID(t *testing.T) {
+	ctx := context.Background()
+	ps, p := ordersFixture(t)
+
+	if err := ps.CreateOrder(ctx, newOrder(p, "", 0, "closed")); err != nil {
+		t.Fatal(err)
+	}
+	// Two of them: NULL is not an ID, and must not collide with itself.
+	if err := ps.CreateOrder(ctx, newOrder(p, "", 0, "closed")); err != nil {
+		t.Fatalf("a second order with no client order ID: %v", err)
+	}
+	orders, err := ps.ListOrdersByPosition(ctx, p.UserID, p.ID)
+	if err != nil || len(orders) != 2 || orders[0].ClientOrderID != "" || orders[0].Step != 0 {
+		t.Fatalf("got %+v, %v", orders, err)
+	}
+	if un, err := ps.ListUnresolvedOrders(ctx); err != nil || len(un) != 0 {
+		t.Fatalf("unresolved: %+v, %v; an order that cannot be asked for is not listed", un, err)
+	}
+}
+
+// Two senders racing for the same step cannot both have a record of it: the
+// second insert is refused, and it is the second that must not send.
+func TestOrderClientOrderIDIsUniquePerVenue(t *testing.T) {
+	ctx := context.Background()
+	ps, p := ordersFixture(t)
+
+	if err := ps.CreateOrder(ctx, newOrder(p, "gsame", 1, "pending")); err != nil {
+		t.Fatal(err)
+	}
+	err := ps.CreateOrder(ctx, newOrder(p, "gsame", 1, "pending"))
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("same ID on the same venue: got %v, want a unique violation", err)
+	}
+
+	// Another venue has its own IDs.
+	other := newOrder(p, "gsame", 1, "pending")
+	other.ExchangeID = "okx"
+	if err := ps.CreateOrder(ctx, other); err != nil {
+		t.Fatalf("same ID on another venue: %v", err)
+	}
+}
+
+// Startup reads the orders whose result is not known, and only those.
+func TestListUnresolvedOrders(t *testing.T) {
+	ctx := context.Background()
+	ps, p := ordersFixture(t)
+
+	for i, status := range []string{"pending", "submitted", "unknown", "open", "closed", "filled", "canceled", "failed", "rejected"} {
+		if err := ps.CreateOrder(ctx, newOrder(p, "g"+status, i+1, status)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ps.ListUnresolvedOrders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var statuses []string
+	for _, o := range got {
+		statuses = append(statuses, o.Status)
+		if o.ClientOrderID != "g"+o.Status {
+			t.Errorf("order %+v lost its client order ID", o)
+		}
+	}
+	want := []string{"pending", "submitted", "unknown", "open"}
+	if len(statuses) != len(want) {
+		t.Fatalf("got %v, want %v", statuses, want)
+	}
+	for i := range want {
+		if statuses[i] != want[i] {
+			t.Fatalf("got %v, want %v, oldest first", statuses, want)
+		}
+	}
+}

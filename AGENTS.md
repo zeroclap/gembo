@@ -137,6 +137,17 @@ Every order and margin call passes `internal/pkg/orderguard` before anything is 
 - A new order path gets a row in `orderPaths` (`internal/service/position-manager/order_guard_test.go`), which runs it under every mode, the kill switch and its switches.
 - A missing cap refuses; it never means "no limit".
 
+### Client order IDs
+
+Every order carries a client order ID, and the order is stored with it before it is sent (issue #67). A call that fails after the venue accepted the order leaves Gembo with no venue ID, so the order is asked for by the client ID instead. `internal/service/position-manager/orders.go` has the state machine; `internal/pkg/clientorder` has the ID and each venue's format.
+
+- The ID is derived from position, leg, action and step (`clientorder.ID`), never random, and fits every venue (32 characters, letters and digits). A new venue gets its row in `clientorder`'s formats and a format test.
+- Send an order only through `Trader.sendOrder` or `sendRecorded`, which store the `orders` row first, send, and resolve a failed call. A new order path does not call `CreateMarketOrder` or `CloseMarketOrder` itself.
+- A failed call is a refusal (`base.ErrOrderRejected`, `base.ErrPositionAlreadyClosed`, or the guard) only when the venue said so. A timeout, a reply that does not parse, a reply with no order ID and a duplicate ID are all unknown: look the order up, retry the lookup, and never resend an order that opens or increases exposure (its guard approval is spent). A reduce-only close is resent once, with the same ID.
+- When the venue cannot be asked, the error wraps `base.ErrOrderUnknown`: leave the position as it is and let startup reconciliation (`resolveOrders`) ask again. Do not roll back, retry or fail the position on it.
+- `base.OrderError` classifies the call; a venue's duplicate-ID code goes in its adapter (`duplicateCode`). Check the duplicate before `isPositionAlreadyClosed`: Bybit and OKX type both as `InvalidOrder`.
+- Each venue's `FetchOrderByClientID` returns `base.ErrOrderNotFound` only when the venue says it has no such order; a lookup that failed is not that.
+
 ### Interfaces & constructors
 
 - Define interfaces at the point of use — accept interfaces, return concrete structs

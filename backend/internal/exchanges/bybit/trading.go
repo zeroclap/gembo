@@ -10,6 +10,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 )
 
 const (
@@ -33,29 +34,53 @@ func (c *Client) HasCredentials() bool {
 	return c.apiKey != "" && c.secret != ""
 }
 
-// CreateMarketOrder places a market order on Bybit.
-func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
-	order, err := c.api.CreateOrder(symbol, "market", string(side), amount)
+// duplicateCode is the code in which Bybit refuses an order whose client
+// order ID is in use: retCode 110072, "OrderLinkedID is duplicate".
+const duplicateCode = "110072"
+
+// orderParams are the CCXT params of a market order. CCXT sends "clientOrderId"
+// as `orderLinkId`.
+func orderParams(clientOrderID string, reduceOnly bool) map[string]any {
+	params := map[string]any{"clientOrderId": clientOrderID}
+	if reduceOnly {
+		params["reduceOnly"] = true
+	}
+	return params
+}
+
+// CreateMarketOrder places a market order on Bybit. A call that fails with
+// neither ErrOrderRejected nor ErrDuplicateClientOrderID may still have placed
+// the order: see FetchOrderByClientID.
+func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
+	what := fmt.Sprintf("bybit create market order %s %s", side, symbol)
+	if err := clientorder.Check(exchangeID, clientOrderID); err != nil {
+		return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderRejected, err)
+	}
+	order, err := c.api.CreateOrder(symbol, "market", string(side), amount,
+		ccxt.WithCreateOrderParams(orderParams(clientOrderID, false)))
 	if err != nil {
-		return nil, fmt.Errorf("bybit create market order %s %s: %w", side, symbol, err)
+		return nil, base.OrderError(what, err, duplicateCode)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }
 
 // CloseMarketOrder places a reduce-only market order on Bybit.
 // Returns ErrPositionAlreadyClosed when the position is already at zero.
-func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
-	order, err := c.api.CreateOrder(
-		symbol, "market", string(side), amount,
-		ccxt.WithCreateOrderParams(map[string]interface{}{
-			"reduceOnly": true,
-		}),
-	)
+func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
+	what := fmt.Sprintf("bybit close market order %s %s", side, symbol)
+	if err := clientorder.Check(exchangeID, clientOrderID); err != nil {
+		return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderRejected, err)
+	}
+	order, err := c.api.CreateOrder(symbol, "market", string(side), amount,
+		ccxt.WithCreateOrderParams(orderParams(clientOrderID, true)))
 	if err != nil {
-		if isPositionAlreadyClosed(err) {
-			return nil, fmt.Errorf("bybit close market order %s %s: %w: %w", side, symbol, base.ErrPositionAlreadyClosed, err)
+		// Before the check below: Bybit types a client order ID in use as the same
+		// error as a reduce-only order with nothing to reduce, and an ID in use
+		// means that an earlier call of this order got through.
+		if !base.IsDuplicateClientOrderID(err, duplicateCode) && isPositionAlreadyClosed(err) {
+			return nil, fmt.Errorf("%s: %w: %w", what, base.ErrPositionAlreadyClosed, err)
 		}
-		return nil, fmt.Errorf("bybit close market order %s %s: %w", side, symbol, err)
+		return nil, base.OrderError(what, err, duplicateCode)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }
@@ -73,6 +98,50 @@ func (c *Client) FetchOrder(ctx context.Context, orderID, symbol string) (*domai
 		return nil, fmt.Errorf("bybit fetch order %s: %w", orderID, err)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
+}
+
+// FetchOrderByClientID retrieves an order by the orderLinkId it was sent with.
+// It asks for open orders, and then for closed ones, because the two lists are
+// different endpoints and a market order is usually in the second by the time
+// anyone asks. It returns ErrOrderNotFound when neither has it.
+func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol string) (*domain.ExchangeOrder, error) {
+	what := "bybit fetch order by client order ID " + clientOrderID
+	params := func() map[string]any { return map[string]any{"orderLinkId": clientOrderID} }
+
+	open, err := c.api.FetchOpenOrders(ccxt.WithFetchOpenOrdersSymbol(symbol), ccxt.WithFetchOpenOrdersParams(params()))
+	if err != nil {
+		return nil, fmt.Errorf("%s: open orders: %w", what, err)
+	}
+	if order, err := onlyOrder(open, clientOrderID); err != nil || order != nil {
+		return order, err
+	}
+	closed, err := c.api.FetchClosedOrders(ccxt.WithFetchClosedOrdersSymbol(symbol), ccxt.WithFetchClosedOrdersParams(params()))
+	if err != nil {
+		return nil, fmt.Errorf("%s: closed orders: %w", what, err)
+	}
+	if order, err := onlyOrder(closed, clientOrderID); err != nil || order != nil {
+		return order, err
+	}
+	return nil, fmt.Errorf("%s: %w", what, base.ErrOrderNotFound)
+}
+
+// onlyOrder returns the one order with this client order ID in orders, nil when
+// there is none. The venue filters by the ID, so an order with another one, or a
+// second order with this one, is not an answer to trust.
+func onlyOrder(orders []ccxt.Order, clientOrderID string) (*domain.ExchangeOrder, error) {
+	var found []ccxt.Order
+	for _, o := range orders {
+		if o.ClientOrderId == nil || *o.ClientOrderId == clientOrderID {
+			found = append(found, o)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, nil
+	case 1:
+		return ccxtutil.MapOrder(found[0], exchangeID), nil
+	}
+	return nil, fmt.Errorf("bybit returned %d orders for client order ID %s", len(found), clientOrderID)
 }
 
 // FetchPosition returns the current position for a symbol, or nil if none is open.

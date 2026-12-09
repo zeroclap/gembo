@@ -122,6 +122,10 @@ func (m *mockPositionStore) UpdateOrder(_ context.Context, o *domain.ExchangeOrd
 	return nil
 }
 
+func (m *mockPositionStore) ListUnresolvedOrders(_ context.Context) ([]domain.ExchangeOrder, error) {
+	return nil, nil
+}
+
 func (m *mockPositionStore) ListOrdersByPosition(_ context.Context, userID, positionID string) ([]domain.ExchangeOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

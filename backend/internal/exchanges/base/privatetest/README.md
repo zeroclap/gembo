@@ -22,3 +22,13 @@ reads the real accounts.
 |---|---|
 | OKX `positions.json` | yes |
 | Binance `position_risk.json`, `leverage_bracket.json` | no: written from the fields CCXT's parser reads |
+
+## Orders
+
+`orders_test.go` in the Bybit, Binance and OKX packages (issue #67) runs the
+order calls the same way: the client order ID that goes out on the wire, what
+each kind of failed call says about the order (`Venue.Lose` is a call whose
+reply never came), and the lookup of an order by its client ID. The replies are
+written inline from the venues' documentation, not recorded, and they say
+nothing about what a venue really answers. A lookup by client ID against a real
+account is still to be run (see `private-smoke`).

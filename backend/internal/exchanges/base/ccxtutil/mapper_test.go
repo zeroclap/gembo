@@ -286,6 +286,16 @@ func TestMapOrder(t *testing.T) {
 	}
 }
 
+func TestMapOrder_ClientOrderID(t *testing.T) {
+	o := ccxt.Order{Id: ptrString("ord-1"), ClientOrderId: ptrString("g0123")}
+	if got := MapOrder(o, "testexch").ClientOrderID; got != "g0123" {
+		t.Errorf("ClientOrderID = %q, want %q", got, "g0123")
+	}
+	if got := MapOrder(ccxt.Order{Id: ptrString("ord-1")}, "testexch").ClientOrderID; got != "" {
+		t.Errorf("ClientOrderID = %q, want none", got)
+	}
+}
+
 func TestMapOrder_NilInfo(t *testing.T) {
 	o := ccxt.Order{
 		Id:     ptrString("ord-456"),

@@ -33,6 +33,12 @@ const stuckOpeningThreshold = 5 * time.Minute
 func (t *Trader) reconcileOnStartup(ctx context.Context) error {
 	t.logger.Info("reconcile: starting position reconciliation on startup")
 
+	// First, orders whose result was left open: the phases below read what the
+	// order records say (issue #67).
+	if err := t.resolveOrders(ctx); err != nil {
+		t.logger.Error("reconcile: resolve open orders failed, continuing", "error", err)
+	}
+
 	if err := t.reconcileOpenPositions(ctx); err != nil {
 		return fmt.Errorf("reconcile open positions: %w", err)
 	}
@@ -301,7 +307,7 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 					orderIntent(p, "short", "open", reopen.contracts))
 			} else {
 				t.rollbackLeg(approved, p, "short", shortExch, shortPos.EntryPrice, shortPos.Contracts, logger)
-				t.shortReopenToBase(approved, shortExch, p.Symbol, longBaseQty, shortContractSize, logger)
+				t.shortReopenToBase(approved, p, shortExch, longBaseQty, shortContractSize, logger)
 				refetched, ferr := shortExch.FetchPosition(ctx, p.Symbol)
 				if ferr == nil && refetched != nil {
 					shortPos = refetched
@@ -414,24 +420,25 @@ func (t *Trader) rollbackLeg(
 	contracts decimal.Decimal,
 	logger *slog.Logger,
 ) {
-	side := domain.OrderSideSell
-	if leg == "short" {
-		side = domain.OrderSideBuy
-	}
 	qty := contracts.InexactFloat64()
 	if qty <= 0 {
 		return
 	}
 
+	rec := orderIntent(p, leg, "close", contracts)
 	logger.Info("reconcile: rolling back leg",
 		"exchange", exch.ID(),
-		"side", side,
+		"side", rec.Side,
 		"qty", qty,
 	)
 
-	order, err := exch.CloseMarketOrder(ctx, p.Symbol, side, qty)
+	order, err := t.sendRecorded(ctx, exch, rec, true)
 	if err != nil {
-		if !isPositionAlreadyClosed(err) {
+		switch {
+		case isUnknown(err):
+			logger.Error("reconcile: rollback order result unknown, check the venue",
+				"exchange", exch.ID(), "error", err)
+		case !isPositionAlreadyClosed(err):
 			logger.Error("reconcile: rollback order failed",
 				"exchange", exch.ID(), "error", err)
 		}
@@ -442,8 +449,8 @@ func (t *Trader) rollbackLeg(
 
 func (t *Trader) shortReopenToBase(
 	ctx context.Context,
+	p *domain.Position,
 	exch base.PrivateExchange,
-	symbol string,
 	baseQty decimal.Decimal,
 	contractSize decimal.Decimal,
 	logger *slog.Logger,
@@ -452,7 +459,7 @@ func (t *Trader) shortReopenToBase(
 	if contracts.LessThanOrEqual(decimal.Zero) {
 		return
 	}
-	if _, err := exch.CreateMarketOrder(ctx, symbol, domain.OrderSideSell, contracts.InexactFloat64()); err != nil {
+	if _, err := t.sendRecorded(ctx, exch, orderIntent(p, "short", "open", contracts), false); err != nil {
 		logger.Warn("reconcile: normalize reopen short failed", "exchange", exch.ID(), "error", err)
 	}
 }
