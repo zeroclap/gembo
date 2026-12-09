@@ -177,7 +177,7 @@ Every order carries a client order ID, and the order is stored with it before it
 
 ### Operator CLI
 
-`cmd/gembo` (logic in `internal/gembocli`, issue #71) is a thin client of the API: it has no database, Redis or venue access and sends no order itself, so what it causes passes the API and then the guard. Keep it that way: do not import `internal/exchanges`, `internal/store` or `internal/pkg/orderguard` into it (read the guard's JSON with local types), and add a command only with a test against the fake API in `internal/gembocli`. Its sign-in is by environment variable only, and plain `http` is refused except to this machine. See `cmd/gembo/README.md`.
+`cmd/gembo` (logic in `internal/gembocli`, issue #71) is a thin client of the API: it has no database, Redis or venue access and sends no order itself, so what it causes passes the API and then the guard. Keep it that way: do not import `internal/exchanges`, `internal/store` or `internal/pkg/orderguard` into it (read the guard's JSON with local types), and add a command only with a test against the fake API in `internal/gembocli`. Its sign-in is `gembo auth login` (issue #108), which keeps the API's token per API address in a private file in the user's config directory, or for a script `GEMBO_TOKEN`. A password is never read from a flag or the environment, a token is sent only to the API it was issued by, and plain `http` is refused except to this machine. Only `cmd/gembo` imports a terminal library (to read the password without echo); `internal/gembocli` stays free of it. See `cmd/gembo/README.md`.
 
 ### Interfaces & constructors
 

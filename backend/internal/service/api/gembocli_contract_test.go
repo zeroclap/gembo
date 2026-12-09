@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	goredis "github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
@@ -516,4 +518,67 @@ func TestGemboCLIResumeByAUserWhoMayNot(t *testing.T) {
 	if !gs.kill.Halted {
 		t.Fatal("the kill switch was cleared")
 	}
+}
+
+// "gembo auth" against the real login, the real token check and the real
+// account route, with no token in the environment: what the CLI keeps after a
+// sign-in is what the API accepts, and what it refuses it says so.
+func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
+	const email, password = "operator@example.test", "correct horse battery staple"
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := newMockUserStore()
+	user := &domain.User{ID: "operator-1", Email: email, PasswordHash: string(hash), CanResume: false}
+	users.usersByID[user.ID], users.usersByEmail[email] = user, user
+
+	build := func(secret string) *Handler {
+		h, _ := newGuardHandler(&fakeGuardStore{})
+		h.userStore, h.jwtSecret, h.tokenTTL = users, secret, 24*time.Hour
+		return h
+	}
+	var current atomic.Pointer[Handler]
+	current.Store(build(testJWTSecret))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	cli := func(stdin string, args ...string) cliRun {
+		t.Helper()
+		env := map[string]string{"GEMBO_API_URL": srv.URL, "GEMBO_CONFIG_DIR": dir}
+		var stdout, stderr bytes.Buffer
+		code := gembocli.Run(context.Background(), args, gembocli.Process{
+			Stdin: strings.NewReader(stdin), Stdout: &stdout, Stderr: &stderr,
+			Getenv: func(k string) string { return env[k] },
+		})
+		return cliRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
+	}
+
+	cli("", "positions", "list").want(t, 1, "not signed in")
+	cli("wrong\n", "auth", "login", "-email", email, "-password-stdin").want(t, 1, "invalid_credentials")
+
+	r := cli(password+"\n", "auth", "login", "-email", email, "-password-stdin")
+	r.want(t, 0, "Signed in to "+srv.URL+" as "+email, "The session ends")
+
+	// The token the CLI kept is one the real middleware accepts, and the real
+	// account route says who it is.
+	cli("", "auth", "status").want(t, 0, "Signed in   yes, as "+email+" (stored session)", "Can resume  no")
+	cli("", "positions", "list").want(t, 0)
+
+	// The API's signing key changes: the session looks fine here and is refused.
+	current.Store(build("another signing key, at least 32 bytes long"))
+	cli("", "auth", "status").want(t, 1, "NO: the API does not accept the stored session")
+	cli("", "positions", "list").want(t, 1, "unauthorized", "stored session", "auth login")
+
+	// The account route also notices an account that no longer exists, and the
+	// API says so. Other routes check only the token, so the status command is
+	// where this shows.
+	current.Store(build(testJWTSecret))
+	cli("", "positions", "list").want(t, 0)
+	delete(users.usersByID, user.ID)
+	cli("", "auth", "status").want(t, 1, "NO: the API does not accept the stored session (account no longer exists)")
+
+	cli("", "auth", "logout").want(t, 0, "Signed out of "+srv.URL, "cannot revoke a token")
+	cli("", "positions", "list").want(t, 1, "not signed in")
 }

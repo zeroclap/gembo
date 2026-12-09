@@ -3,7 +3,9 @@ package gembocli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,8 +18,21 @@ import (
 const (
 	testEmail    = "operator@example.test"
 	testPassword = "correct horse battery staple"
-	testToken    = "token-from-login"
 )
+
+// testToken is shaped like what the API issues, a JWT that states when it ends,
+// so that the CLI can read the end from it. It ends far ahead, so that a test of
+// a command is never about an ended session. Its signature is not a real one:
+// the CLI has no key to check it with.
+var testToken = fakeJWT(time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
+
+// fakeJWT is a token for testEmail that ends at exp.
+func fakeJWT(exp time.Time) string {
+	enc := base64.RawURLEncoding
+	header := enc.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload := enc.EncodeToString(fmt.Appendf(nil, `{"sub":"user-1","email":%q,"iat":%d,"exp":%d}`, testEmail, exp.Add(-24*time.Hour).Unix(), exp.Unix()))
+	return header + "." + payload + "." + enc.EncodeToString([]byte("not-a-signature"))
+}
 
 // recorded is one request the fake API received.
 type recorded struct {
@@ -134,9 +149,10 @@ type result struct {
 	stdout, stderr string
 }
 
-// run executes the CLI against the fake API, signed in by email and password.
+// run executes the CLI against the fake API, signed in with a token from the
+// environment, as a script is. The sign-in itself is tested in auth_test.go.
 func (f *fakeAPI) run(stdin string, args ...string) result {
-	return f.runEnv(stdin, map[string]string{envEmail: testEmail, envPassword: testPassword}, args...)
+	return f.runEnv(stdin, map[string]string{envToken: testToken}, args...)
 }
 
 func (f *fakeAPI) runEnv(stdin string, env map[string]string, args ...string) result {

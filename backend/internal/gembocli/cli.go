@@ -20,10 +20,8 @@ import (
 )
 
 const (
-	envAPIURL   = "GEMBO_API_URL"
-	envToken    = "GEMBO_TOKEN"
-	envEmail    = "GEMBO_EMAIL"
-	envPassword = "GEMBO_PASSWORD"
+	envAPIURL = "GEMBO_API_URL"
+	envToken  = "GEMBO_TOKEN"
 
 	defaultAPIURL  = "http://localhost:8080"
 	defaultTimeout = 30 * time.Second
@@ -44,6 +42,9 @@ Commands:
   pnl show ID           one position's net P&L: price, funding and fees, per leg (-fills)
   pnl summary           net P&L by UTC day, venue and strategy (-from, -to)
   pnl recompute         compute the stored P&L again from the stored fills; asks no venue
+  auth login            sign in to the API and keep the session (-email, -password-stdin)
+  auth status           who is signed in to the API, and until when
+  auth logout           forget the stored session (-all)
   guard                the order guard: mode, kill switch, caps and what is in use
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch
@@ -52,11 +53,13 @@ Commands:
 -api, -json and -timeout go before the command; a command's own flags go before
 its arguments: gembo -json positions list -status open
 
-Sign-in is by environment variable, never by flag, so that no secret reaches a
-shell history or a process list:
-  GEMBO_API_URL     the API (default http://localhost:8080); plain http only to this machine
-  GEMBO_TOKEN       a token, or
-  GEMBO_EMAIL and GEMBO_PASSWORD, to sign in for this run
+Sign in once with "gembo auth login". The session is kept for that API in your
+config directory and lasts as long as the API's token (24 hours by default). A password is
+never read from a flag or the environment, so that none reaches a shell history
+or a process list. For scripts and CI, GEMBO_TOKEN is used instead.
+  GEMBO_API_URL      the API (default http://localhost:8080); plain http only to this machine
+  GEMBO_TOKEN        a token the API issued, used instead of the stored session
+  GEMBO_CONFIG_DIR   where sessions are kept (default: gembo in the user config directory)
 
 Exit status: 0 done, 1 failed or not confirmed, 2 wrong usage.
 Run "gembo <command> -h" for the flags of a command.
@@ -68,6 +71,17 @@ type Process struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	Getenv func(string) string
+
+	// ReadPassword reads a line from the terminal without echoing it. It is set
+	// only when stdin is a terminal: nil means a password can only come from
+	// stdin, with -password-stdin.
+	ReadPassword func() (string, error)
+	// UserConfigDir is where a user's configuration goes, os.UserConfigDir for
+	// the binary. Nil, and GEMBO_CONFIG_DIR unset, leaves nowhere to keep a
+	// session: a test is never signed in by the machine it runs on.
+	UserConfigDir func() (string, error)
+	// Now is the time on this machine. Nil is time.Now.
+	Now func() time.Time
 }
 
 // usageError is a wrong command line, which exits 2 and says how to ask for help.
@@ -93,9 +107,12 @@ type app struct {
 	stdin  *bufio.Reader
 	asJSON bool
 	apiURL string
+	now    func() time.Time
 
 	timeout time.Duration
 	client  *apiClient
+	// cred is how client signed in, for the hint that goes with a 401.
+	cred credential
 
 	// writeErr is the first failure to write to stdout or stderr.
 	writeErr error
@@ -109,7 +126,10 @@ func Run(ctx context.Context, args []string, p Process) int {
 	if p.Getenv == nil {
 		p.Getenv = func(string) string { return "" }
 	}
-	a := &app{p: p, stdin: bufio.NewReader(p.Stdin)}
+	if p.Now == nil {
+		p.Now = time.Now
+	}
+	a := &app{p: p, stdin: bufio.NewReader(p.Stdin), now: p.Now}
 
 	fs := a.flags("gembo", "", "")
 	fs.StringVar(&a.apiURL, "api", orDefault(p.Getenv(envAPIURL), defaultAPIURL), "the API's address")
@@ -235,6 +255,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.positions(ctx, rest)
 	case "pnl":
 		return a.pnl(ctx, rest)
+	case "auth":
+		return a.auth(ctx, rest)
 	case "guard":
 		return a.guard(ctx, rest)
 	case "halt":
@@ -251,8 +273,9 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 }
 
 // api returns the client, signed in. It is made on first use, so that a command
-// that fails on its flags asks nothing of the API.
-func (a *app) api(ctx context.Context) (*apiClient, error) {
+// that fails on its flags asks nothing of the API. A run that has no token, or
+// only one that says it ended, stops here: nothing is sent to find out.
+func (a *app) api() (*apiClient, error) {
 	if a.client != nil {
 		return a.client, nil
 	}
@@ -260,38 +283,40 @@ func (a *app) api(ctx context.Context) (*apiClient, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := newClient(base, a.timeout)
-	if token := strings.TrimSpace(a.p.Getenv(envToken)); token != "" {
-		c.token = token
-	} else {
-		email, password := strings.TrimSpace(a.p.Getenv(envEmail)), a.p.Getenv(envPassword)
-		if email == "" || password == "" {
-			return nil, fmt.Errorf("not signed in: set %s, or %s and %s", envToken, envEmail, envPassword)
-		}
-		if err := c.login(ctx, email, password); err != nil {
-			return nil, err
-		}
+	cred, err := a.resolve(base)
+	if err != nil {
+		return nil, err
 	}
-	a.client = c
+	switch {
+	case cred.source == sourceNone:
+		return nil, a.notSignedIn(base)
+	case cred.source == sourceSession && cred.session.expired(a.now()):
+		return nil, a.sessionEnded(base, cred.session)
+	}
+	c := newClient(base, a.timeout)
+	c.token = cred.token
+	a.client, a.cred = c, cred
 	return c, nil
 }
 
 // get, post and the like keep each command to its own meaning.
 func (a *app) call(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, error) {
-	c, err := a.api(ctx)
+	c, err := a.api()
 	if err != nil {
 		return nil, err
 	}
-	return c.call(ctx, method, path, query, in)
+	raw, err := c.call(ctx, method, path, query, in)
+	return raw, a.withSignInHint(err)
 }
 
 // callAt is call with the API's time of its reply.
 func (a *app) callAt(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
-	c, err := a.api(ctx)
+	c, err := a.api()
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	return c.callAt(ctx, method, path, query, in)
+	raw, at, err := c.callAt(ctx, method, path, query, in)
+	return raw, at, a.withSignInHint(err)
 }
 
 // emit prints data as JSON, for -json.
