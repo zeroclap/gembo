@@ -173,7 +173,7 @@ func TestWaitWhenReadingFails(t *testing.T) {
 func TestWaitNotSignedInFailsAtOnce(t *testing.T) {
 	f := newFakeAPI(t)
 	start := time.Now()
-	r := f.runEnv("", nil, "positions", "wait", "-timeout", "1m", "pos-a")
+	r := f.runSignedOut("", "positions", "wait", "-timeout", "1m", "pos-a")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "not signed in")
 	if time.Since(start) > 10*time.Second {

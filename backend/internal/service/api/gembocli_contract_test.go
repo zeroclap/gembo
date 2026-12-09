@@ -125,9 +125,20 @@ func runGembo(t *testing.T, apiURL, stdin string, args ...string) cliRun {
 	return runGemboWithToken(t, apiURL, testToken(), stdin, args...)
 }
 
+// runGemboWithToken runs the CLI signed in to apiURL with token: a config
+// directory whose sessions file holds it, as "gembo auth login" would have left
+// it.
 func runGemboWithToken(t *testing.T, apiURL, token, stdin string, args ...string) cliRun {
 	t.Helper()
-	return runGemboWithEnv(t, map[string]string{"GEMBO_API_URL": apiURL, "GEMBO_TOKEN": token}, stdin, args...)
+	raw, err := json.Marshal(map[string]any{"version": 1, "sessions": map[string]any{apiURL: map[string]string{"token": token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sessions.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return runGemboWithEnv(t, map[string]string{"GEMBO_CONFIG_DIR": dir}, stdin, append([]string{"-api", apiURL}, args...)...)
 }
 
 // gemboOrder gives the race detector an ordering it cannot see on its own. A
@@ -650,8 +661,8 @@ func TestGemboCLIResumeByAUserWhoMayNot(t *testing.T) {
 }
 
 // "gembo auth" against the real login, the real token check and the real
-// account route, with no token in the environment: what the CLI keeps after a
-// sign-in is what the API accepts, and what it refuses it says so.
+// account route: what the CLI keeps after a sign-in is what the API accepts,
+// and what it refuses it says so.
 func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	const email, password = "operator@example.test", "correct horse battery staple"
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
@@ -675,7 +686,7 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	dir := t.TempDir()
 	cliAt := func(dir, stdin string, args ...string) cliRun {
 		t.Helper()
-		return runGemboWithEnv(t, map[string]string{"GEMBO_API_URL": srv.URL, "GEMBO_CONFIG_DIR": dir}, stdin, args...)
+		return runGemboWithEnv(t, map[string]string{"GEMBO_CONFIG_DIR": dir}, stdin, append([]string{"-api", srv.URL}, args...)...)
 	}
 	cli := func(stdin string, args ...string) cliRun {
 		t.Helper()
@@ -690,7 +701,7 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 
 	// The token the CLI kept is one the real middleware accepts, and the real
 	// account route says who it is.
-	cli("", "auth", "status").want(t, 0, "Signed in   yes, as "+email+" (stored session)", "Can resume  no")
+	cli("", "auth", "status").want(t, 0, "Signed in   yes, as "+email, "Can resume  no")
 	cli("", "positions", "list").want(t, 0)
 
 	// The API's signing key changes: the session looks fine here and is refused.
@@ -724,8 +735,8 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	h := current.Load()
 	cli("", "auth", "logout").want(t, 0, "Signed out of "+srv.URL, "The API ended the token")
 	cli("", "positions", "list").want(t, 1, "not signed in")
-	runGemboWithToken(t, srv.URL, copied, "", "positions", "list").want(t, 1, "unauthorized", "token was ended", "GEMBO_TOKEN")
-	runGemboWithToken(t, srv.URL, copied, "", "auth", "status").want(t, 1, "does not accept the token")
+	runGemboWithToken(t, srv.URL, copied, "", "positions", "list").want(t, 1, "unauthorized", "token was ended", "auth login")
+	runGemboWithToken(t, srv.URL, copied, "", "auth", "status").want(t, 1, "does not accept the stored session")
 	if h.denylist == nil || len(h.denylist.(*fakeDenylist).revoked) != 1 {
 		t.Fatalf("denylist = %+v, want the one token that logged out", h.denylist)
 	}

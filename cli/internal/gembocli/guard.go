@@ -229,11 +229,11 @@ func (a *app) printKillSwitch(raw json.RawMessage) error {
 		return fmt.Errorf("read kill switch: %w", err)
 	}
 	if ks.Halted {
-		a.printf("Kill switch ON since %s: %s\nNothing that opens or increases exposure will be sent; closes are not held back. Clear it with: gembo resume\n",
-			ts(ks.Since), orDash(ks.Reason))
+		a.printf("Kill switch ON for %s since %s: %s\nNothing that opens or increases exposure will be sent; closes are not held back. Clear it with: %s\n",
+			a.target, ts(ks.Since), orDash(ks.Reason), a.command("resume"))
 		return nil
 	}
-	a.println("Kill switch off. Run gembo guard to see the mode and caps that now apply.")
+	a.printf("Kill switch off for %s. Run %s to see the mode and caps that now apply.\n", a.target, a.command("guard"))
 	return nil
 }
 
@@ -330,7 +330,7 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		}
 	}
 	if closable > 0 && !yes {
-		if err := a.confirm(fmt.Sprintf("Ask position-manager to close %d position(s)?", closable)); err != nil {
+		if err := a.confirm(fmt.Sprintf("Ask position-manager to close %d position(s) on %s?", closable, a.target)); err != nil {
 			return err
 		}
 	}
@@ -392,7 +392,7 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 			}
 			a.println(line)
 		}
-		next := " A requested close is done when the position is closed: gembo positions list -status open,partially_open,closing"
+		next := " A requested close is done when the position is closed: " + a.command("positions list -status open,partially_open,closing")
 		if waits {
 			next = ""
 		}

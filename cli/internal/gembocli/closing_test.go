@@ -170,9 +170,10 @@ func refusingClose(t *testing.T, p Position) *fakeAPI {
 }
 
 func TestCloseOfAClosingPositionFailsAndSaysHowLong(t *testing.T) {
-	r := refusingClose(t, closingPosition("pos-a", 20*time.Second)).run("", "positions", "close", "pos-a")
+	f := refusingClose(t, closingPosition("pos-a", 20*time.Second))
+	r := f.run("", "positions", "close", "pos-a")
 	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, "invalid_status", "position pos-a: closing for 20s.", "gembo positions show pos-a")
+	mustContain(t, "stderr", r.stderr, "invalid_status", "position pos-a: closing for 20s.", "gembo -api "+f.srv.URL+" positions show pos-a")
 	mustNotContain(t, "stderr", r.stderr, "Restarting position-manager")
 
 	r = refusingClose(t, closingPosition("pos-a", 12*time.Minute)).run("", "positions", "close", "pos-a")

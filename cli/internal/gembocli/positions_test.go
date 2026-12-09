@@ -152,8 +152,8 @@ func TestOpenCreatesThePositionWhenConfirmed(t *testing.T) {
 				t.Errorf("answer %q: create %s = %v, want %v", answer, k, body[k], v)
 			}
 		}
-		mustContain(t, "stdout", r.stdout, "ci bybit", "ci okx", "mode live, kill switch off", "Created position pos-1 (pending)", "gembo positions show pos-1")
-		mustContain(t, "stderr", r.stderr, "Create this position?")
+		mustContain(t, "stdout", r.stdout, "ci bybit", "ci okx", "mode live, kill switch off", "Created position pos-1 (pending)", "gembo -api "+f.srv.URL+" positions show pos-1")
+		mustContain(t, "stderr", r.stderr, "Create this position on "+f.srv.URL+"?")
 	}
 }
 
@@ -173,7 +173,7 @@ func TestOpenYesSkipsTheQuestion(t *testing.T) {
 	f := openAPI(t, "live", true)
 	r := f.run("", append(openArgs, "-yes")...)
 	wantCode(t, r, 0)
-	mustNotContain(t, "stderr", r.stderr, "Create this position?")
+	mustNotContain(t, "stderr", r.stderr, "Create this position")
 	mustContain(t, "stdout", r.stdout, "Created position pos-1")
 }
 
@@ -199,7 +199,7 @@ func TestOpenDoesNotCreateWhenThePreflightRefuses(t *testing.T) {
 	wantCode(t, r, 1)
 	mustContain(t, "stdout", r.stdout, "can open  no", "pre_market")
 	mustContain(t, "stderr", r.stderr, "nothing was created")
-	mustNotContain(t, "stderr", r.stderr, "Create this position?")
+	mustNotContain(t, "stderr", r.stderr, "Create this position")
 	if len(createCalls(f)) != 0 {
 		t.Fatal("a position was created although the preflight refused")
 	}

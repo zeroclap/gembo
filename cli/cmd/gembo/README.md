@@ -1,7 +1,7 @@
 # gembo
 
 The operator's command line for Gembo's API (issue #71): sign-in, positions, the
-order guard's halt and resume, flatten, and P&L.
+order guard's halt and resume, flatten, P&L, and a current API.
 
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
@@ -37,28 +37,73 @@ tests for a pull request that changes only `cli/`, so after a change that makes
 the CLI read a new field or route, run `make test-cli-contract` from `backend/`
 before pushing.
 
+## Which API
+
+Name your APIs once and pick one, the way `gcloud config set project` picks a
+project (issue #113):
+
+```
+gembo api add prod https://gembo.example.com
+gembo api add dev http://localhost:8080
+gembo api use dev                                # the current API
+gembo api list                                   # marks the current one, and says who is signed in to each
+gembo api current
+gembo api remove prod
+```
+
+`-api` takes the name of an API or its address, for one command. Without it a
+command goes to the current API. With neither, nothing is sent: no address is
+assumed, not even this machine's.
+
+A current API means a command can reach production without naming it, so:
+
+- **It is never silent.** A command that takes its API from the current one says
+  so on stderr before it does anything (`gembo: using the current API prod
+  (https://gembo.example.com)`). stdout, `-json` included, is the same as with
+  `-api`.
+- **Orders and the guard name their API.** `positions open` and `flatten` put it
+  in the question they ask; `positions close`, `halt` and `resume` put it in
+  what they print. When `-api` chose it, the commands they suggest next repeat
+  it.
+- **A session belongs to an address, not a name.** Removing a name and adding it
+  again with another address takes no token along: the new address has no session
+  until you sign in to it. A name that is taken keeps its address until it is
+  removed.
+- **The same transport rules.** Plain `http` is accepted only for this machine
+  (`localhost`, `127.0.0.1`, `::1`), checked when an address is added and again
+  when it is used: reach any other API over `https`, or through a tunnel to
+  localhost. Redirects are not followed.
+- **An empty `-api` is an error**, so that an unset variable in a script does not
+  mean "the current one".
+
+The names are kept in `config.json`, beside `sessions.json` and as protected:
+mode 0600 in a 0700 directory, replaced whole by a rename, refused when other
+users can read it, and never written over when it is corrupt or from a newer
+`gembo`. While it cannot be read, an address still works (`gembo -api
+https://gembo.example.com halt`). A name is up to 32 lower case letters, digits,
+`-` and `_`.
+
 ## Sign-in
 
 Sign in once; every command after it uses the session (issue #108).
 
 ```
 gembo auth login                                 # asks for the email, then the password (not echoed)
-gembo -api https://gembo.example.com auth login  # another API
+gembo -api prod auth login                       # another API, by name or address
 gembo auth status                                # who is signed in, until when, and does the API agree
 gembo auth logout                                # end this token at the API, then forget it
 gembo auth logout -everywhere                    # end every token of this user, on every machine
 ```
 
-`auth login` signs in with the API's own login (`POST /v1/auth/login`) and keeps
-the token it gets in `sessions.json` in the user's config directory:
-`~/.config/gembo` on Linux, `~/Library/Application Support/gembo` on macOS,
-`%AppData%\gembo` on Windows.
+`auth login` says which API it is signing in to, before it asks for anything,
+signs in with the API's own login (`POST /v1/auth/login`) and keeps the token it
+gets in `sessions.json` in the user's config directory: `~/.config/gembo` on
+Linux, `~/Library/Application Support/gembo` on macOS, `%AppData%\gembo` on
+Windows.
 
 - **One session per API address.** A token is sent only to the API it was issued
-  by. Every run names its API (`-api`, `GEMBO_API_URL`, or this machine), and
-  nothing is remembered as "the current one": a command never goes to
-  production because an earlier sign-in was there. `auth status` lists the
-  sessions of the other APIs.
+  by. Signing in does not change the current API: only `api use` does. `auth
+  status` lists the sessions of the other APIs.
 - **The file is private.** Mode 0600 in a 0700 directory, replaced whole by a
   rename so that a crash leaves the old one. A file that other users can read is
   refused (as `ssh` does a key) with the `chmod` that fixes it. A file that is
@@ -109,25 +154,20 @@ the token it gets in `sessions.json` in the user's config directory:
 - **A token issued before the API could end tokens carries no id** and is
   refused: sign in again once after the API is upgraded.
 
-For a script, either sign in without a terminal:
+A script signs in without a terminal, and names its API on every command, so
+that it does not depend on which one is current:
 
 ```
-pass show gembo/operator | gembo auth login -email me@example.com -password-stdin
+pass show gembo/operator | gembo -api https://gembo.example.com auth login -email me@example.com -password-stdin
+gembo -api https://gembo.example.com positions list
 ```
-
-or give it a token the API issued in `GEMBO_TOKEN`, which is used instead of any
-session (as `GH_TOKEN` is for `gh`), also an ended one, so a script is never
-signed in as whoever last used the machine. `auth login` and `auth logout` say
-when `GEMBO_TOKEN` is set and would still win.
 
 | Variable | Meaning |
 |---|---|
-| `GEMBO_API_URL` | The API. Default `http://localhost:8080`. Plain `http` is accepted only for this machine (`localhost`, `127.0.0.1`, `::1`): reach any other API over `https`, or through a tunnel to localhost. Redirects are not followed. |
-| `GEMBO_TOKEN` | A token the API issued, used instead of the stored session. |
-| `GEMBO_CONFIG_DIR` | Where the sessions are kept, as an absolute path. Default: `gembo` in the user's config directory. |
+| `GEMBO_CONFIG_DIR` | Where the sessions and the named APIs are kept, as an absolute path. Default: `gembo` in the user's config directory. A script that must not share the operator's sessions gets a directory of its own. |
 
-`-api URL` overrides `GEMBO_API_URL`. `GEMBO_EMAIL` and `GEMBO_PASSWORD` are no
-longer read; a run that finds them set and no sign-in says so.
+`GEMBO_EMAIL` and `GEMBO_PASSWORD` are no longer read; a run that finds them set
+and no sign-in says so.
 
 ## Commands
 
@@ -137,8 +177,13 @@ before its arguments: `gembo -json positions list -status open`.
 | Command | What it does |
 |---|---|
 | `auth login [-email E] [-password-stdin]` | Signs in and keeps the session (above). Asks for what it is not given, on a terminal; without one it needs `-email` and `-password-stdin`. |
-| `auth status` | The API in use, who is signed in, when the session ends, whether this user may `resume`, and the sessions of other APIs. Asks the API (`GET /v1/account`) whether it still accepts the session, and exits 1 unless it does. |
+| `auth status` | The API in use and how it was chosen, the current API, who is signed in, when the session ends, whether this user may `resume`, and the sessions of other APIs. Asks the API (`GET /v1/account`) whether it still accepts the session, and exits 1 unless it does. |
 | `auth logout [-all] [-everywhere]` | Asks the API to end the stored token of the API in use, or of every API, then forgets it. `-everywhere` asks it to end every token of the user instead, which needs a token the API still accepts. Exits 1, after forgetting, when a token could not be ended, and says how long it stays valid. Exits 0 when there is no session. |
+| `api add NAME URL` | Names an API ([Which API](#which-api)). A name that is taken keeps its address. |
+| `api use NAME` | Makes it the current API. |
+| `api list` | The named APIs, the current one marked, and who is signed in to each, as stored on this machine. |
+| `api current` | The current API. Exits 1 when there is none. |
+| `api remove NAME` | Forgets a name; removing the current one leaves none. The session for its address stays. None of the `api` commands asks anything of an API. |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, or `position-manager` is not listening. |
 | `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
@@ -251,8 +296,9 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002
   `-max-hold 4h` limits how long it is held. Without a target or a stop-loss it
   is a funding position, which has no time limit, so `-max-hold` alone is
   refused.
-- It asks `Create this position? [y/N]` on stderr. Only `y` or `yes` goes
-  ahead: an empty answer or a closed stdin does not. `-yes` skips the question.
+- It asks `Create this position on prod (https://gembo.example.com)? [y/N]` on
+  stderr, with the API it will go to. Only `y` or `yes` goes ahead: an empty
+  answer or a closed stdin does not. `-yes` skips the question.
 - A preflight that refuses creates nothing.
 - It says when nothing will be sent. When the open would be refused outright
   (`position-manager` is not listening, the kill switch is on, the mode is
@@ -355,8 +401,8 @@ retry (`automatic.reconcile` is off by default), it puts the position back to
 ## Output
 
 Readable text, or with `-json` the API's own `data` and nothing else on
-stdout. (`auth login`, `auth status` and `auth logout` print a result of their
-own, which never holds a token.) Commands that ask a question (`positions open`, `flatten`) refuse
+stdout. (The `auth` and `api` commands print a result of their own, which never
+holds a token.) Commands that ask a question (`positions open`, `flatten`) refuse
 `-json` without `-yes`, because there is no room for the question. Prompts and
 errors go to stderr. Text from the API, a venue or an operator is printed with
 control characters replaced by `?`.
@@ -372,5 +418,5 @@ already `closing` and was not waited for.
 | | |
 |---|---|
 | 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged. |
+| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged. |
 | 2 | The command line is wrong. Nothing was sent. |

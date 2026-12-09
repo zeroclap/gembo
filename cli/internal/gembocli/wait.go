@@ -192,7 +192,7 @@ func (a *app) wait(ctx context.Context, args []string) error {
 		return nil
 	}
 	if !w.reached {
-		a.printf("Position %s is not %s: %s\nSee: gembo positions show %s\n", clean(id), status, clean(w.reason()), clean(id))
+		a.printf("Position %s is not %s: %s\nSee: %s\n", clean(id), status, clean(w.reason()), a.command("positions show "+clean(id)))
 		return errReported
 	}
 	// A stepped open that stopped early is open, with the reason on it.

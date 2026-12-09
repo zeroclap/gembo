@@ -421,7 +421,7 @@ func (a *app) open(ctx context.Context, args []string) error {
 		return refusal
 	}
 	if !o.yes {
-		if err := a.confirm("Create this position?"); err != nil {
+		if err := a.confirm(fmt.Sprintf("Create this position on %s?", a.target)); err != nil {
 			return err
 		}
 	}
@@ -437,8 +437,8 @@ func (a *app) open(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(posRaw, &p); err != nil {
 		return fmt.Errorf("read created position: %w", err)
 	}
-	a.printf("Created position %s (%s). position-manager opens it; follow it with: gembo positions show %s\n",
-		clean(p.ID), p.Status, clean(p.ID))
+	a.printf("Created position %s (%s). position-manager opens it; follow it with: %s\n",
+		clean(p.ID), p.Status, a.command("positions show "+clean(p.ID)))
 	return nil
 }
 
@@ -668,8 +668,8 @@ func (a *app) closePosition(ctx context.Context, args []string) error {
 		if held != "" {
 			next = "position-manager will put it back, still held"
 		}
-		a.printf("Close requested for position %s (now %s). %s: gembo positions show %s\n",
-			clean(p.ID), p.Status, next, clean(p.ID))
+		a.printf("Close requested for position %s on %s, now %s. %s: %s\n",
+			clean(p.ID), a.target, p.Status, next, a.command("positions show "+clean(p.ID)))
 	}
 	if held != "" {
 		a.eprintf("gembo: %s: the position will not be closed\n", held)
