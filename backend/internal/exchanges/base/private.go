@@ -2,6 +2,7 @@ package base
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -48,6 +49,30 @@ type FundingHistoryEntry struct {
 	Amount    decimal.Decimal `json:"amount"`
 	Currency  string          `json:"currency"`
 	Timestamp time.Time       `json:"timestamp"`
+}
+
+// Trade is one execution on the account, as the venue's trade list reports it.
+type Trade struct {
+	ID          string           `json:"id"`
+	OrderID     string           `json:"order_id"`
+	Symbol      string           `json:"symbol"`
+	Side        domain.OrderSide `json:"side"`
+	Price       decimal.Decimal  `json:"price"`
+	Amount      decimal.Decimal  `json:"amount"`   // contracts, as order amounts are
+	FeeCost     decimal.Decimal  `json:"fee_cost"` // positive = paid, negative = rebate
+	FeeCurrency string           `json:"fee_currency"`
+	Liquidity   string           `json:"liquidity"` // "maker", "taker" or ""
+	Timestamp   time.Time        `json:"timestamp"`
+	Raw         json.RawMessage  `json:"raw,omitempty"`
+}
+
+// TradeQuery says which of the account's trades are wanted.
+type TradeQuery struct {
+	Symbol  string
+	OrderID string // only this order's trades; empty for every trade of the symbol
+	// Since is the earliest trade wanted. Binance and Bybit answer for the seven
+	// days from it, so it must be less than that before the trades.
+	Since time.Time
 }
 
 // PrivateExchange extends Exchange with all authenticated capabilities.
@@ -100,6 +125,9 @@ type PrivateExchange interface {
 	// FetchOrderByClientID retrieves an order by the client order ID it was sent
 	// with. It returns ErrOrderNotFound when the venue says it has none.
 	FetchOrderByClientID(ctx context.Context, clientOrderID, symbol string) (*domain.ExchangeOrder, error)
+	// FetchTrades returns the account's own trades: one page, so a caller checks
+	// that they add up to what it expects.
+	FetchTrades(ctx context.Context, q TradeQuery) ([]Trade, error)
 
 	// FetchPosition returns the current position for a symbol, or nil if none.
 	FetchPosition(ctx context.Context, symbol string) (*ExchangePosition, error)

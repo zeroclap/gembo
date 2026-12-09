@@ -4,11 +4,14 @@ import "time"
 
 // User represents an authenticated application user.
 type User struct {
-	ID           string    `json:"id"`
-	Email        string    `json:"email"`
-	PasswordHash string    `json:"-"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID           string `json:"id"`
+	Email        string `json:"email"`
+	PasswordHash string `json:"-"`
+	// CanResume is the right to clear the order guard's kill switch, which any
+	// user may set.
+	CanResume bool      `json:"can_resume"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // ArbitrageWorkspace is a saved pair + exchange selection belonging to a user.

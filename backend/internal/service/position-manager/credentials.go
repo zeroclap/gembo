@@ -16,6 +16,24 @@ func tradingClientKey(userID, credentialID string) string {
 }
 
 func (t *Trader) tradingExchangeForLeg(ctx context.Context, p *domain.Position, leg string) (base.PrivateExchange, error) {
+	return t.legExchange(ctx, p, leg, t.clients, t.guard)
+}
+
+// readingExchangeForLeg is a client of the same account that can send nothing
+// and is not the one orders go through.
+func (t *Trader) readingExchangeForLeg(ctx context.Context, p *domain.Position, leg string) (base.PrivateExchange, error) {
+	return t.legExchange(ctx, p, leg, t.readers, nil)
+}
+
+// legExchange returns the client for one leg's credential, built behind guard
+// and kept in cache.
+func (t *Trader) legExchange(
+	ctx context.Context,
+	p *domain.Position,
+	leg string,
+	cache map[string]base.PrivateExchange,
+	guard *orderguard.Guard,
+) (base.PrivateExchange, error) {
 	if t.userStore == nil {
 		return nil, fmt.Errorf("user store is required for credential-based trading")
 	}
@@ -32,12 +50,12 @@ func (t *Trader) tradingExchangeForLeg(ctx context.Context, p *domain.Position, 
 
 	// A registered client goes behind the guard like any other.
 	if existing, err := t.registry.Get(exchangeID); err == nil {
-		return orderguard.Wrap(existing, t.guard), nil
+		return orderguard.Wrap(existing, guard), nil
 	}
 
 	cacheKey := tradingClientKey(p.UserID, credentialID)
 	t.clientMu.RLock()
-	if client, ok := t.clients[cacheKey]; ok {
+	if client, ok := cache[cacheKey]; ok {
 		t.clientMu.RUnlock()
 		return client, nil
 	}
@@ -60,16 +78,16 @@ func (t *Trader) tradingExchangeForLeg(ctx context.Context, p *domain.Position, 
 		slog.String("exchange", cred.ExchangeID),
 	)
 
-	client, err := exchanges.NewPrivateExchangeFromCredential(logger, *cred, t.guard)
+	client, err := exchanges.NewPrivateExchangeFromCredential(logger, *cred, guard)
 	if err != nil {
 		return nil, err
 	}
 
 	t.clientMu.Lock()
 	defer t.clientMu.Unlock()
-	if existing, ok := t.clients[cacheKey]; ok {
+	if existing, ok := cache[cacheKey]; ok {
 		return existing, nil
 	}
-	t.clients[cacheKey] = client
+	cache[cacheKey] = client
 	return client, nil
 }

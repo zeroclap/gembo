@@ -25,6 +25,8 @@ type guardState struct {
 	MissingCaps []string       `json:"missing_caps"`
 	KillSwitch  killSwitch     `json:"kill_switch"`
 	Usage       guardUsage     `json:"usage"`
+	// Listening is whether position-manager takes requests now; nil is unknown.
+	Listening *bool `json:"position_manager_listening"`
 }
 
 type guardSettings struct {
@@ -92,7 +94,7 @@ func (a *app) readGuard(ctx context.Context) (guardState, json.RawMessage, error
 }
 
 func (a *app) guard(ctx context.Context, args []string) error {
-	fs := a.flags("guard", "gembo guard", "Show the order guard: its mode, the kill switch, the caps and how much of them is in use.\nThis is what position-manager enforces, as it published it.\n")
+	fs := a.flags("guard", "gembo guard", "Show whether position-manager takes requests now, then the order guard: its mode,\nthe kill switch, the caps and how much of them is in use. The mode and caps are what\nposition-manager enforces, as it published them when it started.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -115,6 +117,14 @@ func (a *app) guard(ctx context.Context, args []string) error {
 
 func (g guardState) render(out *bytes.Buffer) {
 	fmt.Fprintln(out, "Order guard")
+	switch {
+	case g.Listening == nil:
+		fmt.Fprintln(out, "  manager       unknown: whether position-manager takes requests could not be told")
+	case *g.Listening:
+		fmt.Fprintln(out, "  manager       listening for requests")
+	default:
+		fmt.Fprintln(out, "  manager       NOT LISTENING: position-manager is stopped or still starting, so opens and closes are refused")
+	}
 	if g.Settings == nil {
 		fmt.Fprintln(out, "  mode          unknown: position-manager has not published its settings, so it is not running or has never started")
 	} else {
@@ -197,7 +207,7 @@ func (a *app) halt(ctx context.Context, args []string) error {
 }
 
 func (a *app) resume(ctx context.Context, args []string) error {
-	fs := a.flags("resume", "gembo resume", "Clear the kill switch. Whether anything is then sent still depends on the mode, the\ncaps and the switch of each automatic path: see guard.\n")
+	fs := a.flags("resume", "gembo resume", "Clear the kill switch. Not every user may: halting is open to all, resuming takes\nthe right to (create-user -can-resume). Whether anything is then sent still depends\non the mode, the caps and the switch of each automatic path: see guard.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -236,6 +246,9 @@ const (
 	flattenStaleClosing  = "stale_closing"
 	flattenNotClosable   = "not_closable"
 	flattenFailed        = "failed"
+	// With -wait, in place of close_requested and already_closing.
+	flattenClosed    = "closed"
+	flattenNotClosed = "not_closed"
 )
 
 type flattenResult struct {
@@ -249,10 +262,11 @@ type flattenResult struct {
 
 func (a *app) flatten(ctx context.Context, args []string) error {
 	var yes bool
-	var staleAfter time.Duration
-	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m]", "Ask position-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1.\nflatten does not halt: run halt first to stop new opens.\n")
+	var staleAfter, wait time.Duration
+	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m] [-wait 5m]", "Ask position-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1. With -wait it then waits for\nthe closes, and exits 1 for any that is not done in that time.\nflatten does not halt: run halt first to stop new opens.\n")
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	fs.DurationVar(&staleAfter, "stale-after", staleAfterDefault, "how long a position may be closing before it is reported as stuck")
+	fs.DurationVar(&wait, "wait", 0, "then wait up to this long, like 5m, for the closes to finish; 0 does not wait")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -263,6 +277,9 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 	// 0 would read as "no limit" to some and "at once" to others.
 	if staleAfter <= 0 {
 		return usagef("-stale-after must be more than 0, not %s", staleAfter)
+	}
+	if wait < 0 {
+		return usagef("-wait must not be negative, not %s", wait)
 	}
 	if err := a.needYesForJSON(yes); err != nil {
 		return err
@@ -342,8 +359,16 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		}
 		results = append(results, r)
 	}
+	// A close that the mode holds back is not waited for: it will not happen.
+	waits := wait > 0 && held == ""
+	stillClosing := 0
+	if waits {
+		if stillClosing, err = a.awaitCloses(ctx, wait, results); err != nil {
+			return err
+		}
+	}
 
-	problems, stuck := 0, 0
+	problems, stuck := 0, stillClosing
 	for _, r := range results {
 		// Every result with an error needs someone, a close that will not be
 		// sent included.
@@ -369,8 +394,11 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 			}
 			a.println(line)
 		}
-		a.printf("%d position(s): %d needing attention. A requested close is done when the position is closed: gembo positions list -status open,partially_open,closing\n",
-			len(results), problems)
+		next := " A requested close is done when the position is closed: gembo positions list -status open,partially_open,closing"
+		if waits {
+			next = ""
+		}
+		a.printf("%d position(s): %d needing attention.%s\n", len(results), problems, next)
 		if stuck > 0 {
 			a.println("A closing position takes no second close. " + stuckAdvice)
 		}
@@ -379,4 +407,38 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		return errReported
 	}
 	return nil
+}
+
+// awaitCloses waits for the closes that are under way and writes on each result
+// how it ended. It returns how many positions are still closing.
+func (a *app) awaitCloses(ctx context.Context, timeout time.Duration, results []flattenResult) (int, error) {
+	var positions []*waited
+	var at []int
+	for i, r := range results {
+		if r.Result == flattenRequested || r.Result == flattenAlreadyClosed {
+			positions = append(positions, &waited{id: r.PositionID, closeAsked: true})
+			at = append(at, i)
+		}
+	}
+	if len(positions) == 0 {
+		return 0, nil
+	}
+	a.eprintf("Waiting up to %s for %d close(s)...\n", timeout, len(positions))
+	if err := a.await(ctx, domain.PositionStatusClosed, timeout, positions); err != nil {
+		return 0, err
+	}
+	stillClosing := 0
+	for i, w := range positions {
+		r := &results[at[i]]
+		r.ClosingFor = nil
+		if w.reached {
+			r.Result, r.Error = flattenClosed, ""
+			continue
+		}
+		r.Result, r.Error = flattenNotClosed, w.reason()
+		if w.p.Status == domain.PositionStatusClosing {
+			stillClosing++
+		}
+	}
+	return stillClosing, nil
 }

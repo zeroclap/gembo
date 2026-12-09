@@ -441,6 +441,10 @@ func (t *Trader) rollbackLoneLeg(
 		fmt.Errorf("reconcile opening: only %s leg filled: %w", leg, err))
 }
 
+// shortReopenToBase sells the short leg again at the long leg's size. The order
+// is stored before it is sent, with its client order ID (issue #67), and holds
+// the venue's order ID after, so that its fills are collected (issue #69). An
+// order that cannot be recorded is not sent.
 func (t *Trader) shortReopenToBase(
 	ctx context.Context,
 	p *domain.Position,

@@ -8,10 +8,13 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
 )
 
@@ -110,5 +113,42 @@ func TestPrivateFetchPositionErrors(t *testing.T) {
 		if err == nil || pos != nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %+v, %v; want an error with %q", name, pos, err, tc.want)
 		}
+	}
+}
+
+func TestPrivateFetchTrades(t *testing.T) {
+	const route = "GET www.okx.com/api/v5/trade/fills-history"
+	c, v := privateClient(t)
+	v.File(route, "fills.json")
+	since := time.Now().Add(-2 * time.Hour)
+
+	trades, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc, OrderID: "700", Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	q := v.Only(route).Query
+	for key, want := range map[string]string{
+		"instType": "SWAP", "instId": "BTC-USDT-SWAP", "ordId": "700",
+		"begin": strconv.FormatInt(since.UnixMilli(), 10),
+	} {
+		if got := q.Get(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+
+	if len(trades) != 2 {
+		t.Fatalf("got %d trades, want 2: %+v", len(trades), trades)
+	}
+	taker, maker := trades[0], trades[1]
+	// The amount is in contracts, as order amounts are, and OKX's sign for a fee
+	// is turned round: positive is paid.
+	if taker.ID != "101" || taker.OrderID != "700" || taker.Symbol != btc || taker.Side != domain.OrderSideBuy ||
+		taker.Amount.String() != "2" || taker.Price.String() != "95000" || taker.FeeCurrency != "USDT" ||
+		taker.FeeCost.String() != "0.95" || taker.Liquidity != "taker" {
+		t.Errorf("taker trade = %+v", taker)
+	}
+	if maker.FeeCost.String() != "-0.019" || maker.Liquidity != "maker" {
+		t.Errorf("maker trade = %+v", maker)
 	}
 }

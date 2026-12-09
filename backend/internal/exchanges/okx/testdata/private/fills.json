@@ -1,0 +1,38 @@
+{
+  "code": "0",
+  "msg": "",
+  "data": [
+    {
+      "instType": "SWAP",
+      "instId": "BTC-USDT-SWAP",
+      "tradeId": "101",
+      "ordId": "700",
+      "billId": "1",
+      "side": "buy",
+      "posSide": "net",
+      "fillPx": "95000",
+      "fillSz": "2",
+      "execType": "T",
+      "fee": "-0.95",
+      "feeCcy": "USDT",
+      "ts": "1700000000000",
+      "fillTime": "1700000000000"
+    },
+    {
+      "instType": "SWAP",
+      "instId": "BTC-USDT-SWAP",
+      "tradeId": "102",
+      "ordId": "700",
+      "billId": "2",
+      "side": "buy",
+      "posSide": "net",
+      "fillPx": "95010",
+      "fillSz": "1",
+      "execType": "M",
+      "fee": "0.019",
+      "feeCcy": "USDT",
+      "ts": "1700000000000",
+      "fillTime": "1700000000000"
+    }
+  ]
+}

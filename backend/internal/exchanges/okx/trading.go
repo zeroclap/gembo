@@ -18,6 +18,7 @@ const (
 	balancePollInterval        = 15 * time.Second
 	fundingHistoryPollInterval = 2 * time.Minute
 	fundingHistoryFetchLimit   = int64(200)
+	tradesFetchLimit           = int64(100) // the most one page holds
 )
 
 // isPositionAlreadyClosed checks whether a CCXT error from OKX indicates
@@ -109,6 +110,15 @@ func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
+}
+
+// FetchTrades returns the account's trades from OKX's fill history.
+func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error) {
+	rows, err := c.api.FetchMyTrades(base.MyTradesOptions(q, "ordId", tradesFetchLimit)...)
+	if err != nil {
+		return nil, fmt.Errorf("okx fetch trades %s: %w", q.Symbol, err)
+	}
+	return base.MapTrades(rows), nil
 }
 
 // FetchPosition returns the current position for a symbol, or nil if none is open.

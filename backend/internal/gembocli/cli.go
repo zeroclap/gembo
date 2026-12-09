@@ -40,10 +40,11 @@ Commands:
   positions list        list positions (-status, -symbol)
   positions show ID     one position and its orders
   positions close ID    ask position-manager to close a position
+  positions wait ID     wait until a position is closed, or open (-for, -timeout)
   guard                 the order guard: mode, kill switch, caps and what is in use
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch
-  flatten               ask for every open position to be closed
+  flatten               ask for every open position to be closed (-wait to see it done)
 
 -api, -json and -timeout go before the command; a command's own flags go before
 its arguments: gembo -json positions list -status open

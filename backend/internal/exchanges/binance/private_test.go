@@ -8,10 +8,13 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
 )
 
@@ -145,5 +148,46 @@ func TestPrivateFetchPositionErrors(t *testing.T) {
 		if err == nil || pos != nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %+v, %v; want an error with %q", name, pos, err, tc.want)
 		}
+	}
+}
+
+func TestPrivateFetchTrades(t *testing.T) {
+	const route = "GET fapi.binance.com/fapi/v1/userTrades"
+	c, v := privateClient(t)
+	v.File(route, "user_trades.json")
+	since := time.Now().Add(-2 * time.Hour)
+
+	trades, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc, OrderID: "700", Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	q := v.Only(route).Query
+	for key, want := range map[string]string{
+		"symbol": "BTCUSDT", "orderId": "700", "limit": "1000",
+		"startTime": strconv.FormatInt(since.UnixMilli(), 10),
+	} {
+		if got := q.Get(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+
+	if len(trades) != 3 {
+		t.Fatalf("got %d trades, want 3: %+v", len(trades), trades)
+	}
+	first := trades[0]
+	if first.ID != "101" || first.OrderID != "700" || first.Symbol != btc || first.Side != domain.OrderSideSell ||
+		first.Liquidity != "taker" || first.FeeCurrency != "USDT" || first.Price.String() != "95000" || first.Amount.String() != "0.001" {
+		t.Errorf("first trade = %+v", first)
+	}
+	// A taker's commission counts as paid whichever sign it is sent with; a
+	// maker's keeps its sign.
+	for i, want := range []string{"0.038", "0.0001", "-0.0095"} {
+		if got := trades[i].FeeCost.String(); got != want {
+			t.Errorf("trade %d fee = %s, want %s", i, got, want)
+		}
+	}
+	if trades[1].FeeCurrency != "BNB" {
+		t.Errorf("fee currency = %q, want BNB", trades[1].FeeCurrency)
 	}
 }
