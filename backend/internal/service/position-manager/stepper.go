@@ -123,6 +123,9 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 
 		// Why the open stopped, when it stopped on an order that was not sent.
 		limitErr, guardErr error
+		// Set when a step's order may exist and the venue could not be asked
+		// (issue #67): nothing is rolled back or finalized on it.
+		unknownErr error
 	)
 
 	for step := range p.StepsTotal {
@@ -215,12 +218,12 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 			Status:     "pending",
 		}
 
-		if err := t.store.CreateOrder(ctx, longOrder); err != nil {
+		if err := t.storeOrder(ctx, longOrder); err != nil {
 			p.StopReason = domain.StopReasonStepFailed
 			t.logger.Error("stepped execution: create long order record", "position_id", p.ID, "step", stepNum, "error", err)
 			break
 		}
-		if err := t.store.CreateOrder(ctx, shortOrder); err != nil {
+		if err := t.storeOrder(ctx, shortOrder); err != nil {
 			p.StopReason = domain.StopReasonStepFailed
 			t.logger.Error("stepped execution: create short order record", "position_id", p.ID, "step", stepNum, "error", err)
 			break
@@ -268,6 +271,13 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		_ = g.Wait()
 
 		if longRes.err != nil || shortRes.err != nil {
+			// An order that may exist is not rolled back around: the other leg may be
+			// its pair, and the position is left for the next start to look at.
+			if isUnknown(longRes.err) || isUnknown(shortRes.err) {
+				unknownErr = fmt.Errorf("step %d: %w", stepNum, buildOpenError(longRes.err, shortRes.err))
+				p.StopReason = domain.StopReasonStepFailed
+				break
+			}
 			// Step failed. Rollback this step's fills if needed.
 			t.attemptRollback(ctx, p, longExch, shortExch, longRes.order, shortRes.order)
 			p.StopReason = domain.StopReasonStepFailed
@@ -323,6 +333,10 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 			"long_base_qty", longTotalBaseQty,
 			"short_base_qty", shortTotalBaseQty,
 		)
+	}
+
+	if unknownErr != nil {
+		return t.holdUnknown(ctx, p, "stepped open", unknownErr)
 	}
 
 	// Finalize the position based on how many steps completed.

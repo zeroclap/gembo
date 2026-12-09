@@ -860,7 +860,7 @@ type mockCountingExchange struct {
 
 func (m *mockCountingExchange) ID() string { return m.id }
 
-func (m *mockCountingExchange) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (m *mockCountingExchange) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
 	m.mu.Lock()
 	count := m.callCount
 	m.callCount++
@@ -869,7 +869,7 @@ func (m *mockCountingExchange) CreateMarketOrder(ctx context.Context, symbol str
 	if count >= m.failAfter {
 		return nil, errForTest("mock: order failed after limit")
 	}
-	return m.mockTradingExchange.CreateMarketOrder(ctx, symbol, side, amount)
+	return m.mockTradingExchange.CreateMarketOrder(ctx, symbol, side, amount, clientOrderID)
 }
 
 // mockBalanceExchange returns pre-configured balances.

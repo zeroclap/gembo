@@ -112,16 +112,52 @@ func (m *mockPositionStore) CreateOrder(_ context.Context, o *domain.ExchangeOrd
 	if o.UserID == "" {
 		o.UserID = "test-user-id"
 	}
+	// As the database does: no two records with one client order ID on a venue.
+	if o.ClientOrderID != "" {
+		for _, e := range m.orders {
+			if e.ExchangeID == o.ExchangeID && e.ClientOrderID == o.ClientOrderID {
+				return fmt.Errorf("duplicate client order ID %s", o.ClientOrderID)
+			}
+		}
+	}
+	o.ID = fmt.Sprintf("order-%d", len(m.orders)+1)
 	m.orders = append(m.orders, *o)
 	return nil
 }
 
-func (m *mockPositionStore) UpdateOrder(_ context.Context, _ *domain.ExchangeOrder) error {
+func (m *mockPositionStore) UpdateOrder(_ context.Context, o *domain.ExchangeOrder) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.orders {
+		if m.orders[i].ID == o.ID {
+			m.orders[i] = *o
+		}
+	}
 	return nil
 }
 
-func (m *mockPositionStore) ListOrdersByPosition(_ context.Context, _, _ string) ([]domain.ExchangeOrder, error) {
-	return nil, nil
+func (m *mockPositionStore) ListOrdersByPosition(_ context.Context, userID, positionID string) ([]domain.ExchangeOrder, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ExchangeOrder
+	for _, o := range m.orders {
+		if o.PositionID == positionID && (userID == "" || o.UserID == userID) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (m *mockPositionStore) ListUnresolvedOrders(_ context.Context) ([]domain.ExchangeOrder, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ExchangeOrder
+	for _, o := range m.orders {
+		if o.ClientOrderID != "" && unresolved(o.Status) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
 }
 
 func (m *mockPositionStore) CreateFundingPayment(_ context.Context, fp *domain.FundingPayment) error {
@@ -284,7 +320,7 @@ func (m *mockTradingExchange) Tickers(_ context.Context, _ []string) (<-chan dom
 func (m *mockTradingExchange) FundingRates(_ context.Context) (<-chan domain.FundingRate, error) {
 	return nil, nil
 }
-func (m *mockTradingExchange) CreateMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (m *mockTradingExchange) CreateMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64, _ string) (*domain.ExchangeOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.createdOrders = append(m.createdOrders, mockOrderCall{symbol: symbol, side: side, amount: amount})
@@ -298,7 +334,7 @@ func (m *mockTradingExchange) CreateMarketOrder(_ context.Context, symbol string
 		FeeCost:         decimal.NewFromFloat(0.5),
 	}, nil
 }
-func (m *mockTradingExchange) CloseMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (m *mockTradingExchange) CloseMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64, _ string) (*domain.ExchangeOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.createdOrders = append(m.createdOrders, mockOrderCall{symbol: symbol, side: side, amount: amount})
@@ -324,6 +360,12 @@ func (m *mockTradingExchange) FetchOrder(_ context.Context, _, _ string) (*domai
 		Cost:            decimal.NewFromFloat(amount * 50000),
 		FeeCost:         decimal.NewFromFloat(0.5),
 	}, nil
+}
+
+// FetchOrderByClientID: the mock has no order that was sent and failed. Tests of
+// that use fakeVenue (orders_test.go).
+func (m *mockTradingExchange) FetchOrderByClientID(_ context.Context, _, _ string) (*domain.ExchangeOrder, error) {
+	return nil, base.ErrOrderNotFound
 }
 func (m *mockTradingExchange) FetchPosition(_ context.Context, _ string) (*base.ExchangePosition, error) {
 	return m.fetchedPosition, nil
@@ -1019,7 +1061,7 @@ func (m *mockZeroFillExchange) Tickers(_ context.Context, _ []string) (<-chan do
 func (m *mockZeroFillExchange) FundingRates(_ context.Context) (<-chan domain.FundingRate, error) {
 	return nil, nil
 }
-func (m *mockZeroFillExchange) CreateMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (m *mockZeroFillExchange) CreateMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64, _ string) (*domain.ExchangeOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.createdOrders = append(m.createdOrders, mockOrderCall{symbol: symbol, side: side, amount: amount})
@@ -1033,7 +1075,7 @@ func (m *mockZeroFillExchange) CreateMarketOrder(_ context.Context, symbol strin
 		FeeCost:         decimal.Zero,
 	}, nil
 }
-func (m *mockZeroFillExchange) CloseMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (m *mockZeroFillExchange) CloseMarketOrder(_ context.Context, symbol string, side domain.OrderSide, amount float64, _ string) (*domain.ExchangeOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.createdOrders = append(m.createdOrders, mockOrderCall{symbol: symbol, side: side, amount: amount})
@@ -1045,6 +1087,9 @@ func (m *mockZeroFillExchange) CloseMarketOrder(_ context.Context, symbol string
 		Cost:            decimal.Zero,
 		FeeCost:         decimal.Zero,
 	}, nil
+}
+func (m *mockZeroFillExchange) FetchOrderByClientID(_ context.Context, _, _ string) (*domain.ExchangeOrder, error) {
+	return nil, base.ErrOrderNotFound
 }
 func (m *mockZeroFillExchange) FetchOrder(_ context.Context, _, _ string) (*domain.ExchangeOrder, error) {
 	return nil, nil
@@ -1675,11 +1720,14 @@ func (m *mockAlreadyClosedExchange) Tickers(_ context.Context, _ []string) (<-ch
 func (m *mockAlreadyClosedExchange) FundingRates(_ context.Context) (<-chan domain.FundingRate, error) {
 	return nil, nil
 }
-func (m *mockAlreadyClosedExchange) CreateMarketOrder(_ context.Context, _ string, _ domain.OrderSide, _ float64) (*domain.ExchangeOrder, error) {
+func (m *mockAlreadyClosedExchange) CreateMarketOrder(_ context.Context, _ string, _ domain.OrderSide, _ float64, _ string) (*domain.ExchangeOrder, error) {
 	return nil, m.err
 }
-func (m *mockAlreadyClosedExchange) CloseMarketOrder(_ context.Context, _ string, _ domain.OrderSide, _ float64) (*domain.ExchangeOrder, error) {
+func (m *mockAlreadyClosedExchange) CloseMarketOrder(_ context.Context, _ string, _ domain.OrderSide, _ float64, _ string) (*domain.ExchangeOrder, error) {
 	return nil, m.err
+}
+func (m *mockAlreadyClosedExchange) FetchOrderByClientID(_ context.Context, _, _ string) (*domain.ExchangeOrder, error) {
+	return nil, base.ErrOrderNotFound
 }
 func (m *mockAlreadyClosedExchange) FetchOrder(_ context.Context, _, _ string) (*domain.ExchangeOrder, error) {
 	return nil, nil
@@ -1797,7 +1845,7 @@ type mockFailingCreateExchange struct {
 	createErr error
 }
 
-func (m *mockFailingCreateExchange) CreateMarketOrder(_ context.Context, _ string, _ domain.OrderSide, _ float64) (*domain.ExchangeOrder, error) {
+func (m *mockFailingCreateExchange) CreateMarketOrder(_ context.Context, _ string, _ domain.OrderSide, _ float64, _ string) (*domain.ExchangeOrder, error) {
 	return nil, m.createErr
 }
 

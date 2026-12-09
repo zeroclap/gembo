@@ -11,6 +11,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 )
 
 const (
@@ -45,29 +46,53 @@ func (c *Client) HasCredentials() bool {
 	return c.apiKey != "" && c.secret != ""
 }
 
-// CreateMarketOrder places a market order on Binance.
-func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
-	order, err := c.api.CreateOrder(symbol, "market", string(side), amount)
+// duplicateCode is the code in which Binance refuses an order whose client
+// order ID is in use: code -4116, "ClientOrderId is duplicated".
+const duplicateCode = "-4116"
+
+// orderParams are the CCXT params of a market order. CCXT sends "clientOrderId"
+// as `newClientOrderId`.
+func orderParams(clientOrderID string, reduceOnly bool) map[string]any {
+	params := map[string]any{"clientOrderId": clientOrderID}
+	if reduceOnly {
+		params["reduceOnly"] = true
+	}
+	return params
+}
+
+// CreateMarketOrder places a market order on Binance. A call that fails with
+// neither ErrOrderRejected nor ErrDuplicateClientOrderID may still have placed
+// the order: see FetchOrderByClientID.
+func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
+	what := fmt.Sprintf("binance create market order %s %s", side, symbol)
+	if err := clientorder.Check(exchangeID, clientOrderID); err != nil {
+		return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderRejected, err)
+	}
+	order, err := c.api.CreateOrder(symbol, "market", string(side), amount,
+		ccxt.WithCreateOrderParams(orderParams(clientOrderID, false)))
 	if err != nil {
-		return nil, fmt.Errorf("binance create market order %s %s: %w", side, symbol, err)
+		return nil, base.OrderError(what, err, duplicateCode)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }
 
 // CloseMarketOrder places a reduce-only market order on Binance.
 // Returns ErrPositionAlreadyClosed when the position is already at zero.
-func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
-	order, err := c.api.CreateOrder(
-		symbol, "market", string(side), amount,
-		ccxt.WithCreateOrderParams(map[string]interface{}{
-			"reduceOnly": true,
-		}),
-	)
+func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
+	what := fmt.Sprintf("binance close market order %s %s", side, symbol)
+	if err := clientorder.Check(exchangeID, clientOrderID); err != nil {
+		return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderRejected, err)
+	}
+	order, err := c.api.CreateOrder(symbol, "market", string(side), amount,
+		ccxt.WithCreateOrderParams(orderParams(clientOrderID, true)))
 	if err != nil {
-		if isPositionAlreadyClosed(err) {
-			return nil, fmt.Errorf("binance close market order %s %s: %w: %w", side, symbol, base.ErrPositionAlreadyClosed, err)
+		// Before the check below: Binance types a client order ID in use as the same
+		// error as a reduce-only order with nothing to reduce, and an ID in use
+		// means that an earlier call of this order got through.
+		if !base.IsDuplicateClientOrderID(err, duplicateCode) && isPositionAlreadyClosed(err) {
+			return nil, fmt.Errorf("%s: %w: %w", what, base.ErrPositionAlreadyClosed, err)
 		}
-		return nil, fmt.Errorf("binance close market order %s %s: %w", side, symbol, err)
+		return nil, base.OrderError(what, err, duplicateCode)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }
@@ -77,6 +102,22 @@ func (c *Client) FetchOrder(ctx context.Context, orderID, symbol string) (*domai
 	order, err := c.api.FetchOrder(orderID, ccxt.WithFetchOrderSymbol(symbol))
 	if err != nil {
 		return nil, fmt.Errorf("binance fetch order %s: %w", orderID, err)
+	}
+	return ccxtutil.MapOrder(order, exchangeID), nil
+}
+
+// FetchOrderByClientID retrieves an order by the newClientOrderId it was sent with.
+// It returns ErrOrderNotFound when the venue says it has none.
+func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol string) (*domain.ExchangeOrder, error) {
+	what := "binance fetch order by client order ID " + clientOrderID
+	// CCXT sends "clientOrderId" as newClientOrderId and leaves the order ID out.
+	order, err := c.api.FetchOrder("", ccxt.WithFetchOrderSymbol(symbol),
+		ccxt.WithFetchOrderParams(map[string]any{"clientOrderId": clientOrderID}))
+	if err != nil {
+		if base.IsOrderNotFound(err) {
+			return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderNotFound, err)
+		}
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }

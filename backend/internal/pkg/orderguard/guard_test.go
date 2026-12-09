@@ -98,12 +98,15 @@ type venue struct {
 
 func (v *venue) ID() string { return v.id }
 
-func (v *venue) CreateMarketOrder(_ context.Context, _ string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+// testClientID stands in for the client order ID of an order; the guard does not read it.
+const testClientID = "g00000000000000000000000000000000"
+
+func (v *venue) CreateMarketOrder(_ context.Context, _ string, side domain.OrderSide, amount float64, _ string) (*domain.ExchangeOrder, error) {
 	v.calls = append(v.calls, fmt.Sprintf("create %s %g", side, amount))
 	return &domain.ExchangeOrder{}, nil
 }
 
-func (v *venue) CloseMarketOrder(_ context.Context, _ string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
+func (v *venue) CloseMarketOrder(_ context.Context, _ string, side domain.OrderSide, amount float64, _ string) (*domain.ExchangeOrder, error) {
 	v.calls = append(v.calls, fmt.Sprintf("close %s %g", side, amount))
 	return &domain.ExchangeOrder{}, nil
 }
@@ -360,13 +363,13 @@ func TestKillSwitchBlocksIncreasesAndLetsClosesThrough(t *testing.T) {
 	_, err = f.guard().Approve(operator(), increase)
 	wantRule(t, err, orderguard.RuleKillSwitch)
 
-	_, err = c.CreateMarketOrder(operator(), symbol, domain.OrderSideBuy, 0.1)
+	_, err = c.CreateMarketOrder(operator(), symbol, domain.OrderSideBuy, 0.1, testClientID)
 	wantRule(t, err, orderguard.RuleNotApproved)
 
 	if err := g.AllowReduce(operator()); err != nil {
 		t.Errorf("AllowReduce under the kill switch: %v", err)
 	}
-	if _, err := c.CloseMarketOrder(operator(), symbol, domain.OrderSideSell, 0.1); err != nil {
+	if _, err := c.CloseMarketOrder(operator(), symbol, domain.OrderSideSell, 0.1, testClientID); err != nil {
 		t.Errorf("CloseMarketOrder under the kill switch: %v", err)
 	}
 	if err := c.TransferIsolatedMargin(operator(), symbol, domain.PositionSideLong, 5); err != nil {
@@ -386,7 +389,7 @@ func TestClosesIgnoreTheCaps(t *testing.T) {
 	v := &venue{id: "bybit"}
 	c := orderguard.Wrap(v, f.guard())
 
-	if _, err := c.CloseMarketOrder(operator(), symbol, domain.OrderSideSell, 1000); err != nil {
+	if _, err := c.CloseMarketOrder(operator(), symbol, domain.OrderSideSell, 1000, testClientID); err != nil {
 		t.Fatalf("CloseMarketOrder: %v", err)
 	}
 	if len(v.calls) != 1 {
@@ -397,8 +400,8 @@ func TestClosesIgnoreTheCaps(t *testing.T) {
 // sendEverything makes each of the four calls that send something.
 func sendEverything(ctx context.Context, c base.PrivateExchange) map[string]error {
 	errs := make(map[string]error)
-	_, errs["create"] = c.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1)
-	_, errs["close"] = c.CloseMarketOrder(ctx, symbol, domain.OrderSideSell, 0.1)
+	_, errs["create"] = c.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1, testClientID)
+	_, errs["close"] = c.CloseMarketOrder(ctx, symbol, domain.OrderSideSell, 0.1, testClientID)
 	errs["margin mode"] = c.SetMarginMode(ctx, symbol, "isolated", 2)
 	errs["margin transfer"] = c.TransferIsolatedMargin(ctx, symbol, domain.PositionSideLong, 5)
 	return errs
@@ -456,7 +459,7 @@ func TestAClientWithoutAGuardOnlyReads(t *testing.T) {
 	}
 	// Handing it to a guard does not give it one.
 	again := orderguard.Wrap(c, newFixture().guard())
-	_, err := again.CloseMarketOrder(operator(), symbol, domain.OrderSideSell, 0.1)
+	_, err := again.CloseMarketOrder(operator(), symbol, domain.OrderSideSell, 0.1, testClientID)
 	wantRule(t, err, orderguard.RuleReadOnly)
 	if len(v.calls) != 0 {
 		t.Errorf("the venue received %v", v.calls)
@@ -479,7 +482,7 @@ func TestEachAutomaticPathHasItsOwnSwitch(t *testing.T) {
 				v := &venue{id: "bybit"}
 				c := orderguard.Wrap(v, g)
 				ctx := orderguard.WithPath(context.Background(), path)
-				_, err := c.CloseMarketOrder(ctx, symbol, domain.OrderSideSell, 0.1)
+				_, err := c.CloseMarketOrder(ctx, symbol, domain.OrderSideSell, 0.1, testClientID)
 				if path == on {
 					if err != nil || len(v.calls) != 1 {
 						t.Errorf("%s is on: err %v, venue calls %v", path, err, v.calls)
@@ -528,7 +531,7 @@ func TestAnApprovalCoversEachCallOnce(t *testing.T) {
 	long, short, third := orderguard.Wrap(bybit, g), orderguard.Wrap(okx, g), orderguard.Wrap(binance, g)
 
 	// Without an approval, no call site can open anything.
-	_, err := long.CreateMarketOrder(operator(), symbol, domain.OrderSideBuy, 0.1)
+	_, err := long.CreateMarketOrder(operator(), symbol, domain.OrderSideBuy, 0.1, testClientID)
 	wantRule(t, err, orderguard.RuleNotApproved)
 	wantRule(t, long.SetMarginMode(operator(), symbol, "isolated", 2), orderguard.RuleNotApproved)
 
@@ -538,29 +541,29 @@ func TestAnApprovalCoversEachCallOnce(t *testing.T) {
 	}
 	notCovered := map[string]func() error{
 		"another venue": func() error {
-			_, err := third.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1)
+			_, err := third.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1, testClientID)
 			return err
 		},
 		"another symbol": func() error {
-			_, err := long.CreateMarketOrder(ctx, "ETH/USDT:USDT", domain.OrderSideBuy, 0.1)
+			_, err := long.CreateMarketOrder(ctx, "ETH/USDT:USDT", domain.OrderSideBuy, 0.1, testClientID)
 			return err
 		},
 		"the other side": func() error {
-			_, err := long.CreateMarketOrder(ctx, symbol, domain.OrderSideSell, 0.1)
+			_, err := long.CreateMarketOrder(ctx, symbol, domain.OrderSideSell, 0.1, testClientID)
 			return err
 		},
 		"more": func() error {
-			_, err := long.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.11)
+			_, err := long.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.11, testClientID)
 			return err
 		},
 		"nothing": func() error {
-			_, err := long.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, math.NaN())
+			_, err := long.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, math.NaN(), testClientID)
 			return err
 		},
 		"another leverage": func() error { return long.SetMarginMode(ctx, symbol, "isolated", 3) },
 		"another guard": func() error {
 			_, err := orderguard.Wrap(&venue{id: "bybit"}, newFixture().guard()).
-				CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1)
+				CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1, testClientID)
 			return err
 		},
 	}
@@ -574,13 +577,13 @@ func TestAnApprovalCoversEachCallOnce(t *testing.T) {
 		}
 		wantRule(t, c.SetMarginMode(ctx, symbol, "isolated", 2), orderguard.RuleNotApproved)
 	}
-	if _, err := long.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1); err != nil {
+	if _, err := long.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1, testClientID); err != nil {
 		t.Fatalf("long order: %v", err)
 	}
-	if _, err := short.CreateMarketOrder(ctx, symbol, domain.OrderSideSell, 0.1); err != nil {
+	if _, err := short.CreateMarketOrder(ctx, symbol, domain.OrderSideSell, 0.1, testClientID); err != nil {
 		t.Fatalf("short order: %v", err)
 	}
-	_, err = long.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1)
+	_, err = long.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1, testClientID)
 	wantRule(t, err, orderguard.RuleNotApproved)
 
 	want := []string{"margin mode isolated 2", "create buy 0.1"}
@@ -599,7 +602,7 @@ func TestAPairIsApprovedWholeOrNotAtAll(t *testing.T) {
 	ctx, err := g.Approve(operator(), request("0.1"))
 	wantRule(t, err, orderguard.RuleOrderNotional, "okx")
 
-	_, err = orderguard.Wrap(bybit, g).CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1)
+	_, err = orderguard.Wrap(bybit, g).CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1, testClientID)
 	wantRule(t, err, orderguard.RuleNotApproved)
 	if len(bybit.calls) != 0 {
 		t.Errorf("the venue within the cap received %v", bybit.calls)

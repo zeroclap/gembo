@@ -22,6 +22,9 @@ type PositionStore interface {
 	CreateOrder(ctx context.Context, o *domain.ExchangeOrder) error
 	UpdateOrder(ctx context.Context, o *domain.ExchangeOrder) error
 	ListOrdersByPosition(ctx context.Context, userID, positionID string) ([]domain.ExchangeOrder, error)
+	// ListUnresolvedOrders returns, for every user, the orders with a client
+	// order ID whose result is not known (issue #67).
+	ListUnresolvedOrders(ctx context.Context) ([]domain.ExchangeOrder, error)
 
 	// Funding payments
 	CreateFundingPayment(ctx context.Context, fp *domain.FundingPayment) error

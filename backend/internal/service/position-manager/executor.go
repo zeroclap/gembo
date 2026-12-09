@@ -205,10 +205,11 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 		Status:     "pending",
 	}
 
-	if err := t.store.CreateOrder(ctx, longOrder); err != nil {
+	// Stored with their client order IDs before either is sent (issue #67).
+	if err := t.storeOrder(ctx, longOrder); err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("create long order record: %w", err))
 	}
-	if err := t.store.CreateOrder(ctx, shortOrder); err != nil {
+	if err := t.storeOrder(ctx, shortOrder); err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("create short order record: %w", err))
 	}
 
@@ -262,6 +263,11 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 
 	if longRes.err != nil || shortRes.err != nil {
 		err := buildOpenError(longRes.err, shortRes.err)
+		// An order that may exist is neither rolled back around nor failed on: the
+		// other leg may be its pair (issue #67).
+		if isUnknown(longRes.err) || isUnknown(shortRes.err) {
+			return t.holdUnknown(ctx, p, "open", err)
+		}
 		t.attemptRollback(ctx, p, longExch, shortExch, longRes.order, shortRes.order)
 		return t.failPosition(ctx, p, err)
 	}
@@ -359,15 +365,17 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 		Status:     "pending",
 	}
 
-	if err := t.store.CreateOrder(ctx, longCloseOrder); err != nil {
+	if err := t.storeOrder(ctx, longCloseOrder); err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("create long close order record: %w", err))
 	}
-	if err := t.store.CreateOrder(ctx, shortCloseOrder); err != nil {
+	if err := t.storeOrder(ctx, shortCloseOrder); err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("create short close order record: %w", err))
 	}
 
-	// Place close orders concurrently.
-	g, gCtx := errgroup.WithContext(ctx)
+	// Place close orders concurrently. One leg failing must not cancel the other's
+	// context, or its fill is lost, as in executeOpen.
+	var g errgroup.Group
+	gCtx := ctx
 	var longResult, shortResult *domain.ExchangeOrder
 
 	g.Go(func() error {
@@ -442,6 +450,11 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 		t.recordRealized(ctx, p, "short", p.ShortEntryPrice, shortResult)
 	}
 	if waitErr != nil {
+		// A leg whose order may exist is not failed: the position stays closing, and
+		// the next start asks the venue (issue #67).
+		if isUnknown(waitErr) {
+			return t.holdUnknown(ctx, p, "close", waitErr)
+		}
 		return t.failPosition(ctx, p, waitErr)
 	}
 
@@ -516,11 +529,9 @@ func (t *Trader) placeAndPoll(
 		"amount", amount,
 	)
 
-	logger.Info("placing market order")
-	result, err := exch.CreateMarketOrder(ctx, symbol, side, amount)
+	logger.Info("placing market order", "client_order_id", orderRec.ClientOrderID)
+	result, err := t.sendOrder(ctx, exch, orderRec, symbol, side, amount, false)
 	if err != nil {
-		orderRec.Status = "failed"
-		_ = t.store.UpdateOrder(ctx, orderRec)
 		return nil, fmt.Errorf("create market order: %w", err)
 	}
 
@@ -547,11 +558,9 @@ func (t *Trader) closeAndPoll(
 		"amount", amount,
 	)
 
-	logger.Info("placing close market order")
-	result, err := exch.CloseMarketOrder(ctx, symbol, side, amount)
+	logger.Info("placing close market order", "client_order_id", orderRec.ClientOrderID)
+	result, err := t.sendOrder(ctx, exch, orderRec, symbol, side, amount, true)
 	if err != nil {
-		orderRec.Status = "failed"
-		_ = t.store.UpdateOrder(ctx, orderRec)
 		return nil, fmt.Errorf("close market order: %w", err)
 	}
 
@@ -673,13 +682,12 @@ func (t *Trader) rollbackOrder(ctx context.Context, p *domain.Position, leg stri
 	if qty <= 0 {
 		return
 	}
-	side := domain.OrderSideSell
-	if leg == "short" {
-		side = domain.OrderSideBuy
-	}
-	order, err := exch.CloseMarketOrder(ctx, p.Symbol, side, qty)
+	order, err := t.sendRecorded(ctx, exch, orderIntent(p, leg, "close", decimal.NewFromFloat(qty)), true)
 	if err != nil {
-		if !isPositionAlreadyClosed(err) {
+		switch {
+		case isUnknown(err):
+			t.logger.Error("rollback order: result unknown, check the venue", "position_id", p.ID, "exchange", exch.ID(), "error", err)
+		case !isPositionAlreadyClosed(err):
 			t.logger.Error("rollback order failed", "position_id", p.ID, "exchange", exch.ID(), "error", err)
 		}
 		return

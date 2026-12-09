@@ -11,6 +11,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 )
 
 const (
@@ -35,29 +36,52 @@ func (c *Client) HasCredentials() bool {
 	return c.apiKey != "" && c.secret != "" && c.passphrase != ""
 }
 
-// CreateMarketOrder places a market order on OKX.
-func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
-	order, err := c.api.CreateOrder(symbol, "market", string(side), amount)
+// duplicateCode is the code in which OKX refuses an order whose client
+// order ID is in use: sCode 51016.
+const duplicateCode = "51016"
+
+// orderParams are the CCXT params of a market order. CCXT sends "clientOrderId"
+// as `clOrdId`.
+func orderParams(clientOrderID string, reduceOnly bool) map[string]any {
+	params := map[string]any{"clientOrderId": clientOrderID}
+	if reduceOnly {
+		params["reduceOnly"] = true
+	}
+	return params
+}
+
+// CreateMarketOrder places a market order on OKX. A call that fails with
+// neither ErrOrderRejected nor ErrDuplicateClientOrderID may still have placed
+// the order: see FetchOrderByClientID.
+func (c *Client) CreateMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
+	what := fmt.Sprintf("okx create market order %s %s", side, symbol)
+	if err := clientorder.Check(exchangeID, clientOrderID); err != nil {
+		return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderRejected, err)
+	}
+	order, err := c.api.CreateOrder(symbol, "market", string(side), amount,
+		ccxt.WithCreateOrderParams(orderParams(clientOrderID, false)))
 	if err != nil {
-		return nil, fmt.Errorf("okx create market order %s %s: %w", side, symbol, err)
+		return nil, base.OrderError(what, err, duplicateCode)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }
 
 // CloseMarketOrder places a reduce-only market order on OKX.
 // Returns ErrPositionAlreadyClosed when the position is already at zero.
-func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64) (*domain.ExchangeOrder, error) {
-	order, err := c.api.CreateOrder(
-		symbol, "market", string(side), amount,
-		ccxt.WithCreateOrderParams(map[string]interface{}{
-			"reduceOnly": true,
-		}),
-	)
+func (c *Client) CloseMarketOrder(ctx context.Context, symbol string, side domain.OrderSide, amount float64, clientOrderID string) (*domain.ExchangeOrder, error) {
+	what := fmt.Sprintf("okx close market order %s %s", side, symbol)
+	if err := clientorder.Check(exchangeID, clientOrderID); err != nil {
+		return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderRejected, err)
+	}
+	order, err := c.api.CreateOrder(symbol, "market", string(side), amount,
+		ccxt.WithCreateOrderParams(orderParams(clientOrderID, true)))
 	if err != nil {
-		if isPositionAlreadyClosed(err) {
-			return nil, fmt.Errorf("okx close market order %s %s: %w: %w", side, symbol, base.ErrPositionAlreadyClosed, err)
+		// An ID in use means that an earlier call of this order got through, which
+		// is not the same as a position with nothing to reduce.
+		if !base.IsDuplicateClientOrderID(err, duplicateCode) && isPositionAlreadyClosed(err) {
+			return nil, fmt.Errorf("%s: %w: %w", what, base.ErrPositionAlreadyClosed, err)
 		}
-		return nil, fmt.Errorf("okx close market order %s %s: %w", side, symbol, err)
+		return nil, base.OrderError(what, err, duplicateCode)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }
@@ -67,6 +91,22 @@ func (c *Client) FetchOrder(ctx context.Context, orderID, symbol string) (*domai
 	order, err := c.api.FetchOrder(orderID, ccxt.WithFetchOrderSymbol(symbol))
 	if err != nil {
 		return nil, fmt.Errorf("okx fetch order %s: %w", orderID, err)
+	}
+	return ccxtutil.MapOrder(order, exchangeID), nil
+}
+
+// FetchOrderByClientID retrieves an order by the clOrdId it was sent with.
+// It returns ErrOrderNotFound when the venue says it has none.
+func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol string) (*domain.ExchangeOrder, error) {
+	what := "okx fetch order by client order ID " + clientOrderID
+	// CCXT sends "clientOrderId" as clOrdId and leaves the order ID out.
+	order, err := c.api.FetchOrder("", ccxt.WithFetchOrderSymbol(symbol),
+		ccxt.WithFetchOrderParams(map[string]any{"clientOrderId": clientOrderID}))
+	if err != nil {
+		if base.IsOrderNotFound(err) {
+			return nil, fmt.Errorf("%s: %w: %w", what, base.ErrOrderNotFound, err)
+		}
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }

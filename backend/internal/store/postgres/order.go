@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
@@ -15,8 +17,9 @@ func (s *Store) CreateOrder(ctx context.Context, o *domain.ExchangeOrder) error 
 			user_id, position_id, exchange_id, exchange_order_id, symbol,
 			side, leg, action, requested_qty, requested_base_qty,
 			contract_size, filled_qty, filled_base_qty,
-			average_price, cost, fee_cost, status, raw_response
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			average_price, cost, fee_cost, status, raw_response,
+			client_order_id, step
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		RETURNING id, created_at, updated_at`,
 		o.UserID, o.PositionID, o.ExchangeID, nullableString(o.ExchangeOrderID), o.Symbol,
 		o.Side, o.Leg, o.Action,
@@ -24,6 +27,7 @@ func (s *Store) CreateOrder(ctx context.Context, o *domain.ExchangeOrder) error 
 		decimalToNullable(o.ContractSize), decimalToNullable(o.FilledQty), decimalToNullable(o.FilledBaseQty),
 		decimalToNullable(o.AveragePrice), decimalToNullable(o.Cost),
 		decimalToNullable(o.FeeCost), o.Status, nullableJSON(o.RawResponse),
+		nullableString(o.ClientOrderID), o.Step,
 	)
 	if err := row.Scan(&o.ID, &o.CreatedAt, &o.UpdatedAt); err != nil {
 		return fmt.Errorf("postgres create order: %w", err)
@@ -35,17 +39,17 @@ func (s *Store) CreateOrder(ctx context.Context, o *domain.ExchangeOrder) error 
 func (s *Store) UpdateOrder(ctx context.Context, o *domain.ExchangeOrder) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE orders SET
-			exchange_order_id = $2,
-			requested_qty = $3,
-			requested_base_qty = $4,
-			contract_size = $5,
-			filled_qty = $6,
-			filled_base_qty = $7,
-			average_price = $8,
-			cost = $9,
-			fee_cost = $10,
-			status = $11,
-			raw_response = $12,
+			exchange_order_id = $3,
+			requested_qty = $4,
+			requested_base_qty = $5,
+			contract_size = $6,
+			filled_qty = $7,
+			filled_base_qty = $8,
+			average_price = $9,
+			cost = $10,
+			fee_cost = $11,
+			status = $12,
+			raw_response = $13,
 			updated_at = NOW()
 		WHERE id = $1 AND user_id = $2`,
 		o.ID,
@@ -68,32 +72,26 @@ func (s *Store) UpdateOrder(ctx context.Context, o *domain.ExchangeOrder) error 
 	return nil
 }
 
-// ListOrdersByPosition returns all orders for a given position, ordered by created_at asc.
-func (s *Store) ListOrdersByPosition(ctx context.Context, userID, positionID string) ([]domain.ExchangeOrder, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT
-			id, user_id, position_id, exchange_id, COALESCE(exchange_order_id, ''),
-			symbol, side, leg, action,
-			COALESCE(requested_qty, 0), COALESCE(requested_base_qty, 0), COALESCE(contract_size, 0),
-			COALESCE(filled_qty, 0), COALESCE(filled_base_qty, 0),
-			COALESCE(average_price, 0), COALESCE(cost, 0),
-			COALESCE(fee_cost, 0), status, raw_response,
-			created_at, updated_at
-		FROM orders
-		WHERE user_id = $1 AND position_id = $2
-		ORDER BY created_at ASC`, userID, positionID,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("postgres list orders: %w", err)
-	}
-	defer rows.Close()
+// orderColumns and scanOrder read an order row.
+const orderColumns = `
+	id, user_id, position_id, exchange_id, COALESCE(exchange_order_id, ''),
+	COALESCE(client_order_id, ''), step,
+	symbol, side, leg, action,
+	COALESCE(requested_qty, 0), COALESCE(requested_base_qty, 0), COALESCE(contract_size, 0),
+	COALESCE(filled_qty, 0), COALESCE(filled_base_qty, 0),
+	COALESCE(average_price, 0), COALESCE(cost, 0),
+	COALESCE(fee_cost, 0), status, raw_response,
+	created_at, updated_at`
 
-	var orders []domain.ExchangeOrder
+func scanOrders(rows pgx.Rows) ([]domain.ExchangeOrder, error) {
+	defer rows.Close()
+	orders := []domain.ExchangeOrder{}
 	for rows.Next() {
 		var o domain.ExchangeOrder
 		var rawResp []byte
 		if err := rows.Scan(
 			&o.ID, &o.UserID, &o.PositionID, &o.ExchangeID, &o.ExchangeOrderID,
+			&o.ClientOrderID, &o.Step,
 			&o.Symbol, &o.Side, &o.Leg, &o.Action,
 			&o.RequestedQty, &o.RequestedBaseQty, &o.ContractSize,
 			&o.FilledQty, &o.FilledBaseQty,
@@ -108,11 +106,40 @@ func (s *Store) ListOrdersByPosition(ctx context.Context, userID, positionID str
 		}
 		orders = append(orders, o)
 	}
-
-	if orders == nil {
-		orders = []domain.ExchangeOrder{}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres read orders: %w", err)
 	}
 	return orders, nil
+}
+
+// ListOrdersByPosition returns all orders for a given position, ordered by created_at asc.
+func (s *Store) ListOrdersByPosition(ctx context.Context, userID, positionID string) ([]domain.ExchangeOrder, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+orderColumns+`
+		FROM orders
+		WHERE user_id = $1 AND position_id = $2
+		ORDER BY created_at ASC, step ASC`, userID, positionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("postgres list orders: %w", err)
+	}
+	return scanOrders(rows)
+}
+
+// ListUnresolvedOrders returns, for every user, the orders that were sent or
+// about to be, and whose result is not known: the call may have failed with no
+// answer, or the process may have stopped before it was made or answered. Only
+// an order with a client order ID can be asked for, so only those are returned.
+func (s *Store) ListUnresolvedOrders(ctx context.Context) ([]domain.ExchangeOrder, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+orderColumns+`
+		FROM orders
+		WHERE client_order_id IS NOT NULL
+		  AND status IN ('pending', 'submitted', 'unknown', 'open')
+		ORDER BY created_at ASC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("postgres list unresolved orders: %w", err)
+	}
+	return scanOrders(rows)
 }
 
 // nullableJSON returns nil for empty or null JSON, otherwise the raw bytes.

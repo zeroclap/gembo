@@ -127,7 +127,7 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 	}
 
 	for _, l := range legs {
-		if err := t.store.CreateOrder(ctx, &l.record); err != nil {
+		if err := t.storeOrder(ctx, &l.record); err != nil {
 			return fail(fmt.Errorf("create %s order record: %w", l.name, err))
 		}
 	}
@@ -205,15 +205,15 @@ func (t *Trader) undoResize(ctx context.Context, p *domain.Position, increase bo
 			continue
 		}
 		problems = append(problems, fmt.Sprintf("%s leg: %v", l.name, l.err))
-		if l.record.ExchangeOrderID != "" {
-			problems = append(problems, fmt.Sprintf("the %s order was accepted and its result is unknown: check the venue", l.name))
+		if isUnknown(l.err) || l.record.ExchangeOrderID != "" {
+			problems = append(problems, fmt.Sprintf("the %s order may exist and its result is unknown: check the venue", l.name))
 		}
 	}
 	for i, l := range legs {
 		other := legs[1-i]
 		// Only a leg that filled while the other was never accepted is undone: an
 		// unknown result may have filled too.
-		if l.err != nil || other.err == nil || other.record.ExchangeOrderID != "" {
+		if l.err != nil || other.err == nil || other.record.ExchangeOrderID != "" || isUnknown(other.err) {
 			continue
 		}
 		action, contracts := "close", l.filled.FilledQty
@@ -231,7 +231,7 @@ func (t *Trader) undoResize(ctx context.Context, p *domain.Position, increase bo
 		}
 		var filled *domain.ExchangeOrder
 		if err == nil {
-			if err = t.store.CreateOrder(ctx, &record); err == nil {
+			if err = t.storeOrder(ctx, &record); err == nil {
 				filled, err = send(sendCtx, l.exch, p.Symbol, record.Side, contracts,
 					record.RequestedBaseQty, record.ContractSize, &record)
 			}

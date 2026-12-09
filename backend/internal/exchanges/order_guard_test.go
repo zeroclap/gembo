@@ -55,11 +55,11 @@ func wantNothingSent(t *testing.T, ex base.PrivateExchange) {
 	const symbol = "BTC/USDT:USDT"
 	calls := map[string]func() error{
 		"CreateMarketOrder": func() error {
-			_, err := ex.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 1)
+			_, err := ex.CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 1, "g00000000000000000000000000000001")
 			return err
 		},
 		"CloseMarketOrder": func() error {
-			_, err := ex.CloseMarketOrder(ctx, symbol, domain.OrderSideSell, 1)
+			_, err := ex.CloseMarketOrder(ctx, symbol, domain.OrderSideSell, 1, "g00000000000000000000000000000002")
 			return err
 		},
 		"SetMarginMode": func() error { return ex.SetMarginMode(ctx, symbol, "isolated", 1) },
