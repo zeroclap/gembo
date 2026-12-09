@@ -350,7 +350,9 @@ resource "google_cloud_run_v2_job" "ci_private" {
         image = var.image
 
         # The job checks that it leaves from the reserved address before it
-        # uses a key. An execution that overrides the args must keep this one.
+        # uses a key. Every private image takes both flags. An execution must not
+        # override the args: the workflow gives e2e-private's run flags as
+        # environment variables instead (ci-private.yml).
         args = concat(
           ["-expect-ip=${google_compute_address.egress.address}"],
           length(var.venues) > 0 ? ["-exchanges=${join(",", var.venues)}"] : [],
@@ -369,12 +371,12 @@ resource "google_cloud_run_v2_job" "ci_private" {
           }
         }
 
-        # Room for the Postgres and Redis that the private tests run inside
-        # the job (issue #73).
+        # Room for what e2e-private runs inside the job: Redis, Postgres, five
+        # services and itself (issues #73, #74). See the variables.
         resources {
           limits = {
-            cpu    = "2"
-            memory = "2Gi"
+            cpu    = var.job_cpu
+            memory = var.job_memory
           }
         }
       }

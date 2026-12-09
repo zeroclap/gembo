@@ -5,18 +5,29 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/e2eprivate"
+	"github.com/zeroclap/gembo/internal/egressip"
 )
 
 func parse(t *testing.T, args ...string) options {
 	t.Helper()
-	o, err := parseFlags(args, io.Discard)
+	return parseEnv(t, nil, args...)
+}
+
+// parseEnv parses args with env as the environment.
+func parseEnv(t *testing.T, env map[string]string, args ...string) options {
+	t.Helper()
+	o, err := parseFlags(args, func(name string) string { return env[name] }, io.Discard)
 	if err != nil {
-		t.Fatalf("parseFlags(%v): %v", args, err)
+		t.Fatalf("parseFlags(%v, %v): %v", args, env, err)
 	}
 	return o
 }
@@ -55,6 +66,138 @@ func TestFlags(t *testing.T) {
 	if o.spec.Pairs != e2eprivate.PairsCover || o.spec.Symbol != "SOL/USDT:USDT" || !o.spec.CloseLeftovers ||
 		!slices.Equal(o.spec.Venues, []string{"bybit", "okx"}) || o.spec.Deadline.Minutes() != 30 || o.postgresURL != "postgres://x/y" {
 		t.Errorf("got %+v", o)
+	}
+}
+
+// The private CI job is started with the run flags as variables, so that its own
+// arguments, which carry -expect-ip, are not replaced.
+func TestRunFlagsComeFromTheEnvironment(t *testing.T) {
+	o := parseEnv(t, map[string]string{
+		envSuites: "open_close,negative", envPairs: "cover", envSymbol: "SOL/USDT:USDT", envCloseLeftovers: "true",
+	})
+	if !slices.Equal(o.spec.Suites, []string{e2eprivate.SuiteOpenClose, e2eprivate.SuiteNegative}) || !o.spec.SuitesNamed ||
+		o.spec.Pairs != e2eprivate.PairsCover || o.spec.Symbol != "SOL/USDT:USDT" || !o.spec.CloseLeftovers {
+		t.Errorf("got %+v", o.spec)
+	}
+
+	// Naming funding by variable binds the run to it, as the flag does.
+	if o := parseEnv(t, map[string]string{envSuites: "funding"}); !o.spec.SuitesNamed || !slices.Equal(o.spec.Suites, []string{e2eprivate.SuiteFunding}) {
+		t.Errorf("funding from the variable: %v named=%v", o.spec.Suites, o.spec.SuitesNamed)
+	}
+
+	// What the workflow sends for a run with no choices made is the default run.
+	o = parseEnv(t, map[string]string{envSuites: "all", envPairs: "all", envCloseLeftovers: "false"})
+	if !slices.Equal(o.spec.Suites, e2eprivate.AllSuites) || o.spec.SuitesNamed || o.spec.Pairs != e2eprivate.PairsAll ||
+		o.spec.Symbol != "" || o.spec.CloseLeftovers {
+		t.Errorf("got %+v", o.spec)
+	}
+
+	// Unset and blank variables change nothing.
+	o = parseEnv(t, map[string]string{envSuites: "  ", envPairs: "", envSymbol: " ", envCloseLeftovers: ""})
+	if !slices.Equal(o.spec.Suites, e2eprivate.AllSuites) || o.spec.SuitesNamed || o.spec.Pairs != e2eprivate.PairsAll ||
+		o.spec.Symbol != "" || o.spec.CloseLeftovers {
+		t.Errorf("blank variables changed the run: %+v", o.spec)
+	}
+}
+
+func TestFlagsOverrideTheEnvironment(t *testing.T) {
+	o := parseEnv(t, map[string]string{
+		envSuites: "negative", envPairs: "cover", envSymbol: "SOL/USDT:USDT", envCloseLeftovers: "true",
+	}, "-suites", "funding", "-pairs", "one", "-symbol", "BTC/USDT:USDT", "-close-leftovers=false")
+	if !slices.Equal(o.spec.Suites, []string{e2eprivate.SuiteFunding}) || o.spec.Pairs != e2eprivate.PairsOne ||
+		o.spec.Symbol != "BTC/USDT:USDT" || o.spec.CloseLeftovers {
+		t.Errorf("got %+v", o.spec)
+	}
+	// A flag that says "all" is the default run, whatever the variable says.
+	if o := parseEnv(t, map[string]string{envSuites: "negative"}, "-suites", "all"); o.spec.SuitesNamed || len(o.spec.Suites) != len(e2eprivate.AllSuites) {
+		t.Errorf("-suites all did not override: %v named=%v", o.spec.Suites, o.spec.SuitesNamed)
+	}
+}
+
+// A wrong value must stop the run, never fall back to a default: -close-leftovers
+// closes positions, and a wrong suite is not one the owner chose.
+func TestBadRunVariablesAreUsageErrors(t *testing.T) {
+	for _, env := range []map[string]string{
+		{envSuites: "nope"},
+		{envPairs: "some"},
+		{envCloseLeftovers: "yes please"},
+		{envCloseLeftovers: "maybe"},
+	} {
+		var errOut bytes.Buffer
+		if _, err := parseFlags(nil, func(name string) string { return env[name] }, &errOut); err == nil {
+			t.Errorf("%v was accepted", env)
+		}
+		for _, v := range env {
+			if !strings.Contains(errOut.String(), v) {
+				t.Errorf("%v: the complaint %q does not say what was wrong", env, errOut.String())
+			}
+		}
+	}
+}
+
+func TestEgressFlags(t *testing.T) {
+	o := parse(t)
+	if o.expectIP != nil || o.ipURL != egressip.DefaultURL || o.ipWait != egressip.DefaultWait {
+		t.Errorf("defaults: %+v", o)
+	}
+	// The job's own arguments, as infra/ci-private/main.tf sets them.
+	o = parse(t, "-expect-ip=203.0.113.7", "-exchanges=bybit,okx", "-ip-wait", "5s")
+	if !o.expectIP.Equal(net.ParseIP("203.0.113.7")) || o.ipWait != 5*time.Second || !slices.Equal(o.spec.Venues, []string{"bybit", "okx"}) {
+		t.Errorf("got %+v", o)
+	}
+	// An empty or malformed address never switches the check off.
+	for _, args := range [][]string{{"-expect-ip="}, {"-expect-ip", ""}, {"-expect-ip", "gembo.example"}} {
+		if _, err := parseFlags(args, nil, io.Discard); err == nil {
+			t.Errorf("%q was accepted", args)
+		}
+	}
+}
+
+// Nothing is read, stored or started before the run has been seen at the address
+// the keys are bound to.
+func TestEgressIsCheckedBeforeAnyKeyIsUsed(t *testing.T) {
+	const expected = "203.0.113.7"
+	keysRead := false
+	getenv := func(string) string { keysRead = true; return "" }
+
+	cases := []struct {
+		name string
+		body string
+		ok   bool
+	}{
+		{"match", expected, true},
+		{"another address", "203.0.113.8", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			keysRead = false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+
+			o := parse(t, "-bin-dir", t.TempDir(), "-expect-ip", expected, "-ip-url", srv.URL, "-ip-wait", "200ms")
+			o.ipAttempt, o.ipPause = time.Second, 5*time.Millisecond
+
+			var out bytes.Buffer
+			_, err := run(context.Background(), o, getenv, &out)
+
+			// With the address right, the run goes on to the keys, which this
+			// environment does not have, and stops there.
+			switch {
+			case tc.ok && (!keysRead || err == nil || strings.Contains(err.Error(), "egress")):
+				t.Errorf("keys read=%v, err=%v: want the run to go on to the keys", keysRead, err)
+			case !tc.ok && (keysRead || err == nil || !strings.Contains(err.Error(), "egress")):
+				t.Errorf("keys read=%v, err=%v: want a stop at the egress check", keysRead, err)
+			}
+			want := "egress_ip fail\n"
+			if tc.ok {
+				want = "egress_ip ok\n"
+			}
+			if out.String() != want {
+				t.Errorf("output %q, want %q", out.String(), want)
+			}
+		})
 	}
 }
 

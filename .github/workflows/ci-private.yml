@@ -1,9 +1,14 @@
 name: Private CI (test accounts)
 
-# Runs the private-test image on the Cloud Run Job that holds the keys of the CI
-# test accounts (issue #72, infra/ci-private/README.md). Today the image is
-# private-smoke: it reads each venue's balance, one position and the trade list,
-# and places nothing.
+# Runs one of the private-test images on the Cloud Run Job that holds the keys of
+# the CI test accounts (issue #72, infra/ci-private/README.md):
+#   - smoke (the default): private-smoke reads each venue's balance, one position,
+#     the trade list and the ledger, and places nothing;
+#   - e2e-private (issue #74): REAL ORDERS on the test accounts, ending flat;
+#   - private-flatten: closes whatever the test accounts hold, the emergency
+#     command after an e2e-private run that ended NOT FLAT.
+# Only a manual run chooses the image. A pull request run is always smoke: using
+# the defaults of e2e-private on a label is the owner's decision, not made here.
 #
 # Nothing starts by itself: there is no schedule and no run on push, by the
 # owner's choice. A run is one of:
@@ -17,6 +22,11 @@ name: Private CI (test accounts)
 # A pull request does not ask by itself: a run that waits for approval holds
 # the concurrency group, so it would hold back every run after it.
 #
+# The run flags of e2e-private reach the job as E2E_PRIVATE_* variables of that
+# one execution. The job's own arguments, which carry the check of its egress
+# address (infra/ci-private/main.tf), are not replaced, and nothing is changed on
+# the job that a later run could inherit.
+#
 # The public log shows whether the execution passed, and nothing the job read.
 # The account this workflow acts as cannot read the job's logs, and must not be
 # given that.
@@ -24,10 +34,36 @@ name: Private CI (test accounts)
 # The name of this file is part of what GCP checks (infra/ci-private/main.tf).
 
 on:
-  # Only when labelled private-ci: see above.
+  # Only when labelled private-ci: see above. Always smoke.
   pull_request:
     types: [labeled]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      image:
+        description: "smoke: read-only check. e2e-private: REAL ORDERS on the test accounts. private-flatten: close what they hold"
+        type: choice
+        options: [smoke, e2e-private, private-flatten]
+        default: smoke
+      # The next four are the run flags of e2e-private (backend/cmd/e2e-private/
+      # README.md). They are refused for any other image, so that a run is never
+      # mistaken for one that was narrowed.
+      suites:
+        description: "e2e-private: all, or some of open_close, auto_paths, negative, funding, separated by commas. A suite named here must run"
+        type: string
+        default: all
+      pairs:
+        description: "e2e-private: venue pairs for the two-venue suites. all: every pair; cover: two pairs that trade every venue; one: the cheapest"
+        type: choice
+        options: [all, cover, one]
+        default: all
+      symbol:
+        description: "e2e-private: restrict the selection to one market, such as SOL/USDT:USDT. Empty picks the cheapest"
+        type: string
+        default: ""
+      close_leftovers:
+        description: "e2e-private: close a position found open on a test account at the start, and go on. Off: a leftover fails the run and nothing is closed"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +71,8 @@ permissions:
 env:
   REGION: ${{ vars.CI_PRIVATE_REGION }}
   JOB: ${{ vars.CI_PRIVATE_JOB_NAME }}
+  # A pull request run is smoke, whatever the inputs are. They are empty there.
+  IMAGE_KIND: ${{ (github.event_name == 'workflow_dispatch' && inputs.image) || 'smoke' }}
 
 # Two jobs with the same steps. Only the second names an environment, because a
 # required reviewer applies to every job that names it.
@@ -44,7 +82,7 @@ jobs:
     # Skipped while no venue's keys are listed as stored.
     if: vars.CI_PRIVATE_VENUES != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: &timeout 90
     permissions:
       contents: read
       id-token: write
@@ -60,9 +98,72 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before the build and before signing in, so that a mistake costs nothing.
+      # The inputs reach the script as variables, never as part of its text, and
+      # nothing is passed on that did not match the pattern for it.
+      - name: Check the run flags and choose the image
+        env:
+          SUITES: ${{ inputs.suites }}
+          PAIRS: ${{ inputs.pairs }}
+          SYMBOL: ${{ inputs.symbol }}
+          CLOSE_LEFTOVERS: ${{ inputs.close_leftovers }}
+        run: |
+          set -euo pipefail
+          # What a pull request run, which has no inputs, has instead.
+          SUITES="${SUITES:-all}"
+          PAIRS="${PAIRS:-all}"
+          CLOSE_LEFTOVERS="${CLOSE_LEFTOVERS:-false}"
+
+          suite='(open_close|auto_paths|negative|funding)'
+          suites_re="^(all|${suite}(,${suite})*)\$"
+          if [[ ! "${SUITES}" =~ ${suites_re} ]]; then
+            echo "::error::suites must be all, or some of open_close, auto_paths, negative and funding, separated by commas, with no spaces."
+            exit 1
+          fi
+          [[ "${PAIRS}" =~ ^(all|cover|one)$ ]] || { echo "::error::pairs must be all, cover or one."; exit 1; }
+          [[ "${SYMBOL}" =~ ^[A-Za-z0-9._/:-]{0,40}$ ]] || { echo "::error::symbol has characters a market name does not."; exit 1; }
+          [[ "${CLOSE_LEFTOVERS}" =~ ^(true|false)$ ]] || { echo "::error::close_leftovers must be true or false."; exit 1; }
+
+          # The image's name, as the Dockerfile target and the Makefile call it.
+          case "${IMAGE_KIND}" in
+            smoke) name=private-smoke ;;
+            e2e-private) name=e2e-private ;;
+            private-flatten) name=private-flatten ;;
+            *)
+              echo "::error::image must be smoke, e2e-private or private-flatten."
+              exit 1
+              ;;
+          esac
+          if [ "${IMAGE_KIND}" != e2e-private ] &&
+            { [ "${SUITES}" != all ] || [ "${PAIRS}" != all ] || [ -n "${SYMBOL}" ] || [ "${CLOSE_LEFTOVERS}" != false ]; }; then
+            echo "::error::suites, pairs, symbol and close_leftovers are the run flags of e2e-private. The ${IMAGE_KIND} image takes none, so none may be set."
+            exit 1
+          fi
+          {
+            echo "IMAGE_NAME=${name}"
+            echo "LOCAL_IMAGE=gembo-${name}:latest"
+            echo "BUILD_TARGET=docker-build-${name}"
+          } >> "${GITHUB_ENV}"
+
+          if [ "${IMAGE_KIND}" = e2e-private ]; then
+            # One execution's overrides: the job keeps none of them, so none can
+            # carry over to the next run. ^@^ makes @ the separator, because the
+            # suites hold commas. An empty symbol is left out: it is the default.
+            overrides="^@^E2E_PRIVATE_SUITES=${SUITES}@E2E_PRIVATE_PAIRS=${PAIRS}@E2E_PRIVATE_CLOSE_LEFTOVERS=${CLOSE_LEFTOVERS}"
+            if [ -n "${SYMBOL}" ]; then
+              overrides="${overrides}@E2E_PRIVATE_SYMBOL=${SYMBOL}"
+            fi
+            echo "RUN_ENV=${overrides}" >> "${GITHUB_ENV}"
+          fi
+          # Not secrets: the flags say what the run was asked to do.
+          echo "image=${IMAGE_KIND}"
+          if [ "${IMAGE_KIND}" = e2e-private ]; then
+            echo "suites=${SUITES} pairs=${PAIRS} symbol=${SYMBOL:-(cheapest)} close_leftovers=${CLOSE_LEFTOVERS}"
+          fi
+
       # Built before signing in, so that the build sees no cloud credential.
       - name: Build the image from this commit
-        run: make -C backend docker-build-private-smoke
+        run: make -C backend "${BUILD_TARGET}"
 
       - name: Authenticate to GCP (Workload Identity Federation)
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
@@ -77,20 +178,29 @@ jobs:
 
       - name: Push the image and point the job at it
         env:
-          IMAGE: ${{ vars.CI_PRIVATE_IMAGE_REPO }}/private-smoke:${{ github.sha }}
+          IMAGE_REPO: ${{ vars.CI_PRIVATE_IMAGE_REPO }}
         run: |
           set -euo pipefail
+          IMAGE="${IMAGE_REPO}/${IMAGE_NAME}:${GITHUB_SHA}"
           gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
-          docker tag gembo-private-smoke:latest "${IMAGE}"
+          docker tag "${LOCAL_IMAGE}" "${IMAGE}"
           docker push "${IMAGE}"
           gcloud run jobs update "${JOB}" --region "${REGION}" --image "${IMAGE}" --quiet
 
       # The exit status is the verdict. No --args: the job's own arguments carry
-      # the check of its address.
+      # the check of its address. The run flags of e2e-private go as environment
+      # overrides of this one execution (RUN_ENV, set above).
       - name: Run the job
         run: |
-          if ! gcloud run jobs execute "${JOB}" --region "${REGION}" --wait; then
-            echo "::error::the private job did not pass. Its lines are in the private log bucket: infra/ci-private/README.md, step 4."
+          args=(run jobs execute "${JOB}" --region "${REGION}" --wait)
+          if [ -n "${RUN_ENV:-}" ]; then
+            args+=(--update-env-vars "${RUN_ENV}")
+          fi
+          if ! gcloud "${args[@]}"; then
+            echo "::error::the private job did not pass. Its lines are in the private log bucket: infra/ci-private/README.md, steps 4 and 8."
+            if [ "${IMAGE_KIND}" = e2e-private ]; then
+              echo "::error::an e2e-private run that fails may have left an account open. Look for NOT FLAT in its lines, and then run this workflow with image private-flatten."
+            fi
             exit 1
           fi
 
@@ -104,7 +214,7 @@ jobs:
        (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))
     environment: ci-private
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: *timeout
     permissions:
       contents: read
       id-token: write

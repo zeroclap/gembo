@@ -9,6 +9,7 @@ what `e2e-private` ends with in its own cleanup (`internal/accountflat`).
 
 ```
 private-flatten [-exchanges bybit,binance,okx] [-timeout 2m]
+                 [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
 ```
 
 Build the image with `make docker-build-private-flatten` (from `backend/`). Keys
@@ -43,6 +44,13 @@ binance flat fail
 | `<venue> flat ok` | It was read as holding nothing at the end. |
 | `<venue> flat fail` | It still held a position, or could not be read, at the end. |
 | `<venue> credentials fail` | A variable is missing or empty. The venue is not called. |
+
+With `-expect-ip` the command first waits (up to `-ip-wait`) to be seen at that
+address and uses no key from another: it prints `egress_ip ok`, or `egress_ip fail`
+and stops. The keys are bound to the private CI job's address, so this is how the
+job runs it: `ci-private.yml` with `image: private-flatten`, which gets the job's
+own `-expect-ip` and `-exchanges` arguments like the other private images. See
+`infra/ci-private/README.md`, step 8.
 
 Exit code: 0 when every account ended flat, 1 when any did not, 2 for a bad
 command line.
