@@ -485,6 +485,24 @@ func TestOpenedFollowsTheInstancesSocket(t *testing.T) {
 	}
 }
 
+// To log in to Binance's private stream, CCXT first makes a client that holds no
+// socket and never connects. The socket it makes afterwards must still be seen.
+func TestOpenedSeesTheSocketMadeAfterAClientThatNeverConnects(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	api := ccxtpro.NewBinance(nil)
+	api.Client("authenticationFlights")
+	opened := Opened(ctx, &api.BaseExchange)
+	if isClosed(opened, 2*clientPoll) {
+		t.Fatal("open with no socket")
+	}
+	api.Client("wss://example.invalid/ws").Connected.(*ccxt.Future).Resolve(true)
+	if !isClosed(opened, waitMax) {
+		t.Error("not open after the socket connected")
+	}
+}
+
 func TestRunReturnsWhileCallsAreBlocked(t *testing.T) {
 	v, stop := start(t, quickTiming(), []string{"a", "b"}, func(c call) (ccxt.Tickers, error) {
 		return c.hang()
