@@ -41,7 +41,10 @@ Commands:
   positions show ID     one position and its orders
   positions close ID    ask position-manager to close a position
   positions wait ID     wait until a position is closed, or open (-for, -timeout)
-  guard                 the order guard: mode, kill switch, caps and what is in use
+  pnl show ID           one position's net P&L: price, funding and fees, per leg (-fills)
+  pnl summary           net P&L by UTC day, venue and strategy (-from, -to)
+  pnl recompute         compute the stored P&L again from the stored fills; asks no venue
+  guard                the order guard: mode, kill switch, caps and what is in use
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch
   flatten               ask for every open position to be closed (-wait to see it done)
@@ -230,6 +233,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 	switch cmd {
 	case "positions":
 		return a.positions(ctx, rest)
+	case "pnl":
+		return a.pnl(ctx, rest)
 	case "guard":
 		return a.guard(ctx, rest)
 	case "halt":

@@ -1,7 +1,7 @@
 # gembo
 
 The operator's command line for Gembo's API (issue #71): positions, the order
-guard's halt and resume, and flatten.
+guard's halt and resume, flatten, and P&L.
 
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
@@ -48,6 +48,9 @@ before its arguments: `gembo -json positions list -status open`.
 | `positions show ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
 | `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` with `-for open`. Sends nothing. |
+| `pnl show ID [-fills]` | One position's realized net P&L (`GET /v1/positions/{id}/pnl`): price P&L, funding and fees, per leg, beside what the opportunity snapshot expected. `-fills` lists the venue fills it was computed from. Exits 1 when the report is incomplete. |
+| `pnl summary [-from DAY] [-to DAY]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. Exits 1 when it leaves a position out or holds one that is incomplete. |
+| `pnl recompute` | Computes every stored P&L again from the stored fills and funding payments (`POST /v1/pnl/recompute`). Asks no venue. |
 | `guard` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, kill switch, automatic paths, each cap with what is in use. |
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
@@ -71,8 +74,36 @@ starting: opens and closes are refused) or `unknown` (Redis could not say). It
 is read from Redis at that moment, so a process that is hung but still connected
 reads as listening.
 
-Not here yet: `pnl` (issue #71 waits on #69 and #70, which give the API
-something to report) and the environment commands (`gembo env`, M3).
+Not here yet: the environment commands (`gembo env`, M3), and the P&L
+reconciliation with each venue's ledger (issues #70 and #74), which the API does
+not serve yet.
+
+### P&L
+
+```
+gembo pnl show POSITION_ID -fills
+gembo pnl summary -from 2026-12-01 -to 2026-12-09
+gembo pnl recompute
+```
+
+What the API computed from the venues' own trades and funding payments (issue
+#69), printed as it is: price P&L + funding - fees = net, in the settle
+currency, realized only (the unrealized P&L is not part of it). Nothing is
+estimated. A report that misses something, such as a fill the venue did not
+return or a fee in a currency with no recorded price, says so (`complete  NO`
+and the issues), and the command exits 1 after printing all of it, so that a
+script does not take its net for the whole answer. `pnl summary` does the same
+for a position it counts that is incomplete, and for a closed position that has
+no stored P&L, which it counts nowhere. `pnl recompute` exits 0 and lists the
+positions that are still incomplete.
+
+`pnl show` also prints, beside what was filled, what the snapshot taken at open
+promised: the entry spread, slippage per leg (positive is worse than the quote),
+funding and fees. A position with no snapshot says so.
+
+`pnl recompute` stores a new report per position from what is stored. It reads
+no venue and sends no order, so it asks nothing first. Fills themselves are
+collected by `position-manager`.
 
 ### Open
 
@@ -209,5 +240,5 @@ already `closing` and was not waited for.
 | | |
 |---|---|
 | 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for. |
+| 1 | It failed, was not confirmed, or could not write its output; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something. |
 | 2 | The command line is wrong. Nothing was sent. |
