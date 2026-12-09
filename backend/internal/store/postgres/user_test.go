@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -129,5 +130,66 @@ func TestCanResume(t *testing.T) {
 		if byEmail.CanResume != want || byID.CanResume != want {
 			t.Errorf("%s can resume = %v by email, %v by id, want %v", email, byEmail.CanResume, byID.CanResume, want)
 		}
+	}
+}
+
+// Needs PostgreSQL (GEMBO_TEST_DATABASE_URL).
+func TestDeleteUserRefusesWhileAPositionIsLive(t *testing.T) {
+	ctx := context.Background()
+	ps, p := ordersFixture(t) // an opening position
+
+	d, err := ps.DeleteUser(ctx, "startup@example.test", true)
+	if !errors.Is(err, pgstore.ErrUserHasLivePositions) {
+		t.Fatalf("err = %v, want ErrUserHasLivePositions", err)
+	}
+	if d == nil || d.LivePositions != 1 || d.Applied {
+		t.Fatalf("deletion = %+v, want one live position and nothing applied", d)
+	}
+	if u, _ := ps.GetUserByID(ctx, p.UserID); u == nil {
+		t.Fatal("the user was deleted although a position is live")
+	}
+}
+
+// Needs PostgreSQL (GEMBO_TEST_DATABASE_URL).
+func TestDeleteUserPreviewChangesNothingAndApplyRemovesEverything(t *testing.T) {
+	ctx := context.Background()
+	ps, p := ordersFixture(t)
+	p.Status = domain.PositionStatusClosed
+	if err := ps.UpdatePosition(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+
+	// Preview: the counts are exact and nothing is removed.
+	d, err := ps.DeleteUser(ctx, "startup@example.test", false)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if d.Applied || d.Positions != 1 || d.Credentials != 2 {
+		t.Fatalf("preview = %+v, want 1 position and 2 credentials, not applied", d)
+	}
+	if u, _ := ps.GetUserByID(ctx, p.UserID); u == nil {
+		t.Fatal("a preview deleted the user")
+	}
+	if got, _ := ps.GetPosition(ctx, p.UserID, p.ID); got == nil {
+		t.Fatal("a preview deleted the position")
+	}
+
+	d, err = ps.DeleteUser(ctx, "startup@example.test", true)
+	if err != nil || !d.Applied {
+		t.Fatalf("apply: %+v, %v", d, err)
+	}
+	if u, _ := ps.GetUserByID(ctx, p.UserID); u != nil {
+		t.Fatal("the user is still there")
+	}
+	creds, _ := ps.ListExchangeCredentialsByUserID(ctx, p.UserID)
+	if len(creds) != 0 {
+		t.Fatalf("credentials left behind: %d", len(creds))
+	}
+	if got, _ := ps.GetPosition(ctx, p.UserID, p.ID); got != nil {
+		t.Fatal("the position is still there")
+	}
+
+	if _, err := ps.DeleteUser(ctx, "startup@example.test", true); !errors.Is(err, pgstore.ErrUserNotFound) {
+		t.Fatalf("second delete: err = %v, want ErrUserNotFound", err)
 	}
 }

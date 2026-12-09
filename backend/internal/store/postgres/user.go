@@ -77,6 +77,82 @@ func (s *Store) CreateUser(ctx context.Context, u *domain.User) error {
 	return nil
 }
 
+// ErrUserNotFound is returned by DeleteUser when no user has the email.
+var ErrUserNotFound = errors.New("user not found")
+
+// ErrUserHasLivePositions is returned by DeleteUser while the user has a position
+// that is not closed or failed: its orders are, or may be, on a venue, and
+// deleting the rows would leave exposure that Gembo no longer knows about.
+var ErrUserHasLivePositions = errors.New("user has positions that are not closed")
+
+// UserDeletion says what DeleteUser removed, or with apply false what it would.
+type UserDeletion struct {
+	ID    string
+	Email string
+	// LivePositions are the positions that are not closed or failed. When there
+	// are any, nothing is deleted.
+	LivePositions int
+	// Positions counts every position of the user, which go with it together with
+	// their orders, fills, P&L and funding rows.
+	Positions   int
+	Credentials int
+	// Applied is whether the deletion was committed.
+	Applied bool
+}
+
+// DeleteUser removes the user with this email and everything that belongs to
+// it (credentials, positions and what hangs on them), in one transaction. It
+// refuses with ErrUserHasLivePositions while any position is not closed or
+// failed, and with ErrUserNotFound for an unknown email.
+//
+// With apply false the whole deletion is carried out and then rolled back, so
+// the counts returned are exactly what apply true would remove.
+func (s *Store) DeleteUser(ctx context.Context, email string, apply bool) (*UserDeletion, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("delete user: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var d UserDeletion
+	// The row is locked, so that a position cannot be created for the user between
+	// the check below and the delete.
+	err = tx.QueryRow(ctx, `SELECT id, email FROM users WHERE email = $1 FOR UPDATE`, email).Scan(&d.ID, &d.Email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrUserNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("delete user: look up %s: %w", email, err)
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT count(*), count(*) FILTER (WHERE status NOT IN ('closed', 'failed'))
+		FROM positions WHERE user_id = $1`, d.ID).Scan(&d.Positions, &d.LivePositions)
+	if err != nil {
+		return nil, fmt.Errorf("delete user: count positions: %w", err)
+	}
+	if d.LivePositions > 0 {
+		return &d, ErrUserHasLivePositions
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM exchange_credentials WHERE user_id = $1`, d.ID).Scan(&d.Credentials); err != nil {
+		return nil, fmt.Errorf("delete user: count credentials: %w", err)
+	}
+	// Positions go first: they point at credentials with ON DELETE RESTRICT, which
+	// the cascade from the user would otherwise hit.
+	if _, err := tx.Exec(ctx, `DELETE FROM positions WHERE user_id = $1`, d.ID); err != nil {
+		return nil, fmt.Errorf("delete user: delete positions: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, d.ID); err != nil {
+		return nil, fmt.Errorf("delete user: delete user: %w", err)
+	}
+	if apply {
+		if err := tx.Commit(ctx); err != nil {
+			return nil, fmt.Errorf("delete user: commit: %w", err)
+		}
+		d.Applied = true
+	}
+	return &d, nil
+}
+
 // ListExchangeCredentialsByUserID returns all credentials for a user.
 func (s *Store) ListExchangeCredentialsByUserID(ctx context.Context, userID string) ([]domain.ExchangeCredential, error) {
 	const q = `
