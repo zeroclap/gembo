@@ -37,6 +37,9 @@ type world struct {
 	seq       int
 	closedAt  map[string]time.Time
 	openedAt  map[string]time.Time
+	// openedTooSoon is set by a position asked for before position-manager would
+	// have recorded the balances of one that had just closed.
+	openedTooSoon bool
 
 	snap  Snapshot
 	books map[string]base.OrderBook
@@ -243,7 +246,8 @@ func (w *world) addOrder(p *domain.Position, leg, venue string, side domain.Orde
 	}
 	w.orders[p.ID] = append(w.orders[p.ID], domain.ExchangeOrder{
 		PositionID: p.ID, ExchangeID: venue, ExchangeOrderID: id, Symbol: p.Symbol, Side: side, Leg: leg,
-		Action: action, FilledQty: qty, FilledBaseQty: qty, Status: "filled",
+		// What position-manager records for a filled order: the venue's status.
+		Action: action, FilledQty: qty, FilledBaseQty: qty, Status: "closed",
 	})
 }
 
@@ -303,6 +307,11 @@ func (w *world) Create(_ context.Context, req OpenRequest) (domain.Position, err
 		return domain.Position{}, &APIError{Status: 400, Code: "spread_threshold_met", Message: "already met"}
 	}
 	w.creates = append(w.creates, req)
+	for _, at := range w.closedAt {
+		if w.now.Sub(at) < 10*time.Second {
+			w.openedTooSoon = true
+		}
+	}
 	id := fmt.Sprintf("pos-%d", len(w.positions)+1)
 	p := &domain.Position{
 		ID: id, Symbol: req.Symbol, Status: domain.PositionStatusPending, ArbitrageType: domain.ArbitrageTypeFunding,
@@ -421,6 +430,10 @@ func (w *world) Equity(context.Context) (domain.LedgerReconciliation, error) {
 			continue
 		}
 		acc := domain.AccountReconciliation{ExchangeID: v, Judged: w.now.Sub(w.started) > time.Minute, Status: domain.ReconcileMatches}
+		if w.openedTooSoon {
+			acc.Judged = false
+			acc.Issues = []string{"1 position(s) were open at a snapshot"}
+		}
 		if w.f.accountsDiffer {
 			acc.Status = domain.ReconcileDiffers
 			acc.Unexplained = decimal.RequireFromString("0.5")

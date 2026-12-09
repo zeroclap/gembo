@@ -346,6 +346,39 @@ func TestPositionLedgerRecordsBothAccountsOnceWhenAPositionCloses(t *testing.T) 
 	}
 }
 
+func TestPositionLedgerReadsBothBalancesBeforeEitherLedger(t *testing.T) {
+	ps := newMockPositionStore()
+	bybit, okx := &mockTradingExchange{id: "bybit"}, &mockTradingExchange{id: "okx"}
+	tr := newTestTrader(ps, bybit, okx)
+	ls := newFakeLedgerStore()
+	tr.ledger = ls
+	var atLedgerRead []int
+	for _, ex := range []*mockTradingExchange{bybit, okx} {
+		ex.balances = []base.Balance{{Currency: "USDT", Total: dec("500")}}
+		ex.ledgerFn = func(base.LedgerQuery) (base.LedgerPage, error) {
+			atLedgerRead = append(atLedgerRead, len(ls.snapshots))
+			return base.LedgerPage{}, nil
+		}
+	}
+	p := newOpenPosition()
+	p.Status = domain.PositionStatusClosed
+	ps.positions[p.ID] = p
+
+	var seen sync.Map
+	before := time.Now()
+	// The time the job fell due, well before the balances are read.
+	tr.positionLedger(context.Background(), domain.PositionRef{UserID: p.UserID, PositionID: p.ID}, &seen, before.Add(-time.Minute))
+
+	if !slices.Equal(atLedgerRead, []int{2, 2}) {
+		t.Errorf("snapshots recorded at each ledger read = %v, want both before the first", atLedgerRead)
+	}
+	for _, s := range ls.snapshots {
+		if s.TakenAt.Before(before) {
+			t.Errorf("%s snapshot is dated %s, before its balance was read", s.ExchangeID, s.TakenAt)
+		}
+	}
+}
+
 func TestPositionLedgerLeavesAPositionThatIsNeitherOpenNorClosed(t *testing.T) {
 	ps := newMockPositionStore()
 	ex := &mockTradingExchange{id: "bybit", balances: []base.Balance{{Currency: "USDT", Total: dec("1")}}}

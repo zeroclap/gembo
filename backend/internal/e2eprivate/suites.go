@@ -264,8 +264,10 @@ func (r *runner) checkOrders(ctx context.Context, p plan, id string, closes int,
 		if o.ExchangeOrderID == "" {
 			problems = append(problems, fmt.Sprintf("%s %s order on %s has no venue order ID", o.Action, o.Leg, o.ExchangeID))
 		}
-		if o.Status != "filled" {
-			problems = append(problems, fmt.Sprintf("%s %s order on %s is %q, want filled", o.Action, o.Leg, o.ExchangeID, o.Status))
+		// The record holds the venue's status, in which "closed" is filled
+		// (domain.ExchangeOrder.Status).
+		if o.Status != "closed" {
+			problems = append(problems, fmt.Sprintf("%s %s order on %s is %q, want %q (filled)", o.Action, o.Leg, o.ExchangeID, o.Status, "closed"))
 		}
 		switch o.Action {
 		case "open":
@@ -311,6 +313,10 @@ func (r *runner) afterClose(ctx context.Context, suite string, p plan, pos domai
 	})
 	item.suite, item.pair, item.label, item.id, item.plan = suite, p.pair.String(), label, pos.ID, p
 	r.settle = append(r.settle, item)
+	// position-manager records both balances a few seconds after a close. The
+	// next position waits for that: the equity check at the end compares two such
+	// records, and can only judge ones made with no position open.
+	_ = r.clk.Sleep(ctx, r.t.Snapshot)
 }
 
 // survivor is the venue of the leg that Gembo closed after the other was closed

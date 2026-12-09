@@ -94,6 +94,7 @@ type Timing struct {
 	TargetWait time.Duration // a spread target to be met, before the max hold closes it
 	Poll       time.Duration // between reads
 	Listening  time.Duration // position-manager to take requests after a restart
+	Snapshot   time.Duration // position-manager to record both balances after a close
 	// FundingLead is how long before a settlement the funding suite opens.
 	FundingLead time.Duration
 	// FundingMax is how far ahead a settlement may be for a default run to wait
@@ -113,6 +114,7 @@ func DefaultTiming() Timing {
 		TargetWait:  2 * time.Minute,
 		Poll:        2 * time.Second,
 		Listening:   time.Minute,
+		Snapshot:    15 * time.Second,
 		FundingLead: time.Minute,
 		FundingMax:  5 * time.Minute,
 		FundingWait: 10 * time.Minute,
@@ -134,6 +136,7 @@ func (t Timing) withDefaults() Timing {
 	pick(&t.TargetWait, d.TargetWait)
 	pick(&t.Poll, d.Poll)
 	pick(&t.Listening, d.Listening)
+	pick(&t.Snapshot, d.Snapshot)
 	pick(&t.FundingLead, d.FundingLead)
 	pick(&t.FundingMax, d.FundingMax)
 	pick(&t.FundingWait, d.FundingWait)
