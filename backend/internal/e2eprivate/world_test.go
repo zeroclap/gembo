@@ -1,0 +1,534 @@
+package e2eprivate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/accountflat"
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/e2epublic"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+)
+
+// world is a fake of everything a run talks to, with a clock that only moves when
+// the run waits. It behaves as a working system does; each test breaks one thing
+// and checks that the run says so, and that the accounts end flat.
+type world struct {
+	now time.Time
+
+	// the stack
+	mode    orderguard.Mode
+	halted  bool
+	capUSD  decimal.Decimal
+	started time.Time
+
+	positions map[string]*domain.Position
+	orders    map[string][]domain.ExchangeOrder
+	held      map[string][]base.ExchangePosition
+	free      map[string]decimal.Decimal
+	seq       int
+	closedAt  map[string]time.Time
+	openedAt  map[string]time.Time
+
+	snap  Snapshot
+	books map[string]base.OrderBook
+
+	// settleIn is when both venues settle funding, from the start of the run.
+	settleIn time.Duration
+	// lowVolume lists the venues where the good contract trades too little.
+	lowVolume map[string]bool
+
+	f faults
+
+	// what the run did, for the tests to look at
+	restarts []orderguard.Mode
+	creates  []OpenRequest
+	venueOps []string
+	// events is what changed the stack or an account, in order.
+	events []string
+}
+
+// faults are the things a test breaks.
+type faults struct {
+	noVenueHold      string // an open that leaves nothing on this venue
+	noOrderID        bool
+	closeLeaves      string // a close that leaves the position on this venue
+	flattenLeaves    string // a flatten that cannot close this venue
+	pnlIncomplete    bool
+	reconDiffers     bool
+	reconNever       bool
+	monitorOff       bool // the spread monitor never closes
+	monitorReason    domain.CloseReason
+	autoCloseOff     bool
+	guardAllowsAll   bool // the guard refuses nothing
+	resumeFails      bool
+	resumeFailsOnce  bool
+	restartFails     orderguard.Mode
+	thresholdMetOnce bool
+	capOver          bool // the stack's cap differs from the run's rules
+	autoPathsOff     bool
+	noFundingPay     bool
+	accountsDiffer   bool
+	listenNever      bool
+	balanceReadFails bool
+}
+
+const fakeSymbol = "SOL/USDT:USDT"
+
+func newWorld() *world {
+	w := &world{
+		now:       time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
+		mode:      orderguard.ModeLive,
+		capUSD:    decimal.NewFromInt(10),
+		positions: map[string]*domain.Position{},
+		orders:    map[string][]domain.ExchangeOrder{},
+		held:      map[string][]base.ExchangePosition{},
+		free:      map[string]decimal.Decimal{},
+		closedAt:  map[string]time.Time{},
+		openedAt:  map[string]time.Time{},
+		books:     map[string]base.OrderBook{},
+		settleIn:  30 * time.Minute,
+	}
+	w.started = w.now
+	for _, v := range []string{"bybit", "binance", "okx"} {
+		w.free[v] = decimal.NewFromInt(50)
+	}
+	return w
+}
+
+// snapshot builds what the stores hold: fifty fillers per venue that fail the
+// rules, and one good contract, listed on all three venues at nearly one price.
+func (w *world) snapshot() Snapshot {
+	prices := map[string]string{"bybit": "8.000", "binance": "8.010", "okx": "8.020"}
+	snap := Snapshot{Now: w.now, Venues: map[string]map[string]*VenueView{}}
+	for _, v := range []string{"bybit", "binance", "okx"} {
+		views := map[string]*VenueView{}
+		mk := func(symbol string, price string, volume string) *VenueView {
+			p := decimal.RequireFromString(price)
+			half := decimal.RequireFromString("0.001")
+			return &VenueView{
+				Market: domain.Market{
+					ExchangeID: v, Symbol: symbol, BaseAsset: strings.SplitN(symbol, "/", 2)[0],
+					QuoteAsset: "USDT", SettleAsset: "USDT", MarketType: domain.MarketTypePerpetual,
+					Active: true, TradingStatus: domain.TradingStatusTrading, NativeID: strings.ReplaceAll(symbol, "/", ""),
+					BaseID: strings.SplitN(symbol, "/", 2)[0], AssetClass: domain.AssetClassCrypto,
+					ListedAt: w.now.AddDate(-1, 0, 0), TakerFee: decimal.RequireFromString("0.0005"),
+					ContractSize: decimal.NewFromInt(1), MinAmount: decimal.NewFromInt(1), AmountStep: decimal.NewFromInt(1),
+				},
+				Ticker: e2epublic.TickerView{
+					Ticker: domain.Ticker{
+						ExchangeID: v, Symbol: symbol, Price: p, Bid: p.Sub(half), Ask: p.Add(half),
+						Volume24h: decimal.RequireFromString(volume),
+					},
+					Usable: true, Valid: true,
+				},
+				Funding: &e2epublic.FundingView{FundingRate: domain.FundingRate{
+					ExchangeID: v, Symbol: symbol, Rate: decimal.RequireFromString("0.0001"),
+					NextFundingTime: w.started.Add(w.settleIn), IntervalHours: 8,
+				}},
+			}
+		}
+		for i := range 50 {
+			sym := fmt.Sprintf("F%02d/USDT:USDT", i)
+			views[sym] = mk(sym, "8.000", "1") // no volume: fails the rules
+		}
+		volume := "500000"
+		if w.lowVolume[v] {
+			volume = "1"
+		}
+		views[fakeSymbol] = mk(fakeSymbol, prices[v], volume)
+		snap.Venues[v] = views
+	}
+	return snap
+}
+
+func (w *world) book(venue, symbol string) base.OrderBook {
+	v := w.snapshot().Venues[venue][symbol]
+	bid, ask := v.Ticker.Bid, v.Ticker.Ask
+	one := decimal.RequireFromString("0.001")
+	amount := decimal.NewFromInt(100000)
+	return base.OrderBook{
+		Symbol: symbol,
+		Bids:   []base.BookLevel{{Price: bid, Amount: amount}, {Price: bid.Sub(one), Amount: amount}},
+		Asks:   []base.BookLevel{{Price: ask, Amount: amount}, {Price: ask.Add(one), Amount: amount}},
+	}
+}
+
+// ---- Clock ---------------------------------------------------------------------
+
+func (w *world) Now() time.Time { return w.now }
+
+func (w *world) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w.now = w.now.Add(d)
+	w.tick()
+	return nil
+}
+
+// tick moves every position on by what the stack would have done in the meantime.
+func (w *world) tick() {
+	ids := make([]string, 0, len(w.positions))
+	for id := range w.positions {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		p := w.positions[id]
+		switch p.Status {
+		case domain.PositionStatusPending:
+			w.process(p)
+		case domain.PositionStatusClosing:
+			w.finishClose(p, domain.CloseReasonNormal, true)
+		case domain.PositionStatusOpen:
+			w.watch(p)
+		}
+	}
+}
+
+func (w *world) refusal(p *domain.Position) string {
+	if w.f.guardAllowsAll {
+		return ""
+	}
+	switch {
+	case w.mode != orderguard.ModeLive:
+		return "order guard refused (" + string(orderguard.RuleDryRun) + "): mode is " + string(w.mode)
+	case w.halted:
+		return "order guard refused (" + string(orderguard.RuleKillSwitch) + "): halted"
+	}
+	price := w.snap.View(p.LongExchangeID, p.Symbol).Ticker.Price
+	if p.RequestedSize.Mul(price).GreaterThan(w.capUSD) {
+		return "order guard refused (" + string(orderguard.RuleOrderNotional) + "): over the cap"
+	}
+	return ""
+}
+
+func (w *world) process(p *domain.Position) {
+	if msg := w.refusal(p); msg != "" {
+		p.Status, p.ErrorMessage = domain.PositionStatusFailed, msg
+		return
+	}
+	w.seq++
+	qty := p.RequestedSize
+	for _, leg := range []struct {
+		name, venue string
+		side        domain.PositionSide
+		order       domain.OrderSide
+	}{
+		{"long", p.LongExchangeID, domain.PositionSideLong, domain.OrderSideBuy},
+		{"short", p.ShortExchangeID, domain.PositionSideShort, domain.OrderSideSell},
+	} {
+		if w.f.noVenueHold != leg.venue {
+			w.held[leg.venue] = append(w.held[leg.venue], base.ExchangePosition{Symbol: p.Symbol, Side: leg.side, Contracts: qty})
+		}
+		w.addOrder(p, leg.name, leg.venue, leg.order, "open", qty)
+	}
+	p.Status, p.LongFilledBaseQty, p.ShortFilledBaseQty = domain.PositionStatusOpen, qty, qty
+	w.openedAt[p.ID] = w.now
+}
+
+func (w *world) addOrder(p *domain.Position, leg, venue string, side domain.OrderSide, action string, qty decimal.Decimal) {
+	id := fmt.Sprintf("%s-%s-%s-%d", venue, action, leg, len(w.orders[p.ID]))
+	if w.f.noOrderID {
+		id = ""
+	}
+	w.orders[p.ID] = append(w.orders[p.ID], domain.ExchangeOrder{
+		PositionID: p.ID, ExchangeID: venue, ExchangeOrderID: id, Symbol: p.Symbol, Side: side, Leg: leg,
+		Action: action, FilledQty: qty, FilledBaseQty: qty, Status: "filled",
+	})
+}
+
+// watch is what position-manager does to an open position by itself.
+func (w *world) watch(p *domain.Position) {
+	hasLeg := func(venue string) bool {
+		return slices.ContainsFunc(w.held[venue], func(h base.ExchangePosition) bool { return h.Symbol == p.Symbol })
+	}
+	longGone, shortGone := !hasLeg(p.LongExchangeID), !hasLeg(p.ShortExchangeID)
+	if longGone != shortGone && w.f.noVenueHold == "" && !w.f.autoCloseOff && !w.f.autoPathsOff {
+		survivor, side := p.ShortExchangeID, domain.OrderSideBuy
+		leg := "short"
+		if shortGone {
+			survivor, side, leg = p.LongExchangeID, domain.OrderSideSell, "long"
+		}
+		w.held[survivor] = slices.DeleteFunc(w.held[survivor], func(h base.ExchangePosition) bool { return h.Symbol == p.Symbol })
+		w.addOrder(p, leg, survivor, side, "close", p.RequestedSize)
+		p.Status, p.CloseReason = domain.PositionStatusClosed, domain.CloseReasonAutoClose
+		w.closedAt[p.ID] = w.now
+		return
+	}
+	if p.ArbitrageType == domain.ArbitrageTypeSpread && p.MaxHoldDuration > 0 && !w.f.monitorOff && !w.f.autoPathsOff &&
+		w.now.Sub(w.openedAt[p.ID]) >= time.Duration(p.MaxHoldDuration)*time.Second {
+		reason := domain.CloseReasonTimeout
+		if w.f.monitorReason != "" {
+			reason = w.f.monitorReason
+		}
+		w.finishClose(p, reason, true)
+	}
+}
+
+func (w *world) finishClose(p *domain.Position, reason domain.CloseReason, sendOrders bool) {
+	for _, leg := range []struct {
+		name, venue string
+		side        domain.OrderSide
+	}{{"long", p.LongExchangeID, domain.OrderSideSell}, {"short", p.ShortExchangeID, domain.OrderSideBuy}} {
+		if w.f.closeLeaves != leg.venue {
+			w.held[leg.venue] = slices.DeleteFunc(w.held[leg.venue], func(h base.ExchangePosition) bool { return h.Symbol == p.Symbol })
+		}
+		if sendOrders {
+			w.addOrder(p, leg.name, leg.venue, leg.side, "close", p.RequestedSize)
+		}
+	}
+	p.Status, p.CloseReason = domain.PositionStatusClosed, reason
+	w.closedAt[p.ID] = w.now
+}
+
+// ---- API -----------------------------------------------------------------------
+
+func (w *world) Preflight(_ context.Context, req OpenRequest) (Preflight, error) {
+	return Preflight{CanOpen: true}, nil
+}
+
+func (w *world) Create(_ context.Context, req OpenRequest) (domain.Position, error) {
+	if w.f.thresholdMetOnce && !req.Target.IsZero() {
+		w.f.thresholdMetOnce = false
+		return domain.Position{}, &APIError{Status: 400, Code: "spread_threshold_met", Message: "already met"}
+	}
+	w.creates = append(w.creates, req)
+	id := fmt.Sprintf("pos-%d", len(w.positions)+1)
+	p := &domain.Position{
+		ID: id, Symbol: req.Symbol, Status: domain.PositionStatusPending, ArbitrageType: domain.ArbitrageTypeFunding,
+		RequestedSize: req.Quantity, LongExchangeID: req.Long, ShortExchangeID: req.Short, Leverage: req.Leverage,
+		TargetSpreadPct: req.Target, StopLossSpreadPct: req.StopLoss, MaxHoldDuration: int64(req.MaxHold / time.Second),
+	}
+	if !req.Target.IsZero() || !req.StopLoss.IsZero() {
+		p.ArbitrageType = domain.ArbitrageTypeSpread
+	}
+	w.positions[id] = p
+	return *p, nil
+}
+
+func (w *world) Position(_ context.Context, id string) (domain.Position, error) {
+	p, ok := w.positions[id]
+	if !ok {
+		return domain.Position{}, &APIError{Status: 404, Code: "not_found"}
+	}
+	return *p, nil
+}
+
+func (w *world) Active(context.Context) ([]domain.Position, error) {
+	var out []domain.Position
+	for _, p := range w.positions {
+		switch p.Status {
+		case domain.PositionStatusClosed, domain.PositionStatusFailed:
+		default:
+			out = append(out, *p)
+		}
+	}
+	return out, nil
+}
+
+func (w *world) Close(_ context.Context, id string) error {
+	w.events = append(w.events, "close")
+	p, ok := w.positions[id]
+	if !ok {
+		return &APIError{Status: 404, Code: "not_found"}
+	}
+	if p.Status == domain.PositionStatusOpen {
+		p.Status = domain.PositionStatusClosing
+	}
+	return nil
+}
+
+func (w *world) Orders(_ context.Context, id string) ([]domain.ExchangeOrder, error) {
+	return slices.Clone(w.orders[id]), nil
+}
+
+func (w *world) fundingAt() time.Time { return w.started.Add(w.settleIn) }
+
+func (w *world) Funding(_ context.Context, id string) ([]domain.FundingPayment, error) {
+	p := w.positions[id]
+	if p == nil || w.f.noFundingPay || w.now.Before(w.fundingAt().Add(20*time.Second)) || w.openedAt[id].After(w.fundingAt()) {
+		return nil, nil
+	}
+	return []domain.FundingPayment{
+		{PositionID: id, Leg: "long", ExchangeID: p.LongExchangeID, Payment: decimal.RequireFromString("-0.0007")},
+		{PositionID: id, Leg: "short", ExchangeID: p.ShortExchangeID, Payment: decimal.RequireFromString("0.0006")},
+	}, nil
+}
+
+func (w *world) PnL(ctx context.Context, id string) (domain.PositionPnL, error) {
+	p, ok := w.positions[id]
+	if !ok {
+		return domain.PositionPnL{}, &APIError{Status: 404, Code: "not_found"}
+	}
+	if w.f.pnlIncomplete || p.Status != domain.PositionStatusClosed {
+		return domain.PositionPnL{PositionID: id, Complete: false, Issues: []string{"a closing fill is missing"}}, nil
+	}
+	pay, _ := w.Funding(ctx, id)
+	funding := map[string]decimal.Decimal{}
+	for _, f := range pay {
+		funding[f.Leg] = funding[f.Leg].Add(f.Payment)
+	}
+	leg := func(name, venue string) domain.LegPnL {
+		l := domain.LegPnL{
+			Leg: name, ExchangeID: venue, OpenedBaseQty: p.RequestedSize, ClosedBaseQty: p.RequestedSize,
+			PricePnL: decimal.RequireFromString("0.002"), Funding: funding[name], Fees: decimal.RequireFromString("0.008"),
+		}
+		l.Net = l.PricePnL.Add(l.Funding).Sub(l.Fees)
+		return l
+	}
+	out := domain.PositionPnL{
+		PositionID: id, Symbol: p.Symbol, Currency: "USDT", Status: p.Status, Complete: true,
+		Long: leg("long", p.LongExchangeID), Short: leg("short", p.ShortExchangeID),
+	}
+	out.Net, out.Funding = out.Long.Net.Add(out.Short.Net), out.Long.Funding.Add(out.Short.Funding)
+	return out, nil
+}
+
+func (w *world) Reconciliation(_ context.Context, id string) (domain.PositionReconciliation, error) {
+	if w.f.reconNever || w.now.Sub(w.closedAt[id]) < 25*time.Second {
+		return domain.PositionReconciliation{PositionID: id, Status: domain.ReconcileIncomplete, Issues: []string{"the ledger has not been read"}}, nil
+	}
+	rec := domain.PositionReconciliation{PositionID: id, Status: domain.ReconcileMatches}
+	if w.f.reconDiffers {
+		rec.Status = domain.ReconcileDiffers
+		rec.Legs = []domain.LegReconciliation{{ExchangeID: "bybit", Parts: []domain.ReconcilePart{
+			{Part: "fees", Gembo: decimal.RequireFromString("-0.008"), Ledger: decimal.RequireFromString("-0.02"), Within: false},
+		}}}
+	}
+	return rec, nil
+}
+
+func (w *world) Equity(context.Context) (domain.LedgerReconciliation, error) {
+	out := domain.LedgerReconciliation{}
+	traded := map[string]bool{}
+	for _, p := range w.positions {
+		if len(w.orders[p.ID]) > 0 {
+			traded[p.LongExchangeID], traded[p.ShortExchangeID] = true, true
+		}
+	}
+	for _, v := range []string{"bybit", "binance", "okx"} {
+		if !traded[v] {
+			continue
+		}
+		acc := domain.AccountReconciliation{ExchangeID: v, Judged: w.now.Sub(w.started) > time.Minute, Status: domain.ReconcileMatches}
+		if w.f.accountsDiffer {
+			acc.Status = domain.ReconcileDiffers
+			acc.Unexplained = decimal.RequireFromString("0.5")
+		}
+		out.Accounts = append(out.Accounts, acc)
+	}
+	return out, nil
+}
+
+func (w *world) Guard(context.Context) (GuardView, error) {
+	g := GuardView{
+		Published: true, Listening: !w.f.listenNever, Mode: w.mode, Halted: w.halted,
+		AutoClose: !w.f.autoPathsOff, Rebalance: true, SpreadMonitor: true, Reconcile: true,
+		MaxOrderNotional: w.capUSD,
+	}
+	if w.f.capOver {
+		g.MaxOrderNotional = decimal.NewFromInt(100)
+	}
+	return g, nil
+}
+
+func (w *world) Halt(context.Context, string) error {
+	w.events = append(w.events, "halt")
+	w.halted = true
+	return nil
+}
+
+func (w *world) Resume(context.Context) error {
+	if w.f.resumeFails || w.f.resumeFailsOnce {
+		w.f.resumeFailsOnce = false
+		return &APIError{Status: 403, Code: "resume_not_allowed"}
+	}
+	w.halted = false
+	return nil
+}
+
+// ---- Restarter -------------------------------------------------------------------
+
+func (w *world) RestartPositionManager(_ context.Context, mode orderguard.Mode) error {
+	w.restarts = append(w.restarts, mode)
+	if w.f.restartFails == mode {
+		return errors.New("position-manager would not start")
+	}
+	w.mode = mode
+	return nil
+}
+
+// ---- Venues ----------------------------------------------------------------------
+
+func (w *world) FreeUSD(_ context.Context, venue string) (decimal.Decimal, error) {
+	if w.f.balanceReadFails {
+		return decimal.Zero, errors.New("the venue did not answer")
+	}
+	return w.free[venue], nil
+}
+
+func (w *world) Open(_ context.Context, venue string) ([]base.ExchangePosition, error) {
+	return slices.Clone(w.held[venue]), nil
+}
+
+func (w *world) CloseAt(_ context.Context, venue, symbol string) error {
+	w.venueOps = append(w.venueOps, "close "+venue+" "+symbol)
+	before := len(w.held[venue])
+	w.held[venue] = slices.DeleteFunc(w.held[venue], func(h base.ExchangePosition) bool { return h.Symbol == symbol })
+	if len(w.held[venue]) == before {
+		return fmt.Errorf("%s holds nothing in %s", venue, symbol)
+	}
+	return nil
+}
+
+func (w *world) Flatten(_ context.Context, venue string) accountflat.Result {
+	w.venueOps = append(w.venueOps, "flatten "+venue)
+	w.events = append(w.events, "flatten")
+	res := accountflat.Result{Venue: venue, Found: len(w.held[venue])}
+	if w.f.flattenLeaves == venue {
+		res.Left = len(w.held[venue])
+		return res
+	}
+	w.held[venue] = nil
+	return res
+}
+
+// ---- MarketData --------------------------------------------------------------------
+
+func (w *world) Snapshot(context.Context, []string) (Snapshot, error) {
+	w.snap = w.snapshot()
+	return w.snap, nil
+}
+
+func (w *world) Book(_ context.Context, venue, symbol string) (base.OrderBook, error) {
+	return w.book(venue, symbol), nil
+}
+
+// env returns the environment of a run against the world.
+func (w *world) env() Env {
+	w.snap = w.snapshot()
+	return Env{API: w, Venues: w, Market: w, Stack: w, Clock: w, Commit: "test"}
+}
+
+func (w *world) allFlat() bool {
+	for _, v := range []string{"bybit", "binance", "okx"} {
+		if len(w.held[v]) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func heldLeg(symbol string) base.ExchangePosition {
+	return base.ExchangePosition{Symbol: symbol, Side: domain.PositionSideLong, Contracts: decimal.NewFromInt(1)}
+}

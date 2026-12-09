@@ -1,0 +1,530 @@
+package e2eprivate
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+)
+
+func specOf(suites ...string) Spec {
+	s := DefaultSpec()
+	s.Suites = suites
+	return s
+}
+
+func named(s Spec) Spec {
+	s.SuitesNamed = true
+	return s
+}
+
+// steps returns the steps of a report whose label contains every part.
+func steps(rep Report, parts ...string) []Step {
+	var out []Step
+	for _, s := range rep.Steps {
+		l := label(s)
+		ok := true
+		for _, p := range parts {
+			ok = ok && strings.Contains(l, p)
+		}
+		if ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// expectFail checks that a step matching parts failed, and returns it.
+func expectFail(t *testing.T, rep Report, parts ...string) Step {
+	t.Helper()
+	for _, s := range steps(rep, parts...) {
+		if s.Status == StatusFail {
+			return s
+		}
+	}
+	t.Fatalf("no failed step matches %v; the report:\n%s", parts, summary(rep))
+	return Step{}
+}
+
+func summary(rep Report) string {
+	var b strings.Builder
+	rep.WriteSummary(&b)
+	return b.String()
+}
+
+func runIn(w *world, spec Spec) Report {
+	return Run(context.Background(), w.env(), spec)
+}
+
+func TestRunPassesWhenEverythingWorks(t *testing.T) {
+	w := newWorld()
+	rep := runIn(w, specOf(SuiteOpenClose, SuiteAutoPaths, SuiteNegative))
+
+	if !rep.Passed() {
+		t.Fatalf("a working system did not pass:\n%s", summary(rep))
+	}
+	if !w.allFlat() || !rep.Flat() {
+		t.Error("an account is not flat after a passing run")
+	}
+	if len(rep.Selected) != 3 {
+		t.Errorf("selected %v, want a market for each of the three pairs", rep.Selected)
+	}
+	// Only the monitor's target and stop-loss path is skipped: the fake's monitor
+	// closes by the max hold, which a target cannot be forced to precede.
+	var skipped []string
+	for _, s := range rep.Steps {
+		if s.Status == StatusSkip {
+			skipped = append(skipped, label(s))
+		}
+	}
+	if len(skipped) != 1 || !strings.Contains(skipped[0], "target or stop-loss path") {
+		t.Errorf("skipped %v, want only the target or stop-loss path", skipped)
+	}
+	if w.mode != orderguard.ModeLive {
+		t.Errorf("the stack was left in mode %q", w.mode)
+	}
+	if want := []orderguard.Mode{orderguard.ModeDryRun, orderguard.ModeLive}; !slices.Equal(w.restarts, want) {
+		t.Errorf("position-manager restarts %v, want %v", w.restarts, want)
+	}
+	for _, req := range w.creates {
+		if req.Leverage != testLeverage {
+			t.Errorf("a position was asked for at leverage %d, want %d", req.Leverage, testLeverage)
+		}
+		if req.Quantity.IsZero() {
+			t.Error("a position was asked for with no size")
+		}
+	}
+	// One funding and one spread position per pair, the reactor and monitor tests,
+	// and the negative suite's: over the cap, one to close under the kill switch,
+	// that open, dry_run.
+	if len(w.creates) < 3*2+2+4 {
+		t.Errorf("%d positions were asked for, want at least %d", len(w.creates), 3*2+2+4)
+	}
+}
+
+func TestSameSizeOnBothLegsAndEveryVenue(t *testing.T) {
+	w := newWorld()
+	rep := runIn(w, specOf(SuiteOpenClose))
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	qty := w.creates[0].Quantity
+	for _, req := range w.creates {
+		if !req.Quantity.Equal(qty) {
+			t.Errorf("order size %s differs from %s: the same size is used on every venue", req.Quantity, qty)
+		}
+		value := req.Quantity.Mul(decimal.RequireFromString("8"))
+		if value.LessThan(decimal.RequireFromString("5.5")) || value.GreaterThan(decimal.NewFromInt(10)) {
+			t.Errorf("an order worth about %s is outside the 5.50 to 10 range", value)
+		}
+	}
+}
+
+func TestNamedSuiteThatCannotTestItsPathFails(t *testing.T) {
+	// The fake's monitor closes by the max hold: the target and stop-loss path
+	// was not tested, which is a skip, and a skip of a named suite fails.
+	w := newWorld()
+	rep := runIn(w, named(specOf(SuiteAutoPaths)))
+	s := expectFail(t, rep, "target or stop-loss path")
+	if !strings.Contains(s.Detail, "named") {
+		t.Errorf("detail %q does not say that the suite was named", s.Detail)
+	}
+	if rep.Passed() {
+		t.Error("a named suite with a skipped path passed")
+	}
+	if !w.allFlat() {
+		t.Error("not flat")
+	}
+}
+
+func TestSpreadMonitorReachingTheTargetIsTested(t *testing.T) {
+	w := newWorld()
+	w.f.monitorReason = domain.CloseReasonTargetReached
+	rep := runIn(w, named(specOf(SuiteAutoPaths)))
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	if s := steps(rep, "target or stop-loss path"); len(s) != 1 || s[0].Status != StatusPass {
+		t.Errorf("got %+v, want one passing step", s)
+	}
+}
+
+func TestSpreadThresholdMetByTheMarketIsAskedAgain(t *testing.T) {
+	w := newWorld()
+	w.f.thresholdMetOnce = true
+	rep := runIn(w, specOf(SuiteAutoPaths))
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+}
+
+func TestSpreadThresholdsAreFromTheExitSpread(t *testing.T) {
+	w := newWorld()
+	runIn(w, specOf(SuiteOpenClose))
+	// The market: long on the cheaper venue. Exit spread = short ask - long bid.
+	for _, req := range w.creates {
+		if req.Target.IsZero() {
+			continue
+		}
+		if !req.Target.LessThan(req.StopLoss) {
+			t.Errorf("target %s is not below the stop %s", req.Target, req.StopLoss)
+		}
+		// The fake's prices rise in this order.
+		rank := map[string]int{"bybit": 0, "binance": 1, "okx": 2}
+		if rank[req.Long] >= rank[req.Short] {
+			t.Errorf("long %s short %s: a spread position is long where the price is lower", req.Long, req.Short)
+		}
+	}
+}
+
+func TestFundingSuiteHoldsThroughTheSettlement(t *testing.T) {
+	w := newWorld()
+	w.settleIn = 4 * time.Minute
+	rep := runIn(w, named(specOf(SuiteFunding)))
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	if s := steps(rep, "funding recorded"); len(s) != 1 || s[0].Status != StatusPass {
+		t.Errorf("got %+v", s)
+	}
+	if rep.Selected["bybit/binance (funding)"] == "" && len(rep.Selected) == 0 {
+		t.Errorf("the funding market is not in the report: %v", rep.Selected)
+	}
+}
+
+func TestFundingSuiteFailsWhenNoPaymentIsRecorded(t *testing.T) {
+	w := newWorld()
+	w.settleIn = 4 * time.Minute
+	w.f.noFundingPay = true
+	rep := runIn(w, named(specOf(SuiteFunding)))
+	expectFail(t, rep, "funding recorded")
+	if !rep.Flat() || !w.allFlat() {
+		t.Error("the position held through the settlement was not closed")
+	}
+}
+
+func TestFundingSuiteWithNoSettlementSoonIsSkippedNeverPassed(t *testing.T) {
+	w := newWorld() // the settlement is 30 minutes away
+	rep := runIn(w, specOf(SuiteFunding))
+	for _, s := range steps(rep, "funding") {
+		if s.Status == StatusPass {
+			t.Errorf("a funding step passed without a settlement: %+v", s)
+		}
+	}
+	if s := steps(rep, "funding", "market"); len(s) != 1 || s[0].Status != StatusSkip {
+		t.Errorf("got %+v, want one skipped step", s)
+	}
+	if len(w.creates) != 0 {
+		t.Error("a position was opened with no settlement to hold through")
+	}
+
+	rep = runIn(newWorld(), named(specOf(SuiteFunding)))
+	expectFail(t, rep, "funding", "market")
+}
+
+func TestLeftoverPositionFailsTheRunAndIsNotClosed(t *testing.T) {
+	w := newWorld()
+	w.held["okx"] = append(w.held["okx"], heldLeg("DOGE/USDT:USDT"))
+	rep := runIn(w, specOf(SuiteOpenClose))
+	expectFail(t, rep, "no open position")
+	if rep.Passed() || rep.Aborted == "" {
+		t.Errorf("the run went on:\n%s", summary(rep))
+	}
+	if len(w.creates) != 0 || len(w.venueOps) != 0 {
+		t.Errorf("something was sent: %v %v", w.creates, w.venueOps)
+	}
+	if len(w.held["okx"]) != 1 {
+		t.Error("a position that was not this run's was closed")
+	}
+	if rep.Flat() {
+		t.Error("an account that holds a position was reported flat")
+	}
+}
+
+func TestCloseLeftoversClosesThemAndGoesOn(t *testing.T) {
+	w := newWorld()
+	w.held["okx"] = append(w.held["okx"], heldLeg("DOGE/USDT:USDT"))
+	spec := specOf(SuiteOpenClose)
+	spec.CloseLeftovers = true
+	rep := runIn(w, spec)
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	if !slices.Contains(w.venueOps, "flatten okx") {
+		t.Errorf("the leftover was not closed: %v", w.venueOps)
+	}
+}
+
+func TestStartChecksNameNoAmounts(t *testing.T) {
+	w := newWorld()
+	w.free["binance"] = decimal.RequireFromString("3.21")
+	rep := runIn(w, specOf(SuiteOpenClose))
+	s := expectFail(t, rep, "free balance")
+	if strings.Contains(s.Detail, "3.21") || strings.Contains(summary(rep), "3.21") {
+		t.Errorf("the balance is in the report: %q", s.Detail)
+	}
+	if len(w.creates) != 0 {
+		t.Error("an order was sent from an account with too little")
+	}
+
+	w = newWorld()
+	w.f.balanceReadFails = true
+	expectFail(t, runIn(w, specOf(SuiteOpenClose)), "free balance")
+}
+
+func TestNothingPassesTheRulesSendsNothing(t *testing.T) {
+	w := newWorld()
+	w.lowVolume = map[string]bool{"bybit": true, "binance": true, "okx": true}
+	rep := runIn(w, specOf(SuiteOpenClose))
+	if rep.Passed() || rep.Aborted == "" {
+		t.Errorf("a run with no market passed:\n%s", summary(rep))
+	}
+	if len(w.creates) != 0 {
+		t.Error("an order was sent with no market that passes the rules")
+	}
+}
+
+func TestPairsModes(t *testing.T) {
+	// One venue's market fails the volume rule: only the pair of the other two
+	// has one.
+	w := newWorld()
+	w.lowVolume = map[string]bool{"okx": true}
+
+	spec := specOf(SuiteOpenClose)
+	spec.Pairs = PairsOne
+	rep := runIn(w, spec)
+	if !rep.Passed() || len(rep.Selected) != 1 {
+		t.Errorf("pairs one: %v\n%s", rep.Selected, summary(rep))
+	}
+
+	w = newWorld()
+	w.lowVolume = map[string]bool{"okx": true}
+	spec.Pairs = PairsCover
+	rep = runIn(w, spec)
+	if rep.Passed() || rep.Aborted == "" || len(w.creates) != 0 {
+		t.Errorf("pairs cover with okx out of reach did not stop before sending:\n%s", summary(rep))
+	}
+
+	w = newWorld()
+	w.lowVolume = map[string]bool{"okx": true}
+	spec.Pairs = PairsAll
+	rep = runIn(w, spec)
+	expectFail(t, rep, "select", "okx") // a pair with no market is named, not skipped
+}
+
+func TestSymbolRestrictsTheSelection(t *testing.T) {
+	w := newWorld()
+	spec := specOf(SuiteOpenClose)
+	spec.Symbol = "NOPE/USDT:USDT"
+	rep := runIn(w, spec)
+	if rep.Passed() || len(w.creates) != 0 {
+		t.Errorf("a symbol that does not exist traded:\n%s", summary(rep))
+	}
+	spec.Symbol = fakeSymbol
+	if rep := runIn(newWorld(), spec); !rep.Passed() {
+		t.Errorf("a symbol that passes the rules did not run:\n%s", summary(rep))
+	}
+}
+
+func TestStackNotReadyStopsBeforeAnyOrder(t *testing.T) {
+	for name, f := range map[string]func(*world){
+		"not listening":   func(w *world) { w.f.listenNever = true },
+		"dry run":         func(w *world) { w.mode = orderguard.ModeDryRun },
+		"a path off":      func(w *world) { w.f.autoPathsOff = true },
+		"a different cap": func(w *world) { w.f.capOver = true },
+		"kill switch on":  func(w *world) { w.halted = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			f(w)
+			w.env()
+			rep := Run(context.Background(), w.env(), specOf(SuiteOpenClose))
+			if rep.Passed() || len(w.creates) != 0 {
+				t.Errorf("went on with a stack that is not ready:\n%s", summary(rep))
+			}
+			expectFail(t, rep, "order guard live")
+		})
+	}
+}
+
+// Each fault breaks one thing; the run must fail at the step that checks it, and
+// every account must end flat anyway.
+func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
+	tests := []struct {
+		name   string
+		fault  func(*world)
+		suites []string
+		step   []string
+	}{
+		{"a leg missing at the venue", func(w *world) { w.f.noVenueHold = "okx" }, []string{SuiteOpenClose}, []string{"legs at the venues"}},
+		{"an order without an ID", func(w *world) { w.f.noOrderID = true }, []string{SuiteOpenClose}, []string{"orders recorded"}},
+		{"a close that leaves the leg", func(w *world) { w.f.closeLeaves = "bybit" }, []string{SuiteOpenClose}, []string{"accounts flat"}},
+		{"a P&L that never completes", func(w *world) { w.f.pnlIncomplete = true }, []string{SuiteOpenClose}, []string{"P&L"}},
+		{"a ledger that differs", func(w *world) { w.f.reconDiffers = true }, []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
+		{"a ledger never read", func(w *world) { w.f.reconNever = true }, []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
+		{"an account that does not add up", func(w *world) { w.f.accountsDiffer = true }, []string{SuiteOpenClose}, []string{"account equity"}},
+		{"the reactor not closing the other leg", func(w *world) { w.f.autoCloseOff = true }, []string{SuiteAutoPaths}, []string{"other leg closed"}},
+		{"the monitor not closing", func(w *world) { w.f.monitorOff = true }, []string{SuiteAutoPaths}, []string{"spread monitor", "closes the position"}},
+		{"a guard that refuses nothing", func(w *world) { w.f.guardAllowsAll = true }, []string{SuiteNegative}, []string{"is refused"}},
+		{"a kill switch that cannot be cleared", func(w *world) { w.f.resumeFails = true }, []string{SuiteNegative}, []string{"kill switch off again"}},
+		{"a restart into dry_run that fails", func(w *world) { w.f.restartFails = orderguard.ModeDryRun }, []string{SuiteNegative}, []string{"in dry_run"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld()
+			tc.fault(w)
+			rep := runIn(w, specOf(tc.suites...))
+			expectFail(t, rep, tc.step...)
+			if rep.Passed() {
+				t.Errorf("a run with %s passed", tc.name)
+			}
+			if !w.allFlat() || !rep.Flat() {
+				t.Errorf("an account is not flat after %s:\n%s", tc.name, summary(rep))
+			}
+			if w.mode != orderguard.ModeLive && tc.name != "a restart into dry_run that fails" {
+				t.Errorf("the stack was left in %q", w.mode)
+			}
+		})
+	}
+}
+
+func TestCleanupSetsTheKillSwitchBeforeItClosesAnything(t *testing.T) {
+	w := newWorld()
+	w.f.closeLeaves = "okx" // a leg the cleanup has to close at the venue
+	rep := runIn(w, specOf(SuiteOpenClose))
+	if !rep.Halted || !w.halted {
+		t.Errorf("the cleanup did not set the kill switch:\n%s", summary(rep))
+	}
+	// The last halt is the cleanup's: it comes before the flatten at the venues,
+	// and the closes through the API that follow it are not held back.
+	lastHalt := slices.Index(w.events, "halt")
+	for i, e := range w.events {
+		if e == "halt" {
+			lastHalt = i
+		}
+	}
+	firstFlatten := slices.Index(w.events, "flatten")
+	if lastHalt < 0 || firstFlatten < 0 || lastHalt > firstFlatten {
+		t.Errorf("events %v: want the kill switch set before the accounts are flattened", w.events)
+	}
+	if !strings.Contains(summary(rep), "cleanup set the kill switch") {
+		t.Error("the summary does not say that the kill switch was set")
+	}
+}
+
+func TestACleanupThatCannotSetTheKillSwitchStillFlattens(t *testing.T) {
+	w := newWorld()
+	w.f.closeLeaves = "okx"
+	env := w.env()
+	env.API = noHalt{w}
+	rep := Run(context.Background(), env, specOf(SuiteOpenClose))
+	if rep.Halted {
+		t.Error("the report says the kill switch was set")
+	}
+	if !w.allFlat() || !rep.Flat() {
+		t.Errorf("not flat:\n%s", summary(rep))
+	}
+}
+
+// noHalt is the world with an API that cannot set the kill switch.
+type noHalt struct{ *world }
+
+func (noHalt) Halt(context.Context, string) error { return errors.New("the API is down") }
+
+func TestCloseIsLetThroughUnderTheKillSwitch(t *testing.T) {
+	w := newWorld()
+	rep := runIn(w, specOf(SuiteNegative))
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	if s := steps(rep, "close under the kill switch"); len(s) != 1 || s[0].Status != StatusPass {
+		t.Errorf("got %+v", s)
+	}
+}
+
+func TestDryRunIsRestoredWhenItsStepFails(t *testing.T) {
+	w := newWorld()
+	w.f.guardAllowsAll = true // the open in dry_run is not refused
+	rep := runIn(w, specOf(SuiteNegative))
+	expectFail(t, rep, "in dry_run is refused")
+	if w.mode != orderguard.ModeLive {
+		t.Errorf("mode %q after the run", w.mode)
+	}
+	if s := steps(rep, "live again"); len(s) != 1 || s[0].Status != StatusPass {
+		t.Errorf("got %+v", s)
+	}
+}
+
+func TestAnAccountThatCannotBeFlattenedIsNotFlat(t *testing.T) {
+	w := newWorld()
+	w.f.flattenLeaves = "okx"
+	w.f.closeLeaves = "okx"
+	rep := runIn(w, specOf(SuiteOpenClose))
+	if rep.Flat() || rep.Passed() {
+		t.Errorf("a leg that stayed open was reported flat:\n%s", summary(rep))
+	}
+	if !strings.Contains(summary(rep), "NOT FLAT") {
+		t.Errorf("the summary does not say so:\n%s", summary(rep))
+	}
+}
+
+func TestDeadlineEndsTheRunAndStillCleansUp(t *testing.T) {
+	w := newWorld()
+	spec := specOf(SuiteOpenClose)
+	spec.Deadline = time.Nanosecond
+	rep := runIn(w, spec)
+	if rep.Passed() || rep.Aborted == "" {
+		t.Errorf("a run past its deadline passed:\n%s", summary(rep))
+	}
+	if !rep.CleanupRan || !w.allFlat() {
+		t.Errorf("no cleanup after the deadline:\n%s", summary(rep))
+	}
+}
+
+func TestAnInterruptEndsTheRunAndStillCleansUp(t *testing.T) {
+	w := newWorld()
+	ctx, cancel := context.WithCancel(context.Background())
+	// Cancel as soon as a position is open: the cleanup must still close it.
+	env := w.env()
+	env.Clock = &cancelOnOpen{world: w, cancel: cancel}
+	rep := Run(ctx, env, specOf(SuiteOpenClose))
+	if rep.Passed() {
+		t.Errorf("an interrupted run passed:\n%s", summary(rep))
+	}
+	if !w.allFlat() || !rep.Flat() {
+		t.Errorf("an interrupt left a position open:\n%s", summary(rep))
+	}
+}
+
+// cancelOnOpen is the world's clock, which cancels the run once a position is
+// open.
+type cancelOnOpen struct {
+	*world
+	cancel func()
+}
+
+func (c *cancelOnOpen) Sleep(ctx context.Context, d time.Duration) error {
+	err := c.world.Sleep(ctx, d)
+	for _, p := range c.positions {
+		if p.Status == domain.PositionStatusOpen {
+			c.cancel()
+		}
+	}
+	return err
+}
+
+func TestInvalidSpecIsAborted(t *testing.T) {
+	w := newWorld()
+	spec := specOf()
+	rep := runIn(w, spec)
+	if rep.Aborted == "" || rep.Passed() || len(w.creates) != 0 {
+		t.Errorf("got %+v", rep)
+	}
+}

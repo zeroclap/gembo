@@ -110,6 +110,9 @@ func (c *Client) FetchLedger(ctx context.Context, q base.LedgerQuery) (base.Ledg
 func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.ExchangePosition, error) {
 	return c.ex.FetchPosition(ctx, symbol)
 }
+func (c *Client) FetchPositions(ctx context.Context) ([]base.ExchangePosition, error) {
+	return c.ex.FetchPositions(ctx)
+}
 func (c *Client) FetchBalance(ctx context.Context) ([]base.Balance, error) {
 	return c.ex.FetchBalance(ctx)
 }

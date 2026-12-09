@@ -241,3 +241,61 @@ func TestRecordedLedgerReconcilesWithItsPosition(t *testing.T) {
 		t.Errorf("unowned = %v", types)
 	}
 }
+
+const routePositionList = "GET api.bybit.com/v5/position/list"
+
+// positionRow is one entry of Bybit's position list. A symbol that is flat is
+// listed with size 0 and no side.
+func positionRow(symbol, side, size string) string {
+	return `{"symbol":"` + symbol + `","side":"` + side + `","size":"` + size +
+		`","avgPrice":"95000","markPrice":"95100","positionValue":"951","leverage":"2","tradeMode":1,` +
+		`"liqPrice":"141000","unrealisedPnl":"-1","positionIdx":0,"positionStatus":"Normal",` +
+		`"positionIM":"4.75","positionMM":"0.04","positionBalance":"4.74",` +
+		`"createdTime":"1700000000000","updatedTime":"1700000000000"}`
+}
+
+func positionList(rows ...string) string {
+	return `{"retCode":0,"retMsg":"OK","result":{"category":"linear","nextPageCursor":"","list":[` +
+		strings.Join(rows, ",") + `]},"time":1700000000000}`
+}
+
+// The account-wide read lists every open position, whatever its symbol, and
+// leaves out the entries of zero contracts (issue #74).
+func TestPrivateFetchPositions(t *testing.T) {
+	c, v := ledgerClient(t)
+	v.Reply(routePositionList, 200, positionList(
+		positionRow("BTCUSDT", "Sell", "0.01"),
+		positionRow("ETHUSDT", "", "0"),
+	))
+
+	got, err := c.FetchPositions(context.Background())
+	if err != nil || len(got) != 1 {
+		t.Fatalf("got %+v, %v; want the one open entry", got, err)
+	}
+	req := v.Only(routePositionList)
+	// Asked for no symbol, the request names the settle currency instead.
+	if q := req.Query; q.Get("symbol") != "" || q.Get("settleCoin") != "USDT" {
+		t.Errorf("sent %v; want settleCoin=USDT and no symbol", q)
+	}
+	if got[0].Symbol != btc || got[0].Side != domain.PositionSideShort || got[0].Contracts.String() != "0.01" {
+		t.Errorf("got %+v", got[0])
+	}
+}
+
+func TestPrivateFetchPositionsWhenFlat(t *testing.T) {
+	c, v := ledgerClient(t)
+	v.Reply(routePositionList, 200, positionList())
+	if got, err := c.FetchPositions(context.Background()); err != nil || len(got) != 0 {
+		t.Errorf("got %+v, %v; want none", got, err)
+	}
+}
+
+// A refused read is an error, never an empty list.
+func TestPrivateFetchPositionsReportsAVenueError(t *testing.T) {
+	c, v := ledgerClient(t)
+	v.Reply(routePositionList, 200, `{"retCode":10004,"retMsg":"error sign!","result":{},"time":1700000000000}`)
+	got, err := c.FetchPositions(context.Background())
+	if err == nil || got != nil || !strings.Contains(err.Error(), "10004") {
+		t.Errorf("got %+v, %v; want an error with 10004", got, err)
+	}
+}

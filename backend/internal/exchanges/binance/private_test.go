@@ -319,3 +319,40 @@ func TestRecordedLedgerReconcilesWithItsPosition(t *testing.T) {
 		t.Errorf("unowned = %+v, want the transfer", got.Unowned)
 	}
 }
+
+// The account-wide read lists every open position, whatever its symbol, and
+// leaves out the entries of zero contracts (issue #74).
+func TestPrivateFetchPositions(t *testing.T) {
+	c, v := positionClient(t)
+	v.Reply(routePositionRisk, 200, "["+
+		riskRow("BOTH", "-0.010", "95000", "475", "141000", "-951")+","+
+		strings.Replace(riskRow("BOTH", "0", "0", "0", "0", "0"), "BTCUSDT", "SOLUSDT", 1)+
+		"]")
+
+	got, err := c.FetchPositions(context.Background())
+	if err != nil || len(got) != 1 {
+		t.Fatalf("got %+v, %v; want the one open entry", got, err)
+	}
+	v.Only(routePositionRisk)
+	if got[0].Symbol != btc || got[0].Side != domain.PositionSideShort || got[0].Contracts.String() != "0.01" {
+		t.Errorf("got %+v", got[0])
+	}
+}
+
+func TestPrivateFetchPositionsWhenFlat(t *testing.T) {
+	c, v := positionClient(t)
+	v.Reply(routePositionRisk, 200, `[]`)
+	if got, err := c.FetchPositions(context.Background()); err != nil || len(got) != 0 {
+		t.Errorf("got %+v, %v; want none", got, err)
+	}
+}
+
+// A refused read is an error, never an empty list.
+func TestPrivateFetchPositionsReportsAVenueError(t *testing.T) {
+	c, v := positionClient(t)
+	v.Reply(routePositionRisk, 401, `{"code":-2015,"msg":"Invalid API-key, IP, or permissions for action."}`)
+	got, err := c.FetchPositions(context.Background())
+	if err == nil || got != nil || !strings.Contains(err.Error(), "2015") {
+		t.Errorf("got %+v, %v; want an error with 2015", got, err)
+	}
+}

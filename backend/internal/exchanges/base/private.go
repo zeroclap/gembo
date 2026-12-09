@@ -137,6 +137,14 @@ type PrivateExchange interface {
 	// FetchPosition returns the current position for a symbol, or nil if none.
 	FetchPosition(ctx context.Context, symbol string) (*ExchangePosition, error)
 
+	// FetchPositions returns every position the account holds, whatever its
+	// symbol: one REST call, for the checks that the account is flat (issue #74).
+	// An entry of zero contracts is not listed, so an empty list means flat. A
+	// venue that answers with something that is not a list is an error, never
+	// an empty list. Only the contracts Gembo trades are asked for: the USDT
+	// linear perpetuals.
+	FetchPositions(ctx context.Context) ([]ExchangePosition, error)
+
 	// FetchBalance returns account balances (single REST call, for on-demand use).
 	FetchBalance(ctx context.Context) ([]Balance, error)
 

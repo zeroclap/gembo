@@ -1,0 +1,69 @@
+package e2eprivate
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+)
+
+func testEnv(parent ...string) stackEnv {
+	return stackEnv{
+		parent: parent, exchanges: []string{"bybit", "okx"}, configPath: "/c.yaml", redisAddr: "127.0.0.1:1",
+		databaseURL: "postgres://x@127.0.0.1:2/e2e", apiHost: "127.0.0.1", apiPort: 3, jwtSecret: "jwt", credentialKey: "key",
+	}
+}
+
+func TestChildEnvHoldsOnlyWhatItIsGiven(t *testing.T) {
+	parent := []string{
+		"PATH=/usr/bin", "HOME=/h",
+		"CI_BYBIT_API_KEY=leak", "CI_OKX_API_SECRET=leak", "BYBIT_API_KEY=leak", "DATABASE_URL=postgres://prod/x",
+		"AUTH_JWT_SECRET=dev", "ORDER_GUARD_MODE=live", "GEMBO_ENV=prod", "REDIS_ADDR=prod:6379",
+	}
+	env := childEnv(testEnv(parent...), 9000, "")
+	joined := strings.Join(env, "\n")
+	if strings.Contains(joined, "leak") || strings.Contains(joined, "prod") || strings.Contains(joined, "=dev") {
+		t.Errorf("the parent's environment reached a process:\n%s", joined)
+	}
+	for _, want := range []string{"GEMBO_ENV=ci", "EXCHANGES=bybit,okx", "DATABASE_URL=postgres://x@127.0.0.1:2/e2e",
+		"AUTH_JWT_SECRET=jwt", "PATH=/usr/bin", "PPROF_ADDR=127.0.0.1:9000", "SERVER_PORT=3"} {
+		if !hasEntry(env, want) {
+			t.Errorf("missing %s in\n%s", want, joined)
+		}
+	}
+	// No guard setting unless a mode is asked for: only position-manager reads one.
+	if strings.Contains(joined, "ORDER_GUARD") {
+		t.Errorf("a guard setting without a mode:\n%s", joined)
+	}
+	if strings.Contains(joined, "CI_") {
+		t.Error("a test account's key variable reached a process")
+	}
+}
+
+func TestChildEnvTurnsEveryAutomaticPathOnWithAMode(t *testing.T) {
+	env := childEnv(testEnv(), 1, orderguard.ModeDryRun)
+	for _, want := range []string{"ORDER_GUARD_MODE=dry_run", "ORDER_GUARD_AUTO_CLOSE=true", "ORDER_GUARD_REBALANCE=true",
+		"ORDER_GUARD_SPREAD_MONITOR=true", "ORDER_GUARD_RECONCILE=true"} {
+		if !hasEntry(env, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+}
+
+func hasEntry(env []string, want string) bool {
+	for _, e := range env {
+		if e == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestStartStackRefusesWhatIsMissingBeforeStartingAnything(t *testing.T) {
+	if _, err := StartStack(t.Context(), StackConfig{BinDir: t.TempDir(), ConfigPath: "x", Exchanges: []string{"bybit"}}); err == nil {
+		t.Error("a stack with no binaries started")
+	}
+	if _, err := StartStack(t.Context(), StackConfig{BinDir: t.TempDir(), ConfigPath: "x"}); err == nil {
+		t.Error("a stack with no exchanges started")
+	}
+}

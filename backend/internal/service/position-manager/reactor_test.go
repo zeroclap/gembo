@@ -382,6 +382,12 @@ func (m *mockTradingExchange) FetchOrderByClientID(_ context.Context, _, _ strin
 func (m *mockTradingExchange) FetchPosition(_ context.Context, _ string) (*base.ExchangePosition, error) {
 	return m.fetchedPosition, nil
 }
+func (m *mockTradingExchange) FetchPositions(_ context.Context) ([]base.ExchangePosition, error) {
+	if m.fetchedPosition == nil {
+		return nil, nil
+	}
+	return []base.ExchangePosition{*m.fetchedPosition}, nil
+}
 func (m *mockTradingExchange) FetchBalance(_ context.Context) ([]base.Balance, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1133,6 +1139,9 @@ func (m *mockZeroFillExchange) FetchOrder(_ context.Context, _, _ string) (*doma
 func (m *mockZeroFillExchange) FetchPosition(_ context.Context, _ string) (*base.ExchangePosition, error) {
 	return nil, nil
 }
+func (m *mockZeroFillExchange) FetchPositions(_ context.Context) ([]base.ExchangePosition, error) {
+	return nil, nil
+}
 func (m *mockZeroFillExchange) FetchBalance(_ context.Context) ([]base.Balance, error) {
 	return nil, nil
 }
@@ -1775,6 +1784,9 @@ func (m *mockAlreadyClosedExchange) FetchOrder(_ context.Context, _, _ string) (
 	return nil, nil
 }
 func (m *mockAlreadyClosedExchange) FetchPosition(_ context.Context, _ string) (*base.ExchangePosition, error) {
+	return nil, nil
+}
+func (m *mockAlreadyClosedExchange) FetchPositions(_ context.Context) ([]base.ExchangePosition, error) {
 	return nil, nil
 }
 func (m *mockAlreadyClosedExchange) FetchBalance(_ context.Context) ([]base.Balance, error) {

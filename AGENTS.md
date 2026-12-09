@@ -4,7 +4,7 @@
 
 Gembo is a cryptocurrency exchange monitoring platform. Monorepo with two components:
 
-- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `gembo`, `exchange-probe`, `e2e-public`, `reconnect-check`, `private-smoke`, `create-user`, and `ccxt-raw-positions`.
+- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `gembo`, `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, and `ccxt-raw-positions`.
 - **Frontend** (`frontend/`): TypeScript, Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui v4. Dashboards for tickers and exchange data.
 
 Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only) and watches positions via WebSocket.
@@ -51,9 +51,11 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make docker-build` | Build a Docker image per service binary from `deployments/Dockerfile` |
 | `make docker-build-e2e-public` | Build the `e2e-public` image (e2e command + collector + API + `redis-server`) used only by the live e2e job on the non-US egress runner (`.github/workflows/e2e-live.yml`, issue #7) |
 | `make docker-build-private-smoke` | Build the `private-smoke` image: the read-only balance, position and trade list check of the CI test accounts (issue #72). See `backend/cmd/private-smoke/README.md` |
+| `make e2e-private` | **Sends real orders** on the CI test accounts (issue #74): starts every service under `GEMBO_ENV=ci`, opens and closes positions through the API, checks what each venue and ledger say, and ends with every account flat. Needs the `CI_*` keys in the environment, `redis-server` and Postgres. Run only when the owner says so. `E2E_PRIVATE_ARGS` passes flags. See `backend/cmd/e2e-private/README.md` |
+| `make docker-build-e2e-private` / `docker-build-private-flatten` | Build the `e2e-private` image (every service, Redis and Postgres) and the `private-flatten` image (closes what the test accounts hold with nothing but their keys) |
 | `make docker-up` / `docker-down` | Full stack via docker-compose |
 
-The CLI tools `gembo`, `exchange-probe`, `e2e-public`, `reconnect-check`, `private-smoke`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except three. `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image. `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), the image solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. `private-smoke` has a container image (`make docker-build-private-smoke`) so that the private CI (`infra/ci-private/`, issue #72) can run it as one. None runs as a long-lived service.
+The CLI tools `gembo`, `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except five. `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image. `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), the image solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. `private-smoke` has a container image (`make docker-build-private-smoke`) so that the private CI (`infra/ci-private/`, issue #72) can run it as one. `e2e-private` has `make e2e-private` and an image (`make docker-build-e2e-private`), and `private-flatten` an image (`make docker-build-private-flatten`), for the same job. None runs as a long-lived service.
 
 The replay collector that `make e2e-public MODE=replay` uses is built with the `e2ereplay` build tag (`internal/exchanges/replay_on.go`) and exists only as `bin/e2e/market-data-collector-replay`. No production build, `make build` target or Docker image may include it; do not add that tag anywhere else.
 
@@ -80,7 +82,7 @@ No test framework is configured in the frontend.
 
 ### Project layout
 
-- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `gembo/`, `exchange-probe/`, `e2e-public/`, `reconnect-check/`, `private-smoke/`, `create-user/`, `ccxt-raw-positions/`
+- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `gembo/`, `exchange-probe/`, `e2e-public/`, `e2e-private/`, `reconnect-check/`, `private-smoke/`, `private-flatten/`, `create-user/`, `ccxt-raw-positions/`
 - `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo`
@@ -161,6 +163,16 @@ Every order carries a client order ID, and the order is stored with it before it
 - A ledger row is stored once per account; a ledger is claimed as read for a span only when every page of it came back, so a comparison over a span that was not read says so instead of treating a missing row as zero.
 - A row that matches no position is shown as unowned, never dropped: the balance moved by it.
 - A new venue's ledger reader needs a recorded reply file, a canned-reply test for each call and a `reconciletest.Run` test beside the others in its package.
+
+### Private e2e
+
+`cmd/e2e-private` (logic in `internal/e2eprivate`, issue #74) is the one place that sends real orders on purpose, and only on the CI test accounts, only with the order guard's `ci` caps, only when the owner runs it. Read `cmd/e2e-private/README.md` before changing it.
+
+- It sends nothing itself that opens exposure: positions are opened through the API and `position-manager`, so every order passes the guard. What it does at a venue itself (reads, the one leg it closes to test the reactor, the cleanup) is reduce-only and goes through `orderguard.NewCloseOnly`, which cannot open or increase exposure whatever it is asked.
+- It ends with every account flat, also after a failed step, the deadline or an interrupt, and says so loudly when it cannot (`private-flatten` is the manual way). An account found open at the start fails the run and is not closed, unless `-close-leftovers` says so.
+- Its checks read the venue with the account's own key, not only Gembo's records. A suite that is named by flag and cannot run fails; one that is not named is skipped, never counted as a pass.
+- The processes under test never see the test accounts' keys: they are stored through the API, as an operator would.
+- A change to it is tested against the fake world in `internal/e2eprivate/world_test.go`, with a test that breaks one thing and expects the step that checks it to fail and the accounts to end flat.
 
 ### Operator CLI
 

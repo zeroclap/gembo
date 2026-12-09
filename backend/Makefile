@@ -1,8 +1,8 @@
 .PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
         tidy lint vet vulncheck test test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
-        reconnect-check \
-        docker-build docker-build-e2e-public docker-build-private-smoke \
+        reconnect-check e2e-private e2e-private-build \
+        docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
         up down
 
 BIN_DIR  := bin
@@ -146,6 +146,28 @@ e2e-public-replay-all: e2e-public-build
 		./$(BIN_DIR)/e2e-public -exchange $$ex -mode replay -bin-dir $(E2E_BIN) $(E2E_ARGS); \
 	done
 
+# ---- e2e: private, real orders on the CI test accounts (issue #74) ------
+#
+#   make e2e-private                              every suite, every pair
+#   make e2e-private E2E_PRIVATE_ARGS="-suites open_close -pairs one"
+#
+# It sends real orders. It needs the keys of the test accounts in the environment
+# (CI_<VENUE>_API_KEY, _SECRET and, for OKX, _PASSPHRASE: the ones private-smoke
+# reads), redis-server and Postgres (initdb and postgres in PATH, or -postgres-url).
+# Nothing here runs it for you: see cmd/e2e-private/README.md first.
+E2E_PRIVATE_ARGS ?=
+E2E_PRIVATE_BIN  := $(BIN_DIR)/e2e-private-bin
+
+e2e-private-build:
+	@mkdir -p $(E2E_PRIVATE_BIN)
+	@for svc in api market-data-collector account-data-collector arbitrage-worker position-manager; do \
+		go build -trimpath -ldflags="-s -w" -o $(E2E_PRIVATE_BIN)/$$svc ./cmd/$$svc || exit 1; \
+	done
+	go build -trimpath -ldflags="-s -w -X main.commit=$(COMMIT)" -o $(BIN_DIR)/e2e-private ./cmd/e2e-private
+
+e2e-private: e2e-private-build
+	./$(BIN_DIR)/e2e-private -bin-dir $(E2E_PRIVATE_BIN) $(E2E_PRIVATE_ARGS)
+
 # ---- docker (production/CI) --------------------------------------------
 
 docker-build:
@@ -164,6 +186,14 @@ docker-build-e2e-public:
 # cmd/private-smoke/README.md). Not part of docker-build/docker-up.
 docker-build-private-smoke:
 	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-smoke -t gembo-private-smoke:latest .
+
+# The private e2e (issue #74, see cmd/e2e-private/README.md) and the command that
+# closes what the CI test accounts hold. Not part of docker-build/docker-up.
+docker-build-e2e-private:
+	docker build --platform=linux/amd64 -f deployments/Dockerfile --target e2e-private --build-arg COMMIT=$(COMMIT) -t gembo-e2e-private:latest .
+
+docker-build-private-flatten:
+	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-flatten -t gembo-private-flatten:latest .
 
 # ---- dev: full stack (infra + services) --------------------------------
 

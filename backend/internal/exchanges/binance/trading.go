@@ -156,6 +156,15 @@ func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.Exchan
 	return ep, nil
 }
 
+// FetchPositions returns every open position of the account.
+func (c *Client) FetchPositions(ctx context.Context) ([]base.ExchangePosition, error) {
+	positions, err := c.api.FetchPositions()
+	if err != nil {
+		return nil, fmt.Errorf("binance fetch positions: %w", err)
+	}
+	return base.OpenPositions(positions), nil
+}
+
 // FetchBalance returns account balances (single REST call, for on-demand use).
 func (c *Client) FetchBalance(ctx context.Context) ([]base.Balance, error) {
 	balances, err := c.api.FetchBalance()
