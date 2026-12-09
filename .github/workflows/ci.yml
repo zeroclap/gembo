@@ -20,6 +20,7 @@ jobs:
       contents: read
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
+      cli: ${{ steps.filter.outputs.cli }}
       frontend: ${{ steps.filter.outputs.frontend }}
     steps:
       - name: Checkout
@@ -29,10 +30,20 @@ jobs:
         uses: dorny/paths-filter@15192bc058cc28a13dbf6cde61f19e18988b7af6 # v3
         with:
           # backend: .github is in it because the workflows decide what runs and
-          # a backend test reads .github/scripts.
+          # a backend test reads .github/scripts. Nothing under cli/ is in it: the
+          # CLI is an interface to the API, so a change to it does not run the
+          # backend jobs. A contract the CLI needs is merged before the CLI that
+          # uses it, or in the same pull request, which does change backend/ and so
+          # runs the backend job, whose contract tests run the CLI as it is in the
+          # checkout against the real handlers (issue #114).
+          # cli: .github for the same reason as above. Nothing under backend/ is in
+          # it: the CLI's module requires none of the backend.
           filters: |
             backend:
               - 'backend/**'
+              - '.github/**'
+            cli:
+              - 'cli/**'
               - '.github/**'
             frontend:
               - 'frontend/**'
@@ -99,6 +110,16 @@ jobs:
         env:
           GEMBO_TEST_DATABASE_URL: postgres://postgres:ci-throwaway@localhost:5432/postgres?sslmode=disable
         run: go test -race ./...
+      # The tests that run the built CLI against the real handlers (issue #114).
+      # go test does not look at files outside the backend module, so the run
+      # above can report a result cached before a change to cli/ (the cache
+      # directory is restored below), and then the CLI as it is now was never run
+      # against these handlers. This step never takes a result from the cache. It
+      # also fails when cli/ is missing from the checkout, where the tests would
+      # skip.
+      - name: CLI contract (the built CLI against the real handlers, never cached)
+        working-directory: backend
+        run: make test-cli-contract
       - name: reconnect reproduction (without -race)
         working-directory: backend
         # Excluded from the -race run: it provokes CCXT's own teardown races.
@@ -111,7 +132,8 @@ jobs:
       - name: golangci-lint (new issues only)
         uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8
         with:
-          version: v2.15.0
+          # The CLI job below uses the same version, through this anchor.
+          version: &golangci-lint-version v2.15.0
           working-directory: backend
           only-new-issues: true
       - name: govulncheck
@@ -122,6 +144,75 @@ jobs:
         # A newly published advisory against the Go toolchain (go.mod's go
         # line) or a dependency fails this on every PR until it is bumped.
         # The govulncheck version is pinned in the Makefile.
+        run: make vulncheck
+
+  # The gembo CLI is a module of its own (issue #114), so the backend job above
+  # does not check it. It is meant to be a required check like the backend job,
+  # so it follows the same rule: skipped only for a pull request whose filter ran
+  # and found no change under cli/ or .github/, and run when the filter failed and
+  # on every push to main. A pull request that changes only cli/ does not run the
+  # backend job: the contract tests that run the built CLI against the real
+  # handlers belong to it, and run for a backend change and on every push to main.
+  # Keep the job name unchanged, or update the protection rule with it: a
+  # required check that no job reports waits forever.
+  cli:
+    name: CLI (build, vet, test, tidy, lint)
+    needs: changes
+    if: |
+      !cancelled() &&
+      (github.event_name != 'pull_request' ||
+       needs.changes.result != 'success' ||
+       needs.changes.outputs.cli == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # No services: the CLI's tests need no Redis, Postgres or network.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Set up Go
+        id: go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: cli/go.mod
+          cache: false
+      # A cache of its own, keyed on the CLI's go.sum: the backend's holds the
+      # compiled CCXT, which this module never builds.
+      - name: Cache Go modules and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-cli-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('cli/go.sum') }}
+          restore-keys: go-cli-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+      - name: go build
+        working-directory: cli
+        run: go build ./...
+      - name: go vet
+        working-directory: cli
+        run: go vet ./...
+      # -count=1: the boundary tests read the module graph with the go tool, which
+      # go test's result cache does not see.
+      - name: go test -race
+        working-directory: cli
+        run: go test -race -count=1 ./...
+      - name: go mod tidy check
+        working-directory: cli
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+      # Every issue, not only new ones: the module starts clean.
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8
+        with:
+          version: *golangci-lint-version
+          working-directory: cli
+      - name: govulncheck
+        working-directory: cli
+        # The same check as the backend job's, with the same pinned version (see
+        # the Makefile). A reachable vulnerability in the CLI's own dependencies
+        # blocks merging.
         run: make vulncheck
 
   # Deterministic end-to-end check of the public market-data pipeline (issue

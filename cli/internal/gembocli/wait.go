@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // waitTimeoutDefault is how long positions wait waits: as long as a close may
@@ -32,7 +30,7 @@ type waited struct {
 	closeAsked bool
 
 	raw     json.RawMessage // the last reading, nil before the first
-	p       domain.Position // raw, read
+	p       Position        // raw, read
 	err     error           // why the last read failed, nil if it did not
 	reached bool
 	why     string // why it was not reached
@@ -40,30 +38,30 @@ type waited struct {
 
 // settle judges a reading: whether it has the wanted status, or why it will not
 // get there by itself. Neither means that it may yet.
-func (w *waited) settle(want domain.PositionStatus) (reached bool, why string) {
+func (w *waited) settle(want PositionStatus) (reached bool, why string) {
 	p := w.p
-	if want == domain.PositionStatusOpen {
+	if want == PositionStatusOpen {
 		switch {
-		case p.Status == domain.PositionStatusPending, p.Status == domain.PositionStatusOpening:
+		case p.Status == PositionStatusPending, p.Status == PositionStatusOpening:
 			return false, ""
 		// One kept after a failed close or an open that was not undone is held,
 		// and is not what was asked for.
-		case p.Status == domain.PositionStatusOpen && p.CloseReason != domain.CloseReasonFailed:
+		case p.Status == PositionStatusOpen && p.CloseReason != CloseReasonFailed:
 			return true, ""
 		}
 		return false, "it will not open by itself"
 	}
 	switch p.Status {
-	case domain.PositionStatusClosed:
+	case PositionStatusClosed:
 		return true, ""
-	case domain.PositionStatusFailed:
+	case PositionStatusFailed:
 		return false, "it failed, so it will not be closed"
-	case domain.PositionStatusClosing:
+	case PositionStatusClosing:
 		w.closeAsked = true
-	case domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen:
+	case PositionStatusOpen, PositionStatusPartiallyOpen:
 		// A close can be refused before the first reading, so what it left on the
 		// position says so as well.
-		if w.closeAsked || p.CloseReason == domain.CloseReasonFailed || strings.HasPrefix(p.ErrorMessage, domain.CloseNotSentNote) {
+		if w.closeAsked || p.CloseReason == CloseReasonFailed || strings.HasPrefix(p.ErrorMessage, CloseNotSentNote) {
 			return false, "it was not closed and is still held"
 		}
 	}
@@ -72,10 +70,10 @@ func (w *waited) settle(want domain.PositionStatus) (reached bool, why string) {
 
 // look reads a position once and reports whether there is nothing left to wait
 // for. A read that fails is tried again, unless the API refuses to serve it.
-func (a *app) look(ctx context.Context, w *waited, want domain.PositionStatus) bool {
+func (a *app) look(ctx context.Context, w *waited, want PositionStatus) bool {
 	raw, err := a.call(ctx, http.MethodGet, positionPath(w.id, ""), nil, nil)
 	if err == nil {
-		var p domain.Position
+		var p Position
 		if err = json.Unmarshal(raw, &p); err == nil {
 			w.raw, w.p, w.err = raw, p, nil
 			w.reached, w.why = w.settle(want)
@@ -99,7 +97,7 @@ func (a *app) look(ctx context.Context, w *waited, want domain.PositionStatus) b
 // await reads the positions until each has the wanted status or will not get it,
 // for at most timeout. What it found is on each of them. It fails only when it
 // cannot sign in.
-func (a *app) await(ctx context.Context, want domain.PositionStatus, timeout time.Duration, positions []*waited) error {
+func (a *app) await(ctx context.Context, want PositionStatus, timeout time.Duration, positions []*waited) error {
 	// Signed in first, so that a missing or ended sign-in is not retried until timeout.
 	if _, err := a.api(); err != nil {
 		return err
@@ -155,7 +153,7 @@ func (a *app) wait(ctx context.Context, args []string) error {
 		"Wait until a position is closed, or open. It reads the position and sends nothing.\n"+
 			"It exits 1 when the time is up, and at once when the position will not get there\n"+
 			"by itself: it failed, or a close was not sent or failed and it is still held.\n")
-	fs.StringVar(&want, "for", string(domain.PositionStatusClosed), "the status to wait for: closed or open")
+	fs.StringVar(&want, "for", string(PositionStatusClosed), "the status to wait for: closed or open")
 	fs.DurationVar(&timeout, "timeout", waitTimeoutDefault, "how long to wait; -timeout before the command is for one request")
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -165,9 +163,9 @@ func (a *app) wait(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	status := domain.PositionStatus(want)
-	if status != domain.PositionStatusClosed && status != domain.PositionStatusOpen {
-		return usagef("-for must be %s or %s, not %q", domain.PositionStatusClosed, domain.PositionStatusOpen, want)
+	status := PositionStatus(want)
+	if status != PositionStatusClosed && status != PositionStatusOpen {
+		return usagef("-for must be %s or %s, not %q", PositionStatusClosed, PositionStatusOpen, want)
 	}
 	if timeout <= 0 {
 		return usagef("-timeout must be more than 0, not %s", timeout)

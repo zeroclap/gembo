@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 var openArgs = []string{"positions", "open", "-symbol", "BTC/USDT:USDT", "-long", "bybit", "-short", "okx", "-size", "0.002"}
@@ -76,7 +74,7 @@ func openAPI(t *testing.T, mode string, canOpen bool) *fakeAPI {
 	f.onData("GET /v1/account/credentials", http.StatusOK, credentials())
 	f.onData("POST /v1/positions/preflight-open", http.StatusOK, preflightData(canOpen))
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData(mode, false))
-	f.onData("POST /v1/positions", http.StatusCreated, domain.Position{ID: "pos-1", Status: domain.PositionStatusPending})
+	f.onData("POST /v1/positions", http.StatusCreated, Position{ID: "pos-1", Status: PositionStatusPending})
 	return f
 }
 
@@ -303,8 +301,8 @@ func TestOpenNeverReadsASecretOfACredential(t *testing.T) {
 func TestListFiltersAndTabulates(t *testing.T) {
 	f := newFakeAPI(t)
 	opened := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
-	f.onData("GET /v1/positions", http.StatusOK, []domain.Position{
-		{ID: "pos-1", Symbol: "BTC/USDT:USDT", Status: domain.PositionStatusOpen, ArbitrageType: domain.ArbitrageTypeFunding,
+	f.onData("GET /v1/positions", http.StatusOK, []Position{
+		{ID: "pos-1", Symbol: "BTC/USDT:USDT", Status: PositionStatusOpen, ArbitrageType: "funding",
 			LongExchangeID: "bybit", ShortExchangeID: "okx", LongFilledBaseQty: decimal.RequireFromString("0.002"),
 			ShortFilledBaseQty: decimal.RequireFromString("0.002"), CreatedAt: opened},
 	})
@@ -335,14 +333,14 @@ func TestListWithNothingSaysSoAndJSONPrintsAnEmptyList(t *testing.T) {
 func TestShowPrintsThePositionAndItsOrders(t *testing.T) {
 	f := newFakeAPI(t)
 	created := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
-	f.onData("GET /v1/positions/pos-1", http.StatusOK, domain.Position{
-		ID: "pos-1", Symbol: "BTC/USDT:USDT", Status: domain.PositionStatusFailed, ArbitrageType: domain.ArbitrageTypeFunding,
-		StopReason: domain.StopReasonOrderGuard, ErrorMessage: "order guard refused\x1b[31m (max_leverage)",
+	f.onData("GET /v1/positions/pos-1", http.StatusOK, Position{
+		ID: "pos-1", Symbol: "BTC/USDT:USDT", Status: PositionStatusFailed, ArbitrageType: "funding",
+		StopReason: "order_guard", ErrorMessage: "order guard refused\x1b[31m (max_leverage)",
 		LongExchangeID: "bybit", ShortExchangeID: "okx", LongCredentialID: "cred-bybit", ShortCredentialID: "cred-okx",
 		TotalFundingPnL: decimal.RequireFromString("0.12"), CreatedAt: created,
 	})
-	f.onData("GET /v1/positions/pos-1/orders", http.StatusOK, []domain.ExchangeOrder{
-		{Leg: "long", Action: "open", Side: domain.OrderSideBuy, ExchangeID: "bybit", Status: "failed",
+	f.onData("GET /v1/positions/pos-1/orders", http.StatusOK, []ExchangeOrder{
+		{Leg: "long", Action: "open", Side: "buy", ExchangeID: "bybit", Status: "failed",
 			RequestedBaseQty: decimal.RequireFromString("0.002"), CreatedAt: created},
 	})
 
@@ -376,7 +374,7 @@ func TestShowOfAMissingPositionFails(t *testing.T) {
 func TestCloseAsksAndSaysItIsOnlyRequested(t *testing.T) {
 	f := newFakeAPI(t)
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
-	f.onData("POST /v1/positions/pos-1/close", http.StatusOK, domain.Position{ID: "pos-1", Status: domain.PositionStatusClosing})
+	f.onData("POST /v1/positions/pos-1/close", http.StatusOK, Position{ID: "pos-1", Status: PositionStatusClosing})
 	r := f.run("", "positions", "close", "pos-1")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "Close requested for position pos-1", "now closing")

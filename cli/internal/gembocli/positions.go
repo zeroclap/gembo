@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 const positionsUsage = `Usage:
@@ -69,7 +67,7 @@ func (o *openFlags) register(fs *flag.FlagSet, forOpen bool) {
 	fs.StringVar(&o.symbol, "symbol", "", "the perpetual, like BTC/USDT:USDT (required)")
 	fs.StringVar(&o.long, "long", "", "the exchange to go long on (required)")
 	fs.StringVar(&o.short, "short", "", "the exchange to go short on (required)")
-	fs.StringVar(&o.sizeType, "size-type", string(domain.SizeTypeQuantity), "what -size is: quantity (base units) or price (money, floored to whole steps)")
+	fs.StringVar(&o.sizeType, "size-type", string(SizeTypeQuantity), "what -size is: quantity (base units) or price (money, floored to whole steps)")
 	fs.StringVar(&o.size, "size", "", "the total size (required)")
 	fs.StringVar(&o.portion, "portion", "", "the size of each step; empty sends it in one order")
 	fs.IntVar(&o.leverage, "leverage", 0, "leverage; 0 is the configured default")
@@ -104,8 +102,8 @@ func (o *openFlags) check(forOpen bool) error {
 		return usagef("-long and -short must be different exchanges")
 	case o.size == "":
 		return usagef("-size is required")
-	case o.sizeType != string(domain.SizeTypeQuantity) && o.sizeType != string(domain.SizeTypePrice):
-		return usagef("-size-type must be %s or %s", domain.SizeTypeQuantity, domain.SizeTypePrice)
+	case o.sizeType != string(SizeTypeQuantity) && o.sizeType != string(SizeTypePrice):
+		return usagef("-size-type must be %s or %s", SizeTypeQuantity, SizeTypePrice)
 	case o.leverage < 0:
 		return usagef("-leverage must not be negative")
 	case o.maxHold < 0:
@@ -435,7 +433,7 @@ func (a *app) open(ctx context.Context, args []string) error {
 	if a.asJSON {
 		return a.emit(map[string]any{"preflight": preRaw, "position": posRaw})
 	}
-	var p domain.Position
+	var p Position
 	if err := json.Unmarshal(posRaw, &p); err != nil {
 		return fmt.Errorf("read created position: %w", err)
 	}
@@ -444,10 +442,10 @@ func (a *app) open(ctx context.Context, args []string) error {
 	return nil
 }
 
-var knownStatuses = []domain.PositionStatus{
-	domain.PositionStatusPending, domain.PositionStatusOpening, domain.PositionStatusOpen,
-	domain.PositionStatusPartiallyOpen, domain.PositionStatusClosing, domain.PositionStatusClosed,
-	domain.PositionStatusFailed,
+var knownStatuses = []PositionStatus{
+	PositionStatusPending, PositionStatusOpening, PositionStatusOpen,
+	PositionStatusPartiallyOpen, PositionStatusClosing, PositionStatusClosed,
+	PositionStatusFailed,
 }
 
 func statusNames() string {
@@ -509,7 +507,7 @@ func (a *app) list(ctx context.Context, args []string) error {
 	if a.asJSON {
 		return a.emit(raw)
 	}
-	var ps []domain.Position
+	var ps []Position
 	if err := json.Unmarshal(raw, &ps); err != nil {
 		return fmt.Errorf("read positions: %w", err)
 	}
@@ -522,7 +520,7 @@ func (a *app) list(ctx context.Context, args []string) error {
 	tw.row("ID\tSTATUS\tCLOSING FOR\tTYPE\tSYMBOL\tLONG\tSHORT\tFILLED LONG/SHORT (BASE)\tCREATED")
 	for _, p := range ps {
 		closing := "-"
-		if p.Status == domain.PositionStatusClosing {
+		if p.Status == PositionStatusClosing {
 			closing = closingFor(p, now).String()
 		}
 		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s/%s\t%s", clean(p.ID), p.Status, closing, p.ArbitrageType,
@@ -567,11 +565,11 @@ func (a *app) show(ctx context.Context, args []string) error {
 	if a.asJSON {
 		return a.emit(map[string]any{"position": posRaw, "orders": ordersRaw})
 	}
-	var p domain.Position
+	var p Position
 	if err := json.Unmarshal(posRaw, &p); err != nil {
 		return fmt.Errorf("read position: %w", err)
 	}
-	var orders []domain.ExchangeOrder
+	var orders []ExchangeOrder
 	if err := json.Unmarshal(ordersRaw, &orders); err != nil {
 		return fmt.Errorf("read orders: %w", err)
 	}
@@ -582,10 +580,10 @@ func (a *app) show(ctx context.Context, args []string) error {
 }
 
 // renderPosition writes a position as of now, the API's time of reading it.
-func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.ExchangeOrder, now time.Time) {
+func renderPosition(out *bytes.Buffer, p Position, orders []ExchangeOrder, now time.Time) {
 	fmt.Fprintf(out, "Position %s\n", clean(p.ID))
 	status := string(p.Status)
-	if p.Status == domain.PositionStatusClosing {
+	if p.Status == PositionStatusClosing {
 		status = closingFor(p, now).describe(staleAfterDefault)
 	}
 	fmt.Fprintf(out, "  status      %s (%s arbitrage)\n", status, p.ArbitrageType)
@@ -612,15 +610,15 @@ func renderPosition(out *bytes.Buffer, p domain.Position, orders []domain.Exchan
 	fmt.Fprintf(out, "  funding     %s (total paid and received as the venues report it; not net of fees)\n", dec(p.TotalFundingPnL))
 	fmt.Fprintf(out, "  fees        long %s + %s, short %s + %s (entry + close, as the orders report them)\n",
 		dec(p.LongEntryFees), dec(p.LongCloseFees), dec(p.ShortEntryFees), dec(p.ShortCloseFees))
-	if p.ArbitrageType == domain.ArbitrageTypeSpread {
+	if p.ArbitrageType == ArbitrageTypeSpread {
 		fmt.Fprintf(out, "  spread      entry %s%%, target %s%%, stop-loss %s%%, max hold %ds\n",
 			dec(p.EntrySpreadPct), dec(p.TargetSpreadPct), dec(p.StopLossSpreadPct), p.MaxHoldDuration)
 	}
-	if p.StopReason != domain.StopReasonNone {
+	if p.StopReason != StopReasonNone {
 		fmt.Fprintf(out, "  stopped     %s\n", clean(string(p.StopReason)))
 	}
 	// A failed close closed nothing; the error line below says what happened.
-	if p.CloseReason != "" && p.CloseReason != domain.CloseReasonFailed {
+	if p.CloseReason != "" && p.CloseReason != CloseReasonFailed {
 		fmt.Fprintf(out, "  closed by   %s\n", clean(string(p.CloseReason)))
 	}
 	if p.ErrorMessage != "" {
@@ -662,7 +660,7 @@ func (a *app) closePosition(ctx context.Context, args []string) error {
 			return err
 		}
 	} else {
-		var p domain.Position
+		var p Position
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return fmt.Errorf("read position: %w", err)
 		}
@@ -686,7 +684,7 @@ func (a *app) requestClose(ctx context.Context, id string) (json.RawMessage, err
 
 // activeStatuses are the statuses of a position that still holds exposure or a
 // request for it.
-var activeStatuses = []domain.PositionStatus{
-	domain.PositionStatusPending, domain.PositionStatusOpening, domain.PositionStatusOpen,
-	domain.PositionStatusPartiallyOpen, domain.PositionStatusClosing,
+var activeStatuses = []PositionStatus{
+	PositionStatusPending, PositionStatusOpening, PositionStatusOpen,
+	PositionStatusPartiallyOpen, PositionStatusClosing,
 }

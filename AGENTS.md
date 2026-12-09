@@ -2,9 +2,10 @@
 
 ## Project overview
 
-Gembo is a cryptocurrency exchange monitoring platform. Monorepo with two components:
+Gembo is a cryptocurrency exchange monitoring platform. Monorepo with three components:
 
-- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator CLI tools `gembo`, `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, `delete-user`, and `ccxt-raw-positions`.
+- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator tools that need its internals: `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, `delete-user`, and `ccxt-raw-positions`.
+- **CLI** (`cli/`): Go module `github.com/zeroclap/gembo/cli`, the `gembo` operator command line (`cli/cmd/gembo`, logic in `cli/internal/gembocli`). A client of the API that links none of the backend's code (issue #114); it is also where the terminal app of #101 would go once that is unfrozen.
 - **Frontend** (`frontend/`): TypeScript, Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui v4. Dashboards for tickers and exchange data.
 
 Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only) and watches positions via WebSocket.
@@ -34,6 +35,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make arbitrage-worker` | Build arbitrage worker only |
 | `make position-manager` | Build position manager only |
 | `make test` | Run all Go tests (`go test ./...`) |
+| `make test-cli-contract` | Build the CLI (`../cli`) and run it against this backend's real API handlers (`TestGemboCLI...` in `internal/service/api`), never from the test cache. Part of `make test` too, but `go test` does not see a change that touches only `cli/`, so a cached result can predate it; CI runs this target (issue #114). Fails when `../cli` is missing |
 | `make test-integration` | Public API integration tests for every venue that has an `integration_test.go` (Bybit, Binance, Gate, OKX; `-tags integration`); needs direct REST and WebSocket access to the exchanges and non-US egress for Bybit and Binance; rewrites a venue's recorded fixtures only when all of that venue's tests pass. `INTEGRATION_EXCHANGES=gate` narrows it to one venue |
 | `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e (issue #7): starts Redis + collector + API with no credentials and checks what the API serves. Default `MODE=live` (non-US egress); `MODE=replay` uses the recorded fixtures. Needs `redis-server`. See `backend/cmd/e2e-public/README.md` |
 | `make e2e-public-replay-all` | Replay e2e for every venue that has a recording under `internal/exchanges/<venue>/testdata/fixtures` (what CI runs) |
@@ -56,7 +58,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make docker-build-e2e-private` / `docker-build-private-flatten` | Build the `e2e-private` image (every service, Redis and Postgres) and the `private-flatten` image (closes what the test accounts hold with nothing but their keys) |
 | `make docker-up` / `docker-down` | Full stack via docker-compose |
 
-The CLI tools `gembo`, `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, `delete-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except six. `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image; `private-reconnect-check` has `make private-reconnect-check`, the same, and no image. `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), the image solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. `private-smoke` has a container image (`make docker-build-private-smoke`) so that the private CI (`infra/ci-private/`, issue #72) can run it as one. `e2e-private` has `make e2e-private` and an image (`make docker-build-e2e-private`), and `private-flatten` an image (`make docker-build-private-flatten`), for the same job. None runs as a long-lived service.
+The operator tools `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `create-user`, `delete-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except six. (`gembo`, the operator CLI, is not one of them: it lives in `cli/`.) `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image; `private-reconnect-check` has `make private-reconnect-check`, the same, and no image. `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), the image solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. `private-smoke` has a container image (`make docker-build-private-smoke`) so that the private CI (`infra/ci-private/`, issue #72) can run it as one. `e2e-private` has `make e2e-private` and an image (`make docker-build-e2e-private`), and `private-flatten` an image (`make docker-build-private-flatten`), for the same job. None runs as a long-lived service.
 
 The replay collector that `make e2e-public MODE=replay` uses is built with the `e2ereplay` build tag (`internal/exchanges/replay_on.go`) and exists only as `bin/e2e/market-data-collector-replay`. No production build, `make build` target or Docker image may include it; do not add that tag anywhere else.
 
@@ -68,6 +70,16 @@ go test -run TestFunctionName ./internal/path/to/package/...
 go test -v -run TestFunctionName ./internal/path/to/package/...  # verbose
 go test -run TestSuite/TestCase ./internal/path/to/package/...   # subtests
 ```
+
+### CLI (run from `cli/`)
+
+| Command | Purpose |
+|---|---|
+| `make build` | Build `bin/gembo` |
+| `make test` / `vet` / `lint` / `tidy` | `go test`, `go vet`, golangci-lint (the version CI pins), `go mod tidy`; need no Redis, Postgres or network |
+| `make vulncheck` | govulncheck at the pin of `backend/Makefile` (change both together); exits non-zero on any reachable vulnerability. Required in CI |
+
+CI's `CLI (build, vet, test, tidy, lint)` job runs these. The job is skipped, which GitHub counts as passed, only for a pull request that changes nothing under `cli/` or `.github/`. The two sides do not trigger each other: a change under `cli/` alone does not run the backend jobs, and a change under `backend/` alone does not run the CLI job (its module requires none of the backend). The CLI is an interface to the API, so a contract it needs (a route, a field) is merged before the CLI that uses it, or in the same pull request; a pull request that changes `backend/` runs the backend job, whose contract tests run the CLI as it is in the checkout against the real handlers. The backend job also runs on every push to main, so a CLI change merged without its contract fails there, and not in its own pull request.
 
 ### Frontend (run from `frontend/`)
 
@@ -83,10 +95,10 @@ No test framework is configured in the frontend.
 
 ### Project layout
 
-- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `gembo/`, `exchange-probe/`, `e2e-public/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
+- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
 - `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
-- Module path: `github.com/zeroclap/gembo`
+- Module path: `github.com/zeroclap/gembo` (the backend's, whatever its directory). The CLI's is `github.com/zeroclap/gembo/cli`, a module of its own in `cli/`: `cmd/gembo/` and `internal/gembocli/`, with its own `go.mod`.
 
 ### Imports (strict ordering)
 
@@ -177,7 +189,7 @@ Every order carries a client order ID, and the order is stored with it before it
 
 ### Operator CLI
 
-`cmd/gembo` (logic in `internal/gembocli`, issue #71) is a thin client of the API: it has no database, Redis or venue access and sends no order itself, so what it causes passes the API and then the guard. Keep it that way: do not import `internal/exchanges`, `internal/store` or `internal/pkg/orderguard` into it (read the guard's JSON with local types), and add a command only with a test against the fake API in `internal/gembocli`. Its sign-in is `gembo auth login` (issue #108), which keeps the API's token per API address in a private file in the user's config directory, or for a script `GEMBO_TOKEN`. A password is never read from a flag or the environment, a token is sent only to the API it was issued by, and plain `http` is refused except to this machine. Only `cmd/gembo` imports a terminal library (to read the password without echo); `internal/gembocli` stays free of it. See `cmd/gembo/README.md`.
+`cli/cmd/gembo` (logic in `cli/internal/gembocli`, issues #71 and #114, a module of its own: `github.com/zeroclap/gembo/cli`) is a thin client of the API: it has no database, Redis or venue access and sends no order itself, so what it causes passes the API and then the guard. Keep it that way. Its `go.mod` requires nothing from the backend, and no `internal/exchanges`, `internal/store`, `internal/pkg/orderguard`, `internal/service`, CCXT, Redis or Postgres package is in `go list -deps` of the binary; `internal/gembocli/deps_test.go` checks both. It reads the API's replies into types of its own (`internal/gembocli/wire.go`), holding only the fields a command reads, as it reads the guard's JSON with local types; it does not import `internal/domain`. Add a field there with the JSON name and type the backend's `internal/domain` gives it, and a constant with the same value: the backend's `TestGemboCLIWireTypesMatchTheDomain` and `TestGemboCLIWireConstantsMatchTheDomain` (`internal/service/api/gembocli_wire_test.go`) compare them, and fail on a name, a type or a value that differs and on one that has no counterpart. Add a command only with a test against the fake API in `internal/gembocli`; one that reads a route the contract tests do not reach also gets one in `internal/service/api/gembocli_contract_test.go`, which runs the built binary against the real handlers (name it `TestGemboCLI...`, so that CI's uncached run picks it up). Its sign-in is `gembo auth login` (issue #108), which keeps the API's token per API address in a private file in the user's config directory, or for a script `GEMBO_TOKEN`. A password is never read from a flag or the environment, a token is sent only to the API it was issued by, and plain `http` is refused except to this machine. Only `cmd/gembo` imports a terminal library (to read the password without echo); `internal/gembocli` stays free of it. See `cli/cmd/gembo/README.md`.
 
 ### Interfaces & constructors
 
@@ -264,8 +276,8 @@ Flat config (`eslint.config.mjs`): `eslint-config-next/core-web-vitals` + `eslin
 
 ## Testing
 
-- Run `make test` from `backend/` and `npm run lint` from `frontend/` before committing
-- Run `make lint` and `make vet` for Go static analysis
+- Run `make test` from `backend/` and `cli/` and `npm run lint` from `frontend/` before committing (for a change to the API's replies, the CLI's or the contract tests, also `make test-cli-contract` from `backend/`)
+- Run `make lint` and `make vet` for Go static analysis, in each Go module you changed
 - **Add tests for any code you change**, even if not explicitly asked
 - All lints and tests must pass before a PR is mergeable
 

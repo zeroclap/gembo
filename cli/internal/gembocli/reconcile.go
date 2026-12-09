@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // How Gembo's P&L compares with what the venues' own ledgers say (issue #70).
@@ -21,7 +19,7 @@ import (
 
 // reconciledPart prints one comparison: Gembo's amount, the ledger's, and
 // whether they agree.
-func reconciledPart(p domain.ReconcilePart) string {
+func reconciledPart(p ReconcilePart) string {
 	verdict := "ok"
 	if !p.Within {
 		verdict = "OFF"
@@ -29,13 +27,13 @@ func reconciledPart(p domain.ReconcilePart) string {
 	return fmt.Sprintf("%s\t%s\t%s\t%s\t%s", p.Gembo, p.Ledger, p.Difference, p.Tolerance, verdict)
 }
 
-func verdictOf(s domain.ReconcileStatus) string {
+func verdictOf(s ReconcileStatus) string {
 	switch s {
-	case domain.ReconcileMatches:
+	case ReconcileMatches:
 		return "matches"
-	case domain.ReconcileDiffers:
+	case ReconcileDiffers:
 		return "DIFFERS"
-	case domain.ReconcileIncomplete:
+	case ReconcileIncomplete:
 		return "INCOMPLETE (no verdict can be given)"
 	}
 	return clean(string(s))
@@ -57,7 +55,7 @@ func (a *app) pnlReconcile(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var r domain.PositionReconciliation
+	var r PositionReconciliation
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return fmt.Errorf("read reconciliation: %w", err)
 	}
@@ -71,9 +69,9 @@ func (a *app) pnlReconcile(ctx context.Context, args []string) error {
 		a.write(out.Bytes())
 	}
 	switch r.Status {
-	case domain.ReconcileMatches:
+	case ReconcileMatches:
 		return nil
-	case domain.ReconcileDiffers:
+	case ReconcileDiffers:
 		a.eprintf("gembo: position %s differs from the venues' ledgers beyond the tolerance\n", clean(r.PositionID))
 	default:
 		a.eprintf("gembo: position %s cannot be compared with the venues' ledgers yet (%d issue(s))\n", clean(r.PositionID), len(r.Issues))
@@ -81,7 +79,7 @@ func (a *app) pnlReconcile(ctx context.Context, args []string) error {
 	return errReported
 }
 
-func renderPositionReconciliation(out *bytes.Buffer, r domain.PositionReconciliation, withEntries bool) {
+func renderPositionReconciliation(out *bytes.Buffer, r PositionReconciliation, withEntries bool) {
 	fmt.Fprintf(out, "Position %s against the venues' ledgers\n", clean(r.PositionID))
 	fmt.Fprintf(out, "  symbol      %s, settled in %s\n", clean(r.Symbol), orDash(r.Currency))
 	fmt.Fprintf(out, "  verdict     %s\n", verdictOf(r.Status))
@@ -117,7 +115,7 @@ func renderPositionReconciliation(out *bytes.Buffer, r domain.PositionReconcilia
 	fmt.Fprintf(out, "Computed %s\n", ts(r.ComputedAt))
 }
 
-func renderMatchedEntries(out *bytes.Buffer, entries []domain.MatchedEntry) {
+func renderMatchedEntries(out *bytes.Buffer, entries []MatchedEntry) {
 	if len(entries) == 0 {
 		return
 	}
@@ -164,7 +162,7 @@ func (a *app) pnlEquity(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var rep domain.LedgerReconciliation
+	var rep LedgerReconciliation
 	if err := json.Unmarshal(raw, &rep); err != nil {
 		return fmt.Errorf("read reconciliation: %w", err)
 	}
@@ -180,7 +178,7 @@ func (a *app) pnlEquity(ctx context.Context, args []string) error {
 
 	failing := rep.Differing + rep.Incomplete
 	for _, acc := range rep.Accounts {
-		if acc.Status != domain.ReconcileMatches {
+		if acc.Status != ReconcileMatches {
 			failing++
 		}
 	}
@@ -191,7 +189,7 @@ func (a *app) pnlEquity(ctx context.Context, args []string) error {
 	return nil
 }
 
-func renderLedgerReconciliation(out *bytes.Buffer, rep domain.LedgerReconciliation, withEntries bool) {
+func renderLedgerReconciliation(out *bytes.Buffer, rep LedgerReconciliation, withEntries bool) {
 	fmt.Fprintf(out, "Equity against P&L, from %s to %s (UTC days)\n", orDash(rep.From), orDash(rep.To))
 	if len(rep.Accounts) == 0 {
 		fmt.Fprintln(out, "No account traded or was recorded in the period.")
@@ -247,7 +245,7 @@ func renderLedgerReconciliation(out *bytes.Buffer, rep domain.LedgerReconciliati
 
 // equityCell is an amount of an account, or a dash for an account that was not
 // compared because it has no two snapshots.
-func equityCell(a domain.AccountReconciliation, d decimal.Decimal) string {
+func equityCell(a AccountReconciliation, d decimal.Decimal) string {
 	if a.From == nil || a.To == nil {
 		return "-"
 	}

@@ -25,7 +25,7 @@ held to the same startup checks as production and to the `ci` caps of
   in it. The run stores them through `POST /v1/account/credentials`, as an
   operator would, and they are encrypted in the throwaway database.
 - The run signs in as an operator it created (`users.can_resume` on, so that it
-  can clear the kill switch), and uses the same REST routes as `cmd/gembo`.
+  can clear the kill switch), and uses the same REST routes as `cli/cmd/gembo`.
 - Every read and every close the run makes at a venue itself uses a close-only
   order guard (`orderguard.NewCloseOnly`): it cannot open or increase exposure
   whatever it is asked.

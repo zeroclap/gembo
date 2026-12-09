@@ -1,10 +1,26 @@
 package api
 
-// The gembo operator CLI (issue #71, cmd/gembo) reads this API's replies with
-// types of its own, so that it links none of the API's code. Its own tests run
-// against a fake API written from reading these handlers. This test runs the
-// CLI against the real handlers instead, so that a change to a route, a field
-// or the envelope that the CLI reads fails here and not in front of an operator.
+// The gembo operator CLI (issue #71, cli/cmd/gembo) reads this API's replies
+// with types of its own, so that it links none of the API's code and lives in a
+// module of its own (issue #114). Its own tests run against a fake API written
+// from reading these handlers. These tests run the built CLI against the real
+// handlers instead, so that a change to a route, a field or the envelope that
+// the CLI reads fails here and not in front of an operator.
+//
+// The CLI is run as a program, the way an operator runs it, because the backend
+// cannot import it: the binary is built from the cli module once per test run
+// (see gemboBinary) and started with a clean environment of its own.
+//
+// These run with the backend, not with the CLI: the CLI is an interface to the
+// API, so a pull request that changes only cli/ does not run the backend job
+// (CI's path filter), and a contract the CLI needs is merged before the CLI
+// that uses it, or in the same pull request. The backend job runs on every
+// pull request that changes backend/ and on every push to main.
+//
+// go test does not look at files outside the backend module, so a result cached
+// before a change to cli/ would be reused, and the CLI as it is now would never
+// run against these handlers. Every test here is named TestGemboCLI..., and CI
+// runs that prefix with -count=1 (make test-cli-contract).
 
 import (
 	"bytes"
@@ -15,8 +31,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,10 +45,75 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
-	"github.com/zeroclap/gembo/internal/gembocli"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
+
+// gemboCLIModule is the CLI's module, beside the backend's.
+const gemboCLIModule = "../../../../cli"
+
+var gemboBuild struct {
+	once sync.Once
+	dir  string // holds the binary; removed by TestMain
+	path string
+	skip string // why the CLI is not there to be run
+	err  error
+}
+
+// TestMain removes the directory the CLI was built into.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if gemboBuild.dir != "" {
+		_ = os.RemoveAll(gemboBuild.dir)
+	}
+	os.Exit(code)
+}
+
+// gemboBinary builds cmd/gembo of the cli module, once, and returns its path. A
+// checkout without the cli module skips the tests that need it: the backend
+// does not depend on it. CI checks that it is there (make test-cli-contract).
+func gemboBinary(t *testing.T) string {
+	t.Helper()
+	gemboBuild.once.Do(func() {
+		module, err := filepath.Abs(gemboCLIModule)
+		if err != nil {
+			gemboBuild.err = err
+			return
+		}
+		if _, err := os.Stat(filepath.Join(module, "go.mod")); errors.Is(err, os.ErrNotExist) {
+			gemboBuild.skip = "there is no cli module at " + module
+			return
+		}
+		goTool, err := exec.LookPath("go")
+		if err != nil {
+			gemboBuild.err = errors.New("the go tool is not in PATH, so the CLI cannot be built: " + err.Error())
+			return
+		}
+		dir, err := os.MkdirTemp("", "gembo-cli-")
+		if err != nil {
+			gemboBuild.err = err
+			return
+		}
+		gemboBuild.dir = dir
+		bin := filepath.Join(dir, "gembo")
+		build := exec.Command(goTool, "build", "-trimpath", "-o", bin, "./cmd/gembo")
+		build.Dir = module
+		// No cgo and no workspace: what is built is what the cli module alone says.
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			gemboBuild.err = errors.New("build cli/cmd/gembo: " + err.Error() + "\n" + string(out))
+			return
+		}
+		gemboBuild.path = bin
+	})
+	if gemboBuild.skip != "" {
+		t.Skip(gemboBuild.skip)
+	}
+	if gemboBuild.err != nil {
+		t.Fatal(gemboBuild.err)
+	}
+	return gemboBuild.path
+}
 
 type cliRun struct {
 	code           int
@@ -44,14 +127,31 @@ func runGembo(t *testing.T, apiURL, stdin string, args ...string) cliRun {
 
 func runGemboWithToken(t *testing.T, apiURL, token, stdin string, args ...string) cliRun {
 	t.Helper()
-	env := map[string]string{"GEMBO_API_URL": apiURL, "GEMBO_TOKEN": token}
+	return runGemboWithEnv(t, map[string]string{"GEMBO_API_URL": apiURL, "GEMBO_TOKEN": token}, stdin, args...)
+}
+
+// runGemboWithEnv runs the built CLI with exactly the environment given: nothing
+// of the developer's own, such as a session kept by "gembo auth login" in their
+// home, reaches it.
+func runGemboWithEnv(t *testing.T, env map[string]string, stdin string, args ...string) cliRun {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, gemboBinary(t), args...)
+	cmd.Env = make([]string, 0, len(env))
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
 	var stdout, stderr bytes.Buffer
-	code := gembocli.Run(context.Background(), args, gembocli.Process{
-		Stdin:  strings.NewReader(stdin),
-		Stdout: &stdout,
-		Stderr: &stderr,
-		Getenv: func(k string) string { return env[k] },
-	})
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &stdout, &stderr
+	code := 0
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("run gembo %v: %v\nstderr:\n%s", args, err, stderr.String())
+		}
+		code = exit.ExitCode()
+	}
 	return cliRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
@@ -525,7 +625,7 @@ func TestGemboCLIResumeByAUserWhoMayNot(t *testing.T) {
 // "gembo auth" against the real login, the real token check and the real
 // account route, with no token in the environment: what the CLI keeps after a
 // sign-in is what the API accepts, and what it refuses it says so.
-func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
+func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	const email, password = "operator@example.test", "correct horse battery staple"
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	if err != nil {
@@ -549,13 +649,7 @@ func TestGemboAuthAgainstTheRealRoutes(t *testing.T) {
 	dir := t.TempDir()
 	cliAt := func(dir, stdin string, args ...string) cliRun {
 		t.Helper()
-		env := map[string]string{"GEMBO_API_URL": srv.URL, "GEMBO_CONFIG_DIR": dir}
-		var stdout, stderr bytes.Buffer
-		code := gembocli.Run(context.Background(), args, gembocli.Process{
-			Stdin: strings.NewReader(stdin), Stdout: &stdout, Stderr: &stderr,
-			Getenv: func(k string) string { return env[k] },
-		})
-		return cliRun{code: code, stdout: stdout.String(), stderr: stderr.String()}
+		return runGemboWithEnv(t, map[string]string{"GEMBO_API_URL": srv.URL, "GEMBO_CONFIG_DIR": dir}, stdin, args...)
 	}
 	cli := func(stdin string, args ...string) cliRun {
 		t.Helper()

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"time"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // A position stays closing when position-manager takes a close and does not
@@ -34,7 +32,7 @@ type closingAge struct {
 // marked closing, and not again until it has moved on. now is the API's clock,
 // so that a wrong one on the operator's machine cannot make an old close look
 // new.
-func closingFor(p domain.Position, now time.Time) closingAge {
+func closingFor(p Position, now time.Time) closingAge {
 	if p.UpdatedAt.IsZero() || now.IsZero() {
 		return closingAge{}
 	}
@@ -86,8 +84,8 @@ func (a *app) explainRefusedClose(ctx context.Context, id string, refusal error)
 	if err != nil {
 		return refusal
 	}
-	var p domain.Position
-	if json.Unmarshal(raw, &p) != nil || p.Status != domain.PositionStatusClosing {
+	var p Position
+	if json.Unmarshal(raw, &p) != nil || p.Status != PositionStatusClosing {
 		return refusal
 	}
 	age := closingFor(p, now)
