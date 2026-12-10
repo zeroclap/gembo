@@ -92,7 +92,9 @@ func (a *app) readGuard(ctx context.Context) (guardState, json.RawMessage, error
 }
 
 func (a *app) guard(ctx context.Context, args []string) error {
-	fs := a.flags("guard", "gembo guard", "Show whether position-manager takes requests now, then the order guard: its mode,\nthe kill switch, the caps and how much of them is in use. The mode and caps are what\nposition-manager enforces, as it published them when it started.\n")
+	var w watchFlags
+	fs := a.flags("guard", "gembo guard [-watch] [-interval 2s]", "Show whether position-manager takes requests now, then the order guard: its mode,\nthe kill switch, the caps and how much of them is in use. The mode and caps are what\nposition-manager enforces, as it published them when it started.\n"+watchDescription)
+	w.register(fs)
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -100,17 +102,18 @@ func (a *app) guard(ctx context.Context, args []string) error {
 	if len(rest) > 0 {
 		return usagef("guard takes no arguments, not %q", rest[0])
 	}
-	g, raw, err := a.readGuard(ctx)
-	if err != nil {
+	if err := w.check(fs); err != nil {
 		return err
 	}
-	if a.asJSON {
-		return a.emit(raw)
-	}
-	var out bytes.Buffer
-	g.render(&out)
-	a.write(out.Bytes())
-	return nil
+	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
+		g, raw, err := a.readGuard(ctx)
+		if err != nil {
+			return reading{}, err
+		}
+		var out bytes.Buffer
+		g.render(&out)
+		return reading{text: out.Bytes(), data: raw}, nil
+	})
 }
 
 func (g guardState) render(out *bytes.Buffer) {

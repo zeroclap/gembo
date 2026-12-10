@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -65,6 +64,7 @@ Every row ends with the positions open command that enters it.
   next payment   the funding that falls due next, in percent of the size
 
 A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
+` + watchDescription + `-short keeps a watched list to one screen.
 `
 
 const spreadDescription = `List the price-spread opportunities Gembo has computed: buy (go long) on the
@@ -83,6 +83,7 @@ one without is a funding position.
   net spread   spread less fees
 
 A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
+` + watchDescription + `-short keeps a watched list to one screen.
 `
 
 // opportunityFilter is what the operator asked to see. The API takes no query
@@ -201,6 +202,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	var f opportunityFilter
 	var short bool
 	var limit int
+	var w watchFlags
 	var minAPR, minNetAPR, minSpread, minNetSpread string
 	description := fundingDescription
 	if kind == kindSpread {
@@ -212,6 +214,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	fs.DurationVar(&f.maxAge, "max-age", 0, "hide a row whose older quote is older than this, like 10s; 0 hides none")
 	fs.IntVar(&limit, "limit", defaultOpportunityLimit, "show at most this many rows; 0 shows all (with -json, every row unless -limit is given)")
 	fs.BoolVar(&short, "short", false, "one line per row, without the legs")
+	w.register(fs)
 	if kind == kindFunding {
 		fs.BoolVar(&f.recommended, "recommended", false, "only rows the API recommends: a positive net funding rate and a non-negative open spread")
 		fs.StringVar(&minAPR, "min-apr", "", "only rows with at least this APR, in percent")
@@ -227,8 +230,10 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	if len(rest) > 0 {
 		return usagef("opportunities %s takes flags only, not %q", kind, rest[0])
 	}
-	limitSet := false
-	fs.Visit(func(fl *flag.Flag) { limitSet = limitSet || fl.Name == "limit" })
+	if err := w.check(fs); err != nil {
+		return err
+	}
+	limitSet := flagSet(fs, "limit")
 	if limit < 0 {
 		return usagef("-limit must not be negative")
 	}
@@ -250,20 +255,34 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 		*n.into = d
 	}
 
+	view := opportunityView{short: short, limit: limit, limitSet: limitSet}
+	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
+		return a.readOpportunities(ctx, kind, f, view)
+	})
+}
+
+// opportunityView is how much of the rows that pass the filter is shown.
+type opportunityView struct {
+	short    bool
+	limit    int
+	limitSet bool
+}
+
+func (a *app) readOpportunities(ctx context.Context, kind string, f opportunityFilter, view opportunityView) (reading, error) {
 	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/arbitrage/"+kind, nil, nil)
 	if err != nil {
-		return err
+		return reading{}, err
 	}
 	var rawRows []json.RawMessage
 	if err := json.Unmarshal(raw, &rawRows); err != nil {
-		return fmt.Errorf("read %s opportunities: %w", kind, err)
+		return reading{}, fmt.Errorf("read %s opportunities: %w", kind, err)
 	}
 	var all, matching []opportunityRow
 	malformed := 0
 	for _, rr := range rawRows {
 		var arb Arbitrage
 		if err := json.Unmarshal(rr, &arb); err != nil {
-			return fmt.Errorf("read %s opportunities: %w", kind, err)
+			return reading{}, fmt.Errorf("read %s opportunities: %w", kind, err)
 		}
 		// A row without the body of its kind has nothing to show, and is not
 		// shown as zeros.
@@ -280,24 +299,20 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	shown := matching
 	// The default cut-off is for a screen. A script that reads -json gets every
 	// row, unless it asked for fewer.
-	if limit > 0 && (!a.asJSON || limitSet) && len(shown) > limit {
-		shown = shown[:limit]
+	if view.limit > 0 && (!a.asJSON || view.limitSet) && len(shown) > view.limit {
+		shown = shown[:view.limit]
 	}
-	if a.asJSON {
-		kept := make([]json.RawMessage, len(shown))
-		for i, r := range shown {
-			kept[i] = r.raw
-		}
-		out, err := json.Marshal(kept)
-		if err != nil {
-			return fmt.Errorf("encode output: %w", err)
-		}
-		return a.emit(json.RawMessage(out))
+	kept := make([]json.RawMessage, len(shown))
+	for i, r := range shown {
+		kept[i] = r.raw
+	}
+	data, err := json.Marshal(kept)
+	if err != nil {
+		return reading{}, fmt.Errorf("encode output: %w", err)
 	}
 	var out bytes.Buffer
-	a.renderOpportunities(&out, kind, shown, len(matching), len(all), malformed, now, short)
-	a.write(out.Bytes())
-	return nil
+	a.renderOpportunities(&out, kind, shown, len(matching), len(all), malformed, now, view.short)
+	return reading{text: out.Bytes(), data: data}, nil
 }
 
 func (a *app) renderOpportunities(out *bytes.Buffer, kind string, shown []opportunityRow, matching, all, malformed int, now time.Time, short bool) {

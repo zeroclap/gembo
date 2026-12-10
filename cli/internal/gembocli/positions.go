@@ -523,15 +523,20 @@ func parseStatuses(list string) ([]string, error) {
 
 func (a *app) list(ctx context.Context, args []string) error {
 	var status, symbol string
-	fs := a.flags("positions list", "gembo positions list [flags]", "List positions, newest first as the API returns them.\n")
+	var w watchFlags
+	fs := a.flags("positions list", "gembo positions list [flags]", "List positions, newest first as the API returns them.\n"+watchDescription)
 	fs.StringVar(&status, "status", "", "only these statuses, comma separated: "+statusNames())
 	fs.StringVar(&symbol, "symbol", "", "only this symbol")
+	w.register(fs)
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(rest) > 0 {
 		return usagef("positions list takes flags only, not %q", rest[0])
+	}
+	if err := w.check(fs); err != nil {
+		return err
 	}
 	statuses, err := parseStatuses(status)
 	if err != nil {
@@ -544,23 +549,33 @@ func (a *app) list(ctx context.Context, args []string) error {
 	if symbol != "" {
 		query.Set("symbol", symbol)
 	}
+	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
+		return a.readPositions(ctx, query)
+	})
+}
+
+func (a *app) readPositions(ctx context.Context, query url.Values) (reading, error) {
 	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/positions", query, nil)
 	if err != nil {
-		return err
-	}
-	if a.asJSON {
-		return a.emit(raw)
+		return reading{}, err
 	}
 	var ps []Position
 	if err := json.Unmarshal(raw, &ps); err != nil {
-		return fmt.Errorf("read positions: %w", err)
-	}
-	if len(ps) == 0 {
-		a.println("no positions")
-		return nil
+		return reading{}, fmt.Errorf("read positions: %w", err)
 	}
 	var out bytes.Buffer
-	tw := newTable(&out)
+	renderPositions(&out, ps, now)
+	return reading{text: out.Bytes(), data: raw}, nil
+}
+
+// renderPositions writes a list of positions as of now, the API's time of
+// reading it.
+func renderPositions(out *bytes.Buffer, ps []Position, now time.Time) {
+	if len(ps) == 0 {
+		fmt.Fprintln(out, "no positions")
+		return
+	}
+	tw := newTable(out)
 	tw.row("ID\tSTATUS\tCLOSING FOR\tTYPE\tSYMBOL\tLONG\tSHORT\tFILLED LONG/SHORT (BASE)\tCREATED")
 	for _, p := range ps {
 		closing := "-"
@@ -572,8 +587,6 @@ func (a *app) list(ctx context.Context, args []string) error {
 			p.LongFilledBaseQty, p.ShortFilledBaseQty, ts(p.CreatedAt))
 	}
 	tw.flush()
-	a.write(out.Bytes())
-	return nil
 }
 
 // oneID reads the position ID argument of show, close and wait.
@@ -589,38 +602,52 @@ func positionPath(id string, suffix string) string {
 }
 
 func (a *app) show(ctx context.Context, args []string) error {
-	fs := a.flags("positions show", "gembo positions show ID", "Show one position and its orders: what Gembo has stored about it.\n")
+	var w watchFlags
+	fs := a.flags("positions show", "gembo positions show [-watch] [-interval 2s] ID",
+		"Show one position and its orders: what Gembo has stored about it.\n"+watchDescription)
+	w.register(fs)
 	rest, err := a.parse(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := w.check(fs); err != nil {
 		return err
 	}
 	id, err := oneID("positions show", rest)
 	if err != nil {
 		return err
 	}
+	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
+		return a.readPosition(ctx, id)
+	})
+}
+
+// readPosition reads a position and its orders. Both are read, or neither is
+// shown.
+func (a *app) readPosition(ctx context.Context, id string) (reading, error) {
 	posRaw, now, err := a.callAt(ctx, http.MethodGet, positionPath(id, ""), nil, nil)
 	if err != nil {
-		return err
+		return reading{}, err
 	}
 	ordersRaw, err := a.call(ctx, http.MethodGet, positionPath(id, "/orders"), nil, nil)
 	if err != nil {
-		return fmt.Errorf("list orders: %w", err)
-	}
-	if a.asJSON {
-		return a.emit(map[string]any{"position": posRaw, "orders": ordersRaw})
+		return reading{}, fmt.Errorf("list orders: %w", err)
 	}
 	var p Position
 	if err := json.Unmarshal(posRaw, &p); err != nil {
-		return fmt.Errorf("read position: %w", err)
+		return reading{}, fmt.Errorf("read position: %w", err)
 	}
 	var orders []ExchangeOrder
 	if err := json.Unmarshal(ordersRaw, &orders); err != nil {
-		return fmt.Errorf("read orders: %w", err)
+		return reading{}, fmt.Errorf("read orders: %w", err)
+	}
+	data, err := json.Marshal(map[string]any{"position": posRaw, "orders": ordersRaw})
+	if err != nil {
+		return reading{}, fmt.Errorf("encode output: %w", err)
 	}
 	var out bytes.Buffer
 	renderPosition(&out, p, orders, now)
-	a.write(out.Bytes())
-	return nil
+	return reading{text: out.Bytes(), data: data}, nil
 }
 
 // renderPosition writes a position as of now, the API's time of reading it.
