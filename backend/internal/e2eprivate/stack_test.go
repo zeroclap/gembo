@@ -1,6 +1,8 @@
 package e2eprivate
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -65,5 +67,17 @@ func TestStartStackRefusesWhatIsMissingBeforeStartingAnything(t *testing.T) {
 	}
 	if _, err := StartStack(t.Context(), StackConfig{BinDir: t.TempDir(), ConfigPath: "x"}); err == nil {
 		t.Error("a stack with no exchanges started")
+	}
+
+	// Every service is there and gembo is not.
+	dir := t.TempDir()
+	for _, b := range []string{binAPI, binMarket, binAccount, binWorker, binPositions} {
+		if err := os.WriteFile(filepath.Join(dir, b), nil, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := StartStack(t.Context(), StackConfig{BinDir: dir, ConfigPath: "x", Exchanges: []string{"bybit"}})
+	if err == nil || !strings.Contains(err.Error(), "binary gembo") {
+		t.Errorf("a stack without gembo: got %v, want an error that names it", err)
 	}
 }

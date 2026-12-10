@@ -3,9 +3,11 @@
 //
 // It starts Redis, Postgres, both collectors, the API, the worker and the
 // position-manager under the ci profile, picks the cheapest markets that pass
-// the owner's rules, and then opens, watches and closes positions through the
-// API. It checks what the API, the database and each venue say, and it ends with
-// every account flat, also when a step failed or the run's own deadline came.
+// the owner's rules, and then opens, watches and closes positions with the gembo
+// CLI, reading what it prints as a script would (issue #119; see Gembo, and API
+// for what the CLI cannot do). It checks that against what each venue says, and
+// it ends with every account flat, also when a step failed or the run's own
+// deadline came.
 //
 // What it spends is what the order guard's ci caps allow and what its
 // orders cost in fees: the run adds no limit of its own and keeps no account of

@@ -196,6 +196,7 @@ e2e-private-build:
 	@for svc in api market-data-collector account-data-collector arbitrage-worker position-manager; do \
 		go build -trimpath -ldflags="-s -w" -o $(E2E_PRIVATE_BIN)/$$svc ./cmd/$$svc || exit 1; \
 	done
+	go build -C ../cli -trimpath -ldflags="-s -w" -o $(abspath $(E2E_PRIVATE_BIN))/gembo ./cmd/gembo
 	go build -trimpath -ldflags="-s -w -X main.commit=$(COMMIT)" -o $(BIN_DIR)/e2e-private ./cmd/e2e-private
 
 e2e-private: e2e-private-build
@@ -223,7 +224,7 @@ docker-build-private-smoke:
 # The private e2e (issue #74, see cmd/e2e-private/README.md) and the command that
 # closes what the CI test accounts hold. Not part of docker-build/docker-up.
 docker-build-e2e-private:
-	docker build --platform=linux/amd64 -f deployments/Dockerfile --target e2e-private --build-arg COMMIT=$(COMMIT) -t gembo-e2e-private:latest .
+	docker build --platform=linux/amd64 -f deployments/Dockerfile --target e2e-private --build-context cli=../cli --build-arg COMMIT=$(COMMIT) -t gembo-e2e-private:latest .
 
 docker-build-private-flatten:
 	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-flatten -t gembo-private-flatten:latest .

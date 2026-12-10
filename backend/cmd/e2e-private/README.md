@@ -3,8 +3,9 @@
 The private end-to-end run (issue #74, part of #64): the whole path an operator
 uses, on the CI test accounts, **with real orders**. It starts every service,
 picks the cheapest markets that pass the owner's rules, opens and closes
-positions through the API, and checks what the API, the database and each venue
-say. Whatever happens, it ends with every account flat.
+positions with the `gembo` CLI as a script would (issue #119), and checks what
+`gembo` prints against what each venue says. Whatever happens, it ends with every
+account flat.
 
 Nothing runs it for you. No schedule and no push trigger starts it; the owner
 runs it, or starts the private CI job (`infra/ci-private/`) on demand: see
@@ -22,10 +23,13 @@ held to the same startup checks as production and to the `ci` caps of
 - Redis and Postgres are throwaway and bound to loopback. With `-postgres-url` the
   run creates and drops a database on a server you name instead of starting one.
 - The processes get a clean environment: the keys of the test accounts are **not**
-  in it. The run stores them through `POST /v1/account/credentials`, as an
-  operator would, and they are encrypted in the throwaway database.
+  in it. The run stores them with `gembo credentials add`, as an operator would,
+  and they are encrypted in the throwaway database.
 - The run signs in as an operator it created (`users.can_resume` on, so that it
-  can clear the kill switch), and uses the same REST routes as `cli/cmd/gembo`.
+  can clear the kill switch) and drives `gembo` as a script does: `-api` names the
+  stack's API, every command takes `-json`, and the password and the keys go in on
+  stdin. `GEMBO_CONFIG_DIR`, a directory that goes away with the run, is `gembo`'s
+  whole environment, so no test account's key reaches it that way.
 - Every read and every close the run makes at a venue itself uses a close-only
   order guard (`orderguard.NewCloseOnly`): it cannot open or increase exposure
   whatever it is asked.
@@ -41,9 +45,11 @@ e2e-private [-suites all|open_close,auto_paths,negative,funding]
             [-postgres-url URL | -postgres-bin DIR]
 ```
 
-From `backend/`: `make e2e-private` builds the five services and the command and
-runs it; `E2E_PRIVATE_ARGS="-suites open_close -pairs one"` narrows it. The image
-is `make docker-build-e2e-private`.
+From `backend/`: `make e2e-private` builds the five services, `gembo` (from
+`../cli`) and the command and runs it;
+`E2E_PRIVATE_ARGS="-suites open_close -pairs one"` narrows it. The image is
+`make docker-build-e2e-private`, which gives Docker `../cli` as a second build
+context. `-bin-dir` holds the five services and `gembo`.
 
 Keys come from the environment, the variables `private-smoke` reads
 (`CI_<VENUE>_API_KEY`, `_API_SECRET`, and `_API_PASSPHRASE` for OKX). Only the CI
@@ -89,17 +95,58 @@ result and what to do on `NOT FLAT`. The job has an hour, 4 vCPU and 4 GiB; a
 run's own deadline (33 minutes for the default run, 38 with `funding` named) and
 its cleanup (3 minutes) end well inside the hour.
 
+## What goes through gembo
+
+Everything the run asks of Gembo it asks with the binary, and reads its JSON and
+its exit status. A command that exits non-zero, prints something else than it
+should, or says something its exit status contradicts fails the step, and is not
+tried again. (`pnl` and `positions preflight` exit 1 to answer "no"; the run
+reads that answer.) When the API refuses a request, `gembo -json` prints the
+error with the API's code, which is how the run knows to ask again on
+`spread_threshold_met`.
+
+| The run | Command |
+|---|---|
+| waits for the API to be up | `gembo health` |
+| signs in | `gembo auth login -password-stdin` |
+| stores the venue keys | `gembo credentials add -secrets-stdin` |
+| reads the market data it picks the markets from | `gembo markets`, `gembo tickers`, `gembo funding-rates` |
+| reads the order guard | `gembo guard` |
+| checks that a size can be opened | `gembo positions preflight` |
+| opens a position | `gembo positions open -yes` |
+| waits for it to be open, closed or, when refused, failed | `gembo positions wait -for` |
+| reads it and its orders | `gembo positions show` |
+| finds it among the open or closed ones | `gembo positions list -status` |
+| reads its funding payments (`funding` suite) | `gembo positions funding` |
+| closes it | `gembo positions close` |
+| sets and clears the kill switch | `gembo halt`, `gembo resume` |
+| reads the P&L and the ledger verdict | `gembo pnl show`, `gembo pnl reconcile` |
+| compares each account's equity | `gembo pnl equity` |
+
+The run exercises no other command, such as `flatten`, `pnl summary` or `pnl
+recompute`.
+
+### What does not go through gembo, on purpose
+
+- **One open under the kill switch, sent straight to the API.** `gembo` refuses
+  such an open itself. The run checks that, and then sends one past it to check
+  that `position-manager` refuses it too.
+- **The [cleanup](#failure-and-cleanup)**, which must not depend on a program the
+  run is testing. It has a sign-in of its own for that.
+- **Reading and closing at a venue** with the account's own key, reading order
+  books there, and restarting `position-manager`.
+
 ## Suites
 
 All checks read what the venue says, with the account's own key, not only what
-Gembo's records say.
+`gembo` prints or Gembo's records say.
 
 **`open_close`**: for every chosen pair, one funding and one spread position.
-Preflight agrees that the size can be opened. Open through the API; the position
-becomes `open`; each venue holds its leg (the long on the long venue, the short on
-the short one, the size that was sent); the API's orders have the venue's own
-order IDs and are `filled`. Close through the API; the position is `closed` with
-reason `normal`; both accounts are flat; the close orders are recorded.
+Preflight agrees that the size can be opened. Open; the position becomes `open`
+and is listed as such; each venue holds its leg (the long on the long venue, the
+short on the short one, the size that was sent); its orders have the venue's own
+order IDs and are `filled`. Close; the position is `closed` with reason `normal`;
+both accounts are flat; the close orders are recorded; it is listed as closed.
 
 **`auto_paths`**: on the cheapest pair.
 - The reactor: one leg is closed **at the venue**, past Gembo, and position-manager
@@ -112,9 +159,10 @@ reason `normal`; both accounts are flat; the close orders are recorded.
   tested**, and that is a skip.
 
 **`negative`**: on the cheapest pair, each refused with nothing reaching a venue.
-An order three times the size (over the order cap); an open under the kill
-switch; any open with `position-manager` restarted in `dry_run`. It also checks
-that a **close** goes through under the kill switch. The kill switch is cleared
+An order three times the size (over the order cap); an open under the kill switch,
+which `gembo` will not ask for and `position-manager` refuses when asked past it;
+any open with `position-manager` restarted in `dry_run`. It also checks that a
+**close** goes through under the kill switch. The kill switch is cleared
 again, and the mode put back to `live`, whatever happens.
 
 **`funding`**: holds a funding position through a settlement. It needs a market
@@ -165,7 +213,8 @@ the run's deadline or an interrupt (Ctrl-C):
 2. the kill switch of the stack under test is set, so that no automatic path can
    open exposure while the accounts are flattened (a close is never held back by
    it, and the stack goes away with the run);
-3. each position of the run that is still open is closed through the API;
+3. each position that is still open is closed through the API, not with `gembo`.
+   This includes one whose open `gembo` reported as failed;
 4. every account is read at the venue and, if it holds anything, flattened with
    reduce-only orders that need neither the API nor the database, and read again.
    This works whether or not the API could be reached.
@@ -198,20 +247,24 @@ FAIL
 Verified, with no key and no order:
 
 - the suites, selection, cleanup and exit paths, against fakes that play the API,
-  the venues and the clock and break one thing at a time (`internal/e2eprivate`'s
-  tests, under the race detector);
+  `gembo`, the venues and the clock and break one thing at a time
+  (`internal/e2eprivate`'s tests, under the race detector);
+- that the run's driver and the built `gembo` agree on flags, exit statuses and
+  JSON, against the API's real handlers (`TestGemboCLIDriverOfTheE2E...` in
+  `internal/service/api`);
 - the venues' **public** order book calls, live (`make test-integration`);
 - that the real stack starts under the `ci` profile in the `e2e-private` image:
-  Redis, Postgres, all five services, the operator signing in, position-manager in
-  `live` with every automatic path on and the `ci` order cap, the kill switch set
-  and cleared, and a restart into `dry_run` (`TestStackStartsUnderTheCIProfile`,
-  build tag `e2e`; set `E2E_PRIVATE_BIN` to the directory of the built binaries).
+  Redis, Postgres, all five services, `gembo` finding the API healthy, signing in
+  and reading the market data, position-manager in `live` with every automatic
+  path on and the `ci` order cap, the kill switch set and cleared, and a restart
+  into `dry_run` (`TestStackStartsUnderTheCIProfile`, build tag `e2e`; set
+  `E2E_PRIVATE_BIN` to the directory of the built binaries).
 
-Not verified: no order has been sent and no private key has been used by this
-code. The first real run will show what the fakes could not: how long each venue
-takes to list a fill, a position and a ledger row, whether the timeouts in
-`DefaultTiming()` are right, and whether the account collector sees a leg closed
-at the venue in time for the reactor test.
+Not verified: no order has been sent and no private key has been used since the
+run drives `gembo` (issue #119). A real run will show what the fakes could not:
+how long each venue takes to list a fill, a position and a ledger row, whether
+the timeouts in `DefaultTiming()` are right, and whether the account collector
+sees a leg closed at the venue in time for the reactor test.
 
 The private CI job (`infra/ci-private/`) can run this image: `ci-private.yml` takes
 `image: e2e-private` and the run flags as inputs, and the job has the time, the

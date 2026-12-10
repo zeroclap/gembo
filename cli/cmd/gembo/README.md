@@ -208,7 +208,7 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
 | `positions funding ID` | Each funding payment recorded for a position (`GET /v1/positions/{id}/funding`): when, leg, exchange, rate and amount, and the sums ([Funding payments](#funding-payments)). |
-| `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` with `-for open`. Sends nothing. |
+| `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` or `failed` with `-for`. Sends nothing. |
 | `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
 | `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in USDT, to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
@@ -688,10 +688,15 @@ gembo flatten -wait 5m
 `positions wait` reads the position every second until it has the status, and
 exits 0. It exits 1 when `-timeout` is up (the `-timeout` before the command is
 for a single request), and at once when the position will not get there by
-itself: it `failed`; or, waiting for `closed`, it is still held after a close
-that was not sent or failed; or, waiting for `open`, it is anything but
-`pending`, `opening` or a whole `open`. A read that fails for a passing reason,
-such as an API restart, is tried again.
+itself: waiting for `closed`, it `failed`, or it is still held after a close
+that was not sent or failed; waiting for `open`, it is anything but `pending`,
+`opening` or a whole `open`; waiting for `failed`, it is anything but `pending`,
+`opening` or `failed`. A read that fails for a passing reason, such as an API
+restart, is tried again.
+
+`-for failed` is for an open that is expected to be refused, as a test of the
+order guard's rules: `positions wait -for failed ID` exits 0 once
+`position-manager` has failed it, and the position says why.
 
 `flatten -wait` waits in the same way for the closes it asked for and the ones
 already under way, and reports each as `closed` or `not closed`. It does not
@@ -772,6 +777,25 @@ API answers with no content: `{"position_id": ..., "deleted": true}` and
 `-json` without `-yes`, because there is no room for the question. Prompts and
 errors go to stderr. Text from the API, a venue or an operator is printed with
 control characters replaced by `?`.
+
+With `-json` a command that fails before it has printed anything also says why on
+stdout, so that a script need not read stderr:
+
+```json
+{
+  "error": {
+    "message": "target_spread_pct is already met",
+    "code": "spread_threshold_met",
+    "status": 400
+  }
+}
+```
+
+When the API answered with an error, this is that error: its `message`, `code`
+and `details`, and the HTTP `status`. Otherwise (the API could not be reached, or
+nobody is signed in) there is only a `message`, what stderr says. A command that
+has printed its answer and exits 1, such as `positions preflight` that cannot
+open, prints no second document, and neither does a wrong command line (exit 2).
 
 `positions open -json -yes` prints `{"preflight": ..., "opportunity": ...,
 "position": ...}`, where `opportunity` is the one that was read, or `null` when

@@ -22,7 +22,7 @@ const positionsUsage = `Usage:
   gembo positions show ID             one position and its orders
   gembo positions funding ID          each funding payment of a position, with the sums
   gembo positions close ID            ask position-manager to close a position
-  gembo positions wait ID             wait until a position is closed, or open
+  gembo positions wait ID             wait until a position is closed, open or failed
   gembo positions increase ID QTY     ask for both legs to grow by QTY, in the base asset
   gembo positions reduce ID QTY       ask for both legs to shrink by QTY
   gembo positions add-margin -leg long|short ID AMOUNT

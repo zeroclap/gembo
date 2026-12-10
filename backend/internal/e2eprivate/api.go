@@ -12,16 +12,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
-	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
-// HTTPAPI is the API under test, reached over HTTP with a token that a sign-in
-// gave. It is the client of the e2e and nothing else: it holds no database, Redis
-// or venue access.
+// HTTPAPI is the API under test, called directly over HTTP, for the little the
+// run does not do with gembo (see API). It signs in by itself, so that the
+// cleanup needs nothing of gembo. It holds no database, Redis or venue access.
 type HTTPAPI struct {
 	base  string
 	token string
@@ -110,44 +108,12 @@ func (c *HTTPAPI) SignIn(ctx context.Context, email, password string) error {
 	return nil
 }
 
-// Health reports whether the API answers its health route.
-func (c *HTTPAPI) Health(ctx context.Context) error {
-	var out struct {
-		Status string `json:"status"`
-	}
-	if err := c.do(ctx, http.MethodGet, "/v1/health", nil, &out); err != nil {
-		return err
-	}
-	if out.Status != "ok" {
-		return fmt.Errorf("health is %q", out.Status)
-	}
-	return nil
-}
-
-// AddCredential stores a venue's key through the API, as an operator does, and
-// remembers its ID. The API encrypts it; this client never sees it again.
-func (c *HTTPAPI) AddCredential(ctx context.Context, cred domain.ExchangeCredential) error {
-	var out struct {
-		ID string `json:"id"`
-	}
-	err := c.do(ctx, http.MethodPost, "/v1/account/credentials", map[string]any{
-		"exchange_id": cred.ExchangeID, "title": "e2e-private " + cred.ExchangeID,
-		"api_key": cred.APIKey, "api_secret": cred.APISecret, "passphrase": cred.Passphrase,
-		"is_default": true,
-	}, &out)
-	if err != nil {
-		return fmt.Errorf("store the %s credential: %w", cred.ExchangeID, err)
-	}
-	if out.ID == "" {
-		return fmt.Errorf("store the %s credential: the API gave no ID", cred.ExchangeID)
-	}
-	c.creds[cred.ExchangeID] = out.ID
-	return nil
-}
+// UseCredential names the stored credential that Create trades a venue with.
+func (c *HTTPAPI) UseCredential(venue, id string) { c.creds[venue] = id }
 
 // ---- API ---------------------------------------------------------------------
 
-// openBody is the request body of a position, and of its preflight.
+// openBody is the request body of a position.
 func (c *HTTPAPI) openBody(req OpenRequest) (map[string]any, error) {
 	long, short := c.creds[req.Long], c.creds[req.Short]
 	if long == "" || short == "" {
@@ -169,28 +135,6 @@ func (c *HTTPAPI) openBody(req OpenRequest) (map[string]any, error) {
 		body["max_hold_duration"] = int64(req.MaxHold / time.Second)
 	}
 	return body, nil
-}
-
-func (c *HTTPAPI) Preflight(ctx context.Context, req OpenRequest) (Preflight, error) {
-	body, err := c.openBody(req)
-	if err != nil {
-		return Preflight{}, err
-	}
-	var out struct {
-		CanOpen bool `json:"can_open"`
-		Errors  []struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := c.do(ctx, http.MethodPost, "/v1/positions/preflight-open", body, &out); err != nil {
-		return Preflight{}, err
-	}
-	pf := Preflight{CanOpen: out.CanOpen}
-	for _, e := range out.Errors {
-		pf.Problems = append(pf.Problems, e.Code+": "+e.Message)
-	}
-	return pf, nil
 }
 
 func (c *HTTPAPI) Create(ctx context.Context, req OpenRequest) (domain.Position, error) {
@@ -223,93 +167,32 @@ func (c *HTTPAPI) Close(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/v1/positions/"+url.PathEscape(id)+"/close", nil, nil)
 }
 
-func (c *HTTPAPI) Orders(ctx context.Context, id string) ([]domain.ExchangeOrder, error) {
-	var out []domain.ExchangeOrder
-	err := c.do(ctx, http.MethodGet, "/v1/positions/"+url.PathEscape(id)+"/orders", nil, &out)
-	return out, err
-}
-
-func (c *HTTPAPI) Funding(ctx context.Context, id string) ([]domain.FundingPayment, error) {
-	var out []domain.FundingPayment
-	err := c.do(ctx, http.MethodGet, "/v1/positions/"+url.PathEscape(id)+"/funding", nil, &out)
-	return out, err
-}
-
-func (c *HTTPAPI) PnL(ctx context.Context, id string) (domain.PositionPnL, error) {
-	var out domain.PositionPnL
-	err := c.do(ctx, http.MethodGet, "/v1/positions/"+url.PathEscape(id)+"/pnl", nil, &out)
-	return out, err
-}
-
-func (c *HTTPAPI) Reconciliation(ctx context.Context, id string) (domain.PositionReconciliation, error) {
-	var out domain.PositionReconciliation
-	err := c.do(ctx, http.MethodGet, "/v1/positions/"+url.PathEscape(id)+"/reconciliation", nil, &out)
-	return out, err
-}
-
-// Equity asks for the reconciliation of today and yesterday (UTC), so that a run
-// that crosses midnight is covered.
-func (c *HTTPAPI) Equity(ctx context.Context) (domain.LedgerReconciliation, error) {
-	now := time.Now().UTC()
-	q := url.Values{
-		"from": {now.AddDate(0, 0, -1).Format(time.DateOnly)},
-		"to":   {now.Format(time.DateOnly)},
-	}
-	var out domain.LedgerReconciliation
-	err := c.do(ctx, http.MethodGet, "/v1/pnl/reconciliation?"+q.Encode(), nil, &out)
-	return out, err
-}
-
-// guardState is the part of the order guard's answer the run reads.
-type guardState struct {
-	Settings *struct {
-		Env       config.Env            `json:"env"`
-		Mode      orderguard.Mode       `json:"mode"`
-		Automatic config.AutomaticPaths `json:"automatic"`
-		Caps      config.OrderCaps      `json:"caps"`
-	} `json:"settings"`
-	KillSwitch               domain.KillSwitch `json:"kill_switch"`
-	PositionManagerListening *bool             `json:"position_manager_listening"`
-}
-
-func (c *HTTPAPI) Guard(ctx context.Context) (GuardView, error) {
-	var s guardState
-	if err := c.do(ctx, http.MethodGet, "/v1/order-guard", nil, &s); err != nil {
-		return GuardView{}, err
-	}
-	v := GuardView{Halted: s.KillSwitch.Halted, Listening: s.PositionManagerListening != nil && *s.PositionManagerListening}
-	if s.Settings != nil {
-		v.Published = true
-		v.Mode = s.Settings.Mode
-		v.AutoClose, v.Rebalance = s.Settings.Automatic.AutoClose, s.Settings.Automatic.Rebalance
-		v.SpreadMonitor, v.Reconcile = s.Settings.Automatic.SpreadMonitor, s.Settings.Automatic.Reconcile
-		v.MaxOrderNotional = s.Settings.Caps.MaxOrderNotional
-	}
-	return v, nil
-}
-
 func (c *HTTPAPI) Halt(ctx context.Context, reason string) error {
 	return c.do(ctx, http.MethodPost, "/v1/order-guard/halt", map[string]string{"reason": reason}, nil)
 }
 
-func (c *HTTPAPI) Resume(ctx context.Context) error {
-	return c.do(ctx, http.MethodPost, "/v1/order-guard/resume", nil, nil)
-}
-
 // ---- market data --------------------------------------------------------------
 
-// PublicData reads the public market data the selection is made from: markets,
-// tickers and funding rates through the API, as an operator sees them, and a
-// market's order book at the venue, which the API does not serve.
-type PublicData struct {
-	api     *HTTPAPI
-	readers map[string]base.DepthReader
+// MarketReader reads one venue's market data from the API: gembo (GemboCLI).
+type MarketReader interface {
+	Markets(ctx context.Context, venue string) ([]domain.Market, error)
+	Tickers(ctx context.Context, venue string) ([]e2epublic.TickerView, error)
+	FundingRates(ctx context.Context, venue string) ([]e2epublic.FundingView, error)
 }
 
-// NewPublicData returns the market data of an API and of the public adapters
-// that read order books, by venue.
-func NewPublicData(api *HTTPAPI, readers map[string]base.DepthReader) *PublicData {
-	return &PublicData{api: api, readers: readers}
+// PublicData reads the public market data the selection is made from: markets,
+// tickers and funding rates with gembo, as an operator sees them, and a market's
+// order book at the venue, which the API does not serve.
+type PublicData struct {
+	gembo   MarketReader
+	readers map[string]base.DepthReader
+	now     func() time.Time
+}
+
+// NewPublicData returns the market data that gembo reads and that the public
+// adapters that read order books do, by venue.
+func NewPublicData(gembo MarketReader, readers map[string]base.DepthReader) *PublicData {
+	return &PublicData{gembo: gembo, readers: readers, now: time.Now}
 }
 
 // depthLevels is how many levels of a book are read: enough to cover the band
@@ -325,21 +208,21 @@ func (d *PublicData) Book(ctx context.Context, venue, symbol string) (base.Order
 	return r.FetchOrderBook(ctx, symbol, depthLevels)
 }
 
-// Snapshot reads each venue's markets, tickers and funding rates from the API.
+// Snapshot reads each venue's markets, tickers and funding rates with gembo.
 func (d *PublicData) Snapshot(ctx context.Context, venues []string) (Snapshot, error) {
-	snap := Snapshot{Now: time.Now(), Venues: map[string]map[string]*VenueView{}}
+	snap := Snapshot{Now: d.now(), Venues: map[string]map[string]*VenueView{}}
 	for _, v := range venues {
-		var markets []domain.Market
-		var tickers []e2epublic.TickerView
-		var funding []e2epublic.FundingView
-		prefix := "/v1/exchanges/" + url.PathEscape(v)
-		for _, read := range []struct {
-			path string
-			out  any
-		}{{"/markets", &markets}, {"/tickers", &tickers}, {"/funding-rates", &funding}} {
-			if err := d.api.do(ctx, http.MethodGet, prefix+read.path, nil, read.out); err != nil {
-				return Snapshot{}, fmt.Errorf("read %s %s: %w", v, strings.TrimPrefix(read.path, "/"), err)
-			}
+		markets, err := d.gembo.Markets(ctx, v)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("read %s markets: %w", v, err)
+		}
+		tickers, err := d.gembo.Tickers(ctx, v)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("read %s tickers: %w", v, err)
+		}
+		funding, err := d.gembo.FundingRates(ctx, v)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("read %s funding rates: %w", v, err)
 		}
 		views := map[string]*VenueView{}
 		for _, m := range markets {

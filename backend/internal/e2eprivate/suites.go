@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,7 +114,7 @@ func exitSpread(long, short domain.Ticker) decimal.Decimal {
 
 // ---- open_close --------------------------------------------------------------
 
-// suiteOpenClose opens and closes, through the API, one funding and one spread
+// suiteOpenClose opens and closes, with gembo, one funding and one spread
 // position on every chosen pair: the whole path of an operator, with the venues
 // asked what they hold at each point.
 func (r *runner) suiteOpenClose(ctx context.Context) {
@@ -122,19 +123,19 @@ func (r *runner) suiteOpenClose(ctx context.Context) {
 			return
 		}
 		r.step(SuiteOpenClose, pair.String(), "preflight agrees", func() (string, error) {
-			pf, err := r.env.API.Preflight(ctx, r.newPlan(pair, domain.ArbitrageTypeFunding).req)
+			pf, err := r.env.Gembo.Preflight(ctx, r.newPlan(pair, domain.ArbitrageTypeFunding).req)
 			if err != nil {
 				return "", fmt.Errorf("preflight failed: %w", err)
 			}
 			if !pf.CanOpen {
-				return "", fmt.Errorf("the API says it cannot open the size this run chose: %s", strings.Join(pf.Problems, "; "))
+				return "", fmt.Errorf("the preflight says the size this run chose cannot be opened: %s", strings.Join(pf.Problems, "; "))
 			}
 			return "", nil
 		})
 		r.openCloseCycle(ctx, SuiteOpenClose, r.newPlan(pair, domain.ArbitrageTypeFunding), "funding")
 
 		// Thresholds a full point from the spread: the monitor must leave it alone
-		// for the seconds it is held, so the API's close is the one that ends it.
+		// for the seconds it is held, so the run's close is the one that ends it.
 		sp, err := r.spreadPlan(ctx, pair, farMargin, farMargin, 0)
 		if err != nil {
 			r.step(SuiteOpenClose, pair.String(), "spread thresholds", func() (string, error) { return "", err })
@@ -144,27 +145,33 @@ func (r *runner) suiteOpenClose(ctx context.Context) {
 	}
 }
 
-// openCloseCycle opens a position, checks it, closes it through the API and
-// checks what is left. What the P&L and the ledgers say is checked at the end.
+// openCloseCycle opens a position, checks it, closes it and checks what is left.
+// What the P&L and the ledgers say is checked at the end.
 func (r *runner) openCloseCycle(ctx context.Context, suite string, p plan, label string) {
 	pos, ok := r.opened(ctx, suite, &p, label)
 	if !ok {
 		return
 	}
 	r.step(suite, p.pair.String(), label+" close", func() (string, error) {
-		if err := r.env.API.Close(ctx, pos.ID); err != nil {
-			return "", fmt.Errorf("the API did not take the close: %w", err)
-		}
-		final, err := r.waitStatus(ctx, pos.ID, domain.PositionStatusClosed, r.t.Close)
-		if err != nil {
-			return "", err
-		}
-		if final.CloseReason != domain.CloseReasonNormal {
-			return "", fmt.Errorf("closed with reason %q, want %q", final.CloseReason, domain.CloseReasonNormal)
-		}
-		return "", nil
+		return "", r.closeAsAsked(ctx, pos.ID)
 	})
 	r.afterClose(ctx, suite, p, pos, label, 2, settleItem{})
+}
+
+// closeAsAsked closes a position with gembo, waits until it is closed and checks
+// that it says it was closed because someone asked.
+func (r *runner) closeAsAsked(ctx context.Context, id string) error {
+	if err := r.env.Gembo.Close(ctx, id); err != nil {
+		return fmt.Errorf("the close was not taken: %w", err)
+	}
+	final, err := r.waitStatus(ctx, id, domain.PositionStatusClosed, r.t.Close)
+	if err != nil {
+		return err
+	}
+	if final.CloseReason != domain.CloseReasonNormal {
+		return fmt.Errorf("closed with reason %q, want %q", final.CloseReason, domain.CloseReasonNormal)
+	}
+	return nil
 }
 
 // opened creates a position, waits for it to open and checks both legs at the
@@ -186,7 +193,34 @@ func (r *runner) opened(ctx context.Context, suite string, p *plan, label string
 	r.step(suite, p.pair.String(), label+" orders recorded", func() (string, error) {
 		return "", r.checkOrders(ctx, *p, pos.ID, 0, "")
 	})
+	r.step(suite, p.pair.String(), label+" listed as open", func() (string, error) {
+		return "", r.checkListed(ctx, pos.ID, domain.PositionStatusOpen, domain.PositionStatusClosed)
+	})
 	return pos, true
+}
+
+// checkListed checks that `gembo positions list` has a position under the status
+// it should have, and not under one it should not.
+func (r *runner) checkListed(ctx context.Context, id string, under, notUnder domain.PositionStatus) error {
+	for _, want := range []struct {
+		status domain.PositionStatus
+		listed bool
+	}{{under, true}, {notUnder, false}} {
+		list, err := r.env.Gembo.List(ctx, want.status)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(list, func(p domain.Position) bool { return p.ID == id })
+		switch {
+		case want.listed && i < 0:
+			return fmt.Errorf("the position is not in the list of %s positions", want.status)
+		case want.listed && list[i].Status != want.status:
+			return fmt.Errorf("the list of %s positions has it as %s", want.status, list[i].Status)
+		case !want.listed && i >= 0:
+			return fmt.Errorf("the position is also in the list of %s positions", want.status)
+		}
+	}
+	return nil
 }
 
 // openOnce asks for the open and waits for the position to open.
@@ -255,7 +289,7 @@ func (r *runner) checkLegs(ctx context.Context, p plan, pos domain.Position) err
 // of each action as there should be. closeVenue, when set, is the only venue a
 // close was sent to.
 func (r *runner) checkOrders(ctx context.Context, p plan, id string, closes int, closeVenue string) error {
-	orders, err := r.env.API.Orders(ctx, id)
+	_, orders, err := r.env.Gembo.Show(ctx, id)
 	if err != nil {
 		return fmt.Errorf("could not read the orders: %w", err)
 	}
@@ -311,6 +345,9 @@ func (r *runner) afterClose(ctx context.Context, suite string, p plan, pos domai
 			closeVenue = item.survivor(p)
 		}
 		return "", r.checkOrders(ctx, p, pos.ID, closes, closeVenue)
+	})
+	r.step(suite, p.pair.String(), label+" listed as closed", func() (string, error) {
+		return "", r.checkListed(ctx, pos.ID, domain.PositionStatusClosed, domain.PositionStatusOpen)
 	})
 	item.suite, item.pair, item.label, item.id, item.plan = suite, p.pair.String(), label, pos.ID, p
 	r.settle = append(r.settle, item)
@@ -466,7 +503,7 @@ func (r *runner) openUntilStored(ctx context.Context, p *plan) (domain.Position,
 			continue
 		}
 		if err != nil {
-			return created, fmt.Errorf("the API did not take the open: %w", err)
+			return created, fmt.Errorf("the open was not taken: %w", err)
 		}
 		return created, nil
 	}
@@ -475,8 +512,9 @@ func (r *runner) openUntilStored(ctx context.Context, p *plan) (domain.Position,
 // ---- negative ----------------------------------------------------------------
 
 // suiteNegative tests what must be refused, each with nothing left at the venues:
-// an order over a cap, an open while the kill switch is on, any order in dry_run,
-// and that a close is let through under the kill switch.
+// an order over a cap, an open while the kill switch is on (by gembo, and by
+// position-manager when gembo is not in front of it), any order in dry_run, and
+// that a close is let through under the kill switch.
 func (r *runner) suiteNegative(ctx context.Context) {
 	pair := r.pairs[0]
 	r.overCap(ctx, pair)
@@ -487,7 +525,7 @@ func (r *runner) suiteNegative(ctx context.Context) {
 func (r *runner) overCap(ctx context.Context, pair Pair) {
 	p := r.newPlan(pair, domain.ArbitrageTypeFunding)
 	p.req.Quantity = p.cand.BaseQty.Mul(decimal.NewFromInt(capMultiple))
-	r.refused(ctx, SuiteNegative, p, "an order over the cap", orderguard.RuleOrderNotional)
+	r.refused(ctx, SuiteNegative, p, "an order over the cap", orderguard.RuleOrderNotional, r.create)
 }
 
 func (r *runner) killSwitch(ctx context.Context, pair Pair) {
@@ -499,7 +537,7 @@ func (r *runner) killSwitch(ctx context.Context, pair Pair) {
 
 	halted := r.step(suite, pair.String(), "kill switch on", func() (string, error) {
 		r.halted = true // the cleanup clears it if this step does not get to
-		if err := r.env.API.Halt(ctx, "e2e-private"); err != nil {
+		if err := r.env.Gembo.Halt(ctx, "e2e-private"); err != nil {
 			return "", fmt.Errorf("could not halt: %w", err)
 		}
 		return "", r.waitHalted(ctx, true)
@@ -507,7 +545,7 @@ func (r *runner) killSwitch(ctx context.Context, pair Pair) {
 	if halted {
 		defer func() {
 			r.step(suite, pair.String(), "kill switch off again", func() (string, error) {
-				if err := r.env.API.Resume(ctx); err != nil {
+				if err := r.env.Gembo.Resume(ctx); err != nil {
 					// Without this nothing else can open, and the next run would find it on.
 					return "", fmt.Errorf("could not clear the kill switch; it is still on: %w", err)
 				}
@@ -515,20 +553,12 @@ func (r *runner) killSwitch(ctx context.Context, pair Pair) {
 				return "", r.waitHalted(ctx, false)
 			})
 		}()
-		r.refused(ctx, suite, p, "an open under the kill switch", orderguard.RuleKillSwitch)
+		r.gemboWillNotOpen(ctx, suite, p)
+		// gembo stops that one itself, so position-manager is asked past it.
+		r.refused(ctx, suite, p, "an open under the kill switch", orderguard.RuleKillSwitch, r.createPastGembo)
 		if heldOK {
 			r.step(suite, pair.String(), "a close under the kill switch goes through", func() (string, error) {
-				if err := r.env.API.Close(ctx, held.ID); err != nil {
-					return "", fmt.Errorf("the API did not take the close: %w", err)
-				}
-				final, err := r.waitStatus(ctx, held.ID, domain.PositionStatusClosed, r.t.Close)
-				if err != nil {
-					return "", err
-				}
-				if final.CloseReason != domain.CloseReasonNormal {
-					return "", fmt.Errorf("closed with reason %q, want %q", final.CloseReason, domain.CloseReasonNormal)
-				}
-				return "", nil
+				return "", r.closeAsAsked(ctx, held.ID)
 			})
 			r.afterClose(ctx, suite, p, held, "kill switch: closed", 2, settleItem{})
 		}
@@ -537,29 +567,55 @@ func (r *runner) killSwitch(ctx context.Context, pair Pair) {
 	if heldOK {
 		// The switch was not turned on: close it the ordinary way.
 		r.step(suite, pair.String(), "kill switch: close the position", func() (string, error) {
-			if err := r.env.API.Close(ctx, held.ID); err != nil {
-				return "", err
-			}
-			_, err := r.waitStatus(ctx, held.ID, domain.PositionStatusClosed, r.t.Close)
-			return "", err
+			return "", r.closeAsAsked(ctx, held.ID)
 		})
 	}
+}
+
+// gemboWillNotOpen checks that gembo does not ask for an open while the kill
+// switch is on: it fails and says why, and no position is created.
+func (r *runner) gemboWillNotOpen(ctx context.Context, suite string, p plan) {
+	r.step(suite, p.pair.String(), "gembo will not open under the kill switch", func() (string, error) {
+		listed, err := r.env.Gembo.List(ctx)
+		if err != nil {
+			return "", err
+		}
+		before, err := r.holdings(ctx, p.long, p.short)
+		if err != nil {
+			return "", err
+		}
+		pos, err := r.create(ctx, p.req)
+		switch {
+		case err == nil:
+			return "", fmt.Errorf("it created position %s", pos.ID)
+		case !strings.Contains(err.Error(), "kill switch is ON"):
+			return "", fmt.Errorf("the open failed, but not because of the kill switch: %w", err)
+		}
+		now, err := r.env.Gembo.List(ctx)
+		if err != nil {
+			return "", err
+		}
+		if len(now) != len(listed) {
+			return "", fmt.Errorf("%d position(s) before the refused open and %d after", len(listed), len(now))
+		}
+		return "", r.unchanged(ctx, before, p.long, p.short)
+	})
 }
 
 func (r *runner) waitHalted(ctx context.Context, want bool) error {
 	var last GuardView
 	err := r.until(ctx, r.t.Listening, r.t.Poll, func() (bool, error) {
-		g, err := r.env.API.Guard(ctx)
+		g, err := r.env.Gembo.Guard(ctx)
 		if err != nil {
-			return false, nil
+			return false, err
 		}
 		last = g
 		return g.Halted == want, nil
 	})
-	if err != nil {
+	if errors.Is(err, errTimeout) {
 		return fmt.Errorf("the kill switch did not become %v (halted=%v)", want, last.Halted)
 	}
-	return nil
+	return err
 }
 
 func (r *runner) dryRun(ctx context.Context, pair Pair) {
@@ -569,7 +625,7 @@ func (r *runner) dryRun(ctx context.Context, pair Pair) {
 	})
 	if switched {
 		p := r.newPlan(pair, domain.ArbitrageTypeFunding)
-		r.refused(ctx, suite, p, "an open in dry_run", orderguard.RuleDryRun)
+		r.refused(ctx, suite, p, "an open in dry_run", orderguard.RuleDryRun, r.create)
 	}
 	// Live again, whatever happened above: a later step and the cleanup need it.
 	r.step(suite, pair.String(), "position-manager live again", func() (string, error) {
@@ -584,64 +640,57 @@ func (r *runner) setMode(ctx context.Context, mode orderguard.Mode) error {
 	if err := r.env.Stack.RestartPositionManager(ctx, mode); err != nil {
 		return fmt.Errorf("could not restart position-manager: %w", err)
 	}
-	var last GuardView
-	err := r.until(ctx, r.t.Listening, r.t.Poll, func() (bool, error) {
-		g, err := r.env.API.Guard(ctx)
-		if err != nil {
-			return false, nil
-		}
-		last = g
-		return g.Listening && g.Published && g.Mode == mode, nil
-	})
-	if err != nil {
-		return fmt.Errorf("position-manager is not listening in %s (listening=%v, published=%v, mode=%q)",
-			mode, last.Listening, last.Published, last.Mode)
-	}
-	return nil
+	_, err := r.waitListening(ctx, mode)
+	return err
 }
 
-// refused asks for an open that the order guard must refuse, and checks that it
-// did: the position failed, with the rule named, no order was sent, and the
-// accounts are flat.
-func (r *runner) refused(ctx context.Context, suite string, p plan, name string, rule orderguard.Rule) {
+// refused asks, with open, for an open that the order guard must refuse, and
+// checks that it did: the position failed, with the rule named, no order was
+// sent, and the accounts hold what they held.
+func (r *runner) refused(ctx context.Context, suite string, p plan, name string, rule orderguard.Rule,
+	open func(context.Context, OpenRequest) (domain.Position, error)) {
 	r.step(suite, p.pair.String(), name+" is refused", func() (string, error) {
 		before, err := r.holdings(ctx, p.long, p.short)
 		if err != nil {
 			return "", err
 		}
-		pos, err := r.create(ctx, p.req)
+		pos, err := open(ctx, p.req)
 		if err != nil {
-			return "", fmt.Errorf("the API turned the request away before position-manager could: %w", err)
+			return "", fmt.Errorf("the request was turned away before position-manager could: %w", err)
 		}
-		final, err := r.waitStatus(ctx, pos.ID, domain.PositionStatusFailed, r.t.Refusal)
-		if err != nil {
+		if _, err := r.waitStatus(ctx, pos.ID, domain.PositionStatusFailed, r.t.Refusal); err != nil {
 			return "", fmt.Errorf("the position did not fail: %w", err)
+		}
+		final, orders, err := r.env.Gembo.Show(ctx, pos.ID)
+		if err != nil {
+			return "", err
 		}
 		if !strings.Contains(final.ErrorMessage, string(rule)) {
 			return "", fmt.Errorf("it failed, but not by the %s rule: %s", rule, clip(final.ErrorMessage))
-		}
-		orders, err := r.env.API.Orders(ctx, pos.ID)
-		if err != nil {
-			return "", fmt.Errorf("could not read the orders: %w", err)
 		}
 		for _, o := range orders {
 			if o.ExchangeOrderID != "" {
 				return "", fmt.Errorf("an order was sent to %s", o.ExchangeID)
 			}
 		}
-		// Nothing the refusal was about reached a venue. Other positions of this
-		// run may be open, so the accounts are compared with how they were.
-		after, err := r.holdings(ctx, p.long, p.short)
-		if err != nil {
-			return "", err
-		}
-		for _, v := range []string{p.long, p.short} {
-			if after[v] != before[v] {
-				return "", fmt.Errorf("%s held %d position(s) before and %d after the refused open", v, before[v], after[v])
-			}
-		}
-		return "", nil
+		return "", r.unchanged(ctx, before, p.long, p.short)
 	})
+}
+
+// unchanged checks that nothing a refusal was about reached a venue. Other
+// positions of this run may be open, so the accounts are compared with how they
+// were.
+func (r *runner) unchanged(ctx context.Context, before map[string]int, venues ...string) error {
+	after, err := r.holdings(ctx, venues...)
+	if err != nil {
+		return err
+	}
+	for _, v := range venues {
+		if after[v] != before[v] {
+			return fmt.Errorf("%s held %d position(s) before and %d after the refused open", v, before[v], after[v])
+		}
+	}
+	return nil
 }
 
 // holdings counts what each account holds.
@@ -672,7 +721,8 @@ func (r *runner) suiteFunding(ctx context.Context) {
 	}
 	snap, err := r.env.Market.Snapshot(ctx, r.spec.Venues)
 	if err != nil {
-		r.skip(suite, "", "market", "the quotes could not be read: "+err.Error())
+		// A command that fails is a failure, not a market that is missing.
+		r.step(suite, "", "market", func() (string, error) { return "", fmt.Errorf("the quotes could not be read: %w", err) })
 		return
 	}
 	r.snap = snap
@@ -708,13 +758,16 @@ func (r *runner) suiteFunding(ctx context.Context) {
 		timeout := settleAt.Sub(r.clk.Now()) + r.t.Ledger
 		var legs map[string]int
 		err := r.until(ctx, timeout, ledgerPoll, func() (bool, error) {
-			cur, err := r.env.API.Position(ctx, pos.ID)
-			if err == nil && cur.Status != domain.PositionStatusOpen {
+			cur, _, err := r.env.Gembo.Show(ctx, pos.ID)
+			if err != nil {
+				return false, err
+			}
+			if cur.Status != domain.PositionStatusOpen {
 				return false, fmt.Errorf("the position is %s while it was to be held through the settlement: %s", cur.Status, clip(cur.ErrorMessage))
 			}
-			payments, err := r.env.API.Funding(ctx, pos.ID)
+			payments, err := r.env.Gembo.Funding(ctx, pos.ID)
 			if err != nil {
-				return false, nil
+				return false, err
 			}
 			legs = map[string]int{}
 			for _, f := range payments {
@@ -728,11 +781,7 @@ func (r *runner) suiteFunding(ctx context.Context) {
 		return "", err
 	})
 	r.step(suite, bestPair.String(), "funding close", func() (string, error) {
-		if err := r.env.API.Close(ctx, pos.ID); err != nil {
-			return "", fmt.Errorf("the API did not take the close: %w", err)
-		}
-		_, err := r.waitStatus(ctx, pos.ID, domain.PositionStatusClosed, r.t.Close)
-		return "", err
+		return "", r.closeAsAsked(ctx, pos.ID)
 	})
 	r.afterClose(ctx, suite, p, pos, "funding", 2, settleItem{funding: true})
 }
@@ -791,18 +840,17 @@ func (r *runner) stepSettled(ctx context.Context) {
 	}
 }
 
-// readPnL reads a position's P&L once and records the step when it is complete.
+// readPnL reads a position's P&L once and records the step when it is complete,
+// or when gembo fails to read it.
 func (r *runner) readPnL(ctx context.Context, s *settleState) {
 	it := s.item
-	pnl, err := r.env.API.PnL(ctx, it.id)
+	pnl, err := r.env.Gembo.PnL(ctx, it.id)
 	switch {
+	case ctx.Err() != nil:
+		s.pnlWhy = ctx.Err().Error()
 	case err != nil:
-		s.pnlWhy = err.Error()
-		var ae *APIError
-		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != 404 && ae.Status != 429 {
-			s.pnlDone = true
-			r.step(it.suite, it.pair, it.label+" P&L", func() (string, error) { return "", err })
-		}
+		s.pnlDone = true
+		r.step(it.suite, it.pair, it.label+" P&L", func() (string, error) { return "", err })
 	case !pnl.Complete:
 		s.pnlWhy = "incomplete: " + clip(strings.Join(pnl.Issues, "; "))
 	default:
@@ -843,7 +891,7 @@ func (r *runner) checkPnL(ctx context.Context, it settleItem, pnl domain.Positio
 		problems = append(problems, fmt.Sprintf("net %s is not the legs' %s + %s", pnl.Net, pnl.Long.Net, pnl.Short.Net))
 	}
 	if it.funding {
-		payments, err := r.env.API.Funding(ctx, it.id)
+		payments, err := r.env.Gembo.Funding(ctx, it.id)
 		switch {
 		case err != nil:
 			problems = append(problems, "could not read the funding payments: "+err.Error())
@@ -866,13 +914,16 @@ func (r *runner) checkPnL(ctx context.Context, it settleItem, pnl domain.Positio
 }
 
 // readReconciliation reads a position's ledger verdict once and records the step
-// when there is one.
+// when there is one, or when gembo fails to read it.
 func (r *runner) readReconciliation(ctx context.Context, s *settleState) {
 	it := s.item
-	rec, err := r.env.API.Reconciliation(ctx, it.id)
+	rec, err := r.env.Gembo.Reconciliation(ctx, it.id)
 	switch {
+	case ctx.Err() != nil:
+		s.recWhy = ctx.Err().Error()
 	case err != nil:
-		s.recWhy = err.Error()
+		s.recDone = true
+		r.step(it.suite, it.pair, it.label+" ledger reconciliation", func() (string, error) { return "", err })
 	case rec.Status == domain.ReconcileIncomplete:
 		s.recWhy = "incomplete: " + clip(strings.Join(rec.Issues, "; "))
 	default:
@@ -906,7 +957,6 @@ func (r *runner) stepAccounts(ctx context.Context) {
 		mine[id] = true
 	}
 	var last domain.LedgerReconciliation
-	var lastErr error
 	judged := func(rec domain.LedgerReconciliation) map[string]domain.AccountReconciliation {
 		out := map[string]domain.AccountReconciliation{}
 		for _, a := range rec.Accounts {
@@ -917,12 +967,11 @@ func (r *runner) stepAccounts(ctx context.Context) {
 		return out
 	}
 	err := r.until(ctx, r.t.Ledger, ledgerPoll, func() (bool, error) {
-		rec, err := r.env.API.Equity(ctx)
+		rec, err := r.env.Gembo.Equity(ctx)
 		if err != nil {
-			lastErr = err
-			return false, nil
+			return false, err
 		}
-		last, lastErr = rec, nil
+		last = rec
 		return len(judged(rec)) == len(traded), nil
 	})
 	got := judged(last)
@@ -934,9 +983,6 @@ func (r *runner) stepAccounts(ctx context.Context) {
 			a, ok := got[venue]
 			if !ok {
 				why := "no verdict"
-				if lastErr != nil {
-					why = lastErr.Error()
-				}
 				for _, acc := range last.Accounts {
 					if acc.ExchangeID == venue && len(acc.Issues) > 0 {
 						why = clip(strings.Join(acc.Issues, "; "))
@@ -952,6 +998,9 @@ func (r *runner) stepAccounts(ctx context.Context) {
 		})
 	}
 	r.step("equity", "", "no position of this run differs from its ledger", func() (string, error) {
+		if err != nil && !errors.Is(err, errTimeout) {
+			return "", fmt.Errorf("the ledgers could not be compared: %w", err)
+		}
 		var bad []string
 		for _, p := range last.Positions {
 			if mine[p.PositionID] {

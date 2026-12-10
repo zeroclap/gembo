@@ -12,9 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
-	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 // fakeAPI is the REST API's routes, as far as the client uses them.
@@ -68,7 +66,6 @@ func signedIn(t *testing.T) (*HTTPAPI, *fakeAPI) {
 	t.Helper()
 	f, srv := newFakeAPI(t)
 	f.answers["POST /v1/auth/login"] = `{"token":"tok"}`
-	f.answers["POST /v1/account/credentials"] = `{"id":"cred-1"}`
 	c := NewHTTPAPI(srv.URL)
 	if err := c.SignIn(context.Background(), "op@localhost", "pw"); err != nil {
 		t.Fatal(err)
@@ -102,10 +99,7 @@ func TestCreateSendsTheCredentialsTheSizeAndTheThresholds(t *testing.T) {
 	c, f := signedIn(t)
 	ctx := context.Background()
 	for _, venue := range []string{"bybit", "okx"} {
-		f.answers["POST /v1/account/credentials"] = `{"id":"cred-` + venue + `"}`
-		if err := c.AddCredential(ctx, domain.ExchangeCredential{ExchangeID: venue, APIKey: "k", APISecret: "s"}); err != nil {
-			t.Fatal(err)
-		}
+		c.UseCredential(venue, "cred-"+venue)
 	}
 	f.status["POST /v1/positions"] = 201
 	f.answers["POST /v1/positions"] = `{"id":"p1","status":"pending"}`
@@ -159,27 +153,7 @@ func TestAnErrorOfTheAPIKeepsItsCodeAndStatus(t *testing.T) {
 	}
 }
 
-func TestGuardView(t *testing.T) {
-	c, f := signedIn(t)
-	f.answers["GET /v1/order-guard"] = `{"settings":{"env":"ci","mode":"live","automatic":{"auto_close":true,"rebalance":true,"spread_monitor":false,"reconcile":true},
-		"caps":{"max_order_notional_usd":"10"}},"kill_switch":{"halted":true},"position_manager_listening":true}`
-	g, err := c.Guard(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !g.Published || !g.Listening || !g.Halted || g.Mode != orderguard.ModeLive || !g.AutoClose || g.SpreadMonitor ||
-		!g.MaxOrderNotional.Equal(dec("10")) {
-		t.Errorf("got %+v", g)
-	}
-	// Before position-manager has started once, nothing is published.
-	f.answers["GET /v1/order-guard"] = `{"settings":null,"kill_switch":{"halted":false},"position_manager_listening":null}`
-	g, err = c.Guard(context.Background())
-	if err != nil || g.Published || g.Listening {
-		t.Errorf("got %+v, %v", g, err)
-	}
-}
-
-func TestHaltResumeCloseAndEquityRoutes(t *testing.T) {
+func TestHaltCloseAndActiveRoutes(t *testing.T) {
 	c, f := signedIn(t)
 	ctx := context.Background()
 	if err := c.Halt(ctx, "e2e"); err != nil {
@@ -188,32 +162,32 @@ func TestHaltResumeCloseAndEquityRoutes(t *testing.T) {
 	if f.bodies["POST /v1/order-guard/halt"]["reason"] != "e2e" {
 		t.Errorf("halt body %v", f.bodies["POST /v1/order-guard/halt"])
 	}
-	if err := c.Resume(ctx); err != nil {
-		t.Fatal(err)
-	}
 	f.status["POST /v1/positions/p1/close"] = 202
 	if err := c.Close(ctx, "p1"); err != nil {
 		t.Fatal(err)
 	}
-	f.answers["GET /v1/pnl/reconciliation"] = `{"accounts":[{"exchange_id":"okx","judged":true,"status":"matches"}],"positions":[]}`
-	rec, err := c.Equity(ctx)
-	if err != nil || len(rec.Accounts) != 1 || rec.Accounts[0].Status != domain.ReconcileMatches {
-		t.Fatalf("got %+v, %v", rec, err)
+	f.answers["GET /v1/positions"] = `[{"id":"p1","status":"closing"}]`
+	active, err := c.Active(ctx)
+	if err != nil || len(active) != 1 {
+		t.Fatalf("got %+v, %v", active, err)
 	}
-	q := f.query["GET /v1/pnl/reconciliation"]
-	if !strings.Contains(q, "from=") || !strings.Contains(q, "to=") {
-		t.Errorf("query %q, want a period", q)
+	if q := f.query["GET /v1/positions"]; !strings.Contains(q, "pending") || strings.Contains(q, "closed") || strings.Contains(q, "failed") {
+		t.Errorf("query %q, want every status but closed and failed", q)
 	}
 }
 
 func TestSnapshotJoinsMarketsTickersAndFunding(t *testing.T) {
-	c, f := signedIn(t)
-	for _, v := range []string{"bybit", "okx"} {
-		f.answers["GET /v1/exchanges/"+v+"/markets"] = `[{"exchange_id":"` + v + `","symbol":"SOL/USDT:USDT"},{"exchange_id":"` + v + `","symbol":"ADA/USDT:USDT"}]`
-		f.answers["GET /v1/exchanges/"+v+"/tickers"] = `[{"symbol":"SOL/USDT:USDT","bid":"8","ask":"8.1","usable":true}]`
-		f.answers["GET /v1/exchanges/"+v+"/funding-rates"] = `[{"symbol":"SOL/USDT:USDT","rate":"0.0001","interval_hours":8}]`
-	}
-	snap, err := NewPublicData(c, nil).Snapshot(context.Background(), []string{"bybit", "okx"})
+	g := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(
+		func(_ context.Context, _, args []string, _ string) (GemboResult, error) {
+			command, venue := args[len(args)-2], args[len(args)-1]
+			out := map[string]string{
+				"markets":       `[{"exchange_id":"` + venue + `","symbol":"SOL/USDT:USDT"},{"exchange_id":"` + venue + `","symbol":"ADA/USDT:USDT"}]`,
+				"tickers":       `[{"symbol":"SOL/USDT:USDT","bid":"8","ask":"8.1","usable":true}]`,
+				"funding-rates": `[{"symbol":"SOL/USDT:USDT","rate":"0.0001","interval_hours":8}]`,
+			}[command]
+			return GemboResult{Stdout: []byte(out)}, nil
+		}))
+	snap, err := NewPublicData(g, nil).Snapshot(context.Background(), []string{"bybit", "okx"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,9 +211,8 @@ func (o *oneBook) FetchOrderBook(_ context.Context, symbol string, limit int) (b
 }
 
 func TestBookUsesTheVenuesReader(t *testing.T) {
-	c, _ := signedIn(t)
 	reader := &oneBook{}
-	d := NewPublicData(c, map[string]base.DepthReader{"bybit": reader})
+	d := NewPublicData(nil, map[string]base.DepthReader{"bybit": reader})
 	if _, err := d.Book(context.Background(), "bybit", "SOL/USDT:USDT"); err != nil || reader.calls != 1 {
 		t.Errorf("got %v after %d calls", err, reader.calls)
 	}

@@ -196,6 +196,9 @@ func TestFundingSuiteHoldsThroughTheSettlement(t *testing.T) {
 	if s := steps(rep, "funding recorded"); len(s) != 1 || s[0].Status != StatusPass {
 		t.Errorf("got %+v", s)
 	}
+	if !slices.Contains(w.commands, "positions funding") {
+		t.Error("the run never ran gembo positions funding")
+	}
 	if rep.Selected["bybit/binance (funding)"] == "" && len(rep.Selected) == 0 {
 		t.Errorf("the funding market is not in the report: %v", rep.Selected)
 	}
@@ -377,6 +380,34 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"a guard that refuses nothing", func(w *world) { w.f.guardAllowsAll = true }, []string{SuiteNegative}, []string{"is refused"}},
 		{"a kill switch that cannot be cleared", func(w *world) { w.f.resumeFails = true }, []string{SuiteNegative}, []string{"kill switch off again"}},
 		{"a restart into dry_run that fails", func(w *world) { w.f.restartFails = orderguard.ModeDryRun }, []string{SuiteNegative}, []string{"in dry_run"}},
+
+		// A gembo command that exits non-zero fails the step that ran it.
+		{"gembo failing the preflight", gemboFails("positions preflight"), []string{SuiteOpenClose}, []string{"preflight agrees"}},
+		{"gembo failing to open", gemboFails("positions open"), []string{SuiteOpenClose}, []string{"funding open"}},
+		{"gembo failing to wait", gemboFails("positions wait"), []string{SuiteOpenClose}, []string{"funding open"}},
+		{"gembo failing to show", gemboFails("positions show"), []string{SuiteOpenClose}, []string{"funding orders recorded"}},
+		{"gembo failing to list", gemboFails("positions list"), []string{SuiteOpenClose}, []string{"funding listed as open"}},
+		{"gembo failing to close", gemboFails("positions close"), []string{SuiteOpenClose}, []string{"funding close"}},
+		{"gembo failing to read the P&L", gemboFails("pnl show"), []string{SuiteOpenClose}, []string{"funding P&L"}},
+		{"gembo failing to reconcile", gemboFails("pnl reconcile"), []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
+		{"gembo failing to compare the equity", gemboFails("pnl equity"), []string{SuiteOpenClose}, []string{"account equity"}},
+		{"gembo failing to read the guard", gemboFails("guard"), []string{SuiteOpenClose}, []string{"order guard live"}},
+		{"gembo failing to halt", gemboFails("halt"), []string{SuiteNegative}, []string{"kill switch on"}},
+		{"gembo failing to resume", gemboFails("resume"), []string{SuiteNegative}, []string{"kill switch off again"}},
+		{"gembo failing to read the markets", gemboFails("markets"), []string{SuiteOpenClose}, []string{"market data"}},
+		{"gembo failing to read the tickers", gemboFails("tickers"), []string{SuiteOpenClose}, []string{"market data"}},
+		{"gembo failing to read the funding rates", gemboFails("funding-rates"), []string{SuiteOpenClose}, []string{"market data"}},
+		{"gembo failing to list the funding payments", func(w *world) { w.settleIn, w.f.gemboFails = 4*time.Minute, "positions funding" }, []string{SuiteFunding}, []string{"funding recorded"}},
+		{"gembo exiting 0 for a refusal that did not come", func(w *world) { w.f.guardAllowsAll, w.f.gemboExitsZero = true, "positions wait" }, []string{SuiteNegative}, []string{"is refused"}},
+		{"gembo exiting 1 after printing what looks right", func(w *world) { w.f.gemboExitsOne = "positions show" }, []string{SuiteOpenClose}, []string{"orders recorded"}},
+		{"gembo exiting 1 for a ledger that matches", func(w *world) { w.f.gemboExitsOne = "pnl reconcile" }, []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
+		{"gembo exiting 0 for a wait that ran out", func(w *world) { w.f.monitorOff, w.f.gemboExitsZero = true, "positions wait" }, []string{SuiteAutoPaths}, []string{"spread monitor", "closes the position"}},
+
+		// What gembo prints is checked against the venue and against itself.
+		{"gembo saying closed while the venues hold the position", func(w *world) { w.f.gemboSaysClosed = true }, []string{SuiteOpenClose}, []string{"accounts flat"}},
+		{"gembo not listing an open position", func(w *world) { w.f.gemboListsNothing = true }, []string{SuiteOpenClose}, []string{"listed as open"}},
+		{"gembo opening under the kill switch", func(w *world) { w.f.gemboIgnoresKillSwitch = true }, []string{SuiteNegative}, []string{"gembo will not open"}},
+		{"gembo failing an open that went through", func(w *world) { w.f.gemboLosesOpenReply = true }, []string{SuiteOpenClose}, []string{"funding open"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -405,6 +436,70 @@ func TestTheNextPositionWaitsForTheBalancesToBeRecorded(t *testing.T) {
 	expectFail(t, rep, "account equity")
 	if !w.allFlat() || !rep.Flat() {
 		t.Errorf("an account is not flat:\n%s", summary(rep))
+	}
+}
+
+func gemboFails(command string) func(*world) {
+	return func(w *world) { w.f.gemboFails = command }
+}
+
+// Every step that gembo has a command for runs it. The API is asked directly only
+// for the open that gembo will not ask for, and by a cleanup with something to do.
+func TestTheStepsRunGembo(t *testing.T) {
+	w := newWorld()
+	rep := runIn(w, specOf(SuiteOpenClose, SuiteAutoPaths, SuiteNegative))
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	for _, command := range []string{
+		"markets", "tickers", "funding-rates",
+		"positions preflight", "positions open", "positions list", "positions show", "positions close", "positions wait",
+		"pnl show", "pnl reconcile", "pnl equity", "guard", "halt", "resume",
+	} {
+		if !slices.Contains(w.commands, command) {
+			t.Errorf("the run never ran gembo %s", command)
+		}
+	}
+	if w.apiCreates != 1 {
+		t.Errorf("%d opens went past gembo, want only the one under the kill switch", w.apiCreates)
+	}
+	if w.apiCloses != 0 {
+		t.Errorf("%d closes went past gembo in a run that passed", w.apiCloses)
+	}
+	if s := steps(rep, "gembo will not open under the kill switch"); len(s) != 1 || s[0].Status != StatusPass {
+		t.Errorf("got %+v", s)
+	}
+}
+
+// An open that gembo reports as failed leaves the run no ID. The cleanup still
+// finds the position and closes it, so that the records say closed as well.
+func TestCleanupClosesAPositionWhoseOpenGemboReportedAsFailed(t *testing.T) {
+	w := newWorld()
+	w.f.gemboLosesOpenReply = true
+	rep := runIn(w, specOf(SuiteOpenClose))
+	expectFail(t, rep, "funding open")
+	if !w.allFlat() || !rep.Flat() {
+		t.Errorf("not flat:\n%s", summary(rep))
+	}
+	if w.apiCloses == 0 {
+		t.Error("the cleanup asked for no close")
+	}
+	for id, p := range w.positions {
+		if p.Status != domain.PositionStatusClosed && p.Status != domain.PositionStatusFailed {
+			t.Errorf("position %s is still %s", id, p.Status)
+		}
+	}
+}
+
+// A close that gembo reports and does not make is closed by the cleanup, which
+// does not ask gembo.
+func TestCleanupDoesNotUseGembo(t *testing.T) {
+	w := newWorld()
+	w.f.gemboSaysClosed = true
+	rep := runIn(w, specOf(SuiteOpenClose))
+	expectFail(t, rep, "accounts flat")
+	if !w.allFlat() || !rep.Flat() || w.apiCloses == 0 {
+		t.Errorf("the cleanup did not close what gembo had not (%d closes):\n%s", w.apiCloses, summary(rep))
 	}
 }
 
@@ -506,7 +601,8 @@ func TestAnInterruptEndsTheRunAndStillCleansUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	// Cancel as soon as a position is open: the cleanup must still close it.
 	env := w.env()
-	env.Clock = &cancelOnOpen{world: w, cancel: cancel}
+	clock := &cancelOnOpen{world: w, cancel: cancel}
+	env.Clock, w.clock = clock, clock
 	rep := Run(ctx, env, specOf(SuiteOpenClose))
 	if rep.Passed() {
 		t.Errorf("an interrupted run passed:\n%s", summary(rep))

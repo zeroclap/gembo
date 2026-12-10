@@ -20,7 +20,8 @@ import (
 
 // world is a fake of everything a run talks to, with a clock that only moves when
 // the run waits. It behaves as a working system does; each test breaks one thing
-// and checks that the run says so, and that the accounts end flat.
+// and checks that the run says so, and that the accounts end flat. Its gembo is
+// in gembo_world_test.go.
 type world struct {
 	now time.Time
 
@@ -53,10 +54,17 @@ type world struct {
 
 	f faults
 
+	// clock is what gembo waits with: the world, unless a test wraps it.
+	clock Clock
+
 	// what the run did, for the tests to look at
 	restarts []orderguard.Mode
-	creates  []OpenRequest
+	creates  []OpenRequest // by gembo and past it
 	venueOps []string
+	// commands are the gembo commands that ran, like "positions show".
+	commands []string
+	// apiCreates and apiCloses count what was asked of the API past gembo.
+	apiCreates, apiCloses int
 	// events is what changed the stack or an account, in order.
 	events []string
 }
@@ -84,6 +92,15 @@ type faults struct {
 	accountsDiffer   bool
 	listenNever      bool
 	balanceReadFails bool
+
+	// of gembo
+	gemboFails             string // this command exits 1 and does nothing
+	gemboExitsZero         string // this command exits 0 whatever it prints
+	gemboExitsOne          string // this command exits 1 whatever it prints
+	gemboLosesOpenReply    bool   // an open stores the position, and then fails
+	gemboSaysClosed        bool   // a close does nothing and is reported as done
+	gemboListsNothing      bool
+	gemboIgnoresKillSwitch bool // an open is asked for with the kill switch on
 }
 
 const fakeSymbol = "SOL/USDT:USDT"
@@ -103,6 +120,7 @@ func newWorld() *world {
 		settleIn:  30 * time.Minute,
 	}
 	w.started = w.now
+	w.clock = w
 	for _, v := range []string{"bybit", "binance", "okx"} {
 		w.free[v] = decimal.NewFromInt(50)
 	}
@@ -302,11 +320,14 @@ func (w *world) finishClose(p *domain.Position, reason domain.CloseReason, sendO
 
 // ---- API -----------------------------------------------------------------------
 
-func (w *world) Preflight(_ context.Context, req OpenRequest) (Preflight, error) {
-	return Preflight{CanOpen: true}, nil
+// Create and Close are the API asked directly. What gembo asks goes to create and
+// close.
+func (w *world) Create(_ context.Context, req OpenRequest) (domain.Position, error) {
+	w.apiCreates++
+	return w.create(req)
 }
 
-func (w *world) Create(_ context.Context, req OpenRequest) (domain.Position, error) {
+func (w *world) create(req OpenRequest) (domain.Position, error) {
 	if !req.Target.IsZero() {
 		if w.f.thresholdMetOnce {
 			w.f.thresholdMetOnce = false
@@ -361,6 +382,11 @@ func (w *world) Active(context.Context) ([]domain.Position, error) {
 }
 
 func (w *world) Close(_ context.Context, id string) error {
+	w.apiCloses++
+	return w.close(id)
+}
+
+func (w *world) close(id string) error {
 	w.events = append(w.events, "close")
 	p, ok := w.positions[id]
 	if !ok {
@@ -372,24 +398,23 @@ func (w *world) Close(_ context.Context, id string) error {
 	return nil
 }
 
-func (w *world) Orders(_ context.Context, id string) ([]domain.ExchangeOrder, error) {
-	return slices.Clone(w.orders[id]), nil
-}
-
 func (w *world) fundingAt() time.Time { return w.started.Add(w.settleIn) }
 
-func (w *world) Funding(_ context.Context, id string) ([]domain.FundingPayment, error) {
+// payments are the funding payments recorded for a position.
+func (w *world) payments(id string) []domain.FundingPayment {
 	p := w.positions[id]
 	if p == nil || w.f.noFundingPay || w.now.Before(w.fundingAt().Add(20*time.Second)) || w.openedAt[id].After(w.fundingAt()) {
-		return nil, nil
+		return nil
 	}
 	return []domain.FundingPayment{
 		{PositionID: id, Leg: "long", ExchangeID: p.LongExchangeID, Payment: decimal.RequireFromString("-0.0007")},
 		{PositionID: id, Leg: "short", ExchangeID: p.ShortExchangeID, Payment: decimal.RequireFromString("0.0006")},
-	}, nil
+	}
 }
 
-func (w *world) PnL(ctx context.Context, id string) (domain.PositionPnL, error) {
+// ---- what gembo reads ------------------------------------------------------------
+
+func (w *world) pnl(id string) (domain.PositionPnL, error) {
 	p, ok := w.positions[id]
 	if !ok {
 		return domain.PositionPnL{}, &APIError{Status: 404, Code: "not_found"}
@@ -397,9 +422,8 @@ func (w *world) PnL(ctx context.Context, id string) (domain.PositionPnL, error) 
 	if w.f.pnlIncomplete || p.Status != domain.PositionStatusClosed {
 		return domain.PositionPnL{PositionID: id, Complete: false, Issues: []string{"a closing fill is missing"}}, nil
 	}
-	pay, _ := w.Funding(ctx, id)
 	funding := map[string]decimal.Decimal{}
-	for _, f := range pay {
+	for _, f := range w.payments(id) {
 		funding[f.Leg] = funding[f.Leg].Add(f.Payment)
 	}
 	leg := func(name, venue string) domain.LegPnL {
@@ -418,9 +442,9 @@ func (w *world) PnL(ctx context.Context, id string) (domain.PositionPnL, error) 
 	return out, nil
 }
 
-func (w *world) Reconciliation(_ context.Context, id string) (domain.PositionReconciliation, error) {
+func (w *world) reconciliation(id string) domain.PositionReconciliation {
 	if w.f.reconNever || w.now.Sub(w.closedAt[id]) < 25*time.Second {
-		return domain.PositionReconciliation{PositionID: id, Status: domain.ReconcileIncomplete, Issues: []string{"the ledger has not been read"}}, nil
+		return domain.PositionReconciliation{PositionID: id, Status: domain.ReconcileIncomplete, Issues: []string{"the ledger has not been read"}}
 	}
 	rec := domain.PositionReconciliation{PositionID: id, Status: domain.ReconcileMatches}
 	if w.f.reconDiffers {
@@ -429,10 +453,10 @@ func (w *world) Reconciliation(_ context.Context, id string) (domain.PositionRec
 			{Part: "fees", Gembo: decimal.RequireFromString("-0.008"), Ledger: decimal.RequireFromString("-0.02"), Within: false},
 		}}}
 	}
-	return rec, nil
+	return rec
 }
 
-func (w *world) Equity(context.Context) (domain.LedgerReconciliation, error) {
+func (w *world) equity() domain.LedgerReconciliation {
 	out := domain.LedgerReconciliation{}
 	traded := map[string]bool{}
 	for _, p := range w.positions {
@@ -455,19 +479,7 @@ func (w *world) Equity(context.Context) (domain.LedgerReconciliation, error) {
 		}
 		out.Accounts = append(out.Accounts, acc)
 	}
-	return out, nil
-}
-
-func (w *world) Guard(context.Context) (GuardView, error) {
-	g := GuardView{
-		Published: true, Listening: !w.f.listenNever, Mode: w.mode, Halted: w.halted,
-		AutoClose: !w.f.autoPathsOff, Rebalance: true, SpreadMonitor: true, Reconcile: true,
-		MaxOrderNotional: w.capUSD,
-	}
-	if w.f.capOver {
-		g.MaxOrderNotional = decimal.NewFromInt(100)
-	}
-	return g, nil
+	return out
 }
 
 func (w *world) Halt(context.Context, string) error {
@@ -476,7 +488,7 @@ func (w *world) Halt(context.Context, string) error {
 	return nil
 }
 
-func (w *world) Resume(context.Context) error {
+func (w *world) resume() error {
 	if w.f.resumeFails || w.f.resumeFailsOnce {
 		w.f.resumeFailsOnce = false
 		return &APIError{Status: 403, Code: "resume_not_allowed"}
@@ -533,19 +545,28 @@ func (w *world) Flatten(_ context.Context, venue string) accountflat.Result {
 
 // ---- MarketData --------------------------------------------------------------------
 
-func (w *world) Snapshot(context.Context, []string) (Snapshot, error) {
-	w.snap = w.snapshot()
-	return w.snap, nil
+// worldBooks reads one venue's order books.
+type worldBooks struct {
+	w     *world
+	venue string
 }
 
-func (w *world) Book(_ context.Context, venue, symbol string) (base.OrderBook, error) {
-	return w.book(venue, symbol), nil
+func (b worldBooks) FetchOrderBook(_ context.Context, symbol string, _ int) (base.OrderBook, error) {
+	return b.w.book(b.venue, symbol), nil
 }
 
-// env returns the environment of a run against the world.
+// env returns the environment of a run against the world. The market data goes
+// through gembo and PublicData, as in a real run.
 func (w *world) env() Env {
 	w.snap = w.snapshot()
-	return Env{API: w, Venues: w, Market: w, Stack: w, Clock: w, Commit: "test"}
+	gembo := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(w.gembo))
+	books := map[string]base.DepthReader{}
+	for _, v := range []string{"bybit", "binance", "okx"} {
+		books[v] = worldBooks{w, v}
+	}
+	data := NewPublicData(gembo, books)
+	data.now = w.Now
+	return Env{Gembo: gembo, API: w, Venues: w, Market: data, Stack: w, Clock: w, Commit: "test"}
 }
 
 func (w *world) allFlat() bool {

@@ -57,27 +57,60 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("api %s (HTTP %d): %s", e.Code, e.Status, e.Message)
 }
 
-// API is the REST API under test, as a signed-in operator uses it. Every method
-// is a call of the real route.
-type API interface {
+// Gembo is the gembo CLI, which is what the operator uses by hand: a step of a
+// run that gembo has a command for runs that command (GemboCLI). An error is a
+// command that did not do what it was asked. A command that exits 1 to answer
+// "no" (a preflight that refuses, a P&L that is incomplete) returns the answer.
+type Gembo interface {
+	// Preflight is `gembo positions preflight`.
 	Preflight(ctx context.Context, req OpenRequest) (Preflight, error)
-	// Create stores a position and asks position-manager to open it. It returns
-	// as the API does, before anything is sent.
-	Create(ctx context.Context, req OpenRequest) (domain.Position, error)
-	Position(ctx context.Context, id string) (domain.Position, error)
-	// Active lists the positions that are not closed or failed.
-	Active(ctx context.Context) ([]domain.Position, error)
+	// Open is `gembo positions open`: it stores a position and asks
+	// position-manager to open it. It returns as the API does, before anything is
+	// sent.
+	Open(ctx context.Context, req OpenRequest) (domain.Position, error)
+	// List is `gembo positions list`: every position, or those with these
+	// statuses.
+	List(ctx context.Context, statuses ...domain.PositionStatus) ([]domain.Position, error)
+	// Show is `gembo positions show`: a position and its orders.
+	Show(ctx context.Context, id string) (domain.Position, []domain.ExchangeOrder, error)
+	// Close is `gembo positions close`.
 	Close(ctx context.Context, id string) error
-	Orders(ctx context.Context, id string) ([]domain.ExchangeOrder, error)
+	// Wait is `gembo positions wait`: until the position is open, closed or
+	// failed. It fails at once for one that will not get there.
+	Wait(ctx context.Context, id string, want domain.PositionStatus, timeout time.Duration) (domain.Position, error)
+	// Funding is `gembo positions funding`: each funding payment of a position.
 	Funding(ctx context.Context, id string) ([]domain.FundingPayment, error)
+	// PnL is `gembo pnl show`.
 	PnL(ctx context.Context, id string) (domain.PositionPnL, error)
+	// Reconciliation is `gembo pnl reconcile`.
 	Reconciliation(ctx context.Context, id string) (domain.PositionReconciliation, error)
-	// Equity is the comparison of each account's equity change with the
+	// Equity is `gembo pnl equity`: each account's equity change against the
 	// positions' net P&L.
 	Equity(ctx context.Context) (domain.LedgerReconciliation, error)
+	// Guard is `gembo guard`.
 	Guard(ctx context.Context) (GuardView, error)
+	// Halt is `gembo halt`.
 	Halt(ctx context.Context, reason string) error
+	// Resume is `gembo resume`.
 	Resume(ctx context.Context) error
+}
+
+// API is the REST API called directly (HTTPAPI). A run uses it only for the one
+// open that gembo will not ask for, and for the cleanup, which must not depend on
+// a program the run is testing.
+type API interface {
+	// Create asks for an open without the checks gembo makes first. gembo refuses
+	// an open under the kill switch by itself, so this is the only way to have
+	// position-manager refuse one.
+	Create(ctx context.Context, req OpenRequest) (domain.Position, error)
+
+	// The rest is the cleanup's.
+
+	// Active lists the positions that are not closed or failed.
+	Active(ctx context.Context) ([]domain.Position, error)
+	Position(ctx context.Context, id string) (domain.Position, error)
+	Close(ctx context.Context, id string) error
+	Halt(ctx context.Context, reason string) error
 }
 
 // Venues is what the run reads and does at the venues themselves, with the keys of
@@ -97,8 +130,8 @@ type Venues interface {
 
 // MarketData is the public data the selection is made from.
 type MarketData interface {
-	// Snapshot reads each venue's markets, tickers and funding rates, as the API
-	// serves them.
+	// Snapshot reads each venue's markets, tickers and funding rates, as gembo
+	// prints them.
 	Snapshot(ctx context.Context, venues []string) (Snapshot, error)
 	// Book reads one market's order book at the venue.
 	Book(ctx context.Context, venue, symbol string) (base.OrderBook, error)
@@ -136,6 +169,7 @@ func (realClock) Sleep(ctx context.Context, d time.Duration) error {
 
 // Env is everything a run talks to.
 type Env struct {
+	Gembo  Gembo
 	API    API
 	Venues Venues
 	Market MarketData
