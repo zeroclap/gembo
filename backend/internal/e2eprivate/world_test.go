@@ -48,6 +48,8 @@ type world struct {
 	settleIn time.Duration
 	// lowVolume lists the venues where the good contract trades too little.
 	lowVolume map[string]bool
+	// widened is that the bid-ask spread has grown since the run started.
+	widened bool
 
 	f faults
 
@@ -75,7 +77,7 @@ type faults struct {
 	resumeFails      bool
 	resumeFailsOnce  bool
 	restartFails     orderguard.Mode
-	thresholdMetOnce bool
+	thresholdMetOnce bool // the market widens under the first spread open
 	capOver          bool // the stack's cap differs from the run's rules
 	autoPathsOff     bool
 	noFundingPay     bool
@@ -117,6 +119,9 @@ func (w *world) snapshot() Snapshot {
 		mk := func(symbol string, price string, volume string) *VenueView {
 			p := decimal.RequireFromString(price)
 			half := decimal.RequireFromString("0.001")
+			if w.widened {
+				half = decimal.RequireFromString("0.002")
+			}
 			return &VenueView{
 				Market: domain.Market{
 					ExchangeID: v, Symbol: symbol, BaseAsset: strings.SplitN(symbol, "/", 2)[0],
@@ -302,9 +307,19 @@ func (w *world) Preflight(_ context.Context, req OpenRequest) (Preflight, error)
 }
 
 func (w *world) Create(_ context.Context, req OpenRequest) (domain.Position, error) {
-	if w.f.thresholdMetOnce && !req.Target.IsZero() {
-		w.f.thresholdMetOnce = false
-		return domain.Position{}, &APIError{Status: 400, Code: "spread_threshold_met", Message: "already met"}
+	if !req.Target.IsZero() {
+		if w.f.thresholdMetOnce {
+			w.f.thresholdMetOnce = false
+			w.widened = true // while the request is on its way
+		}
+		// Refused as the API refuses it: by the rule of the spread monitor, on the
+		// quotes of now.
+		quotes := w.snapshot()
+		exit := exitSpread(quotes.View(req.Long, req.Symbol).Ticker.Ticker, quotes.View(req.Short, req.Symbol).Ticker.Ticker)
+		asked := domain.Position{TargetSpreadPct: req.Target, StopLossSpreadPct: req.StopLoss}
+		if _, met := asked.SpreadCloseReason(exit); met {
+			return domain.Position{}, &APIError{Status: 400, Code: "spread_threshold_met", Message: "already met"}
+		}
 	}
 	w.creates = append(w.creates, req)
 	for _, at := range w.closedAt {

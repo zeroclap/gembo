@@ -43,9 +43,10 @@ type plan struct {
 	strategy    domain.ArbitrageType
 	long, short string
 	req         OpenRequest
-	// refresh recomputes the spread thresholds from the quotes of now; nil for a
-	// position that has none.
-	refresh func(ctx context.Context) error
+	// refresh recomputes a request's spread thresholds from the quotes of now;
+	// nil for a position that has none. It is given the request to write to,
+	// because a plan is passed on by value.
+	refresh func(ctx context.Context, req *OpenRequest) error
 }
 
 // settleItem is a closed position whose P&L and ledger verdict are checked at the
@@ -80,20 +81,20 @@ func (r *runner) newPlan(pair Pair, strategy domain.ArbitrageType) plan {
 func (r *runner) spreadPlan(ctx context.Context, pair Pair, targetMargin, stopMargin string, hold time.Duration) (plan, error) {
 	p := r.newPlan(pair, domain.ArbitrageTypeSpread)
 	tm, sm := decimal.RequireFromString(targetMargin), decimal.RequireFromString(stopMargin)
-	p.refresh = func(ctx context.Context) error {
-		snap, err := r.env.Market.Snapshot(ctx, []string{p.long, p.short})
+	p.refresh = func(ctx context.Context, req *OpenRequest) error {
+		snap, err := r.env.Market.Snapshot(ctx, []string{req.Long, req.Short})
 		if err != nil {
 			return fmt.Errorf("could not read the quotes: %w", err)
 		}
-		lv, sv := snap.View(p.long, p.req.Symbol), snap.View(p.short, p.req.Symbol)
+		lv, sv := snap.View(req.Long, req.Symbol), snap.View(req.Short, req.Symbol)
 		if lv == nil || sv == nil || !lv.Ticker.Usable || !sv.Ticker.Usable {
 			return errors.New("the market has no usable quote on both venues")
 		}
 		exit := exitSpread(lv.Ticker.Ticker, sv.Ticker.Ticker)
-		p.req.Target, p.req.StopLoss, p.req.MaxHold = exit.Sub(tm), exit.Add(sm), hold
+		req.Target, req.StopLoss, req.MaxHold = exit.Sub(tm), exit.Add(sm), hold
 		return nil
 	}
-	if err := p.refresh(ctx); err != nil {
+	if err := p.refresh(ctx, &p.req); err != nil {
 		return p, err
 	}
 	return p, nil
@@ -459,7 +460,7 @@ func (r *runner) openUntilStored(ctx context.Context, p *plan) (domain.Position,
 		created, err := r.create(ctx, p.req)
 		var ae *APIError
 		if errors.As(err, &ae) && ae.Code == "spread_threshold_met" && p.refresh != nil && attempt < 3 {
-			if rerr := p.refresh(ctx); rerr != nil {
+			if rerr := p.refresh(ctx, &p.req); rerr != nil {
 				return created, rerr
 			}
 			continue
