@@ -389,9 +389,14 @@ func TestIntegrationFetchOrderBook(t *testing.T) {
 	c := newIntegrationClient(t)
 
 	for _, symbol := range venuetest.Symbols {
-		ob, err := c.FetchOrderBook(context.Background(), symbol, 100)
+		// As many levels as the private e2e asks for, which is not a number
+		// Binance's endpoint takes.
+		ob, err := c.FetchOrderBook(context.Background(), symbol, 200)
 		if err != nil {
 			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
+		}
+		if len(ob.Bids) > 200 || len(ob.Asks) > 200 {
+			t.Errorf("order book %s has %d bids and %d asks, want at most the 200 asked for", symbol, len(ob.Bids), len(ob.Asks))
 		}
 		if err := ob.Validate(); err != nil {
 			t.Errorf("order book %s: %v", symbol, err)

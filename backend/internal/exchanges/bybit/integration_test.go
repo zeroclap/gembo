@@ -226,7 +226,8 @@ func TestIntegrationFetchOrderBook(t *testing.T) {
 	c := newIntegrationClient(t)
 
 	for _, symbol := range integrationSymbols {
-		ob, err := c.FetchOrderBook(context.Background(), symbol, 100)
+		// As many levels as the private e2e asks for.
+		ob, err := c.FetchOrderBook(context.Background(), symbol, 200)
 		if err != nil {
 			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
 		}
