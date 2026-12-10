@@ -12,9 +12,9 @@ import (
 	"github.com/zeroclap/gembo/internal/store"
 )
 
-// Handler wires all API routes onto an http.ServeMux.
+// Handler serves all API routes.
 type Handler struct {
-	mux           *http.ServeMux
+	mux           http.Handler // built from routes()
 	registry      *base.Registry
 	store         store.Store
 	positionStore store.PositionStore // nil if PostgreSQL is not configured.
@@ -38,7 +38,6 @@ type Handler struct {
 // NewHandler creates a Handler and registers all routes.
 func NewHandler(registry *base.Registry, st store.Store, opts ...HandlerOption) *Handler {
 	h := &Handler{
-		mux:      http.NewServeMux(),
 		registry: registry,
 		store:    st,
 		quality:  domain.DefaultQualityPolicy(),
@@ -47,7 +46,7 @@ func NewHandler(registry *base.Registry, st store.Store, opts ...HandlerOption) 
 	for _, o := range opts {
 		o(h)
 	}
-	h.registerRoutes()
+	h.mux = newMux(h.routes())
 	return h
 }
 
@@ -122,67 +121,94 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
 }
 
-// registerRoutes attaches all endpoint handlers.
-func (h *Handler) registerRoutes() {
-	// Public routes — no authentication required.
-	h.mux.HandleFunc("GET /v1/health", h.handleHealth)
-	h.mux.HandleFunc("POST /v1/auth/login", h.handleLogin)
+// route is one endpoint of the API.
+type route struct {
+	pattern string // as http.ServeMux takes it
+	handler http.HandlerFunc
+	public  bool // served without a token
+}
 
-	// Protected routes.
-	auth := h.requireAuth
-	h.mux.HandleFunc("POST /v1/auth/logout", auth(h.handleLogout))
-	h.mux.HandleFunc("POST /v1/auth/logout-all", auth(h.handleLogoutAll))
-	h.mux.HandleFunc("GET /v1/exchanges", auth(h.handleExchanges))
-	h.mux.HandleFunc("GET /v1/balances", auth(h.handleListAllBalances))
-	h.mux.HandleFunc("GET /v1/tickers", auth(h.handleListAllTickers))
-	h.mux.HandleFunc("GET /v1/exchanges/{exchange}/markets", auth(h.handleListMarkets))
-	h.mux.HandleFunc("GET /v1/exchanges/{exchange}/markets/{symbol}", auth(h.handleGetMarket))
-	h.mux.HandleFunc("GET /v1/exchanges/{exchange}/balances", auth(h.handleListBalances))
-	h.mux.HandleFunc("GET /v1/exchanges/{exchange}/tickers", auth(h.handleListTickers))
-	h.mux.HandleFunc("GET /v1/exchanges/{exchange}/tickers/{symbol}", auth(h.handleGetTicker))
-	h.mux.HandleFunc("GET /v1/exchanges/{exchange}/funding-rates", auth(h.handleListFundingRates))
-	h.mux.HandleFunc("GET /v1/exchanges/{exchange}/funding-rates/{symbol}", auth(h.handleGetFundingRate))
-	h.mux.HandleFunc("GET /v1/arbitrage/funding", auth(h.handleListFundingArbitrage))
-	h.mux.HandleFunc("POST /v1/arbitrage/funding/simulate", auth(h.handleSimulateFundingArbitrage))
-	h.mux.HandleFunc("GET /v1/arbitrage/spread", auth(h.handleListSpreadArbitrage))
-	h.mux.HandleFunc("POST /v1/arbitrage/spread/simulate", auth(h.handleSimulateSpreadArbitrage))
-	h.mux.HandleFunc("GET /v1/account", auth(h.handleGetAccount))
-	h.mux.HandleFunc("GET /v1/account/credentials", auth(h.handleListExchangeCredentials))
-	h.mux.HandleFunc("POST /v1/account/credentials", auth(h.handleCreateExchangeCredential))
-	h.mux.HandleFunc("PUT /v1/account/credentials/{id}", auth(h.handleUpdateExchangeCredential))
-	h.mux.HandleFunc("DELETE /v1/account/credentials/{id}", auth(h.handleDeleteExchangeCredential))
-	h.mux.HandleFunc("GET /v1/account/workspaces", auth(h.handleGetWorkspaces))
-	h.mux.HandleFunc("PUT /v1/account/workspaces", auth(h.handleSaveWorkspaces))
+// routes is every endpoint the API serves: NewHandler builds its mux from this
+// table and nothing else. A new route also needs its gembo command, or another
+// place on the lists in route_coverage_test.go (issue #141).
+func (h *Handler) routes() []route {
+	public := func(pattern string, handler http.HandlerFunc) route {
+		return route{pattern: pattern, handler: handler, public: true}
+	}
+	auth := func(pattern string, handler http.HandlerFunc) route {
+		return route{pattern: pattern, handler: h.requireAuth(handler)}
+	}
 
-	// Positions
-	h.mux.HandleFunc("POST /v1/positions/preflight-open", auth(h.handlePreflightOpenPosition))
-	h.mux.HandleFunc("POST /v1/positions", auth(h.handleCreatePosition))
-	h.mux.HandleFunc("GET /v1/positions", auth(h.handleListPositions))
-	h.mux.HandleFunc("GET /v1/positions/{id}", auth(h.handleGetPosition))
-	h.mux.HandleFunc("POST /v1/positions/{id}/close", auth(h.handleClosePosition))
-	h.mux.HandleFunc("POST /v1/positions/{id}/size", auth(h.handleAdjustPositionSize))
-	h.mux.HandleFunc("POST /v1/positions/{id}/margin", auth(h.handleTransferMargin))
-	h.mux.HandleFunc("DELETE /v1/positions/{id}", auth(h.handleDeletePosition))
-	h.mux.HandleFunc("GET /v1/positions/{id}/orders", auth(h.handleListPositionOrders))
-	h.mux.HandleFunc("GET /v1/positions/{id}/funding", auth(h.handleListPositionFunding))
+	return []route{
+		// Public routes — no authentication required.
+		public("GET /v1/health", h.handleHealth),
+		public("POST /v1/auth/login", h.handleLogin),
 
-	// P&L from the venue fills (issue #69).
-	h.mux.HandleFunc("GET /v1/positions/{id}/pnl", auth(h.handleGetPositionPnL))
-	h.mux.HandleFunc("GET /v1/pnl/summary", auth(h.handlePnLSummary))
-	h.mux.HandleFunc("POST /v1/pnl/recompute", auth(h.handleRecomputePnL))
+		// Protected routes.
+		auth("POST /v1/auth/logout", h.handleLogout),
+		auth("POST /v1/auth/logout-all", h.handleLogoutAll),
+		auth("GET /v1/exchanges", h.handleExchanges),
+		auth("GET /v1/balances", h.handleListAllBalances),
+		auth("GET /v1/tickers", h.handleListAllTickers),
+		auth("GET /v1/exchanges/{exchange}/markets", h.handleListMarkets),
+		auth("GET /v1/exchanges/{exchange}/markets/{symbol}", h.handleGetMarket),
+		auth("GET /v1/exchanges/{exchange}/balances", h.handleListBalances),
+		auth("GET /v1/exchanges/{exchange}/tickers", h.handleListTickers),
+		auth("GET /v1/exchanges/{exchange}/tickers/{symbol}", h.handleGetTicker),
+		auth("GET /v1/exchanges/{exchange}/funding-rates", h.handleListFundingRates),
+		auth("GET /v1/exchanges/{exchange}/funding-rates/{symbol}", h.handleGetFundingRate),
+		auth("GET /v1/arbitrage/funding", h.handleListFundingArbitrage),
+		auth("POST /v1/arbitrage/funding/simulate", h.handleSimulateFundingArbitrage),
+		auth("GET /v1/arbitrage/spread", h.handleListSpreadArbitrage),
+		auth("POST /v1/arbitrage/spread/simulate", h.handleSimulateSpreadArbitrage),
+		auth("GET /v1/account", h.handleGetAccount),
+		auth("GET /v1/account/credentials", h.handleListExchangeCredentials),
+		auth("POST /v1/account/credentials", h.handleCreateExchangeCredential),
+		auth("PUT /v1/account/credentials/{id}", h.handleUpdateExchangeCredential),
+		auth("DELETE /v1/account/credentials/{id}", h.handleDeleteExchangeCredential),
+		auth("GET /v1/account/workspaces", h.handleGetWorkspaces),
+		auth("PUT /v1/account/workspaces", h.handleSaveWorkspaces),
 
-	// P&L against the venues' own ledgers (issue #70).
-	h.mux.HandleFunc("GET /v1/positions/{id}/reconciliation", auth(h.handleGetPositionReconciliation))
-	h.mux.HandleFunc("GET /v1/pnl/reconciliation", auth(h.handlePnLReconciliation))
+		// Positions
+		auth("POST /v1/positions/preflight-open", h.handlePreflightOpenPosition),
+		auth("POST /v1/positions", h.handleCreatePosition),
+		auth("GET /v1/positions", h.handleListPositions),
+		auth("GET /v1/positions/{id}", h.handleGetPosition),
+		auth("POST /v1/positions/{id}/close", h.handleClosePosition),
+		auth("POST /v1/positions/{id}/size", h.handleAdjustPositionSize),
+		auth("POST /v1/positions/{id}/margin", h.handleTransferMargin),
+		auth("DELETE /v1/positions/{id}", h.handleDeletePosition),
+		auth("GET /v1/positions/{id}/orders", h.handleListPositionOrders),
+		auth("GET /v1/positions/{id}/funding", h.handleListPositionFunding),
 
-	// Order guard: state, halt and resume (issue #66).
-	h.mux.HandleFunc("GET /v1/order-guard", auth(h.handleGetOrderGuard))
-	h.mux.HandleFunc("POST /v1/order-guard/halt", auth(h.handleHaltOrderGuard))
-	h.mux.HandleFunc("POST /v1/order-guard/resume", auth(h.handleResumeOrderGuard))
+		// P&L from the venue fills (issue #69).
+		auth("GET /v1/positions/{id}/pnl", h.handleGetPositionPnL),
+		auth("GET /v1/pnl/summary", h.handlePnLSummary),
+		auth("POST /v1/pnl/recompute", h.handleRecomputePnL),
 
-	// WebSocket — JWT validated inside the handler via query param or header.
-	h.mux.HandleFunc("/v1/arbitrage/ws", auth(h.handleArbitrageWS))
+		// P&L against the venues' own ledgers (issue #70).
+		auth("GET /v1/positions/{id}/reconciliation", h.handleGetPositionReconciliation),
+		auth("GET /v1/pnl/reconciliation", h.handlePnLReconciliation),
 
-	// Admin
-	h.mux.HandleFunc("DELETE /v1/flush", auth(h.handleFlushAll))
+		// Order guard: state, halt and resume (issue #66).
+		auth("GET /v1/order-guard", h.handleGetOrderGuard),
+		auth("POST /v1/order-guard/halt", h.handleHaltOrderGuard),
+		auth("POST /v1/order-guard/resume", h.handleResumeOrderGuard),
+
+		// WebSocket — JWT validated inside the handler via query param or header.
+		auth("/v1/arbitrage/ws", h.handleArbitrageWS),
+
+		// Admin
+		auth("DELETE /v1/flush", h.handleFlushAll),
+	}
+}
+
+// newMux serves the routes. It returns an http.Handler, not the ServeMux, so
+// that no route can be added to a Handler without being in the table.
+func newMux(routes []route) http.Handler {
+	mux := http.NewServeMux()
+	for _, r := range routes {
+		mux.HandleFunc(r.pattern, r.handler)
+	}
+	return mux
 }
