@@ -15,6 +15,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/store"
@@ -53,9 +54,10 @@ type Trader struct {
 	reactMu sync.Mutex
 	held    sync.Map
 
-	clientMu sync.RWMutex
-	clients  map[string]base.PrivateExchange // send orders, through the guard
-	readers  map[string]base.PrivateExchange // only read, for the fill sync
+	clientMu  sync.RWMutex
+	clients   map[string]cachedClient // send orders, through the guard
+	readers   map[string]cachedClient // only read, for the fill sync
+	newClient newClientFunc
 }
 
 // Option is a functional option for configuring a Trader.
@@ -104,14 +106,15 @@ func New(
 	opts ...Option,
 ) *Trader {
 	t := &Trader{
-		registry: registry,
-		store:    st,
-		redis:    rc,
-		logger:   logger.With("component", "trader"),
-		cfg:      cfg,
-		quality:  domain.DefaultQualityPolicy(),
-		clients:  make(map[string]base.PrivateExchange),
-		readers:  make(map[string]base.PrivateExchange),
+		registry:  registry,
+		store:     st,
+		redis:     rc,
+		logger:    logger.With("component", "trader"),
+		cfg:       cfg,
+		quality:   domain.DefaultQualityPolicy(),
+		clients:   make(map[string]cachedClient),
+		readers:   make(map[string]cachedClient),
+		newClient: exchanges.NewPrivateExchangeFromCredential,
 	}
 	for _, o := range opts {
 		o(t)

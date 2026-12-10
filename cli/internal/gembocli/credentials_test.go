@@ -160,7 +160,7 @@ func TestCredentialsAddFromStdinSendsTheKeyAndPrintsNoSecret(t *testing.T) {
 	}
 
 	mustContain(t, "stdout", r.stdout, "Stored credential cred-new", "bybit", "Bybit main", "********7890", "the default of its exchange",
-		"account-data-collector reads credentials only when it starts", "gembo -api "+f.srv.URL+" balances")
+		"account-data-collector picks it up", "gembo -api "+f.srv.URL+" balances")
 	mustContain(t, "stderr", r.stderr, "Storing a bybit key on "+f.srv.URL)
 	assertNoSecret(t, "stdout", r.stdout)
 	assertNoSecret(t, "stderr", r.stderr)

@@ -19,3 +19,19 @@ type ExchangeCredential struct {
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }
+
+// CredentialKey is what a venue client is built from. A client built from
+// another one than its credential now has is out of date (issue #148). Like the
+// credential, it is never encoded to JSON.
+type CredentialKey struct {
+	ExchangeID string `json:"-"`
+	APIKey     string `json:"-"`
+	APISecret  string `json:"-"`
+	Passphrase string `json:"-"`
+}
+
+// Key returns what a venue client for c is built from. The title and the default
+// flag are not part of it.
+func (c ExchangeCredential) Key() CredentialKey {
+	return CredentialKey{ExchangeID: c.ExchangeID, APIKey: c.APIKey, APISecret: c.APISecret, Passphrase: c.Passphrase}
+}

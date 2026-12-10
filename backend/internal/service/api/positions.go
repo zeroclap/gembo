@@ -816,10 +816,10 @@ func (h *Handler) snapshotArbitrage(r *http.Request, symbol, longExch, shortExch
 	return json.RawMessage("{}"), nil
 }
 
-// snapshotSpreadArbitrage looks up the current SpreadArbitrage opportunity for
-// the given symbol and exchange pair. Returns the snapshot as JSON.
+// snapshotSpreadArbitrage looks up the current SpreadArbitrage opportunity to
+// buy on one exchange and sell on the other. Returns the snapshot as JSON.
 func (h *Handler) snapshotSpreadArbitrage(r *http.Request, symbol, buyExch, sellExch string) (json.RawMessage, error) {
-	arb, err := h.store.GetArbitrage(r.Context(), domain.ArbitrageTypeSpread, symbol, buyExch, sellExch)
+	arb, err := h.arbitrageFor(r.Context(), domain.ArbitrageTypeSpread, symbol, buyExch, sellExch)
 	if err != nil {
 		return nil, err
 	}

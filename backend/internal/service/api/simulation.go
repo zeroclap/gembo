@@ -89,12 +89,12 @@ func (h *Handler) handleSimulateFundingArbitrage(w http.ResponseWriter, r *http.
 	}
 
 	// Look up the arbitrage opportunity.
-	arb, err := h.store.GetArbitrage(r.Context(), domain.ArbitrageTypeFunding, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
+	arb, err := h.arbitrageFor(r.Context(), domain.ArbitrageTypeFunding, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	if arb == nil || arb.Funding == nil {
+	if arb == nil {
 		writeErr(w, http.StatusNotFound, "not_found", "arbitrage opportunity not found")
 		return
 	}

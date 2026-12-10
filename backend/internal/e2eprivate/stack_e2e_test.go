@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -104,10 +103,9 @@ func TestStackStartsUnderTheCIProfile(t *testing.T) {
 	if _, err := api.PnL(ctx, "00000000-0000-0000-0000-000000000000"); !errors.As(err, &ae) || ae.Status != 404 {
 		t.Errorf("the P&L of a position that does not exist: %v", err)
 	}
-	// With no key stored the account collector has nothing to watch and exits;
-	// the run stores the keys before it starts it. Any other process exiting is a
-	// failure.
-	if err := stack.Alive(); err != nil && !strings.HasPrefix(err.Error(), "account-data-collector exited") {
+	// With no key stored the account collector waits for one (issue #148), so no
+	// process has exited.
+	if err := stack.Alive(); err != nil {
 		t.Errorf("a process exited: %v", err)
 	}
 }

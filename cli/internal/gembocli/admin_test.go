@@ -76,7 +76,7 @@ func TestFlushWithoutAYesSendsNothing(t *testing.T) {
 		f := flushAPI(t)
 		r := f.run(answer, "flush")
 		wantCode(t, r, 1)
-		mustContain(t, "stderr", r.stderr, f.srv.URL, "market data", "balances and position feed heartbeats", "not confirmed")
+		mustContain(t, "stderr", r.stderr, f.srv.URL, "market data", "not confirmed")
 		if got := f.asked(); len(got) != 0 {
 			t.Errorf("sent %+v, want nothing", got)
 		}

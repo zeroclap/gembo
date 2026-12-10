@@ -81,7 +81,6 @@ func TestCredentialsUpdateOfATitleKeepsTheKeyAndTheDefault(t *testing.T) {
 		"exchange_id": "bybit", "title": "Renamed", "is_default": true, "api_key": "", "api_secret": "",
 	})
 	mustContain(t, "stdout", r.stdout, "Updated credential cred-1", f.srv.URL, "Renamed", "the default of its exchange")
-	mustNotContain(t, "stdout", r.stdout, "restart")
 }
 
 func TestCredentialsUpdateOfTheDefaultKeepsTheTitle(t *testing.T) {
@@ -117,7 +116,7 @@ func TestCredentialsUpdateOfAKeyPrintsAndKeepsNoSecret(t *testing.T) {
 	assertNoSecret(t, "stdout", r.stdout)
 	assertNoSecret(t, "stderr", r.stderr)
 	dirHoldsNoSecret(t, dir)
-	mustContain(t, "stdout", r.stdout, "position-manager and account-data-collector", "restart")
+	mustContain(t, "stdout", r.stdout, "Updated credential cred-2")
 }
 
 func TestCredentialsUpdateAsksForTheNewKeyOnATerminal(t *testing.T) {
@@ -131,8 +130,6 @@ func TestCredentialsUpdateAsksForTheNewKeyOnATerminal(t *testing.T) {
 	mustContain(t, "stderr before the first secret", term.seen[0], "Replacing the key of", "cred-1", f.srv.URL)
 	assertNoSecret(t, "stdout", r.stdout)
 	assertNoSecret(t, "stderr", r.stderr)
-	// -json keeps stdout to the API's data, so the restart is said on stderr.
-	mustContain(t, "stderr", r.stderr, "restart")
 	var c Credential
 	if err := json.Unmarshal([]byte(r.stdout), &c); err != nil || c.ID != "cred-1" {
 		t.Errorf("stdout is not the credential: %v\n%s", err, r.stdout)
@@ -190,8 +187,7 @@ func TestCredentialsRemove(t *testing.T) {
 	r := f.run("y\n", "credentials", "remove", "cred-1")
 	wantCode(t, r, 0)
 	oneChange(t, f, "DELETE", "/v1/account/credentials/cred-1")
-	mustContain(t, "stdout", r.stdout, "Removed credential", "cred-1", f.srv.URL,
-		"position-manager and account-data-collector", "restart")
+	mustContain(t, "stdout", r.stdout, "Removed credential", "cred-1", f.srv.URL)
 
 	f = storedAccounts(t)
 	r = f.run("", "-json", "credentials", "remove", "-yes", "cred-2")
@@ -200,16 +196,15 @@ func TestCredentialsRemove(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil || got["credential_id"] != "cred-2" || got["removed"] != true {
 		t.Errorf("stdout = %s (%v)", r.stdout, err)
 	}
-	mustContain(t, "stderr", r.stderr, "restart")
 }
 
 func TestCredentialsRemoveThatTheAPIRefuses(t *testing.T) {
 	f := storedAccounts(t)
 	f.on("DELETE /v1/account/credentials/{id}", func(w http.ResponseWriter, _ *http.Request) {
-		fail(w, http.StatusInternalServerError, "internal_error", "failed to delete credential")
+		fail(w, http.StatusConflict, "credential_in_use", "positions refer to this credential")
 	})
 	r := f.run("", "credentials", "remove", "-yes", "cred-1")
 	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, "failed to delete credential")
+	mustContain(t, "stderr", r.stderr, "credential_in_use", "positions refer to this credential")
 	mustNotContain(t, "stdout", r.stdout, "Removed")
 }

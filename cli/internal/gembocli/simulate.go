@@ -82,9 +82,9 @@ func sizeAndSlippage(size, slippage string) (decimal.Decimal, decimal.Decimal, e
 	return s, slip, nil
 }
 
-// runSimulation asks the API what a trade on the pair would make. The API finds
-// the opportunity by the two exchanges whichever way round they are named, so it
-// would answer for the opposite trade: the direction is checked here first.
+// runSimulation asks the API what a trade on the pair would make. The
+// opportunities are read first, so that a pair with none is told what there is,
+// the opposite trade included.
 func (a *app) runSimulation(ctx context.Context, pair pairRef, request any) (json.RawMessage, error) {
 	opp, err := a.readPairOpportunity(ctx, pair)
 	if err != nil {

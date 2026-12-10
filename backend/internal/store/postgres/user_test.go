@@ -10,6 +10,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/startuptest"
+	"github.com/zeroclap/gembo/internal/store"
 	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
 )
 
@@ -191,5 +192,40 @@ func TestDeleteUserPreviewChangesNothingAndApplyRemovesEverything(t *testing.T) 
 
 	if _, err := ps.DeleteUser(ctx, "startup@example.test", true); !errors.Is(err, pgstore.ErrUserNotFound) {
 		t.Fatalf("second delete: err = %v, want ErrUserNotFound", err)
+	}
+}
+
+// A position keeps the credentials of both its legs, also once it is closed, so
+// neither can be deleted (issue #147). Needs PostgreSQL
+// (GEMBO_TEST_DATABASE_URL).
+func TestDeleteExchangeCredentialThatAPositionRefersTo(t *testing.T) {
+	ctx := context.Background()
+	ps, p := ordersFixture(t) // an opening position
+
+	refused := func(when string) {
+		t.Helper()
+		for leg, id := range map[string]string{"long": p.LongCredentialID, "short": p.ShortCredentialID} {
+			deleted, err := ps.DeleteExchangeCredential(ctx, p.UserID, id)
+			if !errors.Is(err, store.ErrCredentialInUse) || deleted {
+				t.Errorf("%s, the %s leg's: deleted %v, err %v, want ErrCredentialInUse", when, leg, deleted, err)
+			}
+			if c, err := ps.GetExchangeCredentialByID(ctx, p.UserID, id); err != nil || c == nil {
+				t.Errorf("%s, the %s leg's credential is gone: %v", when, leg, err)
+			}
+		}
+	}
+	refused("opening")
+	p.Status = domain.PositionStatusClosed
+	if err := ps.UpdatePosition(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	refused("closed")
+
+	unused := &domain.ExchangeCredential{UserID: p.UserID, ExchangeID: "bybit", Title: "unused", APIKey: "test-key", APISecret: "test-secret"}
+	if err := ps.CreateExchangeCredential(ctx, unused); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := ps.DeleteExchangeCredential(ctx, p.UserID, unused.ID); err != nil || !deleted {
+		t.Errorf("one no position refers to: deleted %v, err %v", deleted, err)
 	}
 }

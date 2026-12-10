@@ -84,13 +84,13 @@ func (h *Handler) handleSimulateSpreadArbitrage(w http.ResponseWriter, r *http.R
 	}
 
 	// Look up the spread arbitrage opportunity.
-	arb, err := h.store.GetArbitrage(r.Context(),
+	arb, err := h.arbitrageFor(r.Context(),
 		domain.ArbitrageTypeSpread, req.Symbol, req.BuyExchangeID, req.SellExchangeID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	if arb == nil || arb.Spread == nil {
+	if arb == nil {
 		writeErr(w, http.StatusNotFound, "not_found",
 			"spread arbitrage opportunity not found")
 		return

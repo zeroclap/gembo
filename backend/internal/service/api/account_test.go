@@ -438,3 +438,22 @@ func TestMaskAPIKey(t *testing.T) {
 		}
 	}
 }
+
+// A credential that a position refers to cannot be deleted, and the answer says
+// so instead of looking like a failure worth retrying (issue #147).
+func TestDeleteExchangeCredential_InUseByAPosition(t *testing.T) {
+	us := newMockUserStore()
+	c := storedCredential("bybit")
+	us.usersByID[c.UserID] = &domain.User{ID: c.UserID, Email: "test@example.com"}
+	us.credsByUser[c.UserID] = []domain.ExchangeCredential{c}
+
+	rec := httptest.NewRecorder()
+	newAccountHandler(undeletableUserStore{us}).ServeHTTP(rec, newAuthRequest(http.MethodDelete, "/v1/account/credentials/"+c.ID, nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status %d, want 409: %s", rec.Code, rec.Body.String())
+	}
+	resp := decodeResponse(t, rec)
+	if resp.Error == nil || resp.Error.Code != "credential_in_use" || !strings.Contains(resp.Error.Message, "positions refer to this credential") {
+		t.Errorf("error %+v, want credential_in_use saying that positions refer to it", resp.Error)
+	}
+}

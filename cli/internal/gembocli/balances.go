@@ -116,7 +116,7 @@ func (a *app) renderBalances(out *bytes.Buffer, bs []Balance, now time.Time, sta
 		shown = append(shown, b)
 	}
 	if len(bs) == 0 {
-		fmt.Fprintf(out, "none stored: account-data-collector stores them for each credential (%s), and reads the credentials only when it starts\n", a.command("credentials list"))
+		fmt.Fprintf(out, "none stored: account-data-collector stores them for each credential (%s) while it runs\n", a.command("credentials list"))
 		return
 	}
 	if len(shown) > 0 {

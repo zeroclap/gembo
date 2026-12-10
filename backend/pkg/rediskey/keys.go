@@ -278,6 +278,11 @@ func PositionManagerListening() string {
 	return fmt.Sprintf("%s:position-manager:listening", prefix)
 }
 
+// UserPrefix is the prefix of what is kept for each user, such as balances and
+// position feed heartbeats. They are not market data: a flush leaves them alone
+// (issue #149).
+const UserPrefix = prefix + ":users:"
+
 // AuthPrefix is the prefix of the keys that hold what the API remembers about
 // the tokens it issued. They are not market data: a flush leaves them alone, or
 // every token that was logged out would work again (issue #112).
