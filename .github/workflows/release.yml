@@ -1,0 +1,93 @@
+name: Release
+
+# A release is the image of every service, pushed to GitHub's registry, and one
+# more image that holds the compose file and the digest of each of them
+# (backend/deployments/release, issue #76). A merge to main releases
+# main-<commit>; a tag v* releases the tag. The VM pulls a release by name.
+#
+# This workflow has no cloud identity (no id-token permission and no GCP
+# sign-in), so it can write nothing in the production project.
+#
+# Before anything is published, the test of releases runs: it deploys, rolls
+# back and restores on the runner. A pull request that changes how releases work
+# runs that test and publishes nothing.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "backend/deployments/**"
+      - "backend/cmd/migrate/**"
+      - "backend/internal/store/postgres/**"
+      - "backend/.dockerignore"
+      - ".github/workflows/release.yml"
+
+# A newer commit replaces a pull request's run. Every push keeps its own, so
+# that each merge to main gets its release.
+concurrency:
+  group: release-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Release test (deploy, roll back, restore)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Run releases as the VM does
+        run: backend/deployments/release/test.sh
+
+  publish:
+    name: Publish the release
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # The whole history, to see whether a tag is on main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Name the version
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            # Only main has been reviewed and has passed CI.
+            if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+              echo "::error::the tag ${GITHUB_REF_NAME} is not on main, so it is not released."
+              exit 1
+            fi
+            version="${GITHUB_REF_NAME}"
+          else
+            version="main-${GITHUB_SHA:0:12}"
+          fi
+          echo "VERSION=${version}" >> "${GITHUB_ENV}"
+
+      - name: Sign in to the registry
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "${TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Build and push ${{ env.VERSION }}
+        run: |
+          set -euo pipefail
+          backend/deployments/release/build.sh "${VERSION}" ghcr.io/zeroclap/gembo
+          {
+            echo "### Released \`${VERSION}\`"
+            echo "To run it, see backend/deployments/release/README.md."
+          } >> "${GITHUB_STEP_SUMMARY}"

@@ -1,0 +1,158 @@
+# Releases (issue #76)
+
+A release is one version of everything the production VM runs:
+
+- the image of each service, plus `migrate` and `backup`;
+- `ghcr.io/zeroclap/gembo-release:<version>`, an image holding
+  [`compose.yml`](compose.yml), the scripts and `images.env`, which names each of
+  those images **by digest**.
+
+[`release.yml`](../../../.github/workflows/release.yml) makes them:
+
+| Event | Version |
+|---|---|
+| merge to `main` | `main-` and the first 12 characters of the commit |
+| a tag `v*` on a commit of `main` | the tag |
+
+A version is released once. The workflow has no GCP identity, so CI can write
+nothing in the production project.
+
+## Once, after the first release
+
+Make the packages public, so that the VM pulls them without a login: on GitHub,
+open each `gembo-*` package, then Package settings → Change visibility → Public.
+The repository is public and no image holds a secret.
+
+## What the VM needs
+
+Issue #75 provides it:
+
+- Docker with the Compose plugin, and `curl`;
+- to run as the `gembo-vm` service account of [`infra/prod`](../../../infra/prod/README.md),
+  which can add to the backup bucket;
+- `/etc/gembo/gembo.env`, readable by root only:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | Neon's **direct** connection string, not the pooled one: the migrations and `pg_dump` need a session of their own. Postgres 17 or older, which is what the backup image's `pg_dump` reads |
+| `AUTH_JWT_SECRET` | at least 32 bytes |
+| `CREDENTIALS_ENCRYPTION_KEY_BASE64` | 32 bytes in base64 |
+| `BACKUP_BUCKET` | `terraform output backup_bucket` in `infra/prod` |
+
+Optional: `GEMBO_API_BIND` (the address the API is published on, `127.0.0.1` by
+default) and `GEMBO_API_PORT` (8080), `EXCHANGES`, and `ORDER_GUARD_MODE` with the
+`ORDER_GUARD_*` switches, all off by default. Compose reads the file, so put a
+value that contains `$` in single quotes.
+
+## Deploy a version
+
+A deploy restarts the trading services, so first check that nothing is open:
+
+```bash
+gembo positions list -status pending,opening,open,partially_open,closing
+```
+
+Then, on the VM, unpack the release:
+
+```bash
+sudo docker run --rm -v /opt/gembo:/opt/gembo ghcr.io/zeroclap/gembo-release:v0.1.0
+```
+
+and deploy it:
+
+```bash
+sudo /opt/gembo/releases/v0.1.0/deploy.sh
+```
+
+`deploy.sh` pulls the images, runs the migration, starts the services, watches
+them for 15 seconds and asks the API for its health. `/opt/gembo/current` then
+points at this release and `/opt/gembo/previous` at the one before.
+
+To act on the running release, use its `compose.sh` where you would type
+`docker compose`:
+
+```bash
+sudo /opt/gembo/current/compose.sh ps
+```
+
+## Roll back
+
+```bash
+sudo /opt/gembo/previous/deploy.sh
+```
+
+Any version unpacked earlier can be deployed again the same way. The database is
+not rolled back: the older release finds a newer schema and leaves it alone. That
+works because **every migration keeps the release before it working** (AGENTS.md,
+Database migrations).
+
+If a deploy fails after the migration, because a service does not stay up,
+`current` still points at the last release that worked:
+
+```bash
+sudo /opt/gembo/current/deploy.sh
+```
+
+## A failed migration
+
+The deploy stops before it touches a service. What was running keeps running and
+can be restarted.
+
+The migration that failed was undone as a whole, but the database is marked
+`dirty` at its version, and a release that has that migration refuses to run it
+again. Once the cause is fixed, usually in a new release, mark the database as
+the version before the failed one (here 17 failed, so 16):
+
+```bash
+sudo /opt/gembo/current/compose.sh run --rm --no-deps --entrypoint sh backup -c 'psql "$DATABASE_URL" -c "UPDATE schema_migrations SET version = 16, dirty = false"'
+```
+
+## Backups
+
+There are two:
+
+- Neon keeps a history of the database, restored from its console. How far back
+  it goes depends on the plan.
+- The `backup` service runs `pg_dump` into the bucket when it starts, then every
+  24 hours while the VM is up.
+
+**Before stopping the VM**, take one more and see that it says `uploaded`:
+
+```bash
+sudo /opt/gembo/current/compose.sh run --rm backup once
+```
+
+A dump holds exchange keys as the database does: encrypted, with a key that is
+not in it. Without `CREDENTIALS_ENCRYPTION_KEY_BASE64` they cannot be read back.
+
+## Restore
+
+Restore into a new, empty database: a new one in Neon, or a throwaway local one.
+Do it from a machine with your own `gcloud` login, because the VM cannot read the
+bucket.
+
+```bash
+gcloud storage ls -l "gs://$BACKUP_BUCKET"
+```
+
+```bash
+gcloud storage cp "gs://$BACKUP_BUCKET/gembo-20270101T000000Z.dump" restore/
+```
+
+```bash
+docker run --rm -v "$PWD/restore:/restore:ro" ghcr.io/zeroclap/gembo-backup:v0.1.0 restore /restore/gembo-20270101T000000Z.dump "$SCRATCH_DATABASE_URL"
+```
+
+It prints the schema version and the number of rows in each table, and refuses a
+database that already has tables. To make the restored database the production
+one, put its URL in the VM's env file and deploy.
+
+## Testing it
+
+[`test.sh`](test.sh) (`make release-test` from `backend/`) plays the VM on your
+machine: it builds releases into a local registry, deploys one, deploys a newer
+one with a new migration, rolls back, deploys one whose migration fails, backs up
+to a stand-in for Cloud Storage and restores into a scratch database. CI runs it
+before publishing, and on pull requests that change any of this.
+
+It does not cover the real VM, Neon or Cloud Storage.

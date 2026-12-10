@@ -1,0 +1,109 @@
+# The production stack of one release (issue #76). A release carries this file
+# with images.env, which names every image by digest. Settings and secrets come
+# from the VM's env file. Run it through compose.sh, which passes both.
+
+name: gembo
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+  redis:
+    <<: *service
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    # Kept on disk: Redis holds the tokens that logout ended, which must stay
+    # ended after a restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs once per release, before the services. When it fails, none starts.
+  migrate:
+    image: ${GEMBO_IMAGE_MIGRATE:?}
+    restart: "no"
+    environment:
+      GEMBO_ENV: prod
+      DATABASE_URL: ${DATABASE_URL:?}
+
+  market-data-collector:
+    <<: *service
+    image: ${GEMBO_IMAGE_MARKET_DATA_COLLECTOR:?}
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      EXCHANGES: ${EXCHANGES:-}
+    depends_on: &after-migration
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  account-data-collector:
+    <<: *service
+    image: ${GEMBO_IMAGE_ACCOUNT_DATA_COLLECTOR:?}
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      DATABASE_URL: ${DATABASE_URL:?}
+      CREDENTIALS_ENCRYPTION_KEY_BASE64: ${CREDENTIALS_ENCRYPTION_KEY_BASE64:?}
+    depends_on: *after-migration
+
+  api:
+    <<: *service
+    image: ${GEMBO_IMAGE_API:?}
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      DATABASE_URL: ${DATABASE_URL:?}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?}
+      CREDENTIALS_ENCRYPTION_KEY_BASE64: ${CREDENTIALS_ENCRYPTION_KEY_BASE64:?}
+    ports:
+      # This machine only, unless the env file says otherwise.
+      - "${GEMBO_API_BIND:-127.0.0.1}:${GEMBO_API_PORT:-8080}:8080"
+    depends_on: *after-migration
+
+  arbitrage-worker:
+    <<: *service
+    image: ${GEMBO_IMAGE_ARBITRAGE_WORKER:?}
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      EXCHANGES: ${EXCHANGES:-}
+    depends_on: *after-migration
+
+  position-manager:
+    <<: *service
+    image: ${GEMBO_IMAGE_POSITION_MANAGER:?}
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      DATABASE_URL: ${DATABASE_URL:?}
+      CREDENTIALS_ENCRYPTION_KEY_BASE64: ${CREDENTIALS_ENCRYPTION_KEY_BASE64:?}
+      # Off until the first-live checklist (#79).
+      ORDER_GUARD_MODE: ${ORDER_GUARD_MODE:-off}
+      ORDER_GUARD_AUTO_CLOSE: ${ORDER_GUARD_AUTO_CLOSE:-false}
+      ORDER_GUARD_REBALANCE: ${ORDER_GUARD_REBALANCE:-false}
+      ORDER_GUARD_SPREAD_MONITOR: ${ORDER_GUARD_SPREAD_MONITOR:-false}
+      ORDER_GUARD_RECONCILE: ${ORDER_GUARD_RECONCILE:-false}
+    depends_on: *after-migration
+
+  # A backup when it starts, then one a day.
+  backup:
+    <<: *service
+    image: ${GEMBO_IMAGE_BACKUP:?}
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+      BACKUP_BUCKET: ${BACKUP_BUCKET:?}
+
+volumes:
+  redis-data:
