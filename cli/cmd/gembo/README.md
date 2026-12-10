@@ -1,8 +1,8 @@
 # gembo
 
 The operator's command line for Gembo's API (issue #71): sign-in, exchange keys
-and balances, opportunities, positions, the order guard's halt and resume,
-flatten, P&L, and a current API.
+and balances, market data, opportunities and what a trade on one would make,
+positions, the order guard's halt and resume, flatten, P&L, and a current API.
 
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
@@ -188,10 +188,16 @@ before its arguments: `gembo -json positions list -status open`.
 | `credentials list` | The exchange accounts stored for you: id, exchange, title, the last four characters of the key, and which is the default of its exchange (`GET /v1/account/credentials`). Never a secret. |
 | `credentials add -exchange E -title T [-default] [-secrets-stdin]` | Stores an exchange API key (`POST /v1/account/credentials`). The key, the secret and for OKX the passphrase are asked for without echo, never taken from a flag or the environment ([Exchange keys](#exchange-keys)). |
 | `balances [-exchange E] [-all] [-stale-after 2m]` | What each account holds per currency, and how old each reading is (`GET /v1/balances`). Marks a reading older than `-stale-after` and exits 1 ([Balances](#balances)). |
+| `exchanges` | The exchanges the API serves market data for (`GET /v1/exchanges`). |
+| `markets [-symbol TEXT] [-limit N] EXCHANGE [SYMBOL]` | An exchange's contracts, or one in full: contract size, order limits, trading status and fees (`GET /v1/exchanges/{exchange}/markets`, `.../markets/{symbol}`) ([Market data](#market-data)). |
+| `tickers [-symbol TEXT] [-limit N] [-watch] [EXCHANGE [SYMBOL]]` | Bid, ask, last price and each quote's age: of every exchange, of one, or of one contract (`GET /v1/tickers`, `GET /v1/exchanges/{exchange}/tickers`, `.../tickers/{symbol}`). |
+| `funding-rates [-symbol TEXT] [-limit N] [-watch] EXCHANGE [SYMBOL]` | Funding rates with interval, next funding time, mark and index price, and each reading's age (`GET /v1/exchanges/{exchange}/funding-rates`, `.../funding-rates/{symbol}`). |
 | `opportunities funding [flags]` | The funding-rate opportunities, highest APR first, with both legs' prices, rates, fees and quote ages, and the `positions open` command that enters each (`GET /v1/arbitrage/funding`) ([Opportunities](#opportunities)). |
 | `opportunities spread [flags]` | The price-spread opportunities, highest net spread first (`GET /v1/arbitrage/spread`). |
+| `opportunities simulate funding -symbol S -long A -short B -size N [flags]` | What a funding position of that size would make over a hold (`POST /v1/arbitrage/funding/simulate`). Sends no order and creates nothing ([What a trade would make](#what-a-trade-would-make)). |
+| `opportunities simulate spread -symbol S -buy A -sell B -size USD -target-spread PCT` | What a spread trade would make if its spread narrowed to the target (`POST /v1/arbitrage/spread/simulate`). Sends no order and creates nothing. |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
-| `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, or `position-manager` is not listening. |
+| `positions open` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, `position-manager` is not listening, or the edge is below `-min-net-apr` or `-min-net-spread` ([Open](#open)). |
 | `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
 | `positions show ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
@@ -349,6 +355,63 @@ collateral, and compare it with the venue's own screen.
   and `credential` names it. Gembo trades one account per exchange per leg, so
   this has not mattered yet.
 
+### Market data
+
+```
+gembo exchanges
+gembo tickers -symbol BTC                                # BTC contracts on every exchange
+gembo tickers bybit BTC/USDT:USDT                        # one quote, in full
+gembo funding-rates okx BTC/USDT:USDT
+gembo markets gate BTC/USDT:USDT                         # contract size, order limits, trading status
+gembo tickers -watch -interval 5s bybit BTC/USDT:USDT
+```
+
+What the opportunities are computed from, as `market-data-collector` last stored
+it (issue #134). When a number in `opportunities` differs from a venue's screen,
+look here: it tells a wrong reading from a wrong calculation. It reads the API
+and asks no venue.
+
+- **Every quote and rate has an age**, by the API's clock: for a ticker the time
+  since the venue made the quote, for a funding rate the time since it was
+  fetched. `STALE` is the API's own judgement, the one the opportunities use:
+  older than 10s for a quote and 150s for a rate, unless the API is configured
+  otherwise (`quote_quality`). `INVALID` is a quote that cannot be one, such as a
+  bid that is not below the ask, with the reason. The command exits 0 either way:
+  it showed what there is.
+- **A ticker is kept for 60 seconds**, so when the collector stops, tickers go
+  stale and then disappear. Funding rates and markets are kept until they are
+  replaced, so theirs only grow old.
+- **A symbol is written as the API has it**, `BTC/USDT:USDT`, after the
+  exchange. One the venue does not list exits 1, with the command that shows what
+  it has.
+- `-symbol` keeps the symbols of a list that contain the text, so `BTC` matches
+  `WBTC/USDT:USDT` too. (In `opportunities` it is the whole symbol or a base
+  coin.)
+- A list is ordered by symbol. `-limit` defaults to 20 on a screen and says when
+  it cut the list; `-limit 0` shows all. With `-json` every row is printed unless
+  `-limit` is given.
+- A market's contract size, minimum amount, amount step, minimum cost and
+  minimum notional are the limits `positions preflight` checks a size against;
+  the amounts are in contracts. A `-` is something the venue does not report. An
+  opportunity is built only on a contract whose trading status is `trading`.
+
+### Watching
+
+`tickers` and `funding-rates` take `-watch`: they read again every `-interval`
+(default `2s`) until Ctrl-C, which exits 0. A watch only reads.
+
+- On a terminal the screen is redrawn, headed by the API and the time of the last
+  reading. Otherwise each reading is appended, with no escape codes, and with
+  `-json` each is one line.
+- A read that fails for a passing reason (an API restart, a 429 or a 5xx) is
+  tried again, and what was read last is marked `STALE`, with how long ago it was
+  read and why. With `-json` that goes to stderr, so every line on stdout is a
+  reading.
+- A read the API refuses (any other 4xx, such as an ended session, or a ticker
+  that has expired) stops the watch with exit 1.
+
+The other commands that show live data do not watch yet (issue #122).
+
 ### Opportunities
 
 ```
@@ -387,13 +450,42 @@ apply to `-json` too.
 - A row without the data of its kind is left out and counted, and is not shown
   as zeros.
 
-`-watch`, a what-if (`simulate`) and a check at open that the edge is still there
-are separate issues.
+### What a trade would make
+
+```
+gembo opportunities simulate funding -symbol BTC/USDT:USDT -long bybit -short okx -size 1000 -size-type price -slippage 0.05 -hold 30h
+gembo opportunities simulate spread -symbol BTC/USDT:USDT -buy bybit -sell okx -size 1000 -target-spread 0.05
+```
+
+The API's what-if for one opportunity (issue #135). Both routes are `POST`s that
+store nothing: no order is sent and nothing is created, so nothing is asked.
+
+- `funding` shows the size after it is floored to whole contracts, what getting
+  in and out costs, the funding per 8 hours and over the hold, when it breaks
+  even, each funding time in the hold with what each leg pays or receives, and
+  the expected net. `-size` and `-size-type` mean what they do in `positions
+  preflight`. `-slippage`, in percent, is applied on the way in and again on the
+  way out. `-hold` is a duration like `30h`; without it the API takes 24 hours.
+- `spread` takes the size of each side in money and the spread you expect to
+  close at, and shows the gross, the costs, the break-even spread and the
+  expected net.
+- **A pair is named in its direction**, as `opportunities` shows it. With no
+  opportunity for it, the command says so, names the pair and exits 1. The API
+  itself finds an opportunity by its two exchanges in either order, and would
+  answer a swapped pair with the numbers of the opposite trade, so `gembo` reads
+  the list first and refuses.
+- It is a projection from the rates and quotes of now. Rates change at each
+  funding, and the prices you will close at are not known.
+- The 24-hour ranges the API also sends for a funding simulation
+  (`spread_range_24h`, `funding_range_24h`) are placeholders with no
+  measurement behind them, so they are not shown. `-json` prints the reply as it
+  came.
 
 ### Open
 
 ```
 gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002
+gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002 -min-net-apr 15
 ```
 
 - `-size` is in base units (`-size-type quantity`, the default) or in money
@@ -409,6 +501,23 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002
   stderr, with the API it will go to. Only `y` or `yes` goes ahead: an empty
   answer or a closed stdin does not. `-yes` skips the question.
 - A preflight that refuses creates nothing.
+- **It shows the edge you are buying** (issue #136), from the opportunity of the
+  pair as read just before the question: for a funding position the net APR after
+  fees, the APR, the net rate, the open spread and the next payment; for a spread
+  position the net spread, the spread and the round-trip fees; and how old the
+  quotes are. With no opportunity for the pair in that direction, it says so, and
+  that nothing is compared.
+- `-min-net-apr`, for a funding position, and `-min-net-spread`, for a spread
+  position, are the least edge to open at, in percent. When the edge is lower,
+  there is no opportunity, or it cannot be read, nothing is created and the
+  command exits 1. `-yes` does not skip the check, and when you answer the
+  question yourself the edge is read again after your answer. The flag of the
+  other strategy is a usage error.
+- **That check is this command's, not the API's.** The API takes its own snapshot
+  of the opportunity when it receives the request and holds it against nothing,
+  so the edge can change between the last read and `POST /v1/positions`, and
+  again before `position-manager`'s orders fill. The API has no minimum of its
+  own.
 - It says when nothing will be sent. When the open would be refused outright
   (`position-manager` is not listening, the kill switch is on, the mode is
   `off`, or a cap is not set) it creates nothing and exits 1. In `dry_run`, and when the guard cannot be
@@ -534,16 +643,18 @@ holds a token.) Commands that ask a question (`positions open`, `flatten`) refus
 errors go to stderr. Text from the API, a venue or an operator is printed with
 control characters replaced by `?`.
 
-`positions open -json -yes` prints `{"preflight": ..., "position": ...}`;
-`positions show -json` prints `{"position": ..., "orders": ...}`; `positions
-wait -json` prints the position as last read, reached or not; `flatten -json`
-prints one result per position, with `closing_for_seconds` for one that was
-already `closing` and was not waited for.
+`positions open -json -yes` prints `{"preflight": ..., "opportunity": ...,
+"position": ...}`, where `opportunity` is the one that was read, or `null` when
+there was none, and `position` is `null` when nothing was created; `positions
+show -json` prints `{"position": ..., "orders": ...}`; `positions wait -json`
+prints the position as last read, reached or not; `flatten -json` prints one
+result per position, with `closing_for_seconds` for one that was already
+`closing` and was not waited for. A `-watch` prints one document a line.
 
 ## Exit status
 
 | | |
 |---|---|
-| 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` printed a reading older than `-stale-after`. |
+| 0 | Done, or a `-watch` was interrupted. |
+| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions open` found the edge below `-min-net-apr` or `-min-net-spread`, or none to hold against it; or `opportunities simulate` found no opportunity for the pair; or the API does not have what `markets`, `tickers` or `funding-rates` was asked for, or refused a read of their `-watch`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` printed a reading older than `-stale-after`. |
 | 2 | The command line is wrong. Nothing was sent. |
