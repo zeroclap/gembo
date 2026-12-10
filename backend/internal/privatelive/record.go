@@ -158,6 +158,9 @@ var (
 	identityField = regexp.MustCompile(`(?i)(uid$|userid|accountid|acctid|subacct|apikey|secret|passphrase|password|listenkey|token|email|label|note|^ips?$|alias)`)
 	// Fields that say how much the account holds.
 	holdingField = regexp.MustCompile(`(?i)(bal|equity|wallet|avail|cash|withdraw|^free|locked|frozen|^eq|eqUsd|totalmargin|totalinitial|totalmaint)`)
+	// Bybit builds the ID of a transaction log row from the account's UID:
+	// "<uid>_<symbol>_<number>".
+	uidInID = regexp.MustCompile(`^\d+((?:_[A-Z0-9-]+)(?:_\d+)+)$`)
 )
 
 // Redact replaces, in a venue's JSON reply, what identifies the account or says
@@ -181,9 +184,11 @@ func Redact(name string, body []byte) ([]byte, error) {
 	return append(out, '\n'), nil
 }
 
-// envelopeField are the fields of a reply that say how the call went: a parser
-// test needs them as they were.
-var envelopeField = regexp.MustCompile(`^(code|retCode|sCode|retMsg|msg|sMsg|time|ts|inTime|outTime|updateTime|uTime|cTime)$`)
+// envelopeField are the fields of a reply that a parser test needs as they were:
+// those that say how the call went, and what one ledger row changed (Bybit's
+// cashFlow, OKX's balChg), which is not what the account holds, for all that the
+// names say "cash" and "bal".
+var envelopeField = regexp.MustCompile(`^(code|retCode|sCode|retMsg|msg|sMsg|time|ts|inTime|outTime|updateTime|uTime|cTime|cashFlow|balChg)$`)
 
 // redact walks a reply. numbers says to replace every number; all says to
 // replace every value, as inside a field that is redacted.
@@ -193,6 +198,10 @@ func redact(v any, numbers, all bool) any {
 		out := make(map[string]any, len(x))
 		for k, val := range x {
 			switch {
+			case k == "nextPageCursor":
+				// A string of the venue's own that can hold anything. Empty means
+				// there is no next page.
+				out[k] = ""
 			case all || identityField.MatchString(k):
 				out[k] = redact(val, numbers, true)
 			case envelopeField.MatchString(k):
@@ -220,7 +229,7 @@ func redact(v any, numbers, all bool) any {
 		case all:
 			return "redacted"
 		}
-		return x
+		return uidInID.ReplaceAllString(x, "1$1")
 	case json.Number:
 		if all || numbers {
 			return json.Number("1")

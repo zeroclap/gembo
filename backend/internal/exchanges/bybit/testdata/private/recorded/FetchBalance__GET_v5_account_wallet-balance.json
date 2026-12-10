@@ -1,0 +1,51 @@
+{
+  "result": {
+    "list": [
+      {
+        "accountIMRate": "",
+        "accountIMRateByMp": "",
+        "accountLTV": "",
+        "accountMMRate": "",
+        "accountMMRateByMp": "",
+        "accountType": "UNIFIED",
+        "coin": [
+          {
+            "accruedInterest": "1",
+            "availableToBorrow": "",
+            "availableToWithdraw": "",
+            "bonus": "1",
+            "borrowAmount": "1",
+            "coin": "USDT",
+            "colRes": "1",
+            "collateralSwitch": true,
+            "cumRealisedPnl": "1",
+            "equity": "1",
+            "locked": "1",
+            "marginCollateral": true,
+            "spotBorrow": "1",
+            "spotHedgingQty": "1",
+            "totalOrderIM": "1",
+            "totalPositionIM": "1",
+            "totalPositionMM": "1",
+            "unrealisedPnl": "1",
+            "usdValue": "1",
+            "walletBalance": "1"
+          }
+        ],
+        "totalAvailableBalance": "",
+        "totalEquity": "1",
+        "totalInitialMargin": "",
+        "totalInitialMarginByMp": "",
+        "totalMaintenanceMargin": "",
+        "totalMaintenanceMarginByMp": "",
+        "totalMarginBalance": "",
+        "totalPerpUPL": "1",
+        "totalWalletBalance": "1"
+      }
+    ]
+  },
+  "retCode": 0,
+  "retExtInfo": {},
+  "retMsg": "OK",
+  "time": 1796888685719
+}

@@ -18,9 +18,15 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
-const symbol = "DOGE/USDT:USDT"
+const (
+	symbol       = "DOGE/USDT:USDT"
+	secondSymbol = "TRX/USDT:USDT"
+)
 
-var testMarket = Market{Symbol: symbol, Contracts: decimal.NewFromInt(50), ContractSize: decimal.NewFromInt(1)}
+var (
+	testMarket   = Market{Symbol: symbol, Contracts: decimal.NewFromInt(50), ContractSize: decimal.NewFromInt(1)}
+	secondMarket = Market{Symbol: secondSymbol, Contracts: decimal.NewFromInt(40), ContractSize: decimal.NewFromInt(1)}
+)
 
 // venue is an exchange that behaves, except where a field breaks it. It embeds a
 // nil adapter: a call the checks are not expected to make panics.
@@ -35,9 +41,16 @@ type venue struct {
 	partialStream    bool  // the stream reports only part of a fill
 	silentOnMargin   bool  // the stream says nothing about added margin
 	statesNoSettings bool  // a position states no margin mode or leverage
+	snapshotDrops    int   // open positions missing from a new stream's first message
+	secondTimesOut   bool  // the second order fills, and the call fails
+
+	// One funding payment of an earlier run: what the funding history says of it,
+	// and what the ledger says it moved. Empty for none.
+	fundingSays, fundingMoved string
 
 	mu      sync.Mutex
-	held    decimal.Decimal
+	held    decimal.Decimal                  // contracts of symbol
+	second  decimal.Decimal                  // contracts of secondSymbol
 	orders  map[string]*domain.ExchangeOrder // by client ID
 	trades  []base.Trade
 	updates chan []base.ExchangePosition
@@ -45,14 +58,43 @@ type venue struct {
 }
 
 func newVenue() *venue {
-	return &venue{free: 100, orders: map[string]*domain.ExchangeOrder{}}
+	return &venue{free: 100, fundingSays: "-0.0012", fundingMoved: "-0.0012", orders: map[string]*domain.ExchangeOrder{}}
+}
+
+var paidAt = time.Date(2026, 12, 9, 16, 0, 0, 0, time.UTC)
+
+func (v *venue) fundingHistory(context.Context) ([]base.FundingHistoryEntry, error) {
+	if v.fundingSays == "" {
+		return nil, nil
+	}
+	return []base.FundingHistoryEntry{{
+		Symbol: symbol, Currency: "USDT", Amount: decimal.RequireFromString(v.fundingSays), Timestamp: paidAt,
+	}}, nil
 }
 
 func (v *venue) ID() string { return "bybit" }
 
-func (v *venue) position() base.ExchangePosition {
+// holding is what the account holds of a market.
+func (v *venue) holding(market string) *decimal.Decimal {
+	if market == secondSymbol {
+		return &v.second
+	}
+	return &v.held
+}
+
+func (v *venue) open() []base.ExchangePosition {
+	var out []base.ExchangePosition
+	for _, market := range []string{symbol, secondSymbol} {
+		if !v.holding(market).IsZero() {
+			out = append(out, v.position(market))
+		}
+	}
+	return out
+}
+
+func (v *venue) position(market string) base.ExchangePosition {
 	p := base.ExchangePosition{
-		Symbol: symbol, Side: domain.PositionSideLong, Contracts: v.held,
+		Symbol: market, Side: domain.PositionSideLong, Contracts: *v.holding(market),
 		EntryPrice: decimal.RequireFromString("0.12"), Leverage: decimal.NewFromInt(leverage), MarginMode: marginMode,
 	}
 	if v.statesNoSettings {
@@ -72,19 +114,16 @@ func (v *venue) FetchPositions(context.Context) ([]base.ExchangePosition, error)
 	if v.leftover {
 		return []base.ExchangePosition{{Symbol: "BTC/USDT:USDT", Side: domain.PositionSideLong, Contracts: decimal.NewFromInt(1)}}, nil
 	}
-	if v.held.IsZero() {
-		return nil, nil
-	}
-	return []base.ExchangePosition{v.position()}, nil
+	return v.open(), nil
 }
 
-func (v *venue) FetchPosition(context.Context, string) (*base.ExchangePosition, error) {
+func (v *venue) FetchPosition(_ context.Context, market string) (*base.ExchangePosition, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.held.IsZero() || v.hidePosition {
+	if v.holding(market).IsZero() || v.hidePosition {
 		return nil, nil
 	}
-	p := v.position()
+	p := v.position(market)
 	return &p, nil
 }
 
@@ -92,6 +131,10 @@ func (v *venue) Positions(context.Context) (<-chan []base.ExchangePosition, erro
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.updates = make(chan []base.ExchangePosition, 16)
+	// The first message is what is open already, if anything is.
+	if open := v.open(); len(open) > 0 {
+		v.updates <- open[:max(len(open)-v.snapshotDrops, 0)]
+	}
 	return v.updates, nil
 }
 
@@ -107,24 +150,24 @@ func (v *venue) TransferIsolatedMargin(context.Context, string, domain.PositionS
 	defer v.mu.Unlock()
 	v.sent = append(v.sent, "add_margin")
 	if v.updates != nil && !v.silentOnMargin {
-		v.updates <- []base.ExchangePosition{v.position()}
+		v.updates <- []base.ExchangePosition{v.position(symbol)}
 	}
 	return nil
 }
 
-func (v *venue) fill(side domain.OrderSide, amount decimal.Decimal, clientID string) *domain.ExchangeOrder {
+func (v *venue) fill(market string, side domain.OrderSide, amount decimal.Decimal, clientID string) *domain.ExchangeOrder {
 	id := "order-" + strconv.Itoa(len(v.orders)+1)
 	o := &domain.ExchangeOrder{
-		ExchangeOrderID: id, ClientOrderID: clientID, Symbol: symbol, Side: side,
+		ExchangeOrderID: id, ClientOrderID: clientID, Symbol: market, Side: side,
 		FilledQty: amount, AveragePrice: decimal.RequireFromString("0.12"), Status: "closed",
 	}
 	v.orders[clientID] = o
 	v.trades = append(v.trades, base.Trade{
-		ID: "t-" + id, OrderID: id, Symbol: symbol, Side: side, Price: o.AveragePrice, Amount: amount,
+		ID: "t-" + id, OrderID: id, Symbol: market, Side: side, Price: o.AveragePrice, Amount: amount,
 		FeeCost: decimal.RequireFromString("0.003"), FeeCurrency: "USDT", Timestamp: time.Now(),
 	})
 	if v.updates != nil {
-		p := v.position()
+		p := v.position(market)
 		if v.partialStream {
 			p.Contracts = p.Contracts.Div(decimal.NewFromInt(5))
 		}
@@ -133,23 +176,27 @@ func (v *venue) fill(side domain.OrderSide, amount decimal.Decimal, clientID str
 	return o
 }
 
-func (v *venue) CreateMarketOrder(_ context.Context, _ string, side domain.OrderSide, amount float64, clientID string) (*domain.ExchangeOrder, error) {
+func (v *venue) CreateMarketOrder(_ context.Context, market string, side domain.OrderSide, amount float64, clientID string) (*domain.ExchangeOrder, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.sent = append(v.sent, "open")
-	v.held = decimal.NewFromFloat(amount)
-	return v.fill(side, v.held, clientID), nil
+	*v.holding(market) = decimal.NewFromFloat(amount)
+	o := v.fill(market, side, *v.holding(market), clientID)
+	if market == secondSymbol && v.secondTimesOut {
+		return nil, context.DeadlineExceeded
+	}
+	return o, nil
 }
 
-func (v *venue) CloseMarketOrder(_ context.Context, _ string, side domain.OrderSide, amount float64, clientID string) (*domain.ExchangeOrder, error) {
+func (v *venue) CloseMarketOrder(_ context.Context, market string, side domain.OrderSide, amount float64, clientID string) (*domain.ExchangeOrder, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.sent = append(v.sent, "close")
-	if v.held.IsZero() && !v.acceptsNoopClose {
+	if v.holding(market).IsZero() && !v.acceptsNoopClose {
 		return nil, base.ErrPositionAlreadyClosed
 	}
-	v.held = decimal.Zero
-	return v.fill(side, decimal.NewFromFloat(amount), clientID), nil
+	*v.holding(market) = decimal.Zero
+	return v.fill(market, side, decimal.NewFromFloat(amount), clientID), nil
 }
 
 func (v *venue) FetchOrder(_ context.Context, id, _ string) (*domain.ExchangeOrder, error) {
@@ -184,14 +231,20 @@ func (v *venue) FetchTrades(_ context.Context, q base.TradeQuery) ([]base.Trade,
 	return out, nil
 }
 
-func (v *venue) FetchLedger(context.Context, base.LedgerQuery) (base.LedgerPage, error) {
+func (v *venue) FetchLedger(_ context.Context, q base.LedgerQuery) (base.LedgerPage, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	var page base.LedgerPage
 	for _, t := range v.trades {
 		page.Entries = append(page.Entries, base.LedgerEntry{
-			Key: t.ID, Type: "TRADE", Symbol: symbol, Currency: "USDT",
+			Key: t.ID, Type: "TRADE", Symbol: t.Symbol, Currency: "USDT",
 			Fee: t.FeeCost.Neg(), Timestamp: t.Timestamp,
+		})
+	}
+	if v.fundingMoved != "" && !paidAt.Before(q.Since) && (q.Until.IsZero() || paidAt.Before(q.Until)) {
+		page.Entries = append(page.Entries, base.LedgerEntry{
+			Key: "funding", Type: "SETTLEMENT", Symbol: symbol, Currency: "USDT",
+			Funding: decimal.RequireFromString(v.fundingMoved), Timestamp: paidAt,
 		})
 	}
 	return page, nil
@@ -223,7 +276,7 @@ func runChecks(t *testing.T, v *venue, with ...func(*Account)) map[string]error 
 	account := Account{
 		Client:         orderguard.Wrap(v, guard),
 		Approve:        approve,
-		FundingHistory: func(context.Context) ([]base.FundingHistoryEntry, error) { return nil, nil },
+		FundingHistory: v.fundingHistory,
 		Pick:           func(context.Context) (Market, error) { return testMarket, nil },
 	}
 	for _, set := range with {
@@ -241,7 +294,7 @@ func runChecks(t *testing.T, v *venue, with ...func(*Account)) map[string]error 
 func failed(results map[string]error) []string {
 	var out []string
 	for name, err := range results {
-		if err != nil && !errors.Is(err, ErrNotRun) {
+		if err != nil && !errors.Is(err, ErrNotRun) && !errors.Is(err, ErrNothingToCheck) {
 			out = append(out, name)
 		}
 	}
@@ -374,10 +427,129 @@ func TestGuardHoldsTheCICaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := orderguard.WithPath(context.Background(), orderguard.PathOperator)
-	if _, err := approve(ctx, testMarket, decimal.NewFromInt(10)); err != nil {
-		t.Errorf("an order of 10 USDT was refused: %v", err)
+	// In order: what is approved counts against what is asked for next.
+	for _, step := range []struct {
+		market, usdt string
+		refusedBy    orderguard.Rule // empty for an approval
+	}{
+		{"A", "11", orderguard.RuleOrderNotional},
+		{"A", "10", ""},
+		{"B", "10", ""}, // 20 on the venue, which is its cap
+		{"B", "0.01", orderguard.RuleVenueGross},
+		{"C", "1", orderguard.RuleOpenPositions},
+		{"A", "6", orderguard.RuleLegNotional},
+	} {
+		m := Market{Symbol: step.market, ContractSize: decimal.NewFromInt(1)}
+		_, err := approve(ctx, m, decimal.RequireFromString(step.usdt))
+		var refused *orderguard.Refusal
+		switch {
+		case step.refusedBy == "" && err != nil:
+			t.Errorf("%s USDT on %s was refused: %v", step.usdt, step.market, err)
+		case step.refusedBy != "" && (!errors.As(err, &refused) || refused.Rule != step.refusedBy):
+			t.Errorf("%s USDT on %s = %v, want a refusal by %s", step.usdt, step.market, err, step.refusedBy)
+		}
 	}
-	if _, err := approve(ctx, testMarket, decimal.NewFromInt(11)); err == nil {
-		t.Error("an order of 11 USDT was approved, above the ci cap of 10")
+}
+
+// The history's amount is what Gembo books, so it has to have the ledger's sign.
+func TestFundingSignIsReadAgainstTheLedger(t *testing.T) {
+	for name, tc := range map[string]struct {
+		says, moved string
+		fails       string // in the failure
+		skipped     bool
+	}{
+		"received":                   {says: "0.0012", moved: "0.0012"},
+		"paid":                       {says: "-0.0012", moved: "-0.0012"},
+		"read through a float":       {says: "0.0012000000000000001", moved: "0.0012"},
+		"inverted":                   {says: "0.0012", moved: "-0.0012", fails: "the sign is inverted"},
+		"another amount":             {says: "0.0012", moved: "0.0034", fails: "says 0.0012 for"},
+		"never paid":                 {skipped: true},
+		"the ledger has no such row": {says: "0.0012", skipped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newVenue()
+			v.fundingSays, v.fundingMoved = tc.says, tc.moved
+			err := runChecks(t, v)["FetchFundingHistory_sign"]
+			switch {
+			case tc.skipped:
+				if !errors.Is(err, ErrNothingToCheck) {
+					t.Errorf("got %v, want nothing to check", err)
+				}
+			case tc.fails != "":
+				if err == nil || !strings.Contains(err.Error(), tc.fails) {
+					t.Errorf("got %v, want a failure that says %q", err, tc.fails)
+				}
+			case err != nil:
+				t.Errorf("got %v, want a pass", err)
+			}
+		})
+	}
+}
+
+// withSecond asks for the second position, and collects the notes.
+func withSecond(notes *[]string) func(*Account) {
+	return func(a *Account) {
+		a.Second = func(context.Context, Market) (Market, error) { return secondMarket, nil }
+		a.Note = func(text string) { *notes = append(*notes, text) }
+	}
+}
+
+func TestTwoPositionsOpen(t *testing.T) {
+	for name, tc := range map[string]struct {
+		drops int
+		note  string // empty when the check fails
+	}{
+		"the first message holds both": {0, "held 2 of the 2"},
+		"it holds one":                 {1, "held 1 of the 2"},
+		"it holds neither":             {2, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := newVenue()
+			v.snapshotDrops = tc.drops
+			var notes []string
+			results := runChecks(t, v, withSecond(&notes))
+			var want []string
+			if tc.note == "" {
+				want = []string{"WatchPositions_two_open"}
+			}
+			if got := failed(results); !slices.Equal(got, want) {
+				t.Errorf("failed checks %v, want %v: %v", got, want, results)
+			}
+			for _, check := range []string{"CreateOrder_second_position", "CloseOrder_second_position", "CloseOrder_reduce_only", "flat_at_end"} {
+				if err, ran := results[check]; !ran || err != nil {
+					t.Errorf("%s: ran %v, %v", check, ran, err)
+				}
+			}
+			if tc.note != "" && (len(notes) != 1 || !strings.Contains(notes[0], tc.note)) {
+				t.Errorf("notes %q, want one that says %q", notes, tc.note)
+			}
+			if !v.held.IsZero() || !v.second.IsZero() {
+				t.Error("the account is not flat")
+			}
+		})
+	}
+}
+
+// A call that fails may still have opened the position, so it is closed.
+func TestASecondOrderThatTimesOutIsClosed(t *testing.T) {
+	v := newVenue()
+	v.secondTimesOut = true
+	var notes []string
+	results := runChecks(t, v, withSecond(&notes))
+	if got := failed(results); !slices.Equal(got, []string{"CreateOrder_second_position"}) {
+		t.Errorf("failed checks %v, want CreateOrder_second_position alone", got)
+	}
+	if !errors.Is(results["WatchPositions_two_open"], ErrNotRun) {
+		t.Errorf("WatchPositions_two_open = %v, want not run", results["WatchPositions_two_open"])
+	}
+	if !v.second.IsZero() {
+		t.Error("the second position is still open")
+	}
+}
+
+func TestNoSecondPositionUnlessAskedFor(t *testing.T) {
+	results := runChecks(t, newVenue())
+	if _, ran := results["CreateOrder_second_position"]; ran {
+		t.Error("a second position was opened")
 	}
 }

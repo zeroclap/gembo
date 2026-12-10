@@ -1,7 +1,8 @@
 # privatetest
 
 Runs a private adapter against canned venue replies, with no credentials and no
-network. The tests are `private_test.go` in the adapter's package.
+network. The tests are `private_test.go` and `recorded_test.go` in the adapter's
+package.
 
 - `Venue.Install` replaces the HTTP transport of the CCXT instance. URLs stay
   the venue's own, because CCXT picks some error codes by URL. A request with no
@@ -11,19 +12,37 @@ network. The tests are `private_test.go` in the adapter's package.
 - Markets are loaded by CCXT from the raw records in the adapter's recorded
   `testdata/fixtures/markets.json`.
 
+## Recordings
+
+`testdata/private/recorded/` in the Bybit, Binance and OKX packages: what each
+venue answered its test account in a passing run of the
+[private integration test](../../../privatelive/README.md), with account IDs, keys
+and balances replaced. `recorded_test.go` checks what the adapter makes of them,
+and `Venue.Recording` serves one. Each venue's are of one market, whose public
+instrument record is in `testdata/private/recorded_markets.json`.
+
+They hold one small long position opened and closed, so they show nothing of a
+funding payment, a short, a maker fill or a second page. Some values are not the
+venue's:
+
+- every amount in a balance reply is `1`;
+- Bybit's `cashFlow` and OKX's `balChg` in the ledger replies are `1` (the
+  redactor has since learned to keep them);
+- the account's UID, which Bybit puts in the ID of a ledger row, is `1`;
+- Binance's leverage brackets are cut down to the one market.
+
 ## Reply files
 
-`testdata/private/` in each adapter's package. **They are not recordings.** The
-values are invented. A test that passes on them says nothing about what the
-venue really sends; [`private-smoke`](../../../../cmd/private-smoke/README.md)
-reads the real accounts.
+The files directly in `testdata/private/`, for what a run does not produce. **They
+are not recordings.** The values are invented. A test that passes on them says
+nothing about what the venue really sends.
 
 | File | Shape checked against the venue's documentation |
 |---|---|
 | OKX `positions.json` | yes |
 | Binance `position_risk.json`, `leverage_bracket.json` | no: written from the fields CCXT's parser reads |
-| Bybit `executions.json`, Binance `user_trades.json`, OKX `fills.json` | no: written from the fields CCXT's parser reads. Binance's sign for `commission` is not settled |
-| Bybit `transaction_log.json`, Binance `income.json`, OKX `bills.json` | no: CCXT's documented sample rows plus invented ones (issue #70). The signs of fees, which page a venue returns first, and whether a funding row names a trade have not been seen on a real account |
+| Bybit `executions.json`, Binance `user_trades.json`, OKX `fills.json` | no: written from the fields CCXT's parser reads |
+| Bybit `transaction_log.json`, Binance `income.json`, OKX `bills.json` | no: CCXT's documented sample rows plus invented ones (issue #70). Which page a venue returns first, and whether a funding row names a trade, have not been seen on a real account |
 
 ## Orders
 
@@ -32,5 +51,5 @@ order calls the same way: the client order ID that goes out on the wire, what
 each kind of failed call says about the order (`Venue.Lose` is a call whose
 reply never came), and the lookup of an order by its client ID. The replies are
 written inline from the venues' documentation, not recorded, and they say
-nothing about what a venue really answers. A lookup by client ID against a real
-account is still to be run (see `private-smoke`).
+nothing about what a venue really answers; for the replies a run has seen, see
+Recordings above.

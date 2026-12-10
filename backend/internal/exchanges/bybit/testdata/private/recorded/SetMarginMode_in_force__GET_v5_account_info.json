@@ -1,0 +1,14 @@
+{
+  "result": {
+    "dcpStatus": "OFF",
+    "isMasterTrader": false,
+    "marginMode": "ISOLATED_MARGIN",
+    "smpGroup": 0,
+    "spotHedgingStatus": "OFF",
+    "timeWindow": 0,
+    "unifiedMarginStatus": 6,
+    "updatedTime": "1760392790000"
+  },
+  "retCode": 0,
+  "retMsg": "OK"
+}

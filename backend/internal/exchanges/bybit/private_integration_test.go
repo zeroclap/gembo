@@ -12,7 +12,7 @@ import (
 )
 
 // TestPrivateIntegration makes every private call on the Bybit CI test account,
-// with a real order (issue #73). See internal/privatelive/README.md.
+// with real orders (issue #73). See internal/privatelive/README.md.
 func TestPrivateIntegration(t *testing.T) {
 	privatelive.Test(t, "bybit", func(cred domain.ExchangeCredential) privatelive.Adapter {
 		c := bybit.New(slog.New(slog.DiscardHandler),
@@ -24,6 +24,7 @@ func TestPrivateIntegration(t *testing.T) {
 			CCXT:           c.CCXT(),
 			FundingHistory: c.FundingHistoryOnce,
 			Settings:       c.PositionSettings,
+			TwoPositions:   true,
 		}
 	})
 }

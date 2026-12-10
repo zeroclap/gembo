@@ -56,14 +56,18 @@ type Adapter struct {
 	BookTicker bool
 	// Settings is Account.Settings, for a venue that needs it.
 	Settings func(ctx context.Context, p base.ExchangePosition) (mode string, leverage decimal.Decimal, err error)
+	// TwoPositions opens a second position, to see what the first message of the
+	// position stream holds with two open (Bybit).
+	TwoPositions bool
 }
 
 // Test makes the checks on a venue's test account, each as a subtest of t. It
 // needs the account's CI_* key in the environment and fails without it: a run
-// that could not happen is not a pass. SENDS A REAL ORDER.
+// that could not happen is not a pass. SENDS REAL ORDERS.
 //
-// It prints one "result <venue> <check> pass|fail|not_run" line per check, and,
-// when all passed, the redacted replies of the venue's private endpoints.
+// It prints one "result <venue> <check> pass|fail|not_run|skip" line per check, a
+// "note <venue> ..." line for what a check saw, and, when none failed, the
+// redacted replies of the venue's private endpoints.
 func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adapter) {
 	t.Helper()
 	cred, complete := ciaccounts.Credential(venue, os.Getenv)
@@ -96,7 +100,7 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
-	Run(ctx, Account{
+	account := Account{
 		Client:         client,
 		Approve:        approve,
 		FundingHistory: a.FundingHistory,
@@ -104,7 +108,14 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 		Pick: func(ctx context.Context) (Market, error) {
 			return pick(ctx, e2eprivate.DefaultRules(), a.data(venue))
 		},
-	}, DefaultTiming(), func(name string, check func() error) {
+		Note: func(text string) { fmt.Printf("note %s %s\n", venue, text) },
+	}
+	if a.TwoPositions {
+		account.Second = func(ctx context.Context, first Market) (Market, error) {
+			return pick(ctx, e2eprivate.DefaultRules(), a.data(venue), first.Symbol)
+		}
+	}
+	Run(ctx, account, DefaultTiming(), func(name string, check func() error) {
 		rec.Step(name)
 		t.Run(name, func(t *testing.T) {
 			err := check()
@@ -112,12 +123,14 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 			switch {
 			case errors.Is(err, ErrNotRun):
 				verdict = "not_run"
+			case errors.Is(err, ErrNothingToCheck):
+				verdict = "skip"
 			case err != nil:
 				verdict = "fail"
 			}
 			fmt.Printf("result %s %s %s\n", venue, name, verdict)
 			switch verdict {
-			case "not_run":
+			case "not_run", "skip":
 				t.Skip(err)
 			case "fail":
 				t.Error(err)
@@ -125,7 +138,7 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 		})
 	})
 
-	// Recordings are of a run that passed whole (issue #73).
+	// Recordings are of a run in which nothing failed (issue #73).
 	if !t.Failed() {
 		if err := rec.Write(os.Stdout, venue, cred.APIKey, cred.APISecret, cred.Passphrase); err != nil {
 			t.Error(err)

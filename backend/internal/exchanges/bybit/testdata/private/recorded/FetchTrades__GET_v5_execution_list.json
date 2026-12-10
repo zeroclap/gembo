@@ -1,0 +1,45 @@
+{
+  "result": {
+    "category": "linear",
+    "list": [
+      {
+        "blockTradeId": "",
+        "closedSize": "0.22",
+        "createType": "CreateByUser",
+        "execFee": "0.0055649",
+        "execFeeV2": "0.0055649",
+        "execId": "cd3aa8fe-d647-58ad-ab3c-98df70a5086a",
+        "execPrice": "25.295",
+        "execQty": "0.22",
+        "execTime": "1796888701161",
+        "execType": "Trade",
+        "execValue": "5.5649",
+        "extraFees": "",
+        "feeCurrency": "USDT",
+        "feeRate": "0.001",
+        "indexPrice": "",
+        "isMaker": false,
+        "leavesQty": "0",
+        "markIv": "",
+        "markPrice": "25.2973",
+        "marketUnit": "",
+        "orderId": "0be514ed-8a41-47d7-a2d9-6dde0d36500e",
+        "orderLinkId": "gbd0b5352bb8efe17545d53864b5a422",
+        "orderPrice": "21.503",
+        "orderQty": "0.22",
+        "orderType": "Market",
+        "seq": 306175861285,
+        "side": "Sell",
+        "stopOrderType": "UNKNOWN",
+        "symbol": "VVVUSDT",
+        "tradeIv": "",
+        "underlyingPrice": ""
+      }
+    ],
+    "nextPageCursor": ""
+  },
+  "retCode": 0,
+  "retExtInfo": {},
+  "retMsg": "OK",
+  "time": 1796888702040
+}

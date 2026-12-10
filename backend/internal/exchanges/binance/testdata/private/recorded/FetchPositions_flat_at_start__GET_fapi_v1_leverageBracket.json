@@ -1,0 +1,79 @@
+[
+  {
+    "brackets": [
+      {
+        "bracket": 1,
+        "cum": 0.0,
+        "initialLeverage": 75,
+        "maintMarginRatio": 0.01,
+        "notionalCap": 20000,
+        "notionalFloor": 0
+      },
+      {
+        "bracket": 2,
+        "cum": 100.0,
+        "initialLeverage": 50,
+        "maintMarginRatio": 0.015,
+        "notionalCap": 200000,
+        "notionalFloor": 20000
+      },
+      {
+        "bracket": 3,
+        "cum": 1100.0,
+        "initialLeverage": 25,
+        "maintMarginRatio": 0.02,
+        "notionalCap": 1000000,
+        "notionalFloor": 200000
+      },
+      {
+        "bracket": 4,
+        "cum": 6100.0,
+        "initialLeverage": 20,
+        "maintMarginRatio": 0.025,
+        "notionalCap": 2000000,
+        "notionalFloor": 1000000
+      },
+      {
+        "bracket": 5,
+        "cum": 56100.0,
+        "initialLeverage": 10,
+        "maintMarginRatio": 0.05,
+        "notionalCap": 5000000,
+        "notionalFloor": 2000000
+      },
+      {
+        "bracket": 6,
+        "cum": 306100.0,
+        "initialLeverage": 5,
+        "maintMarginRatio": 0.1,
+        "notionalCap": 7500000,
+        "notionalFloor": 5000000
+      },
+      {
+        "bracket": 7,
+        "cum": 493600.0,
+        "initialLeverage": 4,
+        "maintMarginRatio": 0.125,
+        "notionalCap": 10000000,
+        "notionalFloor": 7500000
+      },
+      {
+        "bracket": 8,
+        "cum": 1743600.0,
+        "initialLeverage": 2,
+        "maintMarginRatio": 0.25,
+        "notionalCap": 25000000,
+        "notionalFloor": 10000000
+      },
+      {
+        "bracket": 9,
+        "cum": 7993600.0,
+        "initialLeverage": 1,
+        "maintMarginRatio": 0.5,
+        "notionalCap": 60000000,
+        "notionalFloor": 25000000
+      }
+    ],
+    "symbol": "ZECUSDT"
+  }
+]

@@ -30,6 +30,13 @@ func TestRedactHidesBalancesAndAccountIDs(t *testing.T) {
 			stayed: []string{"abc-1", "0.12345", `"qty": "50"`},
 		},
 		{
+			name: "FetchLedger__GET_v5_account_transaction-log",
+			body: `{"retCode":0,"result":{"nextPageCursor":"1796888701161%3A239000000","list":[{"id":"123456789_DOGEUSDT_306175861285_0","cashFlow":"-0.00154","cashBalance":"77.7"},` +
+				`{"id":"123456789_DOGEUSDT_161440249321","orderId":"0be514ed-8a41"}]}}`,
+			gone:   []string{"123456789", "77.7", "239000000"},
+			stayed: []string{`"id": "1_DOGEUSDT_306175861285_0"`, `"id": "1_DOGEUSDT_161440249321"`, "-0.00154", "0be514ed-8a41"},
+		},
+		{
 			name:   "FetchPosition_open__GET_api_v5_account_positions",
 			body:   `{"code":"0","data":[{"instId":"DOGE-USDT-SWAP","pos":"50","avgPx":"0.12345","availEq":"41.41","acctId":"314159"}]}`,
 			gone:   []string{"41.41", "314159"},
@@ -40,6 +47,12 @@ func TestRedactHidesBalancesAndAccountIDs(t *testing.T) {
 			body:   `{"code":"0","data":[{"details":[{"ccy":"USDT","frozenAmt":"12.12"}]}]}`,
 			gone:   []string{"12.12"},
 			stayed: []string{`"ccy": "USDT"`},
+		},
+		{
+			name:   "FetchLedger__GET_api_v5_account_bills",
+			body:   `{"code":"0","data":[{"bal":"98.76","balChg":"-0.0031","posBal":"55.5"}]}`,
+			gone:   []string{"98.76", "55.5"},
+			stayed: []string{`"balChg": "-0.0031"`},
 		},
 		{
 			name:   "FetchBalance__GET_fapi_v3_account",

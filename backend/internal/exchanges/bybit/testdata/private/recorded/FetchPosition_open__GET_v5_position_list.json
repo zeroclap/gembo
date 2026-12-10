@@ -1,0 +1,53 @@
+{
+  "result": {
+    "category": "linear",
+    "list": [
+      {
+        "adlRankIndicator": 2,
+        "autoAddMargin": 0,
+        "avgPrice": "25.302",
+        "breakEvenPrice": "25.35265465",
+        "bustPrice": "",
+        "createdTime": "1796888688619",
+        "cumRealisedPnl": "-0.00556644",
+        "curRealisedPnl": "-0.00556644",
+        "isReduceOnly": false,
+        "leverage": "2",
+        "leverageSysUpdatedTime": "",
+        "liqPrice": "12.976",
+        "liqPriceByMp": "12.976",
+        "markPrice": "25.2973",
+        "mmrSysUpdatedTime": "",
+        "netDeltaRatio": "",
+        "openTime": 1796888699578,
+        "positionBalance": "1",
+        "positionIM": "2.78600322",
+        "positionIMByMp": "2.78600322",
+        "positionIdx": 0,
+        "positionMM": "0.14191837",
+        "positionMMByMp": "0.14191837",
+        "positionStatus": "Normal",
+        "positionValue": "5.565406",
+        "riskId": 1,
+        "riskLimitValue": "5000",
+        "seq": 306175858285,
+        "sessionAvgPrice": "",
+        "side": "Buy",
+        "size": "0.22",
+        "stopLoss": "",
+        "symbol": "VVVUSDT",
+        "takeProfit": "",
+        "tpslMode": "Full",
+        "tradeMode": 0,
+        "trailingStop": "0",
+        "unrealisedPnl": "-0.001034",
+        "updatedTime": "1796888699581"
+      }
+    ],
+    "nextPageCursor": ""
+  },
+  "retCode": 0,
+  "retExtInfo": {},
+  "retMsg": "OK",
+  "time": 1796888700287
+}
