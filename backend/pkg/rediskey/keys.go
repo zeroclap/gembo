@@ -76,11 +76,12 @@ func Balance(exchangeID, currency string) string {
 	return fmt.Sprintf("%s:%s:balance:%s", prefix, exchangeID, currency)
 }
 
-// UserBalance returns the key for a single balance by user, exchange and currency.
+// UserBalance returns the key for what one credential of a user holds of one
+// currency on an exchange.
 //
-//	gembo:users:<user_id>:<exchange>:balance:<currency>
-func UserBalance(userID, exchangeID, currency string) string {
-	return fmt.Sprintf("%s:users:%s:%s:balance:%s", prefix, userID, exchangeID, currency)
+//	gembo:users:<user_id>:<exchange>:balance:<credential_id>:<currency>
+func UserBalance(userID, exchangeID, credentialID, currency string) string {
+	return fmt.Sprintf("%s:users:%s:%s:balance:%s:%s", prefix, userID, exchangeID, credentialID, currency)
 }
 
 // Balances returns the set key that tracks all currencies with balances.
@@ -90,7 +91,8 @@ func Balances(exchangeID string) string {
 	return fmt.Sprintf("%s:%s:balances", prefix, exchangeID)
 }
 
-// UserBalances returns the set key that tracks all currencies for a user+exchange.
+// UserBalances returns the set key that lists the UserBalance keys of a
+// user+exchange.
 //
 //	gembo:users:<user_id>:<exchange>:balances
 func UserBalances(userID, exchangeID string) string {

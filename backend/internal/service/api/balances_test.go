@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -93,37 +94,133 @@ func (s *staticExchange) FundingRates(context.Context) (<-chan domain.FundingRat
 	return ch, nil
 }
 
-func newBalanceTestHandler(st store.Store, exchangeIDs ...string) *Handler {
+// newBalanceTestHandler returns a handler whose user has one credential on each
+// exchange, with the id "cred-" and the exchange's, besides those given.
+func newBalanceTestHandler(st store.Store, exchangeIDs []string, more ...domain.ExchangeCredential) *Handler {
 	reg := base.NewRegistry()
+	us := newMockUserStore()
+	us.usersByID["test-user-id"] = &domain.User{ID: "test-user-id", Email: "test@example.com"}
 	for _, id := range exchangeIDs {
 		reg.Register(&staticExchange{id: id})
+		us.credsByUser["test-user-id"] = append(us.credsByUser["test-user-id"],
+			domain.ExchangeCredential{ID: "cred-" + id, UserID: "test-user-id", ExchangeID: id})
 	}
-	return NewHandler(reg, st, WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))
+	us.credsByUser["test-user-id"] = append(us.credsByUser["test-user-id"], more...)
+	return NewHandler(reg, st, WithUserStore(us), WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))
+}
+
+// servedBalances asks the handler for target and returns each balance it serves
+// as "exchange credential currency".
+func servedBalances(t *testing.T, h *Handler, target string) []string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, newAuthRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s: status %d: %s", target, rec.Code, rec.Body)
+	}
+	var envelope struct {
+		Data []domain.Balance `json:"data"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&envelope); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	served := make([]string, 0, len(envelope.Data))
+	for _, b := range envelope.Data {
+		served = append(served, b.ExchangeID+" "+b.CredentialID+" "+b.Currency)
+	}
+	return served
+}
+
+// A removed credential's balances are still stored, but are not served, and
+// those of the user's other credential on that exchange are (issue #154).
+func TestBalancesOfARemovedCredentialAreNotServed(t *testing.T) {
+	st := newMockBalanceStore()
+	hold := func(credentialID, currency string) {
+		t.Helper()
+		err := st.SetBalance(context.Background(), domain.Balance{
+			UserID: "test-user-id", CredentialID: credentialID, ExchangeID: "bybit", Currency: currency,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold("cred-gone", "USDT")
+	hold("cred-gone", "BTC")
+	hold("cred-bybit", "USDT")
+	h := newBalanceTestHandler(st, []string{"bybit"},
+		domain.ExchangeCredential{ID: "cred-gone", UserID: "test-user-id", ExchangeID: "bybit"})
+
+	want := []string{"bybit cred-gone BTC", "bybit cred-bybit USDT", "bybit cred-gone USDT"}
+	if got := servedBalances(t, h, "/v1/balances"); !slices.Equal(got, want) {
+		t.Fatalf("before the removal = %q, want %q", got, want)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, newAuthRequest(http.MethodDelete, "/v1/account/credentials/cred-gone", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("remove the credential: status %d: %s", rec.Code, rec.Body)
+	}
+
+	kept := []string{"bybit cred-bybit USDT"}
+	for _, target := range []string{"/v1/balances", "/v1/exchanges/bybit/balances"} {
+		if got := servedBalances(t, h, target); !slices.Equal(got, kept) {
+			t.Errorf("GET %s after the removal = %q, want %q", target, got, kept)
+		}
+	}
+
+	// account-data-collector has not noticed yet.
+	hold("cred-gone", "ETH")
+	if got := servedBalances(t, h, "/v1/balances"); !slices.Equal(got, kept) {
+		t.Errorf("after one more was stored = %q, want %q", got, kept)
+	}
+}
+
+// A credential that was changed to another exchange leaves balances behind on
+// the one it was for.
+func TestBalancesOnACredentialsFormerExchangeAreNotServed(t *testing.T) {
+	st := newMockBalanceStore()
+	for _, exchangeID := range []string{"bybit", "okx"} {
+		err := st.SetBalance(context.Background(), domain.Balance{
+			UserID: "test-user-id", CredentialID: "cred-moved", ExchangeID: exchangeID, Currency: "USDT",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newBalanceTestHandler(st, []string{"bybit", "okx"},
+		domain.ExchangeCredential{ID: "cred-moved", UserID: "test-user-id", ExchangeID: "okx"})
+
+	want := []string{"okx cred-moved USDT"}
+	if got := servedBalances(t, h, "/v1/balances"); !slices.Equal(got, want) {
+		t.Errorf("served = %q, want %q", got, want)
+	}
 }
 
 func TestListAllBalances(t *testing.T) {
 	st := newMockBalanceStore()
 	now := time.Now().UTC()
 	_ = st.SetBalance(context.Background(), domain.Balance{
-		UserID:     "test-user-id",
-		ExchangeID: "bybit",
-		Currency:   "USDT",
-		Free:       decimal.RequireFromString("10"),
-		Used:       decimal.RequireFromString("5"),
-		Total:      decimal.RequireFromString("15"),
-		UpdatedAt:  now,
+		UserID:       "test-user-id",
+		CredentialID: "cred-bybit",
+		ExchangeID:   "bybit",
+		Currency:     "USDT",
+		Free:         decimal.RequireFromString("10"),
+		Used:         decimal.RequireFromString("5"),
+		Total:        decimal.RequireFromString("15"),
+		UpdatedAt:    now,
 	})
 	_ = st.SetBalance(context.Background(), domain.Balance{
-		UserID:     "test-user-id",
-		ExchangeID: "okx",
-		Currency:   "USDC",
-		Free:       decimal.RequireFromString("20"),
-		Used:       decimal.RequireFromString("0"),
-		Total:      decimal.RequireFromString("20"),
-		UpdatedAt:  now,
+		UserID:       "test-user-id",
+		CredentialID: "cred-okx",
+		ExchangeID:   "okx",
+		Currency:     "USDC",
+		Free:         decimal.RequireFromString("20"),
+		Used:         decimal.RequireFromString("0"),
+		Total:        decimal.RequireFromString("20"),
+		UpdatedAt:    now,
 	})
 
-	h := newBalanceTestHandler(st, "bybit", "okx")
+	h := newBalanceTestHandler(st, []string{"bybit", "okx"})
 	req := newAuthRequest(http.MethodGet, "/v1/balances", nil)
 	rec := httptest.NewRecorder()
 
@@ -149,25 +246,27 @@ func TestListBalancesByExchange(t *testing.T) {
 	st := newMockBalanceStore()
 	now := time.Now().UTC()
 	_ = st.SetBalance(context.Background(), domain.Balance{
-		UserID:     "test-user-id",
-		ExchangeID: "bybit",
-		Currency:   "USDT",
-		Free:       decimal.RequireFromString("7"),
-		Used:       decimal.RequireFromString("3"),
-		Total:      decimal.RequireFromString("10"),
-		UpdatedAt:  now,
+		UserID:       "test-user-id",
+		CredentialID: "cred-bybit",
+		ExchangeID:   "bybit",
+		Currency:     "USDT",
+		Free:         decimal.RequireFromString("7"),
+		Used:         decimal.RequireFromString("3"),
+		Total:        decimal.RequireFromString("10"),
+		UpdatedAt:    now,
 	})
 	_ = st.SetBalance(context.Background(), domain.Balance{
-		UserID:     "test-user-id",
-		ExchangeID: "okx",
-		Currency:   "USDT",
-		Free:       decimal.RequireFromString("100"),
-		Used:       decimal.Zero,
-		Total:      decimal.RequireFromString("100"),
-		UpdatedAt:  now,
+		UserID:       "test-user-id",
+		CredentialID: "cred-okx",
+		ExchangeID:   "okx",
+		Currency:     "USDT",
+		Free:         decimal.RequireFromString("100"),
+		Used:         decimal.Zero,
+		Total:        decimal.RequireFromString("100"),
+		UpdatedAt:    now,
 	})
 
-	h := newBalanceTestHandler(st, "bybit", "okx")
+	h := newBalanceTestHandler(st, []string{"bybit", "okx"})
 	req := newAuthRequest(http.MethodGet, "/v1/exchanges/bybit/balances", nil)
 	rec := httptest.NewRecorder()
 
@@ -193,7 +292,7 @@ func TestListBalancesByExchange(t *testing.T) {
 }
 
 func TestListBalancesByExchange_NotFound(t *testing.T) {
-	h := newBalanceTestHandler(newMockBalanceStore(), "bybit")
+	h := newBalanceTestHandler(newMockBalanceStore(), []string{"bybit"})
 	req := newAuthRequest(http.MethodGet, "/v1/exchanges/okx/balances", nil)
 	rec := httptest.NewRecorder()
 

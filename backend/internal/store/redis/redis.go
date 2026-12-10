@@ -254,16 +254,19 @@ func (s *Store) ListFundingRates(ctx context.Context, exchangeID string) ([]doma
 
 // --- Balances ---
 
-// SetBalance stores a balance and adds its currency to the exchange's balances set.
+// SetBalance stores a balance and adds its key to the exchange's balances set.
+// Each credential has its own, so two accounts on one exchange do not overwrite
+// each other's (issue #154).
 func (s *Store) SetBalance(ctx context.Context, b domain.Balance) error {
 	data, err := json.Marshal(b)
 	if err != nil {
 		return fmt.Errorf("marshal balance: %w", err)
 	}
 
+	key := rediskey.UserBalance(b.UserID, b.ExchangeID, b.CredentialID, b.Currency)
 	pipe := s.client.TxPipeline()
-	pipe.Set(ctx, rediskey.UserBalance(b.UserID, b.ExchangeID, b.Currency), data, 0)
-	pipe.SAdd(ctx, rediskey.UserBalances(b.UserID, b.ExchangeID), b.Currency)
+	pipe.Set(ctx, key, data, 0)
+	pipe.SAdd(ctx, rediskey.UserBalances(b.UserID, b.ExchangeID), key)
 	pipe.Publish(ctx, rediskey.UserBalancePubSub(b.UserID, b.ExchangeID), data)
 
 	if _, err := pipe.Exec(ctx); err != nil {
@@ -272,19 +275,15 @@ func (s *Store) SetBalance(ctx context.Context, b domain.Balance) error {
 	return nil
 }
 
-// ListBalances returns all balances for an exchange.
+// ListBalances returns every balance stored for a user on an exchange, those of
+// removed credentials too.
 func (s *Store) ListBalances(ctx context.Context, userID, exchangeID string) ([]domain.Balance, error) {
-	currencies, err := s.client.SMembers(ctx, rediskey.UserBalances(userID, exchangeID)).Result()
+	keys, err := s.client.SMembers(ctx, rediskey.UserBalances(userID, exchangeID)).Result()
 	if err != nil {
-		return nil, fmt.Errorf("list balance currencies for %s: %w", exchangeID, err)
+		return nil, fmt.Errorf("list balance keys for %s: %w", exchangeID, err)
 	}
-	if len(currencies) == 0 {
+	if len(keys) == 0 {
 		return nil, nil
-	}
-
-	keys := make([]string, len(currencies))
-	for i, currency := range currencies {
-		keys[i] = rediskey.UserBalance(userID, exchangeID, currency)
 	}
 
 	vals, err := s.client.MGet(ctx, keys...).Result()
@@ -303,7 +302,7 @@ func (s *Store) ListBalances(ctx context.Context, userID, exchangeID string) ([]
 		}
 		var b domain.Balance
 		if err := json.Unmarshal([]byte(raw), &b); err != nil {
-			return nil, fmt.Errorf("unmarshal balance %s/%s: %w", exchangeID, currencies[i], err)
+			return nil, fmt.Errorf("unmarshal balance %s: %w", keys[i], err)
 		}
 		balances = append(balances, b)
 	}
