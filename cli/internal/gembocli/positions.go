@@ -20,6 +20,7 @@ const positionsUsage = `Usage:
   gembo positions open [flags]        preflight, ask, then create a position for position-manager to open
   gembo positions list [flags]        list positions
   gembo positions show ID             one position and its orders
+  gembo positions funding ID          each funding payment of a position, with the sums
   gembo positions close ID            ask position-manager to close a position
   gembo positions wait ID             wait until a position is closed, or open
 `
@@ -38,6 +39,8 @@ func (a *app) positions(ctx context.Context, args []string) error {
 		return a.list(ctx, rest)
 	case "show":
 		return a.show(ctx, rest)
+	case "funding":
+		return a.positionFunding(ctx, rest)
 	case "close":
 		return a.closePosition(ctx, rest)
 	case "wait":
@@ -278,35 +281,28 @@ func (a *app) runPreflight(ctx context.Context, o openFlags) (json.RawMessage, p
 	return raw, res, nil
 }
 
-// credentialView is the part of a stored credential that is needed to pick one.
-// The API serves no secret, and none is read here.
-type credentialView struct {
-	ID         string `json:"id"`
-	ExchangeID string `json:"exchange_id"`
-	Title      string `json:"title"`
-}
-
-func (c credentialView) String() string {
+// String names a credential in a message that asks the operator to pick one.
+func (c Credential) String() string {
 	return fmt.Sprintf("%s (%s, id %s)", orDash(c.Title), clean(c.ExchangeID), clean(c.ID))
 }
 
 // pickCredential finds the account that trades one leg. A flag names it by ID.
 // With none, the one stored for the exchange is used, and with two or more the
 // operator is asked to name one, because a guess would trade the wrong account.
-func pickCredential(creds []credentialView, exchange, id, flagName string) (credentialView, error) {
+func pickCredential(creds []Credential, exchange, id, flagName string) (Credential, error) {
 	if id != "" {
 		for _, c := range creds {
 			if c.ID != id {
 				continue
 			}
 			if c.ExchangeID != exchange {
-				return credentialView{}, fmt.Errorf("-%s %s is a %s credential, not %s", flagName, clean(id), clean(c.ExchangeID), exchange)
+				return Credential{}, fmt.Errorf("-%s %s is a %s credential, not %s", flagName, clean(id), clean(c.ExchangeID), exchange)
 			}
 			return c, nil
 		}
-		return credentialView{}, fmt.Errorf("-%s %s is not one of your stored credentials", flagName, clean(id))
+		return Credential{}, fmt.Errorf("-%s %s is not one of your stored credentials", flagName, clean(id))
 	}
-	var matches []credentialView
+	var matches []Credential
 	for _, c := range creds {
 		if c.ExchangeID == exchange {
 			matches = append(matches, c)
@@ -314,7 +310,7 @@ func pickCredential(creds []credentialView, exchange, id, flagName string) (cred
 	}
 	switch len(matches) {
 	case 0:
-		return credentialView{}, fmt.Errorf("no credential is stored for %s", exchange)
+		return Credential{}, fmt.Errorf("no credential is stored for %s", exchange)
 	case 1:
 		return matches[0], nil
 	}
@@ -322,7 +318,7 @@ func pickCredential(creds []credentialView, exchange, id, flagName string) (cred
 	for i, c := range matches {
 		names[i] = c.String()
 	}
-	return credentialView{}, fmt.Errorf("more than one credential is stored for %s, name one with -%s: %s", exchange, flagName, strings.Join(names, "; "))
+	return Credential{}, fmt.Errorf("more than one credential is stored for %s, name one with -%s: %s", exchange, flagName, strings.Join(names, "; "))
 }
 
 var (
@@ -380,7 +376,7 @@ func (a *app) open(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("list credentials: %w", err)
 	}
-	var creds []credentialView
+	var creds []Credential
 	if err := json.Unmarshal(raw, &creds); err != nil {
 		return fmt.Errorf("read credentials: %w", err)
 	}

@@ -89,6 +89,19 @@ func dec(d decimal.Decimal) string {
 	return d.String()
 }
 
+// fractionPct prints a fraction as a percent: the funding rate 0.0001 is 0.01%.
+func fractionPct(d decimal.Decimal) string {
+	return d.Mul(decimal.NewFromInt(100)).String() + "%"
+}
+
+// signed prints an amount with an explicit plus for what was received.
+func signed(d decimal.Decimal) string {
+	if d.IsPositive() {
+		return "+" + d.String()
+	}
+	return d.String()
+}
+
 func orDash(s string) string {
 	if s == "" {
 		return "-"

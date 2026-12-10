@@ -63,8 +63,12 @@ const StopReasonNone StopReason = ""
 // ArbitrageType is the strategy of a position.
 type ArbitrageType string
 
-// ArbitrageTypeSpread is a cross-exchange spread position; any other is funding.
-const ArbitrageTypeSpread ArbitrageType = "spread"
+// The strategy of a position, and the kind of an opportunity. A position is a
+// spread one when it is ArbitrageTypeSpread; any other is funding.
+const (
+	ArbitrageTypeFunding ArbitrageType = "funding"
+	ArbitrageTypeSpread  ArbitrageType = "spread"
+)
 
 // Position is what GET /v1/positions and /v1/positions/{id} serve.
 type Position struct {
@@ -327,4 +331,121 @@ type LedgerReconciliation struct {
 	Differing  int                      `json:"differing"`
 	Incomplete int                      `json:"incomplete"`
 	ComputedAt time.Time                `json:"computed_at"`
+}
+
+// Credential is a stored exchange account as GET /v1/account/credentials serves
+// it. The API serves no secret: api_key is masked down to its last four
+// characters, and the secret and passphrase are never in a reply.
+type Credential struct {
+	ID         string    `json:"id"`
+	ExchangeID string    `json:"exchange_id"`
+	Title      string    `json:"title"`
+	APIKey     string    `json:"api_key"`
+	IsDefault  bool      `json:"is_default"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Balance is what one credential holds of one currency, as account-data-collector
+// last stored it, from GET /v1/balances. It is not a read of the venue made now.
+type Balance struct {
+	CredentialID string          `json:"credential_id"`
+	ExchangeID   string          `json:"exchange_id"`
+	Currency     string          `json:"currency"`
+	Free         decimal.Decimal `json:"free"`
+	Used         decimal.Decimal `json:"used"`
+	Total        decimal.Decimal `json:"total"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+}
+
+// FundingPayment is one funding payment of a position, from
+// GET /v1/positions/{id}/funding. Rate is a fraction (0.0001 is 0.01%) and
+// Payment is positive when it was received.
+type FundingPayment struct {
+	ExchangeID string          `json:"exchange_id"`
+	Leg        string          `json:"leg"` // "long" or "short"
+	Symbol     string          `json:"symbol"`
+	Rate       decimal.Decimal `json:"rate"`
+	Payment    decimal.Decimal `json:"payment"`
+	FundedAt   time.Time       `json:"funded_at"`
+}
+
+// QuoteTimes says when the quote behind one side of an opportunity was made and
+// when it reached Gembo.
+type QuoteTimes struct {
+	SourceTime time.Time `json:"source_time"`
+	ReceivedAt time.Time `json:"received_at"`
+}
+
+// ArbitrageLeg is one side of a funding opportunity. The rates are fractions
+// (0.0001 is 0.01%), the fee is in percent.
+type ArbitrageLeg struct {
+	ExchangeID       string          `json:"exchange_id"`
+	FundingRate      decimal.Decimal `json:"funding_rate"`
+	IntervalHours    int             `json:"interval_hours"`
+	NextFundingAt    time.Time       `json:"next_funding_at"`
+	Bid              decimal.Decimal `json:"bid"`
+	Ask              decimal.Decimal `json:"ask"`
+	MarkPrice        decimal.Decimal `json:"mark_price"`
+	TakerFeePct      decimal.Decimal `json:"taker_fee_pct"`
+	Quote            QuoteTimes      `json:"quote"`
+	FundingFetchedAt time.Time       `json:"funding_fetched_at"`
+}
+
+// ArbitrageFees are a funding opportunity's fees and what they leave of its
+// APR. All are in percent.
+type ArbitrageFees struct {
+	RoundTripFeesPct decimal.Decimal `json:"round_trip_fees_pct"`
+	NetAPRAfterFees  decimal.Decimal `json:"net_apr_after_fees"`
+}
+
+// NextPaymentInfo is the next funding payment across both legs. Despite its name
+// PaymentPct is a fraction, like Rate: 0.0001 is 0.01% of the position's size.
+type NextPaymentInfo struct {
+	ExchangeID    string          `json:"exchange_id"` // "both" when the legs settle together
+	Side          string          `json:"side"`
+	PaymentPct    decimal.Decimal `json:"payment_pct"`
+	At            time.Time       `json:"at"`
+	TimeUntilSecs int64           `json:"time_until_secs"`
+}
+
+// FundingArbitrage is a funding opportunity: long where the funding rate is
+// lower, short where it is higher.
+type FundingArbitrage struct {
+	Long        ArbitrageLeg    `json:"long"`
+	Short       ArbitrageLeg    `json:"short"`
+	NetRate8h   decimal.Decimal `json:"net_rate_8h"` // a fraction
+	APR         decimal.Decimal `json:"apr"`         // percent
+	OpenSpread  decimal.Decimal `json:"open_spread"` // percent
+	Fees        ArbitrageFees   `json:"fees"`
+	NextPayment NextPaymentInfo `json:"next_payment"`
+	Recommended bool            `json:"recommended"`
+}
+
+// SpreadArbitrageFees are a spread opportunity's taker fees, in percent.
+type SpreadArbitrageFees struct {
+	RoundTripFeesPct decimal.Decimal `json:"round_trip_fees_pct"`
+}
+
+// SpreadArbitrage is a spread opportunity: buy where the ask is lower, sell
+// where the bid is higher. All its percentages are in percent.
+type SpreadArbitrage struct {
+	BuyExchangeID  string              `json:"buy_exchange_id"`
+	SellExchangeID string              `json:"sell_exchange_id"`
+	BuyAsk         decimal.Decimal     `json:"buy_ask"`
+	SellBid        decimal.Decimal     `json:"sell_bid"`
+	BuyQuote       QuoteTimes          `json:"buy_quote"`
+	SellQuote      QuoteTimes          `json:"sell_quote"`
+	SpreadPct      decimal.Decimal     `json:"spread_pct"`
+	Fees           SpreadArbitrageFees `json:"fees"`
+	NetSpreadPct   decimal.Decimal     `json:"net_spread_pct"`
+}
+
+// Arbitrage is one opportunity, from GET /v1/arbitrage/funding or /spread. One
+// of Funding and Spread is set, by the route.
+type Arbitrage struct {
+	Type      ArbitrageType     `json:"type"`
+	Symbol    string            `json:"symbol"`
+	Funding   *FundingArbitrage `json:"funding,omitempty"`
+	Spread    *SpreadArbitrage  `json:"spread,omitempty"`
+	UpdatedAt time.Time         `json:"updated_at"`
 }

@@ -207,6 +207,7 @@ type mockStore struct {
 	arbitrages []domain.Arbitrage
 	markets    map[string]domain.Market
 	tickers    map[string]domain.Ticker
+	balances   []domain.Balance
 }
 
 func marketKey(exchangeID, symbol string) string { return exchangeID + "|" + symbol }
@@ -247,8 +248,14 @@ func (m *mockStore) ListFundingRates(_ context.Context, _ string) ([]domain.Fund
 	return nil, nil
 }
 func (m *mockStore) SetBalance(_ context.Context, _ domain.Balance) error { return nil }
-func (m *mockStore) ListBalances(_ context.Context, _, _ string) ([]domain.Balance, error) {
-	return nil, nil
+func (m *mockStore) ListBalances(_ context.Context, userID, exchangeID string) ([]domain.Balance, error) {
+	var out []domain.Balance
+	for _, b := range m.balances {
+		if b.UserID == userID && b.ExchangeID == exchangeID {
+			out = append(out, b)
+		}
+	}
+	return out, nil
 }
 func (m *mockStore) SetArbitrage(_ context.Context, _ domain.Arbitrage) error { return nil }
 func (m *mockStore) ListArbitrage(_ context.Context) ([]domain.Arbitrage, error) {

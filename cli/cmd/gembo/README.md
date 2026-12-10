@@ -1,7 +1,8 @@
 # gembo
 
-The operator's command line for Gembo's API (issue #71): sign-in, positions, the
-order guard's halt and resume, flatten, P&L, and a current API.
+The operator's command line for Gembo's API (issue #71): sign-in, exchange keys
+and balances, opportunities, positions, the order guard's halt and resume,
+flatten, P&L, and a current API.
 
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
@@ -184,11 +185,17 @@ before its arguments: `gembo -json positions list -status open`.
 | `api list` | The named APIs, the current one marked, and who is signed in to each, as stored on this machine. |
 | `api current` | The current API. Exits 1 when there is none. |
 | `api remove NAME` | Forgets a name; removing the current one leaves none. The session for its address stays. None of the `api` commands asks anything of an API. |
+| `credentials list` | The exchange accounts stored for you: id, exchange, title, the last four characters of the key, and which is the default of its exchange (`GET /v1/account/credentials`). Never a secret. |
+| `credentials add -exchange E -title T [-default] [-secrets-stdin]` | Stores an exchange API key (`POST /v1/account/credentials`). The key, the secret and for OKX the passphrase are asked for without echo, never taken from a flag or the environment ([Exchange keys](#exchange-keys)). |
+| `balances [-exchange E] [-all] [-stale-after 2m]` | What each account holds per currency, and how old each reading is (`GET /v1/balances`). Marks a reading older than `-stale-after` and exits 1 ([Balances](#balances)). |
+| `opportunities funding [flags]` | The funding-rate opportunities, highest APR first, with both legs' prices, rates, fees and quote ages, and the `positions open` command that enters each (`GET /v1/arbitrage/funding`) ([Opportunities](#opportunities)). |
+| `opportunities spread [flags]` | The price-spread opportunities, highest net spread first (`GET /v1/arbitrage/spread`). |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open` | Looks up the two accounts, runs the preflight, shows it with the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, or `position-manager` is not listening. |
 | `positions list` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
 | `positions show ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
+| `positions funding ID` | Each funding payment recorded for a position (`GET /v1/positions/{id}/funding`): when, leg, exchange, rate and amount, and the sums ([Funding payments](#funding-payments)). |
 | `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` with `-for open`. Sends nothing. |
 | `pnl show ID [-fills]` | One position's realized net P&L (`GET /v1/positions/{id}/pnl`): price P&L, funding and fees, per leg, beside what the opportunity snapshot expected. `-fills` lists the venue fills it was computed from. Exits 1 when the report is incomplete. |
 | `pnl summary [-from DAY] [-to DAY]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. Exits 1 when it leaves a position out or holds one that is incomplete. |
@@ -281,6 +288,108 @@ commands print what they have in either case; a verdict is only given when none
 of these applies. Venue ledgers go back about a week, so no older position can
 be compared.
 
+### Exchange keys
+
+```
+gembo credentials list
+gembo credentials add -exchange bybit -title "Bybit main" -default     # asks for the key and the secret
+printf '%s\n' "$KEY" "$SECRET" | gembo -api prod credentials add -exchange bybit -title "Bybit main" -secrets-stdin
+```
+
+`credentials add` stores a key for `position-manager` and `account-data-collector`
+to trade and read an account with (issue #130). The exchanges are binance, bybit,
+gate and okx.
+
+- **The secrets are typed, never kept.** The key, the secret and, for OKX only,
+  the passphrase are read without echo on a terminal, or with `-secrets-stdin`
+  from standard input, one per line in that order (the passphrase line only for
+  OKX; a script that sends one for another exchange has it ignored). No flag or
+  environment variable takes any of them, so none reaches a shell history, a
+  process list or a child process, and the command writes nothing to disk. A
+  message names which secret was missing and never what was read.
+- **It names the API first.** Before it asks for anything it checks that there is
+  a session for the API and says `Storing a bybit key on prod (https://...)`, so
+  that a key does not go to the wrong API. With no session, nothing is asked.
+- **The API never serves a secret back.** `credentials list` and the reply of an
+  add show the key as `********` and its last four characters.
+- **`account-data-collector` reads credentials only when it starts**, and exits
+  when it has none. After the first key, or a new one, start or restart it, or
+  `balances` stays empty and the account's position feed is not collected. The
+  command says so.
+- Use a key that may read and trade and may not withdraw or transfer, and that
+  only the production address may use. The key's own limits are set at the
+  venue; `gembo` cannot check them.
+
+`PUT` and `DELETE /v1/account/credentials/{id}` have no command yet.
+
+### Balances
+
+```
+gembo balances
+gembo balances -exchange bybit -all
+```
+
+What each account holds, per credential and currency, as `account-data-collector`
+last stored it (issue #131): free, used and total, and how old the reading is by
+the API's clock. It is not a read of the venue made now: use it to check
+collateral, and compare it with the venue's own screen.
+
+- **A reading that is too old is marked.** The collector reads each venue every
+  15 seconds, but the API keeps a stored balance until it is replaced, so when
+  the collector stops, its last readings stay and grow old without anything
+  expiring. A reading older than `-stale-after` (default `2m`), or with no time
+  to judge it by, is marked `STALE` and the command exits 1 after printing all
+  of it. A balance of zero counts too, since a stopped collector leaves those
+  old as well.
+- A balance of zero is hidden unless `-all`, and the count of those hidden is
+  printed. `-json` prints every row the API serves.
+- **Two accounts on one exchange overwrite each other's rows.** The API stores a
+  balance by user, exchange and currency, not by credential, so with two
+  credentials on one exchange each currency shows the one that was stored last,
+  and `credential` names it. Gembo trades one account per exchange per leg, so
+  this has not mattered yet.
+
+### Opportunities
+
+```
+gembo opportunities funding -recommended -min-net-apr 10 -max-age 10s -limit 5
+gembo opportunities spread -exchange okx -min-net-spread 0.1
+gembo opportunities funding -short                         # one line per row
+```
+
+The opportunities the arbitrage worker has computed (issue #132), as the API
+ranks them. The API takes no query for any filter, so they are applied here and
+apply to `-json` too.
+
+- **A row is what you compare with the venues' screens.** For funding: both
+  legs' bid, ask, mark price, funding rate, interval, next funding time and taker
+  fee; the APR, the net APR after fees, the net rate for 8 hours, the open
+  spread and the next payment; and `RECOMMENDED` when the API recommends it. For
+  spread: the two prices, the spread, the round-trip fees and the net spread.
+  Percentages are in percent; a funding rate is shown as a percent too
+  (`0.0001` is `0.01%`).
+- **Net APR is not what a short hold earns.** It is the APR less one round trip
+  of taker fees taken once for the whole year. A position held for a day pays all
+  of those fees against one day of funding.
+- **Every quote has an age**, the API's time less the venue's own time of the
+  quote, so the clock of this machine plays no part; the funding rate's age is
+  how long ago it was fetched. `-max-age 10s` hides a row whose older quote is
+  older than that, and one whose age cannot be told: no time on the quote or on
+  the API's reply is not taken as fresh.
+- `-exchange` matches either leg. `-symbol` matches the whole symbol or a base
+  coin: `BTC` is `BTC/USDT:USDT` and is not `WBTC/USDT:USDT`.
+- `-limit` defaults to 20 rows on a screen and says when it cut the list;
+  `-limit 0` shows all. With `-json` every row is printed unless `-limit` is given.
+- **Every row ends with the `positions open` command that enters it**, with
+  `-size` left for you. A spread row also has `-target-spread TARGET
+  -stop-loss-spread STOP`: without one of them the position would be a funding
+  position. The buy exchange is the long leg and the sell exchange the short.
+- A row without the data of its kind is left out and counted, and is not shown
+  as zeros.
+
+`-watch`, a what-if (`simulate`) and a check at open that the edge is still there
+are separate issues.
+
 ### Open
 
 ```
@@ -330,6 +439,24 @@ if one fails. A position that is still `pending` or `opening` cannot be closed
 yet: it is reported, and `flatten` exits 1 so that a script does not take
 "requested" for "flat". `flatten` does not halt. Run `halt` first to stop new
 opens.
+
+### Funding payments
+
+```
+gembo positions funding POSITION_ID
+```
+
+Each funding payment recorded for a position (issue #133), oldest first: when it
+was paid, the leg and exchange, the rate that applied (in percent) and the
+amount, positive when received and negative when paid, then the sum per leg and
+in total, in the position's settle currency. `pnl show` has only the sum; this is
+for comparing each payment with the funding history in the venue's screen. It
+reads what is stored and asks no venue, and a payment shows once
+`position-manager` has collected it, some time after the venue paid it.
+
+The funding route answers an empty list for an ID that is no position of yours,
+so the position is read first: a wrong ID is an error and not "nothing paid yet".
+`-json` prints the list of payments.
 
 ### Waiting for it
 
@@ -418,5 +545,5 @@ already `closing` and was not waited for.
 | | |
 |---|---|
 | 0 | Done. |
-| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged. |
+| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` printed a reading older than `-stale-after`. |
 | 2 | The command line is wrong. Nothing was sent. |
