@@ -148,6 +148,22 @@ func TestUsageErrorsExit2AndSendNothing(t *testing.T) {
 		{"flatten", "extra"},
 		{"-json", "positions", "open", "-symbol", "X", "-long", "bybit", "-short", "okx", "-size", "1"},
 		{"-json", "flatten"},
+		{"exchanges", "bybit"},
+		{"markets"},
+		{"markets", "bybit", "BTC/USDT:USDT", "extra"},
+		{"markets", "-watch", "bybit"},
+		{"markets", "-limit", "-1", "bybit"},
+		{"funding-rates"},
+		{"funding-rates", "-symbol", "", "bybit"},
+		{"tickers", "bybit", ""},
+		// A flag after an argument is not read as one, so it is refused and
+		// not taken for a symbol.
+		{"tickers", "bybit", "-limit", "3"},
+		{"tickers", "-limit", "3", "bybit", "BTC/USDT:USDT"},
+		{"tickers", "-symbol", "BTC", "bybit", "BTC/USDT:USDT"},
+		{"tickers", "-interval", "1s"},
+		{"tickers", "-watch", "-interval", "0"},
+		{"tickers", "-watch", "-interval", "-1s"},
 	} {
 		r := f.run("", args...)
 		if r.code != 2 {
@@ -165,8 +181,15 @@ func TestHelpExitsZero(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"-h"}, []string{"Usage:", "gembo [-api NAME|URL]", "-api", "-json", "-timeout", "pnl reconcile ID", "pnl equity"}},
-		{[]string{"positions", "open", "-h"}, []string{"Usage: gembo positions open [flags]", "-long-credential", "-yes"}},
+		{[]string{"-h"}, []string{"Usage:", "gembo [-api NAME|URL]", "-api", "-json", "-timeout", "pnl reconcile ID", "pnl equity",
+			"exchanges", "markets EXCHANGE", "tickers", "funding-rates EXCHANGE", "opportunities simulate funding|spread", "-min-net-spread"}},
+		{[]string{"positions", "open", "-h"}, []string{"Usage: gembo positions open [flags]", "-long-credential", "-yes", "-min-net-apr", "-min-net-spread", "The check\nis this command's and not the API's"}},
+		{[]string{"exchanges", "-h"}, []string{"Usage: gembo exchanges"}},
+		{[]string{"markets", "-h"}, []string{"Usage: gembo markets", "-symbol", "-limit", "contract size"}},
+		{[]string{"tickers", "-h"}, []string{"Usage: gembo tickers", "-watch", "-interval", "STALE"}},
+		{[]string{"funding-rates", "-h"}, []string{"Usage: gembo funding-rates", "-watch", "interval"}},
+		{[]string{"opportunities", "simulate", "funding", "-h"}, []string{"Usage: gembo opportunities simulate funding", "-hold", "-size-type", "sends no order"}},
+		{[]string{"opportunities", "simulate", "spread", "-h"}, []string{"Usage: gembo opportunities simulate spread", "-buy", "-sell", "-target-spread"}},
 		{[]string{"positions", "show", "-h"}, []string{"Usage: gembo positions show ID"}},
 		{[]string{"pnl", "show", "-h"}, []string{"Usage: gembo pnl show ID [-fills]", "-fills", "exits 1"}},
 		{[]string{"pnl", "summary", "-h"}, []string{"Usage: gembo pnl summary", "-from", "-to"}},

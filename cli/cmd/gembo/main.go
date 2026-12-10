@@ -1,6 +1,6 @@
 // Command gembo is the operator's command line for Gembo's API: sign-in,
-// exchange keys and balances, opportunities, positions, the order guard's halt
-// and resume, flatten, P&L, and named APIs.
+// exchange keys and balances, market data, opportunities, positions, the order
+// guard's halt and resume, flatten, P&L, and named APIs.
 // See README.md next to this file.
 package main
 
@@ -23,6 +23,8 @@ func main() {
 		Stderr:        os.Stderr,
 		Getenv:        os.Getenv,
 		UserConfigDir: os.UserConfigDir,
+		// Here and not in internal/gembocli, like the password prompt below.
+		StdoutIsTerminal: term.IsTerminal(int(os.Stdout.Fd())),
 	}
 	// A password can be typed only at a terminal, and the terminal is the only
 	// thing here that needs more than a reader, so it is wired here and not in

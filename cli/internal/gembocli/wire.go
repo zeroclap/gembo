@@ -449,3 +449,151 @@ type Arbitrage struct {
 	Spread    *SpreadArbitrage  `json:"spread,omitempty"`
 	UpdatedAt time.Time         `json:"updated_at"`
 }
+
+// TradingStatus says whether a contract is an ordinary, trading one, as its
+// venue reports it. An empty one is unknown.
+type TradingStatus string
+
+// TradingStatusTrading is the only status an opportunity is built on.
+const TradingStatusTrading TradingStatus = "trading"
+
+// Market is a contract an exchange lists, from the markets routes. The fees are
+// fractions (0.00055 is 0.055%). A size or a limit of zero is one the venue did
+// not report.
+type Market struct {
+	ExchangeID    string          `json:"exchange_id"`
+	Symbol        string          `json:"symbol"`
+	SettleAsset   string          `json:"settle_asset"`
+	MarketType    string          `json:"market_type"`
+	TradingStatus TradingStatus   `json:"trading_status"`
+	NativeStatus  string          `json:"native_status"`
+	NativeID      string          `json:"native_id"`
+	AssetClass    string          `json:"asset_class"`
+	ListedAt      time.Time       `json:"listed_at"`
+	TakerFee      decimal.Decimal `json:"taker_fee"`
+	MakerFee      decimal.Decimal `json:"maker_fee"`
+	ContractSize  decimal.Decimal `json:"contract_size"`
+	MinAmount     decimal.Decimal `json:"min_amount"`  // contracts
+	AmountStep    decimal.Decimal `json:"amount_step"` // contracts
+	MinCost       decimal.Decimal `json:"min_cost"`
+	MinNotional   decimal.Decimal `json:"min_notional"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+}
+
+// Ticker is a price snapshot of one contract on one exchange.
+type Ticker struct {
+	ExchangeID      string              `json:"exchange_id"`
+	Symbol          string              `json:"symbol"`
+	Price           decimal.Decimal     `json:"price"` // last traded
+	Bid             decimal.Decimal     `json:"bid"`
+	Ask             decimal.Decimal     `json:"ask"`
+	High24h         decimal.Decimal     `json:"high_24h"`
+	Low24h          decimal.Decimal     `json:"low_24h"`
+	Volume24h       decimal.Decimal     `json:"volume_24h"`
+	Change24h       decimal.NullDecimal `json:"change_24h"` // percent; null where not verified
+	SourceTime      time.Time           `json:"source_time"`
+	QuoteReceivedAt time.Time           `json:"quote_received_at"`
+}
+
+// TickerView is a ticker as the ticker routes serve it, with the API's judgement
+// of its quote.
+type TickerView struct {
+	Ticker
+	AgeMs         int64  `json:"age_ms"` // since source_time; 0 without one
+	Stale         bool   `json:"stale"`
+	Valid         bool   `json:"valid"`
+	InvalidReason string `json:"invalid_reason,omitempty"`
+}
+
+// TickerRow is one symbol's tickers on every exchange, from GET /v1/tickers.
+type TickerRow struct {
+	Symbol  string       `json:"symbol"`
+	Tickers []TickerView `json:"tickers"`
+}
+
+// FundingRate is a perpetual's funding rate. The rates are fractions.
+type FundingRate struct {
+	ExchangeID          string          `json:"exchange_id"`
+	Symbol              string          `json:"symbol"`
+	Rate                decimal.Decimal `json:"rate"`
+	NextFundingTime     time.Time       `json:"next_funding_time"`
+	IntervalHours       int             `json:"interval_hours"` // 0: the venue did not say
+	MarkPrice           decimal.Decimal `json:"mark_price"`
+	IndexPrice          decimal.Decimal `json:"index_price"`
+	NextFundingRate     decimal.Decimal `json:"next_funding_rate"`
+	PreviousFundingRate decimal.Decimal `json:"previous_funding_rate"`
+	UpdatedAt           time.Time       `json:"updated_at"`
+	FetchedAt           time.Time       `json:"fetched_at"`
+}
+
+// FundingRateView is a funding rate as the funding routes serve it, with its age.
+type FundingRateView struct {
+	FundingRate
+	AgeMs int64 `json:"age_ms"` // since it was fetched
+	Stale bool  `json:"stale"`
+}
+
+// RowKindFunding is the kind of a simulation row that is a funding time.
+const RowKindFunding = "funding"
+
+// SimulationEvent is what one leg does in a row of a funding simulation.
+type SimulationEvent struct {
+	ExchangeID string          `json:"exchange_id"`
+	Side       string          `json:"side"`
+	PnlUsd     decimal.Decimal `json:"pnl_usd"`
+}
+
+// SimulationRow is the opening, one funding time or the closing of a simulated
+// position. PnlPct is a fraction despite its name.
+type SimulationRow struct {
+	Kind          string            `json:"kind"`
+	Label         string            `json:"label"`
+	PnlUsd        decimal.Decimal   `json:"pnl_usd"`
+	CumulativeUsd decimal.Decimal   `json:"cumulative_usd"`
+	At            *time.Time        `json:"at,omitempty"`
+	Events        []SimulationEvent `json:"events"`
+}
+
+// LoopSimulation is a simulated position from its opening to its closing.
+// NetPnlPct is a fraction despite its name: -0.001 is -0.1% of the size.
+type LoopSimulation struct {
+	DurationHours decimal.Decimal `json:"duration_hours"`
+	Rows          []SimulationRow `json:"rows"`
+	NetPnlPct     decimal.Decimal `json:"net_pnl_pct"`
+	NetPnlUsd     decimal.Decimal `json:"net_pnl_usd"`
+}
+
+// SimulationResult is what POST /v1/arbitrage/funding/simulate computes. The
+// 24 h ranges the API also sends are placeholders, so no command reads them.
+type SimulationResult struct {
+	ActualPositionSize decimal.Decimal `json:"actual_position_size"`
+	Quantity           decimal.Decimal `json:"quantity"`
+	Contracts          decimal.Decimal `json:"contracts"`
+	EntryCost          decimal.Decimal `json:"entry_cost"`
+	ExitCost           decimal.Decimal `json:"exit_cost"`
+	TotalCost          decimal.Decimal `json:"total_cost"`
+	Funding8h          decimal.Decimal `json:"funding_8h"`
+	FundingHold        decimal.Decimal `json:"funding_hold"`
+	HoldHours          decimal.Decimal `json:"hold_hours"`
+	BreakevenHours     decimal.Decimal `json:"breakeven_hours"` // -1: never
+	NextPnL            decimal.Decimal `json:"next_pnl"`
+	OpenSpreadPct      decimal.Decimal `json:"open_spread_pct"` // percent
+	CleanLoop          LoopSimulation  `json:"clean_loop"`
+	HoldSimulation     LoopSimulation  `json:"hold_simulation"`
+}
+
+// SpreadSimulationResult is what POST /v1/arbitrage/spread/simulate computes.
+// Its percentages are in percent.
+type SpreadSimulationResult struct {
+	PositionSize       decimal.Decimal `json:"position_size"`
+	EntrySpreadPct     decimal.Decimal `json:"entry_spread_pct"`
+	TargetSpreadPct    decimal.Decimal `json:"target_spread_pct"`
+	SpreadCapturePct   decimal.Decimal `json:"spread_capture_pct"`
+	EntryCost          decimal.Decimal `json:"entry_cost"`
+	ExitCost           decimal.Decimal `json:"exit_cost"`
+	TotalCost          decimal.Decimal `json:"total_cost"`
+	GrossPnl           decimal.Decimal `json:"gross_pnl"`
+	NetPnl             decimal.Decimal `json:"net_pnl"`
+	NetPnlPct          decimal.Decimal `json:"net_pnl_pct"`
+	BreakevenSpreadPct decimal.Decimal `json:"breakeven_spread_pct"`
+}
