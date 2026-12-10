@@ -400,20 +400,21 @@ func (w *world) close(id string) error {
 
 func (w *world) fundingAt() time.Time { return w.started.Add(w.settleIn) }
 
-func (w *world) Funding(_ context.Context, id string) ([]domain.FundingPayment, error) {
+// payments are the funding payments recorded for a position.
+func (w *world) payments(id string) []domain.FundingPayment {
 	p := w.positions[id]
 	if p == nil || w.f.noFundingPay || w.now.Before(w.fundingAt().Add(20*time.Second)) || w.openedAt[id].After(w.fundingAt()) {
-		return nil, nil
+		return nil
 	}
 	return []domain.FundingPayment{
 		{PositionID: id, Leg: "long", ExchangeID: p.LongExchangeID, Payment: decimal.RequireFromString("-0.0007")},
 		{PositionID: id, Leg: "short", ExchangeID: p.ShortExchangeID, Payment: decimal.RequireFromString("0.0006")},
-	}, nil
+	}
 }
 
 // ---- what gembo reads ------------------------------------------------------------
 
-func (w *world) pnl(ctx context.Context, id string) (domain.PositionPnL, error) {
+func (w *world) pnl(id string) (domain.PositionPnL, error) {
 	p, ok := w.positions[id]
 	if !ok {
 		return domain.PositionPnL{}, &APIError{Status: 404, Code: "not_found"}
@@ -421,9 +422,8 @@ func (w *world) pnl(ctx context.Context, id string) (domain.PositionPnL, error) 
 	if w.f.pnlIncomplete || p.Status != domain.PositionStatusClosed {
 		return domain.PositionPnL{PositionID: id, Complete: false, Issues: []string{"a closing fill is missing"}}, nil
 	}
-	pay, _ := w.Funding(ctx, id)
 	funding := map[string]decimal.Decimal{}
-	for _, f := range pay {
+	for _, f := range w.payments(id) {
 		funding[f.Leg] = funding[f.Leg].Add(f.Payment)
 	}
 	leg := func(name, venue string) domain.LegPnL {
@@ -545,20 +545,28 @@ func (w *world) Flatten(_ context.Context, venue string) accountflat.Result {
 
 // ---- MarketData --------------------------------------------------------------------
 
-func (w *world) Snapshot(context.Context, []string) (Snapshot, error) {
-	w.snap = w.snapshot()
-	return w.snap, nil
+// worldBooks reads one venue's order books.
+type worldBooks struct {
+	w     *world
+	venue string
 }
 
-func (w *world) Book(_ context.Context, venue, symbol string) (base.OrderBook, error) {
-	return w.book(venue, symbol), nil
+func (b worldBooks) FetchOrderBook(_ context.Context, symbol string, _ int) (base.OrderBook, error) {
+	return b.w.book(b.venue, symbol), nil
 }
 
-// env returns the environment of a run against the world.
+// env returns the environment of a run against the world. The market data goes
+// through gembo and PublicData, as in a real run.
 func (w *world) env() Env {
 	w.snap = w.snapshot()
-	gembo := NewGemboCLI("gembo", "http://127.0.0.1:1", "token", WithGemboExec(w.gembo))
-	return Env{Gembo: gembo, API: w, Venues: w, Market: w, Stack: w, Clock: w, Commit: "test"}
+	gembo := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(w.gembo))
+	books := map[string]base.DepthReader{}
+	for _, v := range []string{"bybit", "binance", "okx"} {
+		books[v] = worldBooks{w, v}
+	}
+	data := NewPublicData(gembo, books)
+	data.now = w.Now
+	return Env{Gembo: gembo, API: w, Venues: w, Market: data, Stack: w, Clock: w, Commit: "test"}
 }
 
 func (w *world) allFlat() bool {

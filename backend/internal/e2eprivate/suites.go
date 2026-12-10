@@ -658,9 +658,12 @@ func (r *runner) refused(ctx context.Context, suite string, p plan, name string,
 		if err != nil {
 			return "", fmt.Errorf("the request was turned away before position-manager could: %w", err)
 		}
-		final, orders, err := r.waitFailed(ctx, pos.ID, r.t.Refusal)
-		if err != nil {
+		if _, err := r.waitStatus(ctx, pos.ID, domain.PositionStatusFailed, r.t.Refusal); err != nil {
 			return "", fmt.Errorf("the position did not fail: %w", err)
+		}
+		final, orders, err := r.env.Gembo.Show(ctx, pos.ID)
+		if err != nil {
+			return "", err
 		}
 		if !strings.Contains(final.ErrorMessage, string(rule)) {
 			return "", fmt.Errorf("it failed, but not by the %s rule: %s", rule, clip(final.ErrorMessage))
@@ -718,7 +721,8 @@ func (r *runner) suiteFunding(ctx context.Context) {
 	}
 	snap, err := r.env.Market.Snapshot(ctx, r.spec.Venues)
 	if err != nil {
-		r.skip(suite, "", "market", "the quotes could not be read: "+err.Error())
+		// A command that fails is a failure, not a market that is missing.
+		r.step(suite, "", "market", func() (string, error) { return "", fmt.Errorf("the quotes could not be read: %w", err) })
 		return
 	}
 	r.snap = snap
@@ -761,9 +765,9 @@ func (r *runner) suiteFunding(ctx context.Context) {
 			if cur.Status != domain.PositionStatusOpen {
 				return false, fmt.Errorf("the position is %s while it was to be held through the settlement: %s", cur.Status, clip(cur.ErrorMessage))
 			}
-			payments, err := r.env.API.Funding(ctx, pos.ID)
+			payments, err := r.env.Gembo.Funding(ctx, pos.ID)
 			if err != nil {
-				return false, nil
+				return false, err
 			}
 			legs = map[string]int{}
 			for _, f := range payments {
@@ -887,7 +891,7 @@ func (r *runner) checkPnL(ctx context.Context, it settleItem, pnl domain.Positio
 		problems = append(problems, fmt.Sprintf("net %s is not the legs' %s + %s", pnl.Net, pnl.Long.Net, pnl.Short.Net))
 	}
 	if it.funding {
-		payments, err := r.env.API.Funding(ctx, it.id)
+		payments, err := r.env.Gembo.Funding(ctx, it.id)
 		switch {
 		case err != nil:
 			problems = append(problems, "could not read the funding payments: "+err.Error())

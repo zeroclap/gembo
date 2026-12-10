@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -15,20 +16,21 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/e2epublic"
 )
 
 // gembo is the world's gembo binary: it takes the command lines GemboCLI runs and
 // prints and exits as the real one does, from what the world holds. That GemboCLI
 // and the real binary agree is checked against the API's real handlers, in
 // internal/service/api (TestGemboCLIDriverOfTheE2E...).
-func (w *world) gembo(ctx context.Context, _, args []string) (GemboResult, error) {
+func (w *world) gembo(ctx context.Context, _, args []string, _ string) (GemboResult, error) {
 	if err := ctx.Err(); err != nil {
 		return GemboResult{}, err
 	}
-	if len(args) < 2 || args[0] != "-json" {
-		return gemboSays(2, nil, "gembo: want -json and a command"), nil
+	if len(args) < 4 || args[0] != "-api" || args[2] != "-json" {
+		return gemboSays(2, nil, "gembo: want -api, -json and a command"), nil
 	}
-	name, rest := args[1], args[2:]
+	name, rest := args[3], args[4:]
 	if (name == "positions" || name == "pnl") && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
 	}
@@ -82,6 +84,15 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 	preflight := map[string]any{"can_open": true, "errors": []any{}}
 
 	switch name {
+	case "markets", "tickers", "funding-rates":
+		return gemboSays(0, w.marketData(name, id), ""), nil
+
+	case "positions funding":
+		if _, err := w.Position(ctx, id); err != nil {
+			return gemboAPIError(err), nil
+		}
+		return gemboSays(0, w.payments(id), ""), nil
+
 	case "positions preflight":
 		request()
 		return gemboSays(0, preflight, ""), nil
@@ -137,7 +148,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		return w.gemboWait(ctx, id, domain.PositionStatus(*want), *timeout)
 
 	case "pnl show":
-		pnl, err := w.pnl(ctx, id)
+		pnl, err := w.pnl(id)
 		if err != nil {
 			return gemboAPIError(err), nil
 		}
@@ -202,12 +213,15 @@ func (w *world) gemboWait(ctx context.Context, id string, want domain.PositionSt
 			p.Status, p.CloseReason = domain.PositionStatusClosed, domain.CloseReasonNormal
 		}
 		var why string
+		opening := p.Status == domain.PositionStatusPending || p.Status == domain.PositionStatusOpening
 		switch {
 		case p.Status == want:
 			return gemboSays(0, p, ""), nil
-		case p.Status == domain.PositionStatusFailed:
+		case want == domain.PositionStatusFailed && !opening:
+			why = "it will not fail: it is past opening"
+		case want != domain.PositionStatusFailed && p.Status == domain.PositionStatusFailed:
 			why = "it failed: " + p.ErrorMessage
-		case want == domain.PositionStatusOpen && p.Status != domain.PositionStatusPending && p.Status != domain.PositionStatusOpening:
+		case want == domain.PositionStatusOpen && !opening:
 			why = "it will not open by itself"
 		case !w.clock.Now().Before(deadline):
 			why = fmt.Sprintf("still %s after %s", p.Status, timeout)
@@ -219,6 +233,30 @@ func (w *world) gemboWait(ctx context.Context, id string, want domain.PositionSt
 			return GemboResult{}, err
 		}
 	}
+}
+
+// marketData is one venue's list of markets, tickers or funding rates, as gembo
+// prints it.
+func (w *world) marketData(kind, venue string) any {
+	views := w.snapshot().Venues[venue]
+	markets := []domain.Market{}
+	tickers := []e2epublic.TickerView{}
+	funding := []e2epublic.FundingView{}
+	for _, symbol := range slices.Sorted(maps.Keys(views)) {
+		v := views[symbol]
+		markets = append(markets, v.Market)
+		tickers = append(tickers, v.Ticker)
+		if v.Funding != nil {
+			funding = append(funding, *v.Funding)
+		}
+	}
+	switch kind {
+	case "markets":
+		return markets
+	case "tickers":
+		return tickers
+	}
+	return funding
 }
 
 // gemboSays is an end of a command: its exit status, what it printed as JSON, if
@@ -238,10 +276,13 @@ func gemboSays(code int, stdout any, stderr string) GemboResult {
 	return res
 }
 
+// gemboAPIError is a command that failed as gembo -json reports it: an error
+// object on stdout, and the same in words on stderr.
 func gemboAPIError(err error) GemboResult {
+	printed := map[string]any{"message": err.Error()}
 	var ae *APIError
 	if errors.As(err, &ae) {
-		return gemboSays(1, nil, fmt.Sprintf("gembo: api %s (HTTP %d): %s", ae.Code, ae.Status, ae.Message))
+		printed = map[string]any{"message": ae.Message, "code": ae.Code, "status": ae.Status}
 	}
-	return gemboSays(1, nil, "gembo: "+err.Error())
+	return gemboSays(1, map[string]any{"error": printed}, "gembo: "+err.Error())
 }

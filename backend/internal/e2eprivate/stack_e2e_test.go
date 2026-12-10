@@ -11,15 +11,17 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 // TestStackStartsUnderTheCIProfile starts the real processes, with no key and no
 // order: Redis, Postgres, the collectors, the API, the worker and
 // position-manager, under GEMBO_ENV=ci. It checks what the run relies on before it
-// sends anything: the operator signs in, gembo works with that sign-in's token,
-// position-manager takes requests in live mode with every automatic path on and
-// the ci cap, and a restart changes the mode.
+// sends anything: the API answers `gembo health`, the operator signs in with
+// gembo, position-manager takes requests in live mode with every automatic path
+// on and the ci cap, a restart changes the mode, and gembo reads what the run
+// reads.
 //
 // It needs the built binaries (make e2e-private-build) and redis-server and
 // Postgres in PATH:
@@ -45,14 +47,13 @@ func TestStackStartsUnderTheCIProfile(t *testing.T) {
 	}
 	defer stack.Stop()
 
-	api := NewHTTPAPI(stack.APIURL)
-	if err := api.SignIn(ctx, stack.Email, stack.Password); err != nil {
+	gembo, api := stack.Gembo(), NewHTTPAPI(stack.APIURL)
+	if err := SetUp(ctx, gembo, api, stack.Email, stack.Password, nil); err != nil {
 		t.Fatalf("%v\n%s", err, stack.LogTail(20))
 	}
 	if err := stack.StartOrderServices(); err != nil {
 		t.Fatal(err)
 	}
-	gembo := NewGemboCLI(stack.GemboPath(), stack.APIURL, api.Token())
 
 	waitGuard := func(mode orderguard.Mode) GuardView {
 		t.Helper()
@@ -105,9 +106,23 @@ func TestStackStartsUnderTheCIProfile(t *testing.T) {
 	if active, err := api.Active(ctx); err != nil || len(active) != 0 {
 		t.Errorf("active positions: %v, %v", active, err)
 	}
-	var ae *APIError
-	if _, err := gembo.PnL(ctx, "00000000-0000-0000-0000-000000000000"); !errors.As(err, &ae) || ae.Status != 404 {
-		t.Errorf("the P&L of a position that does not exist: %v", err)
+	for _, venue := range []string{"bybit", "binance", "okx"} {
+		// The collector may not have stored anything yet; each list is read all
+		// the same.
+		if _, err := NewPublicData(gembo, nil).Snapshot(ctx, []string{venue}); err != nil {
+			t.Errorf("gembo market data of %s: %v", venue, err)
+		}
+	}
+	const nowhere = "00000000-0000-0000-0000-000000000000"
+	for what, read := range map[string]func() error{
+		"the P&L":     func() error { _, err := gembo.PnL(ctx, nowhere); return err },
+		"the funding": func() error { _, err := gembo.Funding(ctx, nowhere); return err },
+		"the wait":    func() error { _, err := gembo.Wait(ctx, nowhere, domain.PositionStatusFailed, time.Minute); return err },
+	} {
+		var ae *APIError
+		if err := read(); !errors.As(err, &ae) || ae.Status != 404 {
+			t.Errorf("%s of a position that does not exist: %v", what, err)
+		}
 	}
 	// With no key stored the account collector waits for one (issue #148), so no
 	// process has exited.

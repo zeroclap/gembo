@@ -153,9 +153,10 @@ func filterEnv(parent []string) []string {
 	return env
 }
 
-// StartStack starts everything, signs the operator in and waits until the API
-// answers. The caller must Stop it. It does not store the test accounts' keys:
-// Setup does, once the caller has them.
+// StartStack starts everything but the two processes that read the stored keys,
+// creates the operator and waits until the API answers `gembo health`. The caller
+// must Stop it. It neither signs in nor stores the test accounts' keys: SetUp
+// does, and StartOrderServices then starts the rest.
 func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if cfg.StartTimeout <= 0 {
 		cfg.StartTimeout = 90 * time.Second
@@ -261,20 +262,23 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		}
 	}
 	s.APIURL = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(apiPort))
-	api := NewHTTPAPI(s.APIURL)
+	gembo := s.Gembo()
 	if err := procrun.WaitFor(ctx, cfg.StartTimeout, func() error {
 		if err := s.Alive(); err != nil {
 			return &procrun.StopWaiting{Err: err}
 		}
-		return api.Health(ctx)
+		return gembo.Health(ctx)
 	}); err != nil {
 		return fail(fmt.Errorf("e2e start stack: the API did not become healthy: %w\n%s", err, s.LogTail(20)))
 	}
 	return s, nil
 }
 
-// GemboPath is the gembo binary the run drives.
-func (s *Stack) GemboPath() string { return filepath.Join(s.bin, binGembo) }
+// Gembo is the gembo binary the run drives, going to this stack's API. It keeps
+// its session in the stack's own directory, which Stop removes.
+func (s *Stack) Gembo() *GemboCLI {
+	return NewGemboCLI(filepath.Join(s.bin, binGembo), s.APIURL, filepath.Join(s.dir, "gembo"))
+}
 
 // StartOrderServices starts the two processes that read the stored credentials,
 // once the keys are stored: the account collector, and position-manager with the

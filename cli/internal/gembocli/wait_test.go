@@ -62,6 +62,8 @@ func TestWaitReadsUntilThePositionIsThere(t *testing.T) {
 		"open":   {[]string{"-for", "open"}, []Position{at("pending"), at("opening"), at("open")}, "Position pos-a is open."},
 		// The close is asked for by someone else while we wait.
 		"closed from open": {nil, []Position{at("open"), at("closing"), at("closed")}, "Position pos-a is closed."},
+		// An open that position-manager refuses.
+		"failed": {[]string{"-for", "failed"}, []Position{at("pending"), at("opening"), at("failed")}, "Position pos-a is failed."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeAPI(t)
@@ -102,6 +104,10 @@ func TestWaitGivesUpAtOnce(t *testing.T) {
 		"opened in part":      {"open", []Position{at("partially_open")}, []string{"will not open"}},
 		"open not undone":     {"open", []Position{notUndone}, []string{"will not open"}},
 		"closed, not opening": {"open", []Position{at("closed")}, []string{"will not open"}},
+		"opened, not failed":  {"failed", []Position{at("opening"), at("open")}, []string{"will not fail"}},
+		"held in part":        {"failed", []Position{at("partially_open")}, []string{"will not fail"}},
+		"closing, not failed": {"failed", []Position{at("closing")}, []string{"will not fail"}},
+		"closed, not failed":  {"failed", []Position{at("closed")}, []string{"will not fail"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFakeAPI(t)

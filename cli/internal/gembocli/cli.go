@@ -47,7 +47,7 @@ Commands:
   positions show ID     one position and its orders (-watch)
   positions funding ID  each funding payment of a position, with the sums
   positions close ID    ask position-manager to close a position
-  positions wait ID     wait until a position is closed, or open (-for, -timeout)
+  positions wait ID     wait until a position is closed, open or failed (-for, -timeout)
   positions increase ID QTY
                         ask for both legs to grow by QTY, in the base asset (-wait)
   positions reduce ID QTY
@@ -79,6 +79,9 @@ Commands:
 its arguments: gembo -json positions list -status open
 (credentials update and remove, and positions increase, reduce, add-margin and
 delete take them on either side.)
+
+With -json a command that fails prints why on stdout too, with the API's error
+code when it gave one: {"error": {"message": ..., "code": ..., "status": ...}}.
 
 -watch reads again every -interval (2s) until Ctrl-C. It only reads.
 
@@ -153,6 +156,9 @@ type app struct {
 	timeout time.Duration
 	client  *apiClient
 
+	// stdout is p.Stdout, which knows whether anything has been printed.
+	stdout *trackedWriter
+
 	// writeErr is the first failure to write to stdout or stderr.
 	writeErr error
 }
@@ -168,11 +174,13 @@ func Run(ctx context.Context, args []string, p Process) int {
 	if p.Now == nil {
 		p.Now = time.Now
 	}
-	a := &app{p: p, stdin: bufio.NewReader(p.Stdin), now: p.Now}
+	stdout := &trackedWriter{w: p.Stdout}
+	p.Stdout = stdout
+	a := &app{p: p, stdin: bufio.NewReader(p.Stdin), stdout: stdout, now: p.Now}
 
 	fs := a.flags("gembo", "", "")
 	fs.StringVar(&a.apiFlag, "api", "", "the API: a name or an address (without it: the current API)")
-	fs.BoolVar(&a.asJSON, "json", false, "print the API's data as JSON and nothing else; commands that ask first then need -yes")
+	fs.BoolVar(&a.asJSON, "json", false, "print the API's data, or why the command failed, as JSON and nothing else; commands that ask first then need -yes")
 	fs.DurationVar(&a.timeout, "timeout", defaultTimeout, "how long one request may take")
 	rest, err := a.parse(fs, args)
 	fs.Visit(func(f *flag.Flag) { a.apiFlagSet = a.apiFlagSet || f.Name == "api" })
@@ -247,8 +255,47 @@ func (a *app) exit(err error) int {
 		return 2
 	default:
 		a.eprintf("gembo: %v\n", err)
+		a.emitFailure(err)
 		return 1
 	}
+}
+
+// trackedWriter is stdout, noting whether anything has been written to it.
+type trackedWriter struct {
+	w     io.Writer
+	wrote bool
+}
+
+func (t *trackedWriter) Write(b []byte) (int, error) {
+	t.wrote = t.wrote || len(b) > 0
+	return t.w.Write(b)
+}
+
+// failure is why a command failed, as -json prints it. When the API answered
+// with an error it is that error: its message, code and details, and the HTTP
+// status. Otherwise there is only a message, the one stderr says.
+type failure struct {
+	Message string        `json:"message"`
+	Code    string        `json:"code,omitempty"`
+	Status  int           `json:"status,omitempty"`
+	Details []ErrorDetail `json:"details,omitempty"`
+}
+
+// emitFailure tells a script why a command failed, on stdout, where it reads the
+// answer. A command that has printed something has given its answer, and stdout
+// stays one JSON document.
+func (a *app) emitFailure(err error) {
+	if !a.asJSON || a.stdout.wrote {
+		return
+	}
+	f := failure{Message: err.Error()}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		f = failure{Message: ae.Message, Code: ae.Code, Status: ae.Status, Details: ae.Details}
+	}
+	// The exit status already says that it failed, so an object that cannot be
+	// written changes nothing.
+	_ = a.emit(map[string]failure{"error": f})
 }
 
 // flags makes a flag set that reports to stderr and never exits the process.

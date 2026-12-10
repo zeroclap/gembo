@@ -9,13 +9,13 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -34,17 +34,19 @@ type GemboResult struct {
 	Stdout, Stderr []byte
 }
 
-// GemboExec runs gembo with these arguments and this environment, and nothing
-// else of the run's. An error is a command that did not run to its end; one that
-// exited with any status is not an error.
-type GemboExec func(ctx context.Context, env, args []string) (GemboResult, error)
+// GemboExec runs gembo with these arguments, this environment and this standard
+// input, and nothing else of the run's. An error is a command that did not run to
+// its end; one that exited with any status is not an error.
+type GemboExec func(ctx context.Context, env, args []string, stdin string) (GemboResult, error)
 
-// GemboCLI drives the gembo binary the way a script does (issue #119): -json on
-// stdout, the exit status as the verdict, and the token in GEMBO_TOKEN, so that
-// no session file is written. It sends no order: what it asks for goes through
-// the API and then the order guard, as anything an operator asks for does.
+// GemboCLI drives the gembo binary the way a script does (issue #119): -api
+// names the API, -json is on stdout, the exit status is the verdict, a password
+// or a key goes in on stdin, and the session is kept in a directory of its own.
+// It sends no order: what it asks for goes through the API and then the order
+// guard, as anything an operator asks for does.
 type GemboCLI struct {
 	exec GemboExec
+	api  string
 	env  []string
 }
 
@@ -56,11 +58,11 @@ func WithGemboExec(e GemboExec) GemboOption {
 	return func(g *GemboCLI) { g.exec = e }
 }
 
-// NewGemboCLI returns the gembo binary at path, signed in with token to the API
-// at apiURL. Those two variables are the whole environment it gets: the keys of
-// the test accounts are not in it.
-func NewGemboCLI(path, apiURL, token string, opts ...GemboOption) *GemboCLI {
-	g := &GemboCLI{exec: execGembo(path), env: []string{"GEMBO_API_URL=" + apiURL, "GEMBO_TOKEN=" + token}}
+// NewGemboCLI returns the gembo binary at path, going to the API at apiURL and
+// keeping its session in configDir, an absolute path. That variable is the whole
+// environment it gets: the keys of the test accounts are not in it.
+func NewGemboCLI(path, apiURL, configDir string, opts ...GemboOption) *GemboCLI {
+	g := &GemboCLI{exec: execGembo(path), api: apiURL, env: []string{"GEMBO_CONFIG_DIR=" + configDir}}
 	for _, o := range opts {
 		o(g)
 	}
@@ -68,10 +70,11 @@ func NewGemboCLI(path, apiURL, token string, opts ...GemboOption) *GemboCLI {
 }
 
 func execGembo(path string) GemboExec {
-	return func(ctx context.Context, env, args []string) (GemboResult, error) {
+	return func(ctx context.Context, env, args []string, stdin string) (GemboResult, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
 		// Never nil, which would hand the child this process's environment.
 		cmd.Env = append([]string{}, env...)
+		cmd.Stdin = strings.NewReader(stdin)
 		cmd.WaitDelay = 5 * time.Second
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -99,11 +102,11 @@ type invocation struct {
 	GemboResult
 }
 
-func (g *GemboCLI) run(ctx context.Context, timeout time.Duration, name string, args ...string) (invocation, error) {
+func (g *GemboCLI) run(ctx context.Context, timeout time.Duration, stdin, name string, args ...string) (invocation, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	line := append([]string{"-json"}, strings.Fields(name)...)
-	res, err := g.exec(ctx, g.env, append(line, args...))
+	line := append([]string{"-api", g.api, "-json"}, strings.Fields(name)...)
+	res, err := g.exec(ctx, g.env, append(line, args...), stdin)
 	inv := invocation{name: name, GemboResult: res}
 	if err != nil {
 		return inv, fmt.Errorf("run gembo %s: %w", name, err)
@@ -111,20 +114,35 @@ func (g *GemboCLI) run(ctx context.Context, timeout time.Duration, name string, 
 	return inv, nil
 }
 
-// apiErrorLine is how gembo prints an answer of the API that is not a success.
-var apiErrorLine = regexp.MustCompile(`api ([a-z0-9_]+) \(HTTP (\d{3})\): ([^\n]*)`)
+// printedError is what gembo -json prints, instead of an answer, for a command
+// that failed. Status and Code are the API's, and are empty when the failure was
+// not an answer of the API.
+type printedError struct {
+	Message string `json:"message"`
+	Code    string `json:"code"`
+	Status  int    `json:"status"`
+}
+
+// printedError returns the error gembo printed on stdout, or nil when it printed
+// none.
+func (i invocation) printedError() *printedError {
+	var out struct {
+		Error *printedError `json:"error"`
+	}
+	if i.Code == 0 || json.Unmarshal(i.Stdout, &out) != nil {
+		return nil
+	}
+	return out.Error
+}
 
 // failure is the error of a command that exited with a status the run has no use
 // for, with what it said. An answer of the API that gembo reported is in it as an
 // *APIError.
 func (i invocation) failure() error {
-	said := clip(string(i.Stderr))
-	if m := apiErrorLine.FindStringSubmatch(string(i.Stderr)); m != nil {
-		status, err := strconv.Atoi(m[2])
-		if err == nil {
-			return fmt.Errorf("gembo %s exited %d: %w", i.name, i.Code, &APIError{Status: status, Code: m[1], Message: clip(m[3])})
-		}
+	if p := i.printedError(); p != nil && p.Status != 0 {
+		return fmt.Errorf("gembo %s exited %d: %w", i.name, i.Code, &APIError{Status: p.Status, Code: p.Code, Message: clip(p.Message)})
 	}
+	said := clip(string(i.Stderr))
 	if said == "" {
 		said = "it said nothing on stderr"
 	}
@@ -145,7 +163,12 @@ func (i invocation) read(out any) error {
 
 // do runs a command that must exit 0, and reads what it printed into out.
 func (g *GemboCLI) do(ctx context.Context, out any, name string, args ...string) error {
-	inv, err := g.run(ctx, gemboCommandTimeout, name, args...)
+	return g.feed(ctx, "", out, name, args...)
+}
+
+// feed is do for a command that reads something from stdin.
+func (g *GemboCLI) feed(ctx context.Context, stdin string, out any, name string, args ...string) error {
+	inv, err := g.run(ctx, gemboCommandTimeout, stdin, name, args...)
 	if err != nil {
 		return err
 	}
@@ -156,14 +179,15 @@ func (g *GemboCLI) do(ctx context.Context, out any, name string, args ...string)
 }
 
 // ask runs a command whose exit status is also its answer: it prints the JSON and
-// exits 0 when yes says so of what it printed, and 1 when not. Any other end,
-// and an exit status that says otherwise than the JSON, is a failure.
+// exits 0 when yes says so of what it printed, and 1 when not. Any other end, an
+// error printed instead of an answer, and an exit status that says otherwise than
+// the JSON, is a failure.
 func (g *GemboCLI) ask(ctx context.Context, out any, yes func() bool, name string, args ...string) error {
-	inv, err := g.run(ctx, gemboCommandTimeout, name, args...)
+	inv, err := g.run(ctx, gemboCommandTimeout, "", name, args...)
 	if err != nil {
 		return err
 	}
-	if (inv.Code != 0 && inv.Code != 1) || len(bytes.TrimSpace(inv.Stdout)) == 0 {
+	if (inv.Code != 0 && inv.Code != 1) || len(bytes.TrimSpace(inv.Stdout)) == 0 || inv.printedError() != nil {
 		return inv.failure()
 	}
 	if err := inv.read(out); err != nil {
@@ -173,6 +197,83 @@ func (g *GemboCLI) ask(ctx context.Context, out any, yes func() bool, name strin
 		return fmt.Errorf("gembo %s exited %d, which what it printed contradicts: %s", name, inv.Code, clip(string(inv.Stdout)))
 	}
 	return nil
+}
+
+// ---- the API, the sign-in and the keys ----------------------------------------
+
+// Health is `gembo health`.
+func (g *GemboCLI) Health(ctx context.Context) error {
+	var out struct {
+		Status string `json:"status"`
+	}
+	if err := g.do(ctx, &out, "health"); err != nil {
+		return err
+	}
+	if out.Status != "ok" {
+		return fmt.Errorf("gembo health exited 0 and printed status %q", out.Status)
+	}
+	return nil
+}
+
+// SignIn is `gembo auth login`, with the password on stdin.
+func (g *GemboCLI) SignIn(ctx context.Context, email, password string) error {
+	var out struct {
+		Email string `json:"email"`
+	}
+	if err := g.feed(ctx, password+"\n", &out, "auth login", "-email", email, "-password-stdin"); err != nil {
+		return err
+	}
+	if out.Email != email {
+		return fmt.Errorf("gembo auth login exited 0 and signed in %q", out.Email)
+	}
+	return nil
+}
+
+// AddCredential is `gembo credentials add`: it stores a venue's key as the
+// default of its exchange, and returns the stored credential's ID. The key and
+// secret go in on stdin, so that they are in no argument list.
+func (g *GemboCLI) AddCredential(ctx context.Context, cred domain.ExchangeCredential) (string, error) {
+	secrets := cred.APIKey + "\n" + cred.APISecret + "\n"
+	if cred.Passphrase != "" {
+		secrets += cred.Passphrase + "\n"
+	}
+	var out struct {
+		ID         string `json:"id"`
+		ExchangeID string `json:"exchange_id"`
+	}
+	err := g.feed(ctx, secrets, &out, "credentials add",
+		"-exchange", cred.ExchangeID, "-title", "e2e-private "+cred.ExchangeID, "-default", "-secrets-stdin")
+	if err != nil {
+		return "", err
+	}
+	if out.ID == "" || out.ExchangeID != cred.ExchangeID {
+		return "", fmt.Errorf("gembo credentials add exited 0 and printed credential %q of %q", out.ID, out.ExchangeID)
+	}
+	return out.ID, nil
+}
+
+// ---- market data ---------------------------------------------------------------
+
+// Markets is `gembo markets EXCHANGE`: every contract.
+func (g *GemboCLI) Markets(ctx context.Context, venue string) ([]domain.Market, error) {
+	var out []domain.Market
+	err := g.do(ctx, &out, "markets", venue)
+	return out, err
+}
+
+// Tickers is `gembo tickers EXCHANGE`: every quote, with the API's judgement of
+// it.
+func (g *GemboCLI) Tickers(ctx context.Context, venue string) ([]e2epublic.TickerView, error) {
+	var out []e2epublic.TickerView
+	err := g.do(ctx, &out, "tickers", venue)
+	return out, err
+}
+
+// FundingRates is `gembo funding-rates EXCHANGE`: every rate.
+func (g *GemboCLI) FundingRates(ctx context.Context, venue string) ([]e2epublic.FundingView, error) {
+	var out []e2epublic.FundingView
+	err := g.do(ctx, &out, "funding-rates", venue)
+	return out, err
 }
 
 // ---- positions ----------------------------------------------------------------
@@ -227,7 +328,7 @@ func (g *GemboCLI) Open(ctx context.Context, req OpenRequest) (domain.Position, 
 	if req.MaxHold > 0 {
 		args = append(args, "-max-hold="+req.MaxHold.Truncate(time.Second).String())
 	}
-	inv, err := g.run(ctx, gemboCommandTimeout, "positions open", args...)
+	inv, err := g.run(ctx, gemboCommandTimeout, "", "positions open", args...)
 	if err != nil {
 		return domain.Position{}, err
 	}
@@ -298,10 +399,10 @@ func (g *GemboCLI) Close(ctx context.Context, id string) error {
 	return nil
 }
 
-// Wait is `gembo positions wait`: until the position is open or closed. gembo
-// exits 1 at once for a position that will not get there, and says why.
+// Wait is `gembo positions wait`: until the position is open, closed or failed.
+// gembo exits 1 at once for a position that will not get there, and says why.
 func (g *GemboCLI) Wait(ctx context.Context, id string, want domain.PositionStatus, timeout time.Duration) (domain.Position, error) {
-	inv, err := g.run(ctx, timeout+gemboWaitGrace, "positions wait", "-for", string(want), "-timeout", timeout.String(), id)
+	inv, err := g.run(ctx, timeout+gemboWaitGrace, "", "positions wait", "-for", string(want), "-timeout", timeout.String(), id)
 	if err != nil {
 		return domain.Position{}, err
 	}
@@ -316,6 +417,14 @@ func (g *GemboCLI) Wait(ctx context.Context, id string, want domain.PositionStat
 		return p, fmt.Errorf("gembo positions wait -for %s exited 0 and printed position %q as %q", want, p.ID, p.Status)
 	}
 	return p, nil
+}
+
+// Funding is `gembo positions funding`: each funding payment recorded for a
+// position.
+func (g *GemboCLI) Funding(ctx context.Context, id string) ([]domain.FundingPayment, error) {
+	var out []domain.FundingPayment
+	err := g.do(ctx, &out, "positions funding", id)
+	return out, err
 }
 
 // ---- P&L ----------------------------------------------------------------------

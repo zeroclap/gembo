@@ -75,9 +75,11 @@ type Gembo interface {
 	Show(ctx context.Context, id string) (domain.Position, []domain.ExchangeOrder, error)
 	// Close is `gembo positions close`.
 	Close(ctx context.Context, id string) error
-	// Wait is `gembo positions wait`: until the position is open or closed. It
-	// fails at once for one that will not get there.
+	// Wait is `gembo positions wait`: until the position is open, closed or
+	// failed. It fails at once for one that will not get there.
 	Wait(ctx context.Context, id string, want domain.PositionStatus, timeout time.Duration) (domain.Position, error)
+	// Funding is `gembo positions funding`: each funding payment of a position.
+	Funding(ctx context.Context, id string) ([]domain.FundingPayment, error)
 	// PnL is `gembo pnl show`.
 	PnL(ctx context.Context, id string) (domain.PositionPnL, error)
 	// Reconciliation is `gembo pnl reconcile`.
@@ -93,16 +95,14 @@ type Gembo interface {
 	Resume(ctx context.Context) error
 }
 
-// API is the REST API called directly (HTTPAPI). A run uses it only for what
-// gembo cannot do, and for the cleanup, which must not depend on a program the
-// run is testing.
+// API is the REST API called directly (HTTPAPI). A run uses it only for the one
+// open that gembo will not ask for, and for the cleanup, which must not depend on
+// a program the run is testing.
 type API interface {
 	// Create asks for an open without the checks gembo makes first. gembo refuses
 	// an open under the kill switch by itself, so this is the only way to have
 	// position-manager refuse one.
 	Create(ctx context.Context, req OpenRequest) (domain.Position, error)
-	// Funding lists a position's funding payments, which gembo has no command for.
-	Funding(ctx context.Context, id string) ([]domain.FundingPayment, error)
 
 	// The rest is the cleanup's.
 
@@ -130,8 +130,8 @@ type Venues interface {
 
 // MarketData is the public data the selection is made from.
 type MarketData interface {
-	// Snapshot reads each venue's markets, tickers and funding rates, as the API
-	// serves them.
+	// Snapshot reads each venue's markets, tickers and funding rates, as gembo
+	// prints them.
 	Snapshot(ctx context.Context, venues []string) (Snapshot, error)
 	// Book reads one market's order book at the venue.
 	Book(ctx context.Context, venue, symbol string) (base.OrderBook, error)

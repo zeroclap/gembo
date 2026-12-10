@@ -20,7 +20,88 @@ import (
 )
 
 func driver(a *api.DriverAPI) *e2eprivate.GemboCLI {
-	return e2eprivate.NewGemboCLI(a.Binary, a.URL, a.Token)
+	return e2eprivate.NewGemboCLI(a.Binary, a.URL, a.ConfigDir)
+}
+
+// What a run does before it can send anything: the API answers, both clients
+// sign in, and the keys are stored.
+func TestGemboCLIDriverOfTheE2EOnSetUp(t *testing.T) {
+	a := api.NewDriverSignInAPI(t)
+	g, ctx := driver(a), context.Background()
+	direct := e2eprivate.NewHTTPAPI(a.URL)
+	creds := []domain.ExchangeCredential{
+		{ExchangeID: "bybit", APIKey: "KEY-bybit-0123456789", APISecret: "secret-bybit"},
+		{ExchangeID: "binance", APIKey: "KEY-binance-0123456789", APISecret: "secret-binance"},
+		{ExchangeID: "okx", APIKey: "KEY-okx-0123456789", APISecret: "secret-okx", Passphrase: "phrase-okx"},
+	}
+	a.Do(func() {
+		if err := g.Health(ctx); err != nil {
+			t.Fatalf("health before any sign-in: %v", err)
+		}
+		var ae *e2eprivate.APIError
+		if err := g.SignIn(ctx, api.DriverEmail, "wrong"); !errors.As(err, &ae) || ae.Status != 401 {
+			t.Errorf("a wrong password: %v", err)
+		}
+		if err := e2eprivate.SetUp(ctx, g, direct, api.DriverEmail, api.DriverPassword, creds); err != nil {
+			t.Fatalf("set up: %v", err)
+		}
+		if _, err := g.List(ctx); err != nil {
+			t.Errorf("gembo is not signed in: %v", err)
+		}
+		if _, err := direct.Active(ctx); err != nil {
+			t.Errorf("the direct client is not signed in: %v", err)
+		}
+	})
+	stored := a.Credentials()
+	if len(stored) != len(creds) {
+		t.Fatalf("%d credentials stored, want %d", len(stored), len(creds))
+	}
+	for i, want := range creds {
+		got := stored[i]
+		if got.ExchangeID != want.ExchangeID || got.APIKey != want.APIKey || got.APISecret != want.APISecret ||
+			got.Passphrase != want.Passphrase || !got.IsDefault {
+			t.Errorf("%s was stored as %+v", want.ExchangeID, got)
+		}
+	}
+}
+
+// The markets are picked from what gembo prints.
+func TestGemboCLIDriverOfTheE2EOnMarketData(t *testing.T) {
+	a := api.NewDriverMarketAPI(t)
+	data, ctx := e2eprivate.NewPublicData(driver(a), nil), context.Background()
+	a.Do(func() {
+		snap, err := data.Snapshot(ctx, []string{"bybit", "okx"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, venue := range []string{"bybit", "okx"} {
+			v := snap.View(venue, api.DriverSymbol)
+			if v == nil {
+				t.Fatalf("%s has no %s", venue, api.DriverSymbol)
+			}
+			// Every field the selection reads.
+			m := v.Market
+			if m.ExchangeID != venue || m.MarketType != domain.MarketTypePerpetual || m.SettleAsset != "USDT" ||
+				m.TradingStatus != domain.TradingStatusTrading || m.AssetClass != domain.AssetClassCrypto ||
+				m.BaseAsset != "BTC" || m.BaseID != "BTC" || m.NativeID != "BTCUSDT" || m.ListedAt.IsZero() ||
+				m.TakerFee.String() != "0.00055" || m.ContractSize.String() != "0.01" || m.MinAmount.String() != "1" ||
+				m.AmountStep.String() != "1" || m.MinCost.String() != "5" || m.MinNotional.String() != "5" {
+				t.Errorf("%s market: %+v", venue, m)
+			}
+			tk := v.Ticker
+			if !tk.Usable || tk.Bid.String() != "61000.1" || tk.Ask.String() != "61000.5" || tk.Price.String() != "61000.3" ||
+				tk.Volume24h.String() != "1234.5" {
+				t.Errorf("%s ticker: %+v", venue, tk)
+			}
+			if v.Funding == nil || v.Funding.Rate.String() != "0.0001" || v.Funding.IntervalHours != 8 || v.Funding.NextFundingTime.IsZero() {
+				t.Errorf("%s funding: %+v", venue, v.Funding)
+			}
+		}
+		var ae *e2eprivate.APIError
+		if _, err := data.Snapshot(ctx, []string{"kraken"}); !errors.As(err, &ae) || ae.Status != 404 {
+			t.Errorf("a venue the API does not serve: %v", err)
+		}
+	})
 }
 
 func TestGemboCLIDriverOfTheE2EOnPositions(t *testing.T) {
@@ -116,6 +197,13 @@ func TestGemboCLIDriverOfTheE2EOnPositions(t *testing.T) {
 		}
 	})
 
+	// A position that is closed will not fail, and the run is told at once.
+	a.Do(func() {
+		if _, err := g.Wait(ctx, id, domain.PositionStatusFailed, time.Minute); err == nil || !strings.Contains(err.Error(), "will not fail") {
+			t.Errorf("wait for a closed position to fail: %v", err)
+		}
+	})
+
 	a.Change(id, func(p *domain.Position) {
 		p.Status, p.ErrorMessage = domain.PositionStatusFailed, "order guard refused (dry_run)"
 	})
@@ -123,6 +211,27 @@ func TestGemboCLIDriverOfTheE2EOnPositions(t *testing.T) {
 		_, err := g.Wait(ctx, id, domain.PositionStatusOpen, time.Minute)
 		if err == nil || !strings.Contains(err.Error(), "is not open") || !strings.Contains(err.Error(), "dry_run") {
 			t.Errorf("wait for a position that failed: %v", err)
+		}
+		p, err := g.Wait(ctx, id, domain.PositionStatusFailed, time.Minute)
+		if err != nil || p.Status != domain.PositionStatusFailed || !strings.Contains(p.ErrorMessage, "dry_run") {
+			t.Errorf("wait for a refusal: %+v, %v", p, err)
+		}
+		if paid, err := g.Funding(ctx, id); err != nil || len(paid) != 0 {
+			t.Errorf("funding with none paid: %v, %v", paid, err)
+		}
+	})
+
+	a.PayFunding(id, "long", "-0.1")
+	a.PayFunding(id, "short", "0.25")
+	a.Do(func() {
+		paid, err := g.Funding(ctx, id)
+		if err != nil || len(paid) != 2 || paid[0].Leg != "long" || paid[0].Payment.String() != "-0.1" || paid[1].Payment.String() != "0.25" {
+			t.Errorf("funding: %+v, %v", paid, err)
+		}
+		// An ID that is no position is an error, not a position with no payments.
+		var ae *e2eprivate.APIError
+		if _, err := g.Funding(ctx, "missing"); !errors.As(err, &ae) || ae.Status != 404 {
+			t.Errorf("the funding of a position that does not exist: %v", err)
 		}
 	})
 }

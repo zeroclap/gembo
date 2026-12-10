@@ -51,6 +51,16 @@ func untilStatus(want PositionStatus) judge {
 // get there by itself. Neither means that it may yet.
 func (w *waited) settle(want PositionStatus) (reached bool, why string) {
 	p := w.p
+	if want == PositionStatusFailed {
+		switch p.Status {
+		case PositionStatusFailed:
+			return true, ""
+		case PositionStatusPending, PositionStatusOpening:
+			return false, ""
+		}
+		// Only an open that has not finished can fail.
+		return false, "it will not fail: it is past opening"
+	}
 	if want == PositionStatusOpen {
 		switch {
 		case p.Status == PositionStatusPending, p.Status == PositionStatusOpening:
@@ -161,11 +171,13 @@ func (w *waited) reason() string {
 func (a *app) wait(ctx context.Context, args []string) error {
 	var want string
 	var timeout time.Duration
-	fs := a.flags("positions wait", "gembo positions wait [-for closed|open] [-timeout 5m] ID",
-		"Wait until a position is closed, or open. It reads the position and sends nothing.\n"+
-			"It exits 1 when the time is up, and at once when the position will not get there\n"+
-			"by itself: it failed, or a close was not sent or failed and it is still held.\n")
-	fs.StringVar(&want, "for", string(PositionStatusClosed), "the status to wait for: closed or open")
+	fs := a.flags("positions wait", "gembo positions wait [-for closed|open|failed] [-timeout 5m] ID",
+		"Wait until a position is closed, open or failed. It reads the position and sends\n"+
+			"nothing. It exits 1 when the time is up, and at once when the position will not\n"+
+			"get there by itself: it failed, or a close was not sent or failed and it is\n"+
+			"still held. -for failed is for an open that is expected to be refused; it gives\n"+
+			"up on a position that is past opening.\n")
+	fs.StringVar(&want, "for", string(PositionStatusClosed), "the status to wait for: closed, open or failed")
 	fs.DurationVar(&timeout, "timeout", waitTimeoutDefault, "how long to wait; -timeout before the command is for one request")
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -176,8 +188,8 @@ func (a *app) wait(ctx context.Context, args []string) error {
 		return err
 	}
 	status := PositionStatus(want)
-	if status != PositionStatusClosed && status != PositionStatusOpen {
-		return usagef("-for must be %s or %s, not %q", PositionStatusClosed, PositionStatusOpen, want)
+	if status != PositionStatusClosed && status != PositionStatusOpen && status != PositionStatusFailed {
+		return usagef("-for must be %s, %s or %s, not %q", PositionStatusClosed, PositionStatusOpen, PositionStatusFailed, want)
 	}
 	if timeout <= 0 {
 		return usagef("-timeout must be more than 0, not %s", timeout)

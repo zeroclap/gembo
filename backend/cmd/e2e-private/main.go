@@ -202,8 +202,8 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (op
 	return o, nil
 }
 
-// run checks the address, starts the stack, stores the test accounts' keys through
-// the API, and runs the suites with the gembo beside the services.
+// run checks the address, starts the stack, signs in and stores the test
+// accounts' keys with the gembo beside the services, and runs the suites.
 func run(ctx context.Context, o options, getenv func(string) string, out io.Writer) (e2eprivate.Report, error) {
 	// First of all, so that no key is read from an address nobody expects.
 	if o.expectIP != nil {
@@ -232,14 +232,9 @@ func run(ctx context.Context, o options, getenv func(string) string, out io.Writ
 	}
 	defer stack.Stop()
 
-	api := e2eprivate.NewHTTPAPI(stack.APIURL)
-	if err := api.SignIn(ctx, stack.Email, stack.Password); err != nil {
+	gembo, api := stack.Gembo(), e2eprivate.NewHTTPAPI(stack.APIURL)
+	if err := e2eprivate.SetUp(ctx, gembo, api, stack.Email, stack.Password, venues.Credentials()); err != nil {
 		return e2eprivate.Report{}, fmt.Errorf("%w\n%s", err, stack.LogTail(15))
-	}
-	for _, cred := range venues.Credentials() {
-		if err := api.AddCredential(ctx, cred); err != nil {
-			return e2eprivate.Report{}, err
-		}
 	}
 	// Orders can be sent from the moment position-manager is up.
 	if err := stack.StartOrderServices(); err != nil {
@@ -247,10 +242,7 @@ func run(ctx context.Context, o options, getenv func(string) string, out io.Writ
 	}
 
 	env := e2eprivate.Env{
-		// gembo is signed in as a script is, with GEMBO_TOKEN, so that no session
-		// file is written.
-		Gembo: e2eprivate.NewGemboCLI(stack.GemboPath(), stack.APIURL, api.Token()),
-		API:   api, Venues: venues, Market: e2eprivate.NewPublicData(api, readers), Stack: stack,
+		Gembo: gembo, API: api, Venues: venues, Market: e2eprivate.NewPublicData(gembo, readers), Stack: stack,
 		Commit: commit, Out: out,
 		LogTail: func() string { return stack.LogTail(25) },
 	}

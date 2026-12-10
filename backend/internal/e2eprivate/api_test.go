@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 )
 
@@ -67,7 +66,6 @@ func signedIn(t *testing.T) (*HTTPAPI, *fakeAPI) {
 	t.Helper()
 	f, srv := newFakeAPI(t)
 	f.answers["POST /v1/auth/login"] = `{"token":"tok"}`
-	f.answers["POST /v1/account/credentials"] = `{"id":"cred-1"}`
 	c := NewHTTPAPI(srv.URL)
 	if err := c.SignIn(context.Background(), "op@localhost", "pw"); err != nil {
 		t.Fatal(err)
@@ -101,10 +99,7 @@ func TestCreateSendsTheCredentialsTheSizeAndTheThresholds(t *testing.T) {
 	c, f := signedIn(t)
 	ctx := context.Background()
 	for _, venue := range []string{"bybit", "okx"} {
-		f.answers["POST /v1/account/credentials"] = `{"id":"cred-` + venue + `"}`
-		if err := c.AddCredential(ctx, domain.ExchangeCredential{ExchangeID: venue, APIKey: "k", APISecret: "s"}); err != nil {
-			t.Fatal(err)
-		}
+		c.UseCredential(venue, "cred-"+venue)
 	}
 	f.status["POST /v1/positions"] = 201
 	f.answers["POST /v1/positions"] = `{"id":"p1","status":"pending"}`
@@ -158,7 +153,7 @@ func TestAnErrorOfTheAPIKeepsItsCodeAndStatus(t *testing.T) {
 	}
 }
 
-func TestHaltCloseActiveAndFundingRoutes(t *testing.T) {
+func TestHaltCloseAndActiveRoutes(t *testing.T) {
 	c, f := signedIn(t)
 	ctx := context.Background()
 	if err := c.Halt(ctx, "e2e"); err != nil {
@@ -179,24 +174,20 @@ func TestHaltCloseActiveAndFundingRoutes(t *testing.T) {
 	if q := f.query["GET /v1/positions"]; !strings.Contains(q, "pending") || strings.Contains(q, "closed") || strings.Contains(q, "failed") {
 		t.Errorf("query %q, want every status but closed and failed", q)
 	}
-	f.answers["GET /v1/positions/p1/funding"] = `[{"position_id":"p1","leg":"long","payment":"-0.1"}]`
-	paid, err := c.Funding(ctx, "p1")
-	if err != nil || len(paid) != 1 || !paid[0].Payment.Equal(dec("-0.1")) {
-		t.Errorf("got %+v, %v", paid, err)
-	}
-	if c.Token() != "tok" {
-		t.Errorf("token %q, want the one the sign-in gave", c.Token())
-	}
 }
 
 func TestSnapshotJoinsMarketsTickersAndFunding(t *testing.T) {
-	c, f := signedIn(t)
-	for _, v := range []string{"bybit", "okx"} {
-		f.answers["GET /v1/exchanges/"+v+"/markets"] = `[{"exchange_id":"` + v + `","symbol":"SOL/USDT:USDT"},{"exchange_id":"` + v + `","symbol":"ADA/USDT:USDT"}]`
-		f.answers["GET /v1/exchanges/"+v+"/tickers"] = `[{"symbol":"SOL/USDT:USDT","bid":"8","ask":"8.1","usable":true}]`
-		f.answers["GET /v1/exchanges/"+v+"/funding-rates"] = `[{"symbol":"SOL/USDT:USDT","rate":"0.0001","interval_hours":8}]`
-	}
-	snap, err := NewPublicData(c, nil).Snapshot(context.Background(), []string{"bybit", "okx"})
+	g := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(
+		func(_ context.Context, _, args []string, _ string) (GemboResult, error) {
+			command, venue := args[len(args)-2], args[len(args)-1]
+			out := map[string]string{
+				"markets":       `[{"exchange_id":"` + venue + `","symbol":"SOL/USDT:USDT"},{"exchange_id":"` + venue + `","symbol":"ADA/USDT:USDT"}]`,
+				"tickers":       `[{"symbol":"SOL/USDT:USDT","bid":"8","ask":"8.1","usable":true}]`,
+				"funding-rates": `[{"symbol":"SOL/USDT:USDT","rate":"0.0001","interval_hours":8}]`,
+			}[command]
+			return GemboResult{Stdout: []byte(out)}, nil
+		}))
+	snap, err := NewPublicData(g, nil).Snapshot(context.Background(), []string{"bybit", "okx"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,9 +211,8 @@ func (o *oneBook) FetchOrderBook(_ context.Context, symbol string, limit int) (b
 }
 
 func TestBookUsesTheVenuesReader(t *testing.T) {
-	c, _ := signedIn(t)
 	reader := &oneBook{}
-	d := NewPublicData(c, map[string]base.DepthReader{"bybit": reader})
+	d := NewPublicData(nil, map[string]base.DepthReader{"bybit": reader})
 	if _, err := d.Book(context.Background(), "bybit", "SOL/USDT:USDT"); err != nil || reader.calls != 1 {
 		t.Errorf("got %v after %d calls", err, reader.calls)
 	}

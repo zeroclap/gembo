@@ -294,7 +294,7 @@ func (r *runner) waitReady(ctx context.Context) bool {
 		err := r.until(ctx, marketDataWait, 5*time.Second, func() (bool, error) {
 			snap, err := r.env.Market.Snapshot(ctx, r.spec.Venues)
 			if err != nil {
-				return false, nil
+				return false, err
 			}
 			for _, v := range r.spec.Venues {
 				usable := 0
@@ -310,10 +310,10 @@ func (r *runner) waitReady(ctx context.Context) bool {
 			r.snap = snap
 			return true, nil
 		})
-		if err != nil {
+		if errors.Is(err, errTimeout) {
 			return "", errors.New("the stores did not fill with usable tickers for every venue")
 		}
-		return "", nil
+		return "", err
 	})
 	if !filled {
 		r.rep.Aborted = "no market data: nothing was sent"
@@ -447,36 +447,11 @@ func (r *runner) noteCreated(ctx context.Context, open func(context.Context, Ope
 	return p, err
 }
 
-// waitStatus waits, with `gembo positions wait`, for a position to be open or
-// closed. gembo gives up at once on a position that will not get there: one that
-// failed, or that a close left held.
+// waitStatus waits, with `gembo positions wait`, for a position to be open,
+// closed or failed. gembo gives up at once on a position that will not get there:
+// one that failed instead, or that a close left held.
 func (r *runner) waitStatus(ctx context.Context, id string, want domain.PositionStatus, timeout time.Duration) (domain.Position, error) {
 	return r.env.Gembo.Wait(ctx, id, want, timeout)
-}
-
-// waitFailed waits for a position to be failed, reading it with `gembo positions
-// show`: positions wait waits for open and closed only.
-func (r *runner) waitFailed(ctx context.Context, id string, timeout time.Duration) (domain.Position, []domain.ExchangeOrder, error) {
-	var last domain.Position
-	var orders []domain.ExchangeOrder
-	err := r.until(ctx, timeout, r.t.Poll, func() (bool, error) {
-		p, o, err := r.env.Gembo.Show(ctx, id)
-		if err != nil {
-			return false, err
-		}
-		last, orders = p, o
-		switch p.Status {
-		case domain.PositionStatusFailed:
-			return true, nil
-		case domain.PositionStatusPending, domain.PositionStatusOpening:
-			return false, nil
-		}
-		return false, fmt.Errorf("the position is %s", p.Status)
-	})
-	if errors.Is(err, errTimeout) {
-		return last, orders, fmt.Errorf("still %s after %s", last.Status, timeout)
-	}
-	return last, orders, err
 }
 
 // waitListening waits for position-manager to take requests with the order guard

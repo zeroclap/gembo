@@ -6,8 +6,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
@@ -17,9 +22,19 @@ import (
 // DriverSymbol is the market DriverAPI can open.
 const DriverSymbol = sizedBTC
 
+// The operator of NewDriverSignInAPI.
+const (
+	DriverEmail    = "operator@example.test"
+	DriverPassword = "correct horse battery staple"
+	driverUserID   = "operator-1"
+)
+
 // DriverAPI is the real handlers, served, with the built CLI to run against them.
 type DriverAPI struct {
-	Binary, URL, Token string
+	Binary, URL string
+	// ConfigDir is the CLI's config directory, holding a session for the API
+	// unless the API was made for signing in.
+	ConfigDir string
 
 	h      *Handler
 	ps     *mockPositionStore
@@ -31,8 +46,76 @@ func serveDriverAPI(t *testing.T, d *DriverAPI) *DriverAPI {
 	t.Helper()
 	d.Binary = gemboBinary(t)
 	d.URL = gemboServer(t, d.h).URL
-	d.Token = testToken()
+	d.ConfigDir = t.TempDir()
+	// As "gembo auth login" would have left it.
+	raw, err := json.Marshal(map[string]any{"version": 1, "sessions": map[string]any{d.URL: map[string]string{"token": testToken()}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d.ConfigDir, "sessions.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return d
+}
+
+// NewDriverSignInAPI is an API with an operator who has stored no key and is not
+// signed in.
+func NewDriverSignInAPI(t *testing.T) *DriverAPI {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(DriverPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandler(newMockPositionStore(), &mockStore{})
+	us := h.userStore.(*mockUserStore)
+	user := &domain.User{ID: driverUserID, Email: DriverEmail, PasswordHash: string(hash), CanResume: true}
+	us.usersByID[user.ID], us.usersByEmail[user.Email] = user, user
+	d := serveDriverAPI(t, &DriverAPI{h: h})
+	d.ConfigDir = t.TempDir()
+	return d
+}
+
+// Credentials are the keys the operator has stored.
+func (d *DriverAPI) Credentials() []domain.ExchangeCredential {
+	us := d.h.userStore.(*mockUserStore)
+	us.mu.Lock()
+	defer us.mu.Unlock()
+	return slices.Clone(us.credsByUser[driverUserID])
+}
+
+// NewDriverMarketAPI is an API with one contract on bybit and okx: its market, a
+// quote made a second ago and its funding rate.
+func NewDriverMarketAPI(t *testing.T) *DriverAPI {
+	t.Helper()
+	now := time.Now().UTC()
+	st := &marketDataStore{mockStore: &mockStore{markets: map[string]domain.Market{}, tickers: map[string]domain.Ticker{}}}
+	for _, exchange := range []string{"bybit", "okx"} {
+		st.markets[marketKey(exchange, sizedBTC)] = domain.Market{
+			ExchangeID: exchange, Symbol: sizedBTC, BaseAsset: "BTC", QuoteAsset: "USDT", SettleAsset: "USDT",
+			MarketType: domain.MarketTypePerpetual, TradingStatus: domain.TradingStatusTrading,
+			AssetClass: domain.AssetClassCrypto, NativeID: "BTCUSDT", BaseID: "BTC", ListedAt: now.AddDate(-1, 0, 0),
+			TakerFee: dec("0.00055"), ContractSize: dec("0.01"), MinAmount: dec("1"), AmountStep: dec("1"),
+			MinCost: dec("5"), MinNotional: dec("5"), UpdatedAt: now,
+		}
+		st.tickers[marketKey(exchange, sizedBTC)] = domain.Ticker{
+			ExchangeID: exchange, Symbol: sizedBTC, Price: dec("61000.3"), Bid: dec("61000.1"), Ask: dec("61000.5"),
+			Volume24h: dec("1234.5"), SourceTime: now.Add(-time.Second), QuoteReceivedAt: now.Add(-time.Second),
+		}
+		st.fundingRates = append(st.fundingRates, domain.FundingRate{
+			ExchangeID: exchange, Symbol: sizedBTC, Rate: dec("0.0001"), IntervalHours: 8,
+			NextFundingTime: now.Add(3 * time.Hour).Truncate(time.Second), UpdatedAt: now, FetchedAt: now,
+		})
+	}
+	return serveDriverAPI(t, &DriverAPI{h: marketDataHandler(st)})
+}
+
+// PayFunding records a funding payment of a position.
+func (d *DriverAPI) PayFunding(id, leg, amount string) {
+	d.ps.mu.Lock()
+	defer d.ps.mu.Unlock()
+	d.ps.funding[id] = append(d.ps.funding[id], domain.FundingPayment{
+		UserID: "test-user-id", PositionID: id, Leg: leg, Payment: dec(amount), FundedAt: time.Now().UTC(),
+	})
 }
 
 // Do runs what runs the CLI, under gemboOrder, so that the race detector knows

@@ -196,6 +196,9 @@ func TestFundingSuiteHoldsThroughTheSettlement(t *testing.T) {
 	if s := steps(rep, "funding recorded"); len(s) != 1 || s[0].Status != StatusPass {
 		t.Errorf("got %+v", s)
 	}
+	if !slices.Contains(w.commands, "positions funding") {
+		t.Error("the run never ran gembo positions funding")
+	}
 	if rep.Selected["bybit/binance (funding)"] == "" && len(rep.Selected) == 0 {
 		t.Errorf("the funding market is not in the report: %v", rep.Selected)
 	}
@@ -391,6 +394,11 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"gembo failing to read the guard", gemboFails("guard"), []string{SuiteOpenClose}, []string{"order guard live"}},
 		{"gembo failing to halt", gemboFails("halt"), []string{SuiteNegative}, []string{"kill switch on"}},
 		{"gembo failing to resume", gemboFails("resume"), []string{SuiteNegative}, []string{"kill switch off again"}},
+		{"gembo failing to read the markets", gemboFails("markets"), []string{SuiteOpenClose}, []string{"market data"}},
+		{"gembo failing to read the tickers", gemboFails("tickers"), []string{SuiteOpenClose}, []string{"market data"}},
+		{"gembo failing to read the funding rates", gemboFails("funding-rates"), []string{SuiteOpenClose}, []string{"market data"}},
+		{"gembo failing to list the funding payments", func(w *world) { w.settleIn, w.f.gemboFails = 4*time.Minute, "positions funding" }, []string{SuiteFunding}, []string{"funding recorded"}},
+		{"gembo exiting 0 for a refusal that did not come", func(w *world) { w.f.guardAllowsAll, w.f.gemboExitsZero = true, "positions wait" }, []string{SuiteNegative}, []string{"is refused"}},
 		{"gembo exiting 1 after printing what looks right", func(w *world) { w.f.gemboExitsOne = "positions show" }, []string{SuiteOpenClose}, []string{"orders recorded"}},
 		{"gembo exiting 1 for a ledger that matches", func(w *world) { w.f.gemboExitsOne = "pnl reconcile" }, []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
 		{"gembo exiting 0 for a wait that ran out", func(w *world) { w.f.monitorOff, w.f.gemboExitsZero = true, "positions wait" }, []string{SuiteAutoPaths}, []string{"spread monitor", "closes the position"}},
@@ -444,6 +452,7 @@ func TestTheStepsRunGembo(t *testing.T) {
 		t.Fatalf("did not pass:\n%s", summary(rep))
 	}
 	for _, command := range []string{
+		"markets", "tickers", "funding-rates",
 		"positions preflight", "positions open", "positions list", "positions show", "positions close", "positions wait",
 		"pnl show", "pnl reconcile", "pnl equity", "guard", "halt", "resume",
 	} {

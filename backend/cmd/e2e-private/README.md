@@ -23,12 +23,13 @@ held to the same startup checks as production and to the `ci` caps of
 - Redis and Postgres are throwaway and bound to loopback. With `-postgres-url` the
   run creates and drops a database on a server you name instead of starting one.
 - The processes get a clean environment: the keys of the test accounts are **not**
-  in it. The run stores them through `POST /v1/account/credentials`, as an
-  operator would, and they are encrypted in the throwaway database.
+  in it. The run stores them with `gembo credentials add`, as an operator would,
+  and they are encrypted in the throwaway database.
 - The run signs in as an operator it created (`users.can_resume` on, so that it
-  can clear the kill switch) and runs `gembo` with `-json`, signed in as a script
-  is: `GEMBO_API_URL` and `GEMBO_TOKEN` are its whole environment, so no session
-  file is written and no test account's key reaches it.
+  can clear the kill switch) and drives `gembo` as a script does: `-api` names the
+  stack's API, every command takes `-json`, and the password and the keys go in on
+  stdin. `GEMBO_CONFIG_DIR`, a directory that goes away with the run, is `gembo`'s
+  whole environment, so no test account's key reaches it that way.
 - Every read and every close the run makes at a venue itself uses a close-only
   order guard (`orderguard.NewCloseOnly`): it cannot open or increase exposure
   whatever it is asked.
@@ -96,49 +97,44 @@ its cleanup (3 minutes) end well inside the hour.
 
 ## What goes through gembo
 
-Every step that `gembo` has a command for runs the binary and reads its JSON and
+Everything the run asks of Gembo it asks with the binary, and reads its JSON and
 its exit status. A command that exits non-zero, prints something else than it
-should, or says something its exit status contradicts fails the step. (`pnl` and
-`positions preflight` exit 1 to answer "no"; the run reads that answer.)
+should, or says something its exit status contradicts fails the step, and is not
+tried again. (`pnl` and `positions preflight` exit 1 to answer "no"; the run
+reads that answer.) When the API refuses a request, `gembo -json` prints the
+error with the API's code, which is how the run knows to ask again on
+`spread_threshold_met`.
 
 | The run | Command |
 |---|---|
+| waits for the API to be up | `gembo health` |
+| signs in | `gembo auth login -password-stdin` |
+| stores the venue keys | `gembo credentials add -secrets-stdin` |
+| reads the market data it picks the markets from | `gembo markets`, `gembo tickers`, `gembo funding-rates` |
 | reads the order guard | `gembo guard` |
 | checks that a size can be opened | `gembo positions preflight` |
 | opens a position | `gembo positions open -yes` |
-| waits for it to be open or closed | `gembo positions wait` |
+| waits for it to be open, closed or, when refused, failed | `gembo positions wait -for` |
 | reads it and its orders | `gembo positions show` |
 | finds it among the open or closed ones | `gembo positions list -status` |
+| reads its funding payments (`funding` suite) | `gembo positions funding` |
 | closes it | `gembo positions close` |
 | sets and clears the kill switch | `gembo halt`, `gembo resume` |
 | reads the P&L and the ledger verdict | `gembo pnl show`, `gembo pnl reconcile` |
 | compares each account's equity | `gembo pnl equity` |
 
-### What gembo cannot do yet
-
-The run calls the API itself for these:
-
-| What | Why not `gembo` |
-|---|---|
-| Signing in | A script needs a token in `GEMBO_TOKEN`, and no command prints one. `auth login` keeps it in a session file, which the run does not write. |
-| Storing the venue credentials | No command. |
-| Checking that the API is up | No command. |
-| The market data the markets are picked from: markets, tickers, funding rates | No commands. |
-| A position's funding payments (`funding` suite) | No command lists them; `pnl show` has only their sum. |
-| An open under the kill switch that reaches `position-manager` | `gembo` refuses it itself. The run checks that, and then sends one to the API to check that `position-manager` refuses it too. |
-
-Two more are narrower than the run would like. `positions wait` waits for `open`
-or `closed` only, so a refused open is watched with `positions show` until it is
-`failed`. With `-json` an error is still text on stderr, so the run reads the
-API's error code out of it (it asks again on `spread_threshold_met`).
-
-The run does not use `flatten`, `pnl summary`, `pnl recompute` or `auth`.
+The run exercises no other command, such as `flatten`, `pnl summary` or `pnl
+recompute`.
 
 ### What does not go through gembo, on purpose
 
-Reading and closing at a venue with the account's own key, restarting
-`position-manager`, and the [cleanup](#failure-and-cleanup), which must not depend
-on a program the run is testing.
+- **One open under the kill switch, sent straight to the API.** `gembo` refuses
+  such an open itself. The run checks that, and then sends one past it to check
+  that `position-manager` refuses it too.
+- **The [cleanup](#failure-and-cleanup)**, which must not depend on a program the
+  run is testing. It has a sign-in of its own for that.
+- **Reading and closing at a venue** with the account's own key, reading order
+  books there, and restarting `position-manager`.
 
 ## Suites
 
@@ -258,19 +254,17 @@ Verified, with no key and no order:
   `internal/service/api`);
 - the venues' **public** order book calls, live (`make test-integration`);
 - that the real stack starts under the `ci` profile in the `e2e-private` image:
-  Redis, Postgres, all five services, the operator signing in, position-manager in
-  `live` with every automatic path on and the `ci` order cap, the kill switch set
-  and cleared, and a restart into `dry_run` (`TestStackStartsUnderTheCIProfile`,
-  build tag `e2e`; set `E2E_PRIVATE_BIN` to the directory of the built binaries).
-  That was before the move to `gembo` (issue #119): the test now drives `gembo`
-  too, and has only been compiled since.
+  Redis, Postgres, all five services, `gembo` finding the API healthy, signing in
+  and reading the market data, position-manager in `live` with every automatic
+  path on and the `ci` order cap, the kill switch set and cleared, and a restart
+  into `dry_run` (`TestStackStartsUnderTheCIProfile`, build tag `e2e`; set
+  `E2E_PRIVATE_BIN` to the directory of the built binaries).
 
-Not verified: no order has been sent and no private key has been used by this
-code, and the run has not been made since it drives `gembo`. The first real run
-will show what the fakes could not: how long each venue takes to list a fill, a
-position and a ledger row, whether the timeouts in `DefaultTiming()` are right,
-and whether the account collector sees a leg closed at the venue in time for the
-reactor test.
+Not verified: no order has been sent and no private key has been used since the
+run drives `gembo` (issue #119). A real run will show what the fakes could not:
+how long each venue takes to list a fill, a position and a ledger row, whether
+the timeouts in `DefaultTiming()` are right, and whether the account collector
+sees a leg closed at the venue in time for the reactor test.
 
 The private CI job (`infra/ci-private/`) can run this image: `ci-private.yml` takes
 `image: e2e-private` and the run flags as inputs, and the job has the time, the
