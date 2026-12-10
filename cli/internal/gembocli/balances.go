@@ -21,10 +21,11 @@ total, and how old each reading is.
 
 These are the balances account-data-collector last stored, which it reads from
 each venue every 15 seconds. They are not a read of the venue made now. The API
-keeps a stored balance until it is replaced, so if the collector stops, the last
-readings stay and grow old: any older than -stale-after is marked STALE, and
-the command exits 1 after printing everything. Compare the numbers with the
-venue's own screen before trusting them with an order.
+serves a stored balance until it is replaced or its account is removed, so if
+the collector stops, the last readings stay and grow old: any older than
+-stale-after is marked STALE, and the command exits 1 after printing
+everything. Compare the numbers with the venue's own screen before trusting them
+with an order.
 
 A balance of zero is hidden unless -all.
 ` + watchDescription + `A watch goes on when a reading is STALE, and says so on stderr each time.

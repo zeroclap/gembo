@@ -383,11 +383,7 @@ collateral, and compare it with the venue's own screen.
   old as well.
 - A balance of zero is hidden unless `-all`, and the count of those hidden is
   printed. `-json` prints every row the API serves.
-- **Two accounts on one exchange overwrite each other's rows.** The API stores a
-  balance by user, exchange and currency, not by credential, so with two
-  credentials on one exchange each currency shows the one that was stored last,
-  and `credential` names it. Gembo trades one account per exchange per leg, so
-  this has not mattered yet.
+- A removed account's balances are not listed.
 
 ### Market data
 
