@@ -12,6 +12,21 @@ import (
 // operator's command line reads it.
 const CloseNotSentNote = "close not sent: "
 
+// A size change or a margin transfer is asked for and made later, so one that
+// does not go through is told on the position: its error message is what was
+// asked for, then ChangeFailedNote or ChangeNotSentNote (the order guard refused
+// it), then why. position-manager writes it and the operator's command line
+// reads it, to tell the failure of its own request from any other message.
+const (
+	// SizeChangeNote takes the action and the base quantity.
+	SizeChangeNote = "size %s of %s"
+	// MarginTransferNote takes the amount and the leg.
+	MarginTransferNote = "margin transfer of %s on the %s leg"
+
+	ChangeFailedNote  = " failed: "
+	ChangeNotSentNote = " not sent: "
+)
+
 // PositionStatus represents the lifecycle state of a position.
 type PositionStatus string
 

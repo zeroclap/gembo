@@ -2,14 +2,15 @@
 
 The operator's command line for Gembo's API (issue #71): sign-in, exchange keys
 and balances, market data, opportunities and what a trade on one would make,
-positions, the order guard's halt and resume, flatten, P&L, and a current API.
+positions, the order guard's halt and resume, flatten, P&L, health, and a current
+API.
 
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
 their code, so everything it causes passes the API's checks and then
 `position-manager`'s order guard (`backend/internal/pkg/orderguard`). `gembo`
-itself sends no order: `positions open` and `positions close` ask, and
-`position-manager` decides.
+itself sends no order: `positions open`, `close`, `increase`, `reduce` and
+`add-margin` ask, and `position-manager` decides.
 
 It lives in `cli/`, a Go module of its own (`github.com/zeroclap/gembo/cli`,
 issue #114), and the module requires nothing from the backend. It reads the
@@ -62,10 +63,11 @@ A current API means a command can reach production without naming it, so:
   so on stderr before it does anything (`gembo: using the current API prod
   (https://gembo.example.com)`). stdout, `-json` included, is the same as with
   `-api`.
-- **Orders and the guard name their API.** `positions open` and `flatten` put it
-  in the question they ask; `positions close`, `halt` and `resume` put it in
-  what they print. When `-api` chose it, the commands they suggest next repeat
-  it.
+- **Orders and the guard name their API.** Every command that asks first
+  (`positions open`, `increase`, `reduce`, `add-margin` and `delete`,
+  `credentials remove`, `flush`, `flatten`) puts it in the question; `positions
+  close`, `halt` and `resume` put it in what they print. When `-api` chose it,
+  the commands they suggest next repeat it.
 - **A session belongs to an address, not a name.** Removing a name and adding it
   again with another address takes no token along: the new address has no session
   until you sign in to it. A name that is taken keeps its address until it is
@@ -173,7 +175,9 @@ and no sign-in says so.
 ## Commands
 
 `-api`, `-json` and `-timeout` go before the command. A command's own flags go
-before its arguments: `gembo -json positions list -status open`.
+before its arguments: `gembo -json positions list -status open`. `credentials
+update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
+`delete`, take them on either side.
 
 | Command | What it does |
 |---|---|
@@ -187,6 +191,8 @@ before its arguments: `gembo -json positions list -status open`.
 | `api remove NAME` | Forgets a name; removing the current one leaves none. The session for its address stays. None of the `api` commands asks anything of an API. |
 | `credentials list` | The exchange accounts stored for you: id, exchange, title, the last four characters of the key, and which is the default of its exchange (`GET /v1/account/credentials`). Never a secret. |
 | `credentials add -exchange E -title T [-default] [-secrets-stdin]` | Stores an exchange API key (`POST /v1/account/credentials`). The key, the secret and for OKX the passphrase are asked for without echo, never taken from a flag or the environment ([Exchange keys](#exchange-keys)). |
+| `credentials update [-title T] [-default[=false]] [-new-key [-secrets-stdin]] ID` | Changes a stored account's title, default flag or key (`PUT /v1/account/credentials/{id}`). What is not given stays as it is. |
+| `credentials remove [-yes] ID` | Asks, then forgets a stored account and its key (`DELETE /v1/account/credentials/{id}`). Its stored ledger rows and equity snapshots are deleted with it. |
 | `balances [-exchange E] [-all] [-stale-after 2m] [-watch]` | What each account holds per currency, and how old each reading is (`GET /v1/balances`). Marks a reading older than `-stale-after` and exits 1 ([Balances](#balances)). |
 | `exchanges` | The exchanges the API serves market data for (`GET /v1/exchanges`). |
 | `markets [-symbol TEXT] [-limit N] EXCHANGE [SYMBOL]` | An exchange's contracts, or one in full: contract size, order limits, trading status and fees (`GET /v1/exchanges/{exchange}/markets`, `.../markets/{symbol}`) ([Market data](#market-data)). |
@@ -203,6 +209,9 @@ before its arguments: `gembo -json positions list -status open`.
 | `positions close ID` | Asks `position-manager` to close a position. |
 | `positions funding ID` | Each funding payment recorded for a position (`GET /v1/positions/{id}/funding`): when, leg, exchange, rate and amount, and the sums ([Funding payments](#funding-payments)). |
 | `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` with `-for open`. Sends nothing. |
+| `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
+| `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in USDT, to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
+| `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
 | `pnl show ID [-fills]` | One position's realized net P&L (`GET /v1/positions/{id}/pnl`): price P&L, funding and fees, per leg, beside what the opportunity snapshot expected. `-fills` lists the venue fills it was computed from. Exits 1 when the report is incomplete. |
 | `pnl summary [-from DAY] [-to DAY]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. Exits 1 when it leaves a position out or holds one that is incomplete. |
 | `pnl recompute` | Computes every stored P&L again from the stored fills and funding payments (`POST /v1/pnl/recompute`). Asks no venue. |
@@ -212,6 +221,8 @@ before its arguments: `gembo -json positions list -status open`.
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
 | `flatten [-stale-after 5m] [-wait 5m]` | Asks for every open or partially open position to be closed. |
+| `health` | Whether the API answers (`GET /v1/health`). Needs no sign-in. Exits 1 when it does not. It checks nothing behind the API ([Health and flush](#health-and-flush)). |
+| `flush [-yes]` | Asks, then deletes what the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
 
 ### Who may resume
 
@@ -326,7 +337,30 @@ gate and okx.
   only the production address may use. The key's own limits are set at the
   venue; `gembo` cannot check them.
 
-`PUT` and `DELETE /v1/account/credentials/{id}` have no command yet.
+```
+gembo credentials update -title "Bybit hedge" ID
+gembo credentials update -default=false ID
+gembo credentials update -new-key ID                     # asks for the new key and secret
+gembo credentials remove ID
+```
+
+`credentials update` and `remove` take an ID from `credentials list` (issue
+#142).
+
+- **An update changes only what you give it.** The API wants the title every time
+  and reads a missing default flag as false, so the command reads the account
+  first and sends back what you did not change. An empty key keeps the stored one.
+- **A new key comes whole**: the key, its secret and, for OKX, its passphrase,
+  read exactly as `credentials add` reads them. `-secrets-stdin` goes with
+  `-new-key`.
+- **A removal asks first**, naming the API, the exchange and the title, and
+  deletes the account's stored ledger rows and equity snapshots with it. The API
+  refuses to remove an account that any position refers to, a closed one too; for
+  now it only says `failed to delete credential` (issue #147). Removing a key
+  here does not revoke it at the venue.
+- **Restart `position-manager` and `account-data-collector` after a new key or a
+  removal.** Both go on using the old key until then (issue #148). The command
+  says so, on stderr with `-json`.
 
 ### Balances
 
@@ -565,6 +599,69 @@ yet: it is reported, and `flatten` exits 1 so that a script does not take
 "requested" for "flat". `flatten` does not halt. Run `halt` first to stop new
 opens.
 
+### Changing the size
+
+```
+gembo positions increase POSITION_ID 0.002              # both legs grow by 0.002 of the base asset
+gembo positions reduce POSITION_ID 0.002 -wait 5m       # and wait to see it done
+```
+
+`positions increase` and `positions reduce` change both legs of an `open` or
+`partially_open` position by the same quantity (issue #143). The question names
+the API, the position, what each leg holds, the quantity and the order guard's
+mode. `-yes` skips it.
+
+- The API refuses, before anything is asked of `position-manager`, a size a venue
+  would not take (`order_size_rejected`, with each limit that failed), a
+  reduction of more than the position holds (`reduce_exceeds_position`), a
+  position of another status, and a request while `position-manager` is not
+  listening.
+- **The API accepts before any order is sent.** Without `-wait` the command says
+  only that it asked.
+- With `-wait` it reads the position every second until both legs have moved by
+  the quantity, and exits 0. It exits 1 when the position records that the change
+  failed, the order guard's refusal included, when the position is `closed` or
+  `failed`, or when the time is up. It follows the quantities, so do not ask for
+  two changes to one position at once.
+- **A failed change can leave the legs unequal.** When one leg fails,
+  `position-manager` tries to put the other back. The position's error, which the
+  command prints as it is, says whether it could.
+- When the guard will refuse (its mode sends nothing; or, for an increase, the
+  kill switch is on or a cap is not set) the command says so before it asks. It
+  still makes the request, so that `position-manager` records it, and exits 1.
+  The kill switch does not hold a reduction back.
+- A refusal that repeats the one already on the position is not written again, so
+  `-wait` cannot see it and waits until the time is up. It then shows the message
+  and says it was there before.
+
+### Adding margin
+
+```
+gembo positions add-margin POSITION_ID -leg short 25 -wait 2m
+```
+
+`positions add-margin` adds isolated margin, in USDT, to one leg, for a leg that
+is close to liquidation (issue #144). The question names the API, the position,
+the leg's exchange and the amount, with the leg's collateral, margin ratio and
+liquidation price as the position has them. `positions show` prints the collateral
+and margin ratio too.
+
+- **Margin can only be added.** The API takes a negative amount, but the order
+  guard always refuses it, so a zero or negative `AMOUNT` is a usage error and
+  nothing is sent.
+- **The API accepts before the transfer is made.** Without `-wait` the command
+  says only that it asked.
+- With `-wait` it reports whichever comes first. A failure is recorded on the
+  position: exit 1. A success shows only when the venue next reports the leg's
+  collateral, and the command takes a rise of at least half of `AMOUNT` for it,
+  since a venue may count unrealized P&L in the collateral and it then moves with
+  the price too: exit 0.
+- When the time is up it exits 1, and so it does not know whether the margin was
+  added: check the venue before you add again. The same holds for a leg whose
+  collateral the venue had not reported yet.
+- Only the guard's mode holds margin back, as it does a close. The kill switch
+  and the caps do not.
+
 ### Funding payments
 
 ```
@@ -650,11 +747,31 @@ For a stuck one, check `position-manager` and both venues. A restart of
 retry (`automatic.reconcile` is off by default), it puts the position back to
 `open` or `partially_open` instead, to be closed again.
 
+### Health and flush
+
+```
+gembo -api prod health
+gembo -api dev flush
+```
+
+`health` says whether the API answers, with no sign-in, and exits 1 when it does
+not (issue #146). The route checks nothing behind the API, so an answer says
+nothing about its database, Redis, `position-manager` or the collectors.
+
+`flush` deletes what the API keeps in Redis and prints how many keys it deleted.
+It asks first. That is the market data, which the collectors and the arbitrage
+worker write again, **and today also every user's balances and position feed
+heartbeats** (issue #149): until `account-data-collector` writes those again,
+balances are missing and `position-manager` holds its automatic orders. Tokens
+that were logged out stay logged out.
+
 ## Output
 
 Readable text, or with `-json` the API's own `data` and nothing else on
 stdout. (The `auth` and `api` commands print a result of their own, which never
-holds a token.) Commands that ask a question (`positions open`, `flatten`) refuse
+holds a token, and so do `positions delete` and `credentials remove`, which the
+API answers with no content: `{"position_id": ..., "deleted": true}` and
+`{"credential_id": ..., "removed": true}`.) Commands that ask a question refuse
 `-json` without `-yes`, because there is no room for the question. Prompts and
 errors go to stderr. Text from the API, a venue or an operator is printed with
 control characters replaced by `?`.
@@ -663,7 +780,9 @@ control characters replaced by `?`.
 "position": ...}`, where `opportunity` is the one that was read, or `null` when
 there was none, and `position` is `null` when nothing was created; `positions
 show -json` prints `{"position": ..., "orders": ...}`; `positions wait -json`
-prints the position as last read, reached or not; `flatten -json` prints one
+prints the position as last read, reached or not, and so do `positions increase`,
+`reduce` and `add-margin` with `-wait` (without it they print the position as the
+API had it when it accepted); `flatten -json` prints one
 result per position, with `closing_for_seconds` for one that was already
 `closing` and was not waited for. A `-watch` prints one document a line.
 
@@ -672,5 +791,5 @@ result per position, with `closing_for_seconds` for one that was already
 | | |
 |---|---|
 | 0 | Done, or a `-watch` was interrupted. |
-| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions open` found the edge below `-min-net-apr` or `-min-net-spread`, or none to hold against it; or `opportunities simulate` found no opportunity for the pair; or the API does not have what `markets`, `tickers` or `funding-rates` was asked for, or refused a read of a `-watch`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` without `-watch` printed a reading older than `-stale-after`. |
+| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions open` found the edge below `-min-net-apr` or `-min-net-spread`, or none to hold against it; or `opportunities simulate` found no opportunity for the pair; or the API does not have what `markets`, `tickers` or `funding-rates` was asked for, or refused a read of a `-watch`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` without `-watch` printed a reading older than `-stale-after`; or `health` got no answer; or `positions increase`, `reduce` or `add-margin` found the order guard will refuse, or with `-wait` did not see the change made. |
 | 2 | The command line is wrong. Nothing was sent. |

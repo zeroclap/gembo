@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -13,6 +15,9 @@ import (
 const credentialsUsage = `Usage:
   gembo credentials list                                  the exchange accounts stored for you
   gembo credentials add -exchange E -title T [-default]   store an exchange API key, secret and passphrase
+  gembo credentials update [-title T] [-default] [-new-key] ID
+                                                          change a stored account's title, default flag or key
+  gembo credentials remove ID                             forget a stored account and its key
 `
 
 // credentialExchanges are the exchanges the API takes a key for, and whether
@@ -45,6 +50,10 @@ func (a *app) credentials(ctx context.Context, args []string) error {
 		return a.credentialsList(ctx, rest)
 	case "add":
 		return a.credentialsAdd(ctx, rest)
+	case "update":
+		return a.credentialsUpdate(ctx, rest)
+	case "remove":
+		return a.credentialsRemove(ctx, rest)
 	}
 	return usagef("unknown credentials subcommand %q\n\n%s", sub, credentialsUsage)
 }
@@ -84,8 +93,9 @@ func (a *app) credentialsList(ctx context.Context, args []string) error {
 	return nil
 }
 
-// credentialRequest is the body of POST /v1/account/credentials. It is the only
-// place the secrets are held, and it is never printed.
+// credentialRequest is the body of POST /v1/account/credentials and of PUT on
+// one of them. It is the only place the secrets are held, and it is never
+// printed.
 type credentialRequest struct {
 	ExchangeID string `json:"exchange_id"`
 	Title      string `json:"title"`
@@ -212,5 +222,179 @@ func (a *app) readCredentialSecrets(req *credentialRequest, needsPassphrase, fro
 		}
 		*s.into = value
 	}
+	return nil
+}
+
+// storedCredential reads the stored account with this ID.
+func (a *app) storedCredential(ctx context.Context, id string) (Credential, error) {
+	raw, err := a.call(ctx, http.MethodGet, "/v1/account/credentials", nil, nil)
+	if err != nil {
+		return Credential{}, fmt.Errorf("list credentials: %w", err)
+	}
+	var creds []Credential
+	if err := json.Unmarshal(raw, &creds); err != nil {
+		return Credential{}, fmt.Errorf("read credentials: %w", err)
+	}
+	for _, c := range creds {
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return Credential{}, fmt.Errorf("%s is not one of your stored credentials: see %q", clean(id), a.command("credentials list"))
+}
+
+func credentialPath(id string) string { return "/v1/account/credentials/" + url.PathEscape(id) }
+
+func oneCredentialID(command string, rest []string) (string, error) {
+	if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
+		return "", usagef("%s takes one credential ID", command)
+	}
+	return strings.TrimSpace(rest[0]), nil
+}
+
+// Both services build their client for an account once and keep it (issue #148).
+const (
+	restartAfterNewKey  = "position-manager and account-data-collector go on using the old key until they are restarted: restart both."
+	restartAfterRemoval = "position-manager and account-data-collector go on using the removed key until they are restarted: restart both."
+)
+
+const credentialsUpdateDescription = `Change a stored exchange account: its title, whether it is the default of its
+exchange, or its key. What you do not give stays as it is.
+
+-new-key replaces the key. The new key, its secret and, for OKX, its passphrase
+are asked for without echo on a terminal, or with -secrets-stdin read from
+standard input, one per line in that order. As with credentials add, they are
+never taken from a flag or the environment, and never printed.
+
+position-manager and account-data-collector go on using the old key until they
+are restarted.
+`
+
+func (a *app) credentialsUpdate(ctx context.Context, args []string) error {
+	var title string
+	var isDefault, newKey, secretsStdin bool
+	fs := a.flags("credentials update", "gembo credentials update [-title T] [-default[=false]] [-new-key [-secrets-stdin]] ID", credentialsUpdateDescription)
+	fs.StringVar(&title, "title", "", "the new title")
+	fs.BoolVar(&isDefault, "default", false, "make it the default account of its exchange; -default=false makes it no longer the default")
+	fs.BoolVar(&newKey, "new-key", false, "replace the key: ask for the new key, its secret and for OKX its passphrase")
+	fs.BoolVar(&secretsStdin, "secrets-stdin", false, "with -new-key, read them from standard input, one per line, instead of asking")
+	rest, err := a.parseAnywhere(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := oneCredentialID("credentials update", rest)
+	if err != nil {
+		return err
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	title = strings.TrimSpace(title)
+	switch {
+	case !given["title"] && !given["default"] && !newKey:
+		return usagef("nothing to change: give -title, -default or -new-key")
+	case given["title"] && title == "":
+		return usagef("-title must not be empty")
+	case secretsStdin && !newKey:
+		return usagef("-secrets-stdin reads a new key: add -new-key")
+	case newKey && !secretsStdin && a.p.ReadPassword == nil:
+		return usagef("standard input is not a terminal: pass -secrets-stdin")
+	}
+
+	stored, err := a.storedCredential(ctx, id)
+	if err != nil {
+		return err
+	}
+	// The API requires the title and takes a missing is_default for false, so
+	// both are sent back as they are unless they change. An empty key, secret
+	// and passphrase keep the stored ones.
+	req := credentialRequest{ExchangeID: stored.ExchangeID, Title: stored.Title, IsDefault: stored.IsDefault}
+	if given["title"] {
+		req.Title = title
+	}
+	if given["default"] {
+		req.IsDefault = isDefault
+	}
+	if newKey {
+		needsPassphrase, known := credentialExchanges[stored.ExchangeID]
+		if !known {
+			return fmt.Errorf("this gembo does not know what a %s key is made of", clean(stored.ExchangeID))
+		}
+		// The operator knows where the key goes before typing it.
+		a.eprintf("Replacing the key of %s on %s\n", stored, a.target)
+		if err := a.readCredentialSecrets(&req, needsPassphrase, secretsStdin); err != nil {
+			return err
+		}
+	}
+	raw, err := a.call(ctx, http.MethodPut, credentialPath(stored.ID), nil, req)
+	if err != nil {
+		return fmt.Errorf("update credential: %w", err)
+	}
+	if a.asJSON {
+		if newKey {
+			a.eprintln("gembo: " + restartAfterNewKey)
+		}
+		return a.emit(raw)
+	}
+	var c Credential
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return fmt.Errorf("read updated credential: %w", err)
+	}
+	isDefaultNote := ""
+	if c.IsDefault {
+		isDefaultNote = ", the default of its exchange"
+	}
+	a.printf("Updated credential %s on %s: %s, %s, key %s%s.\n", clean(c.ID), a.target,
+		clean(c.ExchangeID), orDash(c.Title), orDash(c.APIKey), isDefaultNote)
+	if newKey {
+		a.println(restartAfterNewKey)
+	}
+	return nil
+}
+
+const credentialsRemoveDescription = `Forget a stored exchange account and its key. Its stored ledger rows and equity
+snapshots are deleted with it. The API refuses to remove an account that a
+position refers to, a closed one too. It does nothing at the venue: revoke the
+key there.
+
+position-manager and account-data-collector go on using the removed key until
+they are restarted.
+`
+
+func (a *app) credentialsRemove(ctx context.Context, args []string) error {
+	var yes bool
+	fs := a.flags("credentials remove", "gembo credentials remove [-yes] ID", credentialsRemoveDescription)
+	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	rest, err := a.parseAnywhere(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := oneCredentialID("credentials remove", rest)
+	if err != nil {
+		return err
+	}
+	if err := a.needYesForJSON(yes); err != nil {
+		return err
+	}
+	c, err := a.storedCredential(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !yes {
+		question := fmt.Sprintf("Its stored ledger rows and equity snapshots are deleted with it.\nRemove the %s credential %s (id %s) from %s?",
+			clean(c.ExchangeID), orDash(c.Title), clean(c.ID), a.target)
+		if err := a.confirm(question); err != nil {
+			return err
+		}
+	}
+	if _, err := a.call(ctx, http.MethodDelete, credentialPath(c.ID), nil, nil); err != nil {
+		return fmt.Errorf("remove credential: %w", err)
+	}
+	// The API answers with no content, so this is gembo's own result.
+	if a.asJSON {
+		a.eprintln("gembo: " + restartAfterRemoval)
+		return a.emit(map[string]any{"credential_id": c.ID, "removed": true})
+	}
+	a.printf("Removed credential %s from %s.\n", c, a.target)
+	a.println(restartAfterRemoval)
 	return nil
 }

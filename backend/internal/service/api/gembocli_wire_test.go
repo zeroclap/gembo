@@ -75,6 +75,10 @@ var wireTypes = map[string]reflect.Type{
 // wireConstants pairs each constant of wire.go with the value the backend writes.
 var wireConstants = map[string]string{
 	"CloseNotSentNote":            domain.CloseNotSentNote,
+	"SizeChangeNote":              domain.SizeChangeNote,
+	"MarginTransferNote":          domain.MarginTransferNote,
+	"ChangeFailedNote":            domain.ChangeFailedNote,
+	"ChangeNotSentNote":           domain.ChangeNotSentNote,
 	"PositionStatusPending":       string(domain.PositionStatusPending),
 	"PositionStatusOpening":       string(domain.PositionStatusOpening),
 	"PositionStatusOpen":          string(domain.PositionStatusOpen),

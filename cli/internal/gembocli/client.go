@@ -107,7 +107,8 @@ type envelope struct {
 }
 
 // call sends one request and returns the data of the reply's envelope. in, when
-// not nil, is the JSON body. Any answer but a success is an *APIError.
+// not nil, is the JSON body. Any answer but a success is an *APIError. A delete
+// that the API answers with no content returns no data.
 func (c *apiClient) call(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, error) {
 	data, _, err := c.callAt(ctx, method, path, query, in)
 	return data, err
@@ -169,6 +170,8 @@ func (c *apiClient) callAt(ctx context.Context, method, path string, query url.V
 	case !success:
 		// Not the API's own answer: a proxy, or another service at that address.
 		return nil, none, &APIError{Status: resp.StatusCode, Code: fmt.Sprintf("http_%d", resp.StatusCode), Message: quote(raw)}
+	case method == http.MethodDelete && resp.StatusCode == http.StatusNoContent:
+		return nil, none, nil
 	case !parsed:
 		return nil, none, fmt.Errorf("%s %s: the reply is not the API's {data, error, ts} envelope: %s", method, path, quote(raw))
 	}

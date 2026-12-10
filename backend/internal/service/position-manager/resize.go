@@ -75,9 +75,9 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 	if !increase && sig.Action != domain.SizeActionReduce {
 		return fmt.Errorf("unknown size action %q", sig.Action)
 	}
-	what := fmt.Sprintf("size %s of %s", sig.Action, sig.DeltaBaseQty)
+	what := fmt.Sprintf(domain.SizeChangeNote, sig.Action, sig.DeltaBaseQty)
 	fail := func(err error) error {
-		p.ErrorMessage = fmt.Sprintf("%s failed: %v", what, err)
+		p.ErrorMessage = what + domain.ChangeFailedNote + err.Error()
 		t.persistAndPublish(ctx, p)
 		return err
 	}
@@ -172,7 +172,7 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 
 	problems, undone := t.undoResize(ctx, p, increase, legs)
 	fills = append(fills, undone...)
-	p.ErrorMessage = fmt.Sprintf("%s failed: %s", what, strings.Join(problems, "; "))
+	p.ErrorMessage = what + domain.ChangeFailedNote + strings.Join(problems, "; ")
 	if err := t.persistFills(ctx, userID, p, fills); err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func (t *Trader) executeMargin(ctx context.Context, userID string, sig domain.Po
 	default:
 		return fmt.Errorf("unknown leg %q", sig.Leg)
 	}
-	what := fmt.Sprintf("margin transfer of %s on the %s leg", sig.Amount, sig.Leg)
+	what := fmt.Sprintf(domain.MarginTransferNote, sig.Amount, sig.Leg)
 
 	exch, err := t.tradingExchangeForLeg(ctx, p, sig.Leg)
 	if err == nil {
@@ -322,7 +322,7 @@ func (t *Trader) executeMargin(ctx context.Context, userID string, sig domain.Po
 		if _, refused := orderguard.AsRefusal(err); refused {
 			t.recordRefusal(ctx, p, what, err)
 		} else {
-			p.ErrorMessage = fmt.Sprintf("%s failed: %v", what, err)
+			p.ErrorMessage = what + domain.ChangeFailedNote + err.Error()
 			t.persistAndPublish(ctx, p)
 		}
 		return fmt.Errorf("%s: %w", what, err)
