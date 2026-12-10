@@ -186,9 +186,9 @@ func Redact(name string, body []byte) ([]byte, error) {
 
 // envelopeField are the fields of a reply that a parser test needs as they were:
 // those that say how the call went, and what one ledger row changed (Bybit's
-// cashFlow, OKX's balChg), which is not what the account holds, for all that the
-// names say "cash" and "bal".
-var envelopeField = regexp.MustCompile(`^(code|retCode|sCode|retMsg|msg|sMsg|time|ts|inTime|outTime|updateTime|uTime|cTime|cashFlow|balChg)$`)
+// cashFlow, OKX's balChg and posBalChg), which is not what the account holds,
+// for all that the names say "cash" and "bal".
+var envelopeField = regexp.MustCompile(`^(code|retCode|sCode|retMsg|msg|sMsg|time|ts|inTime|outTime|updateTime|uTime|cTime|cashFlow|balChg|posBalChg)$`)
 
 // redact walks a reply. numbers says to replace every number; all says to
 // replace every value, as inside a field that is redacted.

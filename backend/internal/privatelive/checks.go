@@ -716,7 +716,8 @@ func checkTrades(trades []base.Trade, orderID string, side domain.OrderSide, m M
 }
 
 // checkLedger wants the fee of the open and of the close, each taken from the
-// balance.
+// balance, and nothing else moved by those rows than their price P&L, funding
+// and fee: a position whose rows move more gets no ledger verdict (issue #70).
 func checkLedger(entries []base.LedgerEntry, m Market) error {
 	fees := 0
 	for _, e := range entries {
@@ -728,6 +729,8 @@ func checkLedger(entries []base.LedgerEntry, m Market) error {
 			return fmt.Errorf("a %q row has a taker fee of %s, want a negative one", e.Type, e.Fee)
 		case e.Key == "" || e.Currency == "" || e.Timestamp.IsZero():
 			return fmt.Errorf("a %q row has no key, currency or time", e.Type)
+		case !e.Other().IsZero():
+			return fmt.Errorf("a %q row moves %s %s that is neither price P&L, funding nor a fee", e.Type, e.Other(), e.Currency)
 		}
 		fees++
 	}

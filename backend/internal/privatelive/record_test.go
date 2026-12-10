@@ -50,9 +50,9 @@ func TestRedactHidesBalancesAndAccountIDs(t *testing.T) {
 		},
 		{
 			name:   "FetchLedger__GET_api_v5_account_bills",
-			body:   `{"code":"0","data":[{"bal":"98.76","balChg":"-0.0031","posBal":"55.5"}]}`,
+			body:   `{"code":"0","data":[{"bal":"98.76","balChg":"-2.7601","posBal":"55.5","posBalChg":"2.7573"}]}`,
 			gone:   []string{"98.76", "55.5"},
-			stayed: []string{`"balChg": "-0.0031"`},
+			stayed: []string{`"balChg": "-2.7601"`, `"posBalChg": "2.7573"`},
 		},
 		{
 			name:   "FetchBalance__GET_fapi_v3_account",

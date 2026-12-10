@@ -43,6 +43,7 @@ type venue struct {
 	statesNoSettings bool  // a position states no margin mode or leverage
 	snapshotDrops    int   // open positions missing from a new stream's first message
 	secondTimesOut   bool  // the second order fills, and the call fails
+	ledgerMovesMore  bool  // a trade's row moves margin on top of its fee
 
 	// One funding payment of an earlier run: what the funding history says of it,
 	// and what the ledger says it moved. Empty for none.
@@ -236,9 +237,13 @@ func (v *venue) FetchLedger(_ context.Context, q base.LedgerQuery) (base.LedgerP
 	defer v.mu.Unlock()
 	var page base.LedgerPage
 	for _, t := range v.trades {
+		change := t.FeeCost.Neg()
+		if v.ledgerMovesMore {
+			change = change.Sub(decimal.RequireFromString("2.75"))
+		}
 		page.Entries = append(page.Entries, base.LedgerEntry{
 			Key: t.ID, Type: "TRADE", Symbol: t.Symbol, Currency: "USDT",
-			Fee: t.FeeCost.Neg(), Timestamp: t.Timestamp,
+			Change: change, Fee: t.FeeCost.Neg(), Timestamp: t.Timestamp,
 		})
 	}
 	if v.fundingMoved != "" && !paidAt.Before(q.Since) && (q.Until.IsZero() || paidAt.Before(q.Until)) {
@@ -448,6 +453,17 @@ func TestGuardHoldsTheCICaps(t *testing.T) {
 		case step.refusedBy != "" && (!errors.As(err, &refused) || refused.Rule != step.refusedBy):
 			t.Errorf("%s USDT on %s = %v, want a refusal by %s", step.usdt, step.market, err, step.refusedBy)
 		}
+	}
+}
+
+// A row of a trade that moves more than its parts add up to leaves the position
+// with no ledger verdict.
+func TestALedgerRowThatItsPartsDoNotExplainFails(t *testing.T) {
+	v := newVenue()
+	v.ledgerMovesMore = true
+	err := runChecks(t, v)["FetchLedger"]
+	if err == nil || !strings.Contains(err.Error(), "neither price P&L, funding nor a fee") {
+		t.Errorf("got %v, want a failure that names the unexplained amount", err)
 	}
 }
 
