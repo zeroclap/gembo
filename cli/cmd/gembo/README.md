@@ -222,7 +222,7 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
 | `flatten [-stale-after 5m] [-wait 5m]` | Asks for every open or partially open position to be closed. |
 | `health` | Whether the API answers (`GET /v1/health`). Needs no sign-in. Exits 1 when it does not. It checks nothing behind the API ([Health and flush](#health-and-flush)). |
-| `flush [-yes]` | Asks, then deletes what the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
+| `flush [-yes]` | Asks, then deletes the market data the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
 
 ### Who may resume
 
@@ -329,10 +329,9 @@ gate and okx.
   that a key does not go to the wrong API. With no session, nothing is asked.
 - **The API never serves a secret back.** `credentials list` and the reply of an
   add show the key as `********` and its last four characters.
-- **`account-data-collector` reads credentials only when it starts**, and exits
-  when it has none. After the first key, or a new one, start or restart it, or
-  `balances` stays empty and the account's position feed is not collected. The
-  command says so.
+- **A running `account-data-collector` picks the key up within a few seconds.**
+  While it is not running, `balances` stays empty and the account's position feed
+  is not collected.
 - Use a key that may read and trade and may not withdraw or transfer, and that
   only the production address may use. The key's own limits are set at the
   venue; `gembo` cannot check them.
@@ -355,12 +354,12 @@ gembo credentials remove ID
   `-new-key`.
 - **A removal asks first**, naming the API, the exchange and the title, and
   deletes the account's stored ledger rows and equity snapshots with it. The API
-  refuses to remove an account that any position refers to, a closed one too; for
-  now it only says `failed to delete credential` (issue #147). Removing a key
-  here does not revoke it at the venue.
-- **Restart `position-manager` and `account-data-collector` after a new key or a
-  removal.** Both go on using the old key until then (issue #148). The command
-  says so, on stderr with `-json`.
+  refuses to remove an account that any position refers to, a closed one too
+  (`credential_in_use`); its key can still be changed. Removing a key here does
+  not revoke it at the venue.
+- **A new key and a removal need no restart.** `position-manager` reads the
+  account each time it uses it, and `account-data-collector` reads the accounts
+  every few seconds.
 
 ### Balances
 
@@ -520,10 +519,9 @@ store nothing: no order is sent and nothing is created, so nothing is asked.
   close at, and shows the gross, the costs, the break-even spread and the
   expected net.
 - **A pair is named in its direction**, as `opportunities` shows it. With no
-  opportunity for it, the command says so, names the pair and exits 1. The API
-  itself finds an opportunity by its two exchanges in either order, and would
-  answer a swapped pair with the numbers of the opposite trade, so `gembo` reads
-  the list first and refuses.
+  opportunity for it, the command says so, names the pair and exits 1. A swapped
+  pair is a different trade and has none: `gembo` reads the list first, so that
+  it can say there is one the other way round.
 - It is a projection from the rates and quotes of now. Rates change at each
   funding, and the prices you will close at are not known.
 - The 24-hour ranges the API also sends for a funding simulation
@@ -758,12 +756,11 @@ gembo -api dev flush
 not (issue #146). The route checks nothing behind the API, so an answer says
 nothing about its database, Redis, `position-manager` or the collectors.
 
-`flush` deletes what the API keeps in Redis and prints how many keys it deleted.
-It asks first. That is the market data, which the collectors and the arbitrage
-worker write again, **and today also every user's balances and position feed
-heartbeats** (issue #149): until `account-data-collector` writes those again,
-balances are missing and `position-manager` holds its automatic orders. Tokens
-that were logged out stay logged out.
+`flush` deletes the market data the API keeps in Redis, which the collectors and
+the arbitrage worker write again, and prints how many keys it deleted. It asks
+first. Users' balances and position feed heartbeats stay, so `position-manager`
+goes on with its automatic orders, and tokens that were logged out stay logged
+out.
 
 ## Output
 

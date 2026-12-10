@@ -2,7 +2,7 @@ package api
 
 import "net/http"
 
-// handleFlushAll deletes all stored data (markets, tickers, funding rates)
+// handleFlushAll deletes the stored market data (markets, tickers, funding rates)
 // from Redis and returns the number of keys removed.
 func (h *Handler) handleFlushAll(w http.ResponseWriter, r *http.Request) {
 	deleted, err := h.store.FlushAll(r.Context())

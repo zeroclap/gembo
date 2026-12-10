@@ -2,11 +2,13 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store"
 )
 
 var exchangePassphraseRequired = map[string]bool{
@@ -306,6 +308,11 @@ func (h *Handler) handleDeleteExchangeCredential(w http.ResponseWriter, r *http.
 	}
 
 	deleted, err := h.userStore.DeleteExchangeCredential(r.Context(), au.ID, credentialID)
+	if errors.Is(err, store.ErrCredentialInUse) {
+		writeErr(w, http.StatusConflict, "credential_in_use",
+			"positions refer to this credential, closed ones too, so it cannot be deleted; its key can be changed")
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to delete credential")
 		return

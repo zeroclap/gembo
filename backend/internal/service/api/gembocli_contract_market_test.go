@@ -233,7 +233,7 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 			"entry_cost", "exit_cost", "total_cost", "gross_pnl", "net_pnl", "net_pnl_pct", "breakeven_spread_pct")
 	})
 
-	t.Run("the other way round is refused, though the API would answer it", func(t *testing.T) {
+	t.Run("the other way round is refused, saying which way round there is one", func(t *testing.T) {
 		cli("opportunities", "simulate", "funding", "-symbol", sizedBTC, "-long", "okx", "-short", "bybit", "-size", "1").
 			want(t, 1, "there is one the other way round: long bybit, short okx")
 	})

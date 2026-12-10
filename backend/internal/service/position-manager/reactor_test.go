@@ -480,7 +480,7 @@ func newTestTrader(ps store.PositionStore, exchanges ...base.PrivateExchange) *T
 		logger:      logger,
 		cfg:         config.PositionManagerConfig{Leverage: 1},
 		quality:     domain.DefaultQualityPolicy(),
-		clients:     make(map[string]base.PrivateExchange),
+		clients:     make(map[string]cachedClient),
 	}
 	// Tests that are about the order guard set their own (issue #66).
 	setGuard(tr, openSettings())

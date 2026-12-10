@@ -451,17 +451,20 @@ func (s *Store) RemoveArbitrage(ctx context.Context, arbType domain.ArbitrageTyp
 
 // --- Admin ---
 
-// FlushAll deletes all gembo-prefixed keys from Redis using SCAN to avoid
-// blocking the server. It returns the total number of keys deleted. Keys under
-// rediskey.AuthPrefix stay: they are the tokens that were logged out, and
-// deleting one would let that token in again (issue #112).
+// FlushAll deletes the market data from Redis, using SCAN to avoid blocking the
+// server, and returns the number of keys deleted. That is every gembo-prefixed
+// key but two kinds. Keys under rediskey.AuthPrefix are the tokens that were
+// logged out, and deleting one would let that token in again (issue #112). Keys
+// under rediskey.UserPrefix are the users' balances and position feed
+// heartbeats: without a heartbeat position-manager holds its automatic orders
+// (issue #149).
 func (s *Store) FlushAll(ctx context.Context) (int64, error) {
 	var deleted int64
 	pattern := rediskey.Prefix + ":*"
 	iter := s.client.Scan(ctx, 0, pattern, 100).Iterator()
 
 	for iter.Next(ctx) {
-		if strings.HasPrefix(iter.Val(), rediskey.AuthPrefix) {
+		if strings.HasPrefix(iter.Val(), rediskey.AuthPrefix) || strings.HasPrefix(iter.Val(), rediskey.UserPrefix) {
 			continue
 		}
 		if err := s.client.Del(ctx, iter.Val()).Err(); err != nil {

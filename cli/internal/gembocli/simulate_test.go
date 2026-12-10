@@ -180,8 +180,8 @@ func TestSimulateWithNoOpportunityNamesThePairAndAsksForNothing(t *testing.T) {
 	}
 }
 
-// The API finds an opportunity by its two exchanges in either order, so it would
-// answer a trade the wrong way round with the numbers of the opposite one.
+// A trade the wrong way round is not the opportunity there is, and the message
+// says which way round that one is.
 func TestSimulateRefusesTheTradeTheOtherWayRound(t *testing.T) {
 	for _, tc := range []struct {
 		args []string

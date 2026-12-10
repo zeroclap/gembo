@@ -29,6 +29,9 @@ type Store interface {
 
 	// Arbitrage (unified collection across all strategy types)
 	SetArbitrage(ctx context.Context, a domain.Arbitrage) error
+	// GetArbitrage finds the one opportunity of two exchanges, whichever way
+	// round they are named. A caller that means a direction checks
+	// domain.Arbitrage.Direction.
 	GetArbitrage(ctx context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) (*domain.Arbitrage, error)
 	ListArbitrage(ctx context.Context) ([]domain.Arbitrage, error)
 	RemoveArbitrage(ctx context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) error

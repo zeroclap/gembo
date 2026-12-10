@@ -16,6 +16,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/hook"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/pkg/positionfeed"
 	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
@@ -28,6 +29,11 @@ const (
 	heartbeatEvery = 5 * time.Second
 	// heartbeatWarnEvery is how often a failing heartbeat write is logged.
 	heartbeatWarnEvery = time.Minute
+	// reloadEvery is how often the stored credentials are read again, and so how
+	// long a key that was changed or removed can still be in use (issue #148).
+	reloadEvery = 5 * time.Second
+	// reloadWarnEvery is how often a failing read of them is logged.
+	reloadWarnEvery = time.Minute
 )
 
 // Collector drives the private-data pipeline.
@@ -44,6 +50,10 @@ type Collector struct {
 	setHeartbeat   func(ctx context.Context, h positionfeed.Heartbeat) error
 	feedConfig     positionfeed.Config // zero: the defaults
 	heartbeatEvery time.Duration
+	// newClient builds the client for a stored credential. It is
+	// exchanges.NewPrivateExchangeFromCredential, except in tests.
+	newClient   func(*slog.Logger, domain.ExchangeCredential, *orderguard.Guard) (base.PrivateExchange, error)
+	reloadEvery time.Duration
 }
 
 // New creates a Collector.
@@ -67,34 +77,33 @@ func New(
 			return positionfeed.Publish(ctx, rc, h)
 		},
 		heartbeatEvery: heartbeatEvery,
+		newClient:      exchanges.NewPrivateExchangeFromCredential,
+		reloadEvery:    reloadEvery,
 	}
 }
 
-// Run starts all private-data exchange pipelines and blocks until ctx is
-// cancelled or an unrecoverable error occurs.
+// Run collects the private data of every stored exchange credential and blocks
+// until ctx is cancelled or an unrecoverable error occurs. It follows the stored
+// credentials while it runs (issue #148): a new one is picked up, one whose key
+// changed is started again with the new key, and a removed one is stopped. With
+// none stored it waits for one.
 func (c *Collector) Run(ctx context.Context) error {
 	if c.userStore == nil {
 		return fmt.Errorf("user store is required for credential-based private collector")
 	}
 
-	clients, err := c.loadCredentialExchanges(ctx)
+	creds, err := c.userStore.ListExchangeCredentials(ctx)
 	if err != nil {
 		return fmt.Errorf("load private collector credentials: %w", err)
-	}
-	if len(clients) == 0 {
-		return fmt.Errorf("no supported exchange credentials found")
 	}
 
 	c.logger.Info("account-data collector starting",
 		"credential_mode", "db_only",
-		"credential_clients", len(clients),
+		"credentials", len(creds),
 	)
 
 	g, ctx := errgroup.WithContext(ctx)
-	for _, client := range clients {
-		client := client
-		g.Go(func() error { return c.runExchange(ctx, client) })
-	}
+	g.Go(func() error { return c.followCredentials(ctx, g, creds) })
 
 	err = g.Wait()
 	c.logger.Info("account-data collector stopped", "error", err)
@@ -108,35 +117,104 @@ type credentialExchange struct {
 	ex           base.PrivateExchange
 }
 
-func (c *Collector) loadCredentialExchanges(ctx context.Context) ([]credentialExchange, error) {
-	creds, err := c.userStore.ListExchangeCredentials(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list exchange credentials: %w", err)
-	}
+// collection is what runs for one credential.
+type collection struct {
+	key  domain.CredentialKey // what its client was built from
+	stop context.CancelFunc
+	done chan struct{} // closed once it has stopped
+}
 
-	clients := make([]credentialExchange, 0, len(creds))
+// followCredentials keeps a collection running in g for each stored credential,
+// starting with creds, until ctx is done. While the credentials cannot be read,
+// what runs goes on.
+func (c *Collector) followCredentials(ctx context.Context, g *errgroup.Group, creds []domain.ExchangeCredential) error {
+	running := make(map[string]collection) // by credential id
+	ticker := time.NewTicker(c.reloadEvery)
+	defer ticker.Stop()
+
+	var lastWarn time.Time
+	for {
+		c.apply(ctx, g, running, creds)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+		latest, err := c.userStore.ListExchangeCredentials(ctx)
+		switch {
+		case err == nil:
+			creds = latest
+		case ctx.Err() == nil && time.Since(lastWarn) >= reloadWarnEvery:
+			lastWarn = time.Now()
+			c.logger.Warn("read exchange credentials: going on with those read before", "error", err)
+		}
+	}
+}
+
+// apply makes what runs match creds. It stops the collection of a credential
+// that is gone or has another key, and waits for it to end before it starts the
+// one with the new key, so that two never publish for one account.
+func (c *Collector) apply(ctx context.Context, g *errgroup.Group, running map[string]collection, creds []domain.ExchangeCredential) {
+	stored := make(map[string]domain.CredentialKey, len(creds))
 	for _, cred := range creds {
-		// The adapter's own logs, such as a stream session that failed or stalled
-		// (issue #68), name the credential: one venue can have many.
-		ex, err := exchanges.NewPrivateExchangeFromCredential(c.logger.With("credential_id", cred.ID), cred, nil) // reads only
-		if err != nil {
-			c.logger.Warn("skip unsupported credential",
-				"credential_id", cred.ID,
-				"user_id", cred.UserID,
-				"exchange", cred.ExchangeID,
-				"error", err,
-			)
+		stored[cred.ID] = cred.Key()
+	}
+	for id, r := range running {
+		key, ok := stored[id]
+		if ok && key == r.key {
 			continue
 		}
-		clients = append(clients, credentialExchange{
+		r.stop()
+		<-r.done
+		delete(running, id)
+		if ok {
+			c.logger.Info("credential changed: starting it again", "credential_id", id)
+		} else {
+			c.logger.Info("credential removed: no longer collected", "credential_id", id)
+		}
+	}
+	for _, cred := range creds {
+		if _, ok := running[cred.ID]; !ok {
+			running[cred.ID] = c.start(ctx, g, cred)
+		}
+	}
+}
+
+// start runs the collection of one credential in g. One that no client can be
+// built for is kept with nothing running, so that it is reported once and not at
+// every read.
+func (c *Collector) start(ctx context.Context, g *errgroup.Group, cred domain.ExchangeCredential) collection {
+	ctx, stop := context.WithCancel(ctx)
+	r := collection{key: cred.Key(), stop: stop, done: make(chan struct{})}
+
+	// The adapter's own logs, such as a stream session that failed or stalled
+	// (issue #68), name the credential: one venue can have many.
+	ex, err := c.newClient(c.logger.With("credential_id", cred.ID), cred, nil) // reads only
+	if err != nil {
+		c.logger.Warn("skip unsupported credential",
+			"credential_id", cred.ID,
+			"user_id", cred.UserID,
+			"exchange", cred.ExchangeID,
+			"error", err,
+		)
+		close(r.done)
+		return r
+	}
+
+	g.Go(func() error {
+		defer close(r.done)
+		err := c.runExchange(ctx, credentialExchange{
 			userID:       cred.UserID,
 			credentialID: cred.ID,
 			exchangeID:   cred.ExchangeID,
 			ex:           ex,
 		})
-	}
-
-	return clients, nil
+		if ctx.Err() != nil {
+			return nil // it was stopped; that is no failure of the collector
+		}
+		return err
+	})
+	return r
 }
 
 func (c *Collector) runExchange(ctx context.Context, client credentialExchange) error {

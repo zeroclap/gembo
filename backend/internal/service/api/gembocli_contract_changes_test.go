@@ -6,7 +6,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -25,12 +25,12 @@ func gemboWithInput(t *testing.T, h http.Handler) func(stdin string, args ...str
 	return func(stdin string, args ...string) cliRun { return runGembo(t, srv.URL, stdin, args...) }
 }
 
-// undeletableUserStore refuses a delete the way the database does for an account
+// undeletableUserStore refuses a delete the way the store does for an account
 // that a position refers to.
 type undeletableUserStore struct{ *mockUserStore }
 
 func (undeletableUserStore) DeleteExchangeCredential(context.Context, string, string) (bool, error) {
-	return false, errors.New(`violates foreign key constraint "positions_long_credential_fk"`)
+	return false, fmt.Errorf("delete exchange credential: %w", store.ErrCredentialInUse)
 }
 
 func TestGemboCLIUpdatesAndRemovesACredential(t *testing.T) {
@@ -66,7 +66,7 @@ func TestGemboCLIUpdatesAndRemovesACredential(t *testing.T) {
 	t.Run("a new key replaces key, secret and passphrase", func(t *testing.T) {
 		const key, secret, passphrase = "contract-new-key-0123456789", "contract-secret-DO-NOT-PRINT", "contract-pass-DO-NOT-PRINT"
 		r := cli(key+"\n"+secret+"\n"+passphrase+"\n", "credentials", "update", "-new-key", "-secrets-stdin", "cred-short")
-		r.want(t, 0, "6789", "restart")
+		r.want(t, 0, "6789")
 		for _, s := range []string{key, secret, passphrase} {
 			if strings.Contains(r.stdout+r.stderr, s) {
 				t.Errorf("%q is in the output:\n%s%s", s, r.stdout, r.stderr)
@@ -83,7 +83,7 @@ func TestGemboCLIUpdatesAndRemovesACredential(t *testing.T) {
 		if stored("cred-long") == nil {
 			t.Fatal("removed without a yes")
 		}
-		cli("y\n", "credentials", "remove", "cred-long").want(t, 0, "Removed credential", "restart")
+		cli("y\n", "credentials", "remove", "cred-long").want(t, 0, "Removed credential")
 		if stored("cred-long") != nil {
 			t.Error("still stored")
 		}
@@ -91,7 +91,7 @@ func TestGemboCLIUpdatesAndRemovesACredential(t *testing.T) {
 
 	t.Run("the API's refusal to remove is printed", func(t *testing.T) {
 		h.userStore = undeletableUserStore{us}
-		cli("", "credentials", "remove", "-yes", "cred-short").want(t, 1, "failed to delete credential")
+		cli("", "credentials", "remove", "-yes", "cred-short").want(t, 1, "credential_in_use", "positions refer to this credential")
 		if stored("cred-short") == nil {
 			t.Error("removed")
 		}

@@ -1,7 +1,7 @@
 package gembocli
 
-// "health" asks whether an API is up, and "flush" clears what it keeps in Redis
-// (issue #146).
+// "health" asks whether an API is up, and "flush" clears the market data it keeps
+// in Redis (issue #146).
 
 import (
 	"context"
@@ -46,11 +46,9 @@ func (a *app) health(ctx context.Context, args []string) error {
 	return nil
 }
 
-const flushDescription = `Delete what the API keeps in Redis: its market data, which the collectors and
-the arbitrage worker write again, and today also every user's balances and
-position feed heartbeats (issue #149). Until account-data-collector writes those
-again, balances are missing and position-manager holds its automatic orders.
-Tokens that were logged out stay logged out.
+const flushDescription = `Delete the market data the API keeps in Redis, which the collectors and the
+arbitrage worker write again. Users' balances and position feed heartbeats stay,
+and tokens that were logged out stay logged out.
 `
 
 func (a *app) flush(ctx context.Context, args []string) error {
@@ -72,7 +70,7 @@ func (a *app) flush(ctx context.Context, args []string) error {
 		return err
 	}
 	if !yes {
-		question := fmt.Sprintf("This deletes the market data the API keeps in Redis, and today also every user's balances and position feed heartbeats: until they are written again, position-manager holds its automatic orders.\nDelete them on %s?", a.target)
+		question := fmt.Sprintf("This deletes the market data the API keeps in Redis, until the collectors write it again.\nDelete it on %s?", a.target)
 		if err := a.confirm(question); err != nil {
 			return err
 		}

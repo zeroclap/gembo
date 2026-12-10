@@ -7,9 +7,11 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/security"
+	"github.com/zeroclap/gembo/internal/store"
 )
 
 func (s *Store) encryptCredentialValue(value string) (string, error) {
@@ -443,10 +445,19 @@ func (s *Store) UpdateExchangeCredential(ctx context.Context, c *domain.Exchange
 }
 
 // DeleteExchangeCredential removes a credential by id for a user and returns true when deleted.
+// A position's two legs keep their credential (ON DELETE RESTRICT, migration
+// 008), so one that any position refers to is store.ErrCredentialInUse.
 func (s *Store) DeleteExchangeCredential(ctx context.Context, userID, credentialID string) (bool, error) {
 	const q = `DELETE FROM exchange_credentials WHERE user_id = $1 AND id = $2`
 	result, err := s.pool.Exec(ctx, q, userID, credentialID)
 	if err != nil {
+		// By the constraint's name: which error code RESTRICT raises depends on
+		// the PostgreSQL version.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) &&
+			(pgErr.ConstraintName == "positions_long_credential_fk" || pgErr.ConstraintName == "positions_short_credential_fk") {
+			return false, fmt.Errorf("delete exchange credential: %w", store.ErrCredentialInUse)
+		}
 		return false, fmt.Errorf("delete exchange credential: %w", err)
 	}
 	return result.RowsAffected() > 0, nil

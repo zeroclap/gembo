@@ -73,7 +73,7 @@ Commands:
   resume                clear the kill switch
   flatten               ask for every open position to be closed (-wait to see it done)
   health                whether the API answers; needs no sign-in
-  flush                 delete what the API keeps in Redis: market data, and today balances too
+  flush                 delete the market data the API keeps in Redis
 
 -api, -json and -timeout go before the command; a command's own flags go before
 its arguments: gembo -json positions list -status open

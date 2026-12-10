@@ -22,6 +22,19 @@ type Arbitrage struct {
 	UpdatedAt time.Time `json:"updated_at"` // when the recompute that built it started
 }
 
+// Direction returns the exchange the trade goes long on (for a spread, buys on)
+// and the one it goes short on (sells on). Both are empty when a lacks the body
+// of its type. ExchangeA and ExchangeB name the pair, not the direction.
+func (a Arbitrage) Direction() (long, short string) {
+	switch {
+	case a.Type == ArbitrageTypeFunding && a.Funding != nil:
+		return a.Funding.Long.ExchangeID, a.Funding.Short.ExchangeID
+	case a.Type == ArbitrageTypeSpread && a.Spread != nil:
+		return a.Spread.BuyExchangeID, a.Spread.SellExchangeID
+	}
+	return "", ""
+}
+
 // QuoteTimes says when the quote behind one side of an opportunity was made and
 // when it reached Gembo. UpdatedAt alone does not: an opportunity computed now
 // can be built on a quote that is several seconds old.

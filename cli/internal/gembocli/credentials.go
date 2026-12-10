@@ -119,8 +119,7 @@ the key, the secret, and the passphrase for OKX only:
 Use a key that may trade and read, and may not withdraw or transfer, and that
 only the production address may use.
 
-account-data-collector reads credentials only when it starts, and exits when it
-has none: start or restart it after adding the first key, or a new one.
+A running account-data-collector picks the key up within a few seconds.
 `
 
 func (a *app) credentialsAdd(ctx context.Context, args []string) error {
@@ -178,7 +177,7 @@ func (a *app) credentialsAdd(ctx context.Context, args []string) error {
 	}
 	a.printf("Stored credential %s on %s: %s, %s, key %s%s.\n", clean(c.ID), a.target,
 		clean(c.ExchangeID), orDash(c.Title), orDash(c.APIKey), isDefaultNote)
-	a.println("account-data-collector reads credentials only when it starts, and exits when it has none: start or restart it so that it collects this account.")
+	a.println("A running account-data-collector picks it up within a few seconds.")
 	a.printf("Then check what it sees: %s\n", a.command("balances"))
 	return nil
 }
@@ -252,12 +251,6 @@ func oneCredentialID(command string, rest []string) (string, error) {
 	return strings.TrimSpace(rest[0]), nil
 }
 
-// Both services build their client for an account once and keep it (issue #148).
-const (
-	restartAfterNewKey  = "position-manager and account-data-collector go on using the old key until they are restarted: restart both."
-	restartAfterRemoval = "position-manager and account-data-collector go on using the removed key until they are restarted: restart both."
-)
-
 const credentialsUpdateDescription = `Change a stored exchange account: its title, whether it is the default of its
 exchange, or its key. What you do not give stays as it is.
 
@@ -266,8 +259,8 @@ are asked for without echo on a terminal, or with -secrets-stdin read from
 standard input, one per line in that order. As with credentials add, they are
 never taken from a flag or the environment, and never printed.
 
-position-manager and account-data-collector go on using the old key until they
-are restarted.
+position-manager uses a new key from its next call, and account-data-collector
+within a few seconds. Neither needs a restart.
 `
 
 func (a *app) credentialsUpdate(ctx context.Context, args []string) error {
@@ -330,9 +323,6 @@ func (a *app) credentialsUpdate(ctx context.Context, args []string) error {
 		return fmt.Errorf("update credential: %w", err)
 	}
 	if a.asJSON {
-		if newKey {
-			a.eprintln("gembo: " + restartAfterNewKey)
-		}
 		return a.emit(raw)
 	}
 	var c Credential
@@ -345,9 +335,6 @@ func (a *app) credentialsUpdate(ctx context.Context, args []string) error {
 	}
 	a.printf("Updated credential %s on %s: %s, %s, key %s%s.\n", clean(c.ID), a.target,
 		clean(c.ExchangeID), orDash(c.Title), orDash(c.APIKey), isDefaultNote)
-	if newKey {
-		a.println(restartAfterNewKey)
-	}
 	return nil
 }
 
@@ -356,8 +343,8 @@ snapshots are deleted with it. The API refuses to remove an account that a
 position refers to, a closed one too. It does nothing at the venue: revoke the
 key there.
 
-position-manager and account-data-collector go on using the removed key until
-they are restarted.
+position-manager and account-data-collector stop using the key without a
+restart.
 `
 
 func (a *app) credentialsRemove(ctx context.Context, args []string) error {
@@ -391,10 +378,8 @@ func (a *app) credentialsRemove(ctx context.Context, args []string) error {
 	}
 	// The API answers with no content, so this is gembo's own result.
 	if a.asJSON {
-		a.eprintln("gembo: " + restartAfterRemoval)
 		return a.emit(map[string]any{"credential_id": c.ID, "removed": true})
 	}
 	a.printf("Removed credential %s from %s.\n", c, a.target)
-	a.println(restartAfterRemoval)
 	return nil
 }

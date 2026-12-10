@@ -138,7 +138,7 @@ func TestBalancesOfNoneSaysWhyThatMayBe(t *testing.T) {
 	f.onData("GET /v1/balances", http.StatusOK, []Balance{})
 	r := f.run("", "balances")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "none stored", "credentials list", "only when it starts")
+	mustContain(t, "stdout", r.stdout, "none stored", "credentials list", "while it runs")
 }
 
 func TestBalancesJSONPrintsEveryRowTheAPIServes(t *testing.T) {
