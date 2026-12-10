@@ -1,0 +1,467 @@
+package gembocli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+)
+
+const opportunitiesUsage = `Usage:
+  gembo opportunities funding [flags]   funding-rate opportunities, highest APR first
+  gembo opportunities spread [flags]    price-spread opportunities, highest net spread first
+`
+
+// defaultOpportunityLimit is how many rows are shown when -limit is not given.
+// The API holds every pair of venues for every symbol, hundreds of rows; this is
+// what a screen shows, and a cut-off list says so.
+const defaultOpportunityLimit = 20
+
+const (
+	kindFunding = "funding"
+	kindSpread  = "spread"
+)
+
+func (a *app) opportunities(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return usagef("opportunities needs a subcommand\n\n%s", opportunitiesUsage)
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case kindFunding, kindSpread:
+		return a.opportunitiesList(ctx, sub, rest)
+	}
+	return usagef("unknown opportunities subcommand %q\n\n%s", sub, opportunitiesUsage)
+}
+
+const fundingDescription = `List the funding-rate opportunities Gembo has computed: go long on the exchange
+where the funding rate is lower and short where it is higher, and be paid the
+difference at each settlement. They come as the API ranks them, highest APR
+first, and the filters below are applied here.
+
+Each row shows both legs' bid, ask, mark price, funding rate, interval, next
+funding time and taker fee, and how old each quote and funding rate is, as of
+the API's clock. Compare them with the venues' own screens before opening.
+Every row ends with the positions open command that enters it.
+
+  APR            the net funding rate for a year, in percent
+  net APR        APR less one round trip of taker fees, taken once for the
+                 year: a position held for a day pays all of that cost against
+                 one day of funding
+  net rate       the funding rate of the short leg less the long leg's, for 8
+                 hours, in percent
+  open spread    what the legs' quotes give up or gain on entry, in percent
+  next payment   the funding that falls due next, in percent of the size
+
+A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
+`
+
+const spreadDescription = `List the price-spread opportunities Gembo has computed: buy (go long) on the
+exchange where the ask is lower and sell (go short) where the bid is higher.
+They come as the API ranks them, highest net spread first, and the filters below
+are applied here.
+
+Each row shows the two prices and how old each quote is, as of the API's clock.
+Compare them with the venues' own screens before opening. Every row ends with
+the positions open command that enters it, with the exit spreads left for you:
+a position with a -target-spread or -stop-loss-spread is a spread position, and
+one without is a funding position.
+
+  spread       what selling at the bid and buying at the ask gives, in percent
+  fees         taker fees on both legs, to open and again to close, in percent
+  net spread   spread less fees
+
+A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
+`
+
+// opportunityFilter is what the operator asked to see. The API takes no query
+// for any of it, so every row is filtered here.
+type opportunityFilter struct {
+	exchange, symbol string
+	maxAge           time.Duration
+	recommended      bool
+	minAPR           *decimal.Decimal
+	minNetAPR        *decimal.Decimal
+	minSpread        *decimal.Decimal
+	minNetSpread     *decimal.Decimal
+}
+
+// opportunityRow is one row as the API wrote it, and as it was read.
+type opportunityRow struct {
+	raw json.RawMessage
+	arb Arbitrage
+}
+
+// legs are the exchange to go long on and the one to go short on.
+func (r opportunityRow) legs() (long, short string) {
+	switch {
+	case r.arb.Funding != nil:
+		return r.arb.Funding.Long.ExchangeID, r.arb.Funding.Short.ExchangeID
+	case r.arb.Spread != nil:
+		return r.arb.Spread.BuyExchangeID, r.arb.Spread.SellExchangeID
+	}
+	return "", ""
+}
+
+func (r opportunityRow) quotes() []QuoteTimes {
+	switch {
+	case r.arb.Funding != nil:
+		return []QuoteTimes{r.arb.Funding.Long.Quote, r.arb.Funding.Short.Quote}
+	case r.arb.Spread != nil:
+		return []QuoteTimes{r.arb.Spread.BuyQuote, r.arb.Spread.SellQuote}
+	}
+	return nil
+}
+
+// quoteAge is how old a quote is by the venue's own time, as the API judges a
+// quote's age, as of the API's time. A quote with no time of its own, or a reply
+// with no time, has an age that is not known.
+func quoteAge(q QuoteTimes, now time.Time) (time.Duration, bool) {
+	if q.SourceTime.IsZero() || now.IsZero() {
+		return 0, false
+	}
+	return max(0, now.Sub(q.SourceTime)), true
+}
+
+// oldestQuoteAge is the age of the older quote of the row, not known when either
+// quote's is not.
+func (r opportunityRow) oldestQuoteAge(now time.Time) (time.Duration, bool) {
+	var oldest time.Duration
+	for _, q := range r.quotes() {
+		age, ok := quoteAge(q, now)
+		if !ok {
+			return 0, false
+		}
+		oldest = max(oldest, age)
+	}
+	return oldest, true
+}
+
+func (f opportunityFilter) keep(r opportunityRow, now time.Time) bool {
+	long, short := r.legs()
+	if f.exchange != "" && !strings.EqualFold(f.exchange, long) && !strings.EqualFold(f.exchange, short) {
+		return false
+	}
+	if f.symbol != "" && !symbolMatches(f.symbol, r.arb.Symbol) {
+		return false
+	}
+	if f.maxAge > 0 {
+		if age, ok := r.oldestQuoteAge(now); !ok || age > f.maxAge {
+			return false
+		}
+	}
+	if fu := r.arb.Funding; fu != nil {
+		switch {
+		case f.recommended && !fu.Recommended,
+			f.minAPR != nil && fu.APR.LessThan(*f.minAPR),
+			f.minNetAPR != nil && fu.Fees.NetAPRAfterFees.LessThan(*f.minNetAPR):
+			return false
+		}
+	}
+	if sp := r.arb.Spread; sp != nil {
+		switch {
+		case f.minSpread != nil && sp.SpreadPct.LessThan(*f.minSpread),
+			f.minNetSpread != nil && sp.NetSpreadPct.LessThan(*f.minNetSpread):
+			return false
+		}
+	}
+	return true
+}
+
+// symbolMatches is whether a symbol is the one asked for, by its whole name or
+// by its base coin: "BTC" is "BTC/USDT:USDT", and is not "WBTC/USDT:USDT".
+func symbolMatches(want, symbol string) bool {
+	base, _, _ := strings.Cut(symbol, "/")
+	return strings.EqualFold(want, symbol) || strings.EqualFold(want, base)
+}
+
+func optionalDecimal(flagName, value string) (*decimal.Decimal, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+	d, err := decimal.NewFromString(strings.TrimSpace(value))
+	if err != nil {
+		return nil, usagef("-%s %q is not a number", flagName, value)
+	}
+	return &d, nil
+}
+
+func (a *app) opportunitiesList(ctx context.Context, kind string, args []string) error {
+	var f opportunityFilter
+	var short bool
+	var limit int
+	var minAPR, minNetAPR, minSpread, minNetSpread string
+	description := fundingDescription
+	if kind == kindSpread {
+		description = spreadDescription
+	}
+	fs := a.flags("opportunities "+kind, "gembo opportunities "+kind+" [flags]", description)
+	fs.StringVar(&f.exchange, "exchange", "", "only rows with this exchange on either leg")
+	fs.StringVar(&f.symbol, "symbol", "", "only this symbol, like BTC/USDT:USDT, or a base coin like BTC")
+	fs.DurationVar(&f.maxAge, "max-age", 0, "hide a row whose older quote is older than this, like 10s; 0 hides none")
+	fs.IntVar(&limit, "limit", defaultOpportunityLimit, "show at most this many rows; 0 shows all (with -json, every row unless -limit is given)")
+	fs.BoolVar(&short, "short", false, "one line per row, without the legs")
+	if kind == kindFunding {
+		fs.BoolVar(&f.recommended, "recommended", false, "only rows the API recommends: a positive net funding rate and a non-negative open spread")
+		fs.StringVar(&minAPR, "min-apr", "", "only rows with at least this APR, in percent")
+		fs.StringVar(&minNetAPR, "min-net-apr", "", "only rows with at least this net APR after fees, in percent")
+	} else {
+		fs.StringVar(&minSpread, "min-spread", "", "only rows with at least this spread, in percent")
+		fs.StringVar(&minNetSpread, "min-net-spread", "", "only rows with at least this net spread after fees, in percent")
+	}
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("opportunities %s takes flags only, not %q", kind, rest[0])
+	}
+	limitSet := false
+	fs.Visit(func(fl *flag.Flag) { limitSet = limitSet || fl.Name == "limit" })
+	if limit < 0 {
+		return usagef("-limit must not be negative")
+	}
+	if f.maxAge < 0 {
+		return usagef("-max-age must not be negative")
+	}
+	f.exchange, f.symbol = strings.ToLower(strings.TrimSpace(f.exchange)), strings.TrimSpace(f.symbol)
+	for _, n := range []struct {
+		name, value string
+		into        **decimal.Decimal
+	}{
+		{"min-apr", minAPR, &f.minAPR}, {"min-net-apr", minNetAPR, &f.minNetAPR},
+		{"min-spread", minSpread, &f.minSpread}, {"min-net-spread", minNetSpread, &f.minNetSpread},
+	} {
+		d, err := optionalDecimal(n.name, n.value)
+		if err != nil {
+			return err
+		}
+		*n.into = d
+	}
+
+	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/arbitrage/"+kind, nil, nil)
+	if err != nil {
+		return err
+	}
+	var rawRows []json.RawMessage
+	if err := json.Unmarshal(raw, &rawRows); err != nil {
+		return fmt.Errorf("read %s opportunities: %w", kind, err)
+	}
+	var all, matching []opportunityRow
+	malformed := 0
+	for _, rr := range rawRows {
+		var arb Arbitrage
+		if err := json.Unmarshal(rr, &arb); err != nil {
+			return fmt.Errorf("read %s opportunities: %w", kind, err)
+		}
+		// A row without the body of its kind has nothing to show, and is not
+		// shown as zeros.
+		if (kind == kindFunding && arb.Funding == nil) || (kind == kindSpread && arb.Spread == nil) {
+			malformed++
+			continue
+		}
+		row := opportunityRow{raw: rr, arb: arb}
+		all = append(all, row)
+		if f.keep(row, now) {
+			matching = append(matching, row)
+		}
+	}
+	shown := matching
+	// The default cut-off is for a screen. A script that reads -json gets every
+	// row, unless it asked for fewer.
+	if limit > 0 && (!a.asJSON || limitSet) && len(shown) > limit {
+		shown = shown[:limit]
+	}
+	if a.asJSON {
+		kept := make([]json.RawMessage, len(shown))
+		for i, r := range shown {
+			kept[i] = r.raw
+		}
+		out, err := json.Marshal(kept)
+		if err != nil {
+			return fmt.Errorf("encode output: %w", err)
+		}
+		return a.emit(json.RawMessage(out))
+	}
+	var out bytes.Buffer
+	a.renderOpportunities(&out, kind, shown, len(matching), len(all), malformed, now, short)
+	a.write(out.Bytes())
+	return nil
+}
+
+func (a *app) renderOpportunities(out *bytes.Buffer, kind string, shown []opportunityRow, matching, all, malformed int, now time.Time, short bool) {
+	order := "highest APR first"
+	if kind == kindSpread {
+		order = "highest net spread first"
+	}
+	fmt.Fprintf(out, "%s opportunities on %s, as of %s (%s; ages are as of then)\n", strings.ToUpper(kind[:1])+kind[1:], a.target, ts(now), order)
+	if malformed > 0 {
+		fmt.Fprintf(out, "%d row(s) without the %s data the API should hold were left out\n", malformed, kind)
+	}
+	switch {
+	case all == 0:
+		fmt.Fprintf(out, "none: the API holds no %s opportunity\n", kind)
+		return
+	case len(shown) == 0:
+		fmt.Fprintf(out, "none match the filters (%d in all)\n", all)
+		return
+	}
+	switch {
+	case short && kind == kindFunding:
+		renderFundingShort(out, shown, now)
+	case short:
+		renderSpreadShort(out, shown, now)
+	default:
+		for i, r := range shown {
+			if kind == kindFunding {
+				a.renderFundingBlock(out, i+1, r, now)
+			} else {
+				a.renderSpreadBlock(out, i+1, r, now)
+			}
+		}
+	}
+	if len(shown) < matching {
+		fmt.Fprintf(out, "showing %d of %d matching (%d in all): -limit 0 shows every row\n", len(shown), matching, all)
+	} else if matching < all {
+		fmt.Fprintf(out, "%d matching of %d in all\n", matching, all)
+	}
+}
+
+// pct prints a number that is already in percent.
+func pct(d decimal.Decimal) string { return d.Round(4).String() + "%" }
+
+// signedFractionPct prints a fraction as a percent with a plus for a gain.
+func signedFractionPct(d decimal.Decimal) string {
+	p := d.Mul(decimal.NewFromInt(100))
+	if p.IsPositive() {
+		return "+" + p.String() + "%"
+	}
+	return p.String() + "%"
+}
+
+func ageText(age time.Duration, ok bool) string {
+	if !ok {
+		return "?"
+	}
+	return spanText(age)
+}
+
+func quoteAgeText(q QuoteTimes, now time.Time) string {
+	age, ok := quoteAge(q, now)
+	return ageText(age, ok)
+}
+
+func sinceText(t, now time.Time) string {
+	if t.IsZero() || now.IsZero() {
+		return "?"
+	}
+	return spanText(max(0, now.Sub(t)))
+}
+
+func (r opportunityRow) computedText(now time.Time) string {
+	return sinceText(r.arb.UpdatedAt, now)
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9/:._+-]+$`)
+
+// shellWord makes a word of text from the API safe to paste into a shell.
+func shellWord(s string) string {
+	s = clean(s)
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func (a *app) openHint(symbol, long, short, extra string) string {
+	return a.command(fmt.Sprintf("positions open -symbol %s -long %s -short %s -size SIZE%s",
+		shellWord(symbol), shellWord(long), shellWord(short), extra))
+}
+
+func nextPaymentText(p NextPaymentInfo, now time.Time) string {
+	if p.At.IsZero() {
+		return "none scheduled"
+	}
+	who := fmt.Sprintf("on %s (%s)", clean(p.ExchangeID), clean(p.Side))
+	if p.ExchangeID == "both" {
+		who = "on both legs together"
+	}
+	when := ts(p.At)
+	if !now.IsZero() {
+		when += " (" + relTime(p.At, now) + ")"
+	}
+	return fmt.Sprintf("%s, %s: %s of the size", when, who, signedFractionPct(p.PaymentPct))
+}
+
+func (a *app) renderFundingBlock(out *bytes.Buffer, n int, r opportunityRow, now time.Time) {
+	f := r.arb.Funding
+	rec := ""
+	if f.Recommended {
+		rec = "  RECOMMENDED"
+	}
+	fmt.Fprintf(out, "\n%d. %s   long %s, short %s%s\n", n, clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID), rec)
+	fmt.Fprintf(out, "   APR %s, net APR after fees %s (round trip %s); net rate %s per 8h; open spread %s\n",
+		pct(f.APR), pct(f.Fees.NetAPRAfterFees), pct(f.Fees.RoundTripFeesPct), fractionPct(f.NetRate8h), pct(f.OpenSpread))
+	fmt.Fprintf(out, "   next payment %s\n", nextPaymentText(f.NextPayment, now))
+	tw := newTable(out)
+	tw.row("   LEG\tEXCHANGE\tBID\tASK\tMARK\tFUNDING RATE\tINTERVAL\tNEXT FUNDING\tTAKER FEE\tQUOTE AGE\tFUNDING AGE")
+	for _, leg := range []struct {
+		name string
+		l    ArbitrageLeg
+	}{{"long", f.Long}, {"short", f.Short}} {
+		l := leg.l
+		tw.row("   %s\t%s\t%s\t%s\t%s\t%s\t%dh\t%s\t%s\t%s\t%s", leg.name, clean(l.ExchangeID), dec(l.Bid), dec(l.Ask), dec(l.MarkPrice),
+			fractionPct(l.FundingRate), l.IntervalHours, ts(l.NextFundingAt), pct(l.TakerFeePct), quoteAgeText(l.Quote, now), sinceText(l.FundingFetchedAt, now))
+	}
+	tw.flush()
+	fmt.Fprintf(out, "   computed %s ago\n", r.computedText(now))
+	fmt.Fprintf(out, "   open: %s\n", a.openHint(r.arb.Symbol, f.Long.ExchangeID, f.Short.ExchangeID, ""))
+}
+
+func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now time.Time) {
+	s := r.arb.Spread
+	fmt.Fprintf(out, "\n%d. %s   buy (long) %s, sell (short) %s\n", n, clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID))
+	fmt.Fprintf(out, "   spread %s, round-trip fees %s, net spread %s\n", pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct))
+	tw := newTable(out)
+	tw.row("   SIDE\tEXCHANGE\tPRICE\tQUOTE AGE")
+	tw.row("   buy\t%s\task %s\t%s", clean(s.BuyExchangeID), dec(s.BuyAsk), quoteAgeText(s.BuyQuote, now))
+	tw.row("   sell\t%s\tbid %s\t%s", clean(s.SellExchangeID), dec(s.SellBid), quoteAgeText(s.SellQuote, now))
+	tw.flush()
+	fmt.Fprintf(out, "   computed %s ago\n", r.computedText(now))
+	fmt.Fprintf(out, "   open: %s\n", a.openHint(r.arb.Symbol, s.BuyExchangeID, s.SellExchangeID, " -target-spread TARGET -stop-loss-spread STOP"))
+}
+
+func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
+	tw := newTable(out)
+	tw.row("SYMBOL\tLONG\tSHORT\tAPR\tNET APR\tNET RATE 8H\tOPEN SPREAD\tNEXT PAYMENT\tQUOTE AGE\tREC")
+	for _, r := range rows {
+		f := r.arb.Funding
+		age, ok := r.oldestQuoteAge(now)
+		next := "-"
+		if !f.NextPayment.At.IsZero() {
+			next = ts(f.NextPayment.At)
+		}
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
+			pct(f.APR), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), next, ageText(age, ok), yesNo(f.Recommended))
+	}
+	tw.flush()
+}
+
+func renderSpreadShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
+	tw := newTable(out)
+	tw.row("SYMBOL\tBUY (LONG)\tSELL (SHORT)\tBUY ASK\tSELL BID\tSPREAD\tFEES\tNET SPREAD\tQUOTE AGE")
+	for _, r := range rows {
+		s := r.arb.Spread
+		age, ok := r.oldestQuoteAge(now)
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID),
+			dec(s.BuyAsk), dec(s.SellBid), pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct), ageText(age, ok))
+	}
+	tw.flush()
+}

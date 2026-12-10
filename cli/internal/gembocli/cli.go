@@ -27,10 +27,16 @@ Usage:
   gembo [-api NAME|URL] [-json] [-timeout 30s] <command> [flags] [arguments]
 
 Commands:
+  credentials list      the exchange accounts stored for you
+  credentials add       store an exchange API key (-exchange, -title; secrets asked for, never a flag)
+  balances              what each account holds, and how old each reading is (-exchange, -all)
+  opportunities funding funding-rate opportunities (-exchange, -symbol, -min-net-apr, -max-age, -limit)
+  opportunities spread  price-spread opportunities (-exchange, -symbol, -min-net-spread, -max-age, -limit)
   positions preflight   check an open against both venues' limits; sends nothing
   positions open        preflight, ask, then create a position for position-manager to open
   positions list        list positions (-status, -symbol)
   positions show ID     one position and its orders
+  positions funding ID  each funding payment of a position, with the sums
   positions close ID    ask position-manager to close a position
   positions wait ID     wait until a position is closed, or open (-for, -timeout)
   pnl show ID           one position's net P&L: price, funding and fees, per leg (-fills)
@@ -253,6 +259,12 @@ func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, error) {
 func (a *app) dispatch(ctx context.Context, args []string) error {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
+	case "opportunities":
+		return a.opportunities(ctx, rest)
+	case "credentials":
+		return a.credentials(ctx, rest)
+	case "balances":
+		return a.balances(ctx, rest)
 	case "positions":
 		return a.positions(ctx, rest)
 	case "pnl":

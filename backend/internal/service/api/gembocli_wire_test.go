@@ -46,6 +46,18 @@ var wireTypes = map[string]reflect.Type{
 	"EquitySnapshot":         reflect.TypeFor[domain.EquitySnapshot](),
 	"AccountReconciliation":  reflect.TypeFor[domain.AccountReconciliation](),
 	"LedgerReconciliation":   reflect.TypeFor[domain.LedgerReconciliation](),
+	// The credentials route serves a view of its own, which never holds a secret.
+	"Credential":          reflect.TypeFor[exchangeCredentialView](),
+	"Balance":             reflect.TypeFor[domain.Balance](),
+	"FundingPayment":      reflect.TypeFor[domain.FundingPayment](),
+	"QuoteTimes":          reflect.TypeFor[domain.QuoteTimes](),
+	"ArbitrageLeg":        reflect.TypeFor[domain.ArbitrageLeg](),
+	"ArbitrageFees":       reflect.TypeFor[domain.ArbitrageFees](),
+	"NextPaymentInfo":     reflect.TypeFor[domain.NextPaymentInfo](),
+	"FundingArbitrage":    reflect.TypeFor[domain.FundingArbitrage](),
+	"SpreadArbitrageFees": reflect.TypeFor[domain.SpreadArbitrageFees](),
+	"SpreadArbitrage":     reflect.TypeFor[domain.SpreadArbitrage](),
+	"Arbitrage":           reflect.TypeFor[domain.Arbitrage](),
 }
 
 // wireConstants pairs each constant of wire.go with the value the backend writes.
@@ -62,6 +74,7 @@ var wireConstants = map[string]string{
 	"SizeTypePrice":               string(domain.SizeTypePrice),
 	"SizeTypeQuantity":            string(domain.SizeTypeQuantity),
 	"StopReasonNone":              string(domain.StopReasonNone),
+	"ArbitrageTypeFunding":        string(domain.ArbitrageTypeFunding),
 	"ArbitrageTypeSpread":         string(domain.ArbitrageTypeSpread),
 	"ReconcileMatches":            string(domain.ReconcileMatches),
 	"ReconcileDiffers":            string(domain.ReconcileDiffers),
