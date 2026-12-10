@@ -26,6 +26,17 @@ import (
 // command line reads it.
 const CloseNotSentNote = "close not sent: "
 
+// The error message position-manager leaves on a position when a size change or
+// a margin transfer does not go through: what was asked for, then
+// ChangeFailedNote or ChangeNotSentNote (the order guard refused it), then why.
+const (
+	SizeChangeNote     = "size %s of %s"                       // the action and the base quantity
+	MarginTransferNote = "margin transfer of %s on the %s leg" // the amount and the leg
+
+	ChangeFailedNote  = " failed: "
+	ChangeNotSentNote = " not sent: "
+)
+
 // PositionStatus is the lifecycle state of a position.
 type PositionStatus string
 
@@ -113,6 +124,12 @@ type Position struct {
 	TotalFundingPnL       decimal.Decimal `json:"total_funding_pnl"`
 	LongLiquidationPrice  decimal.Decimal `json:"long_liquidation_price"`
 	ShortLiquidationPrice decimal.Decimal `json:"short_liquidation_price"`
+	// Collateral is the margin allocated to a leg, in USDT, and the margin ratio
+	// its maintenance margin over that: near 1 is near liquidation.
+	LongCollateral   decimal.Decimal `json:"long_collateral"`
+	LongMarginRatio  decimal.Decimal `json:"long_margin_ratio"`
+	ShortCollateral  decimal.Decimal `json:"short_collateral"`
+	ShortMarginRatio decimal.Decimal `json:"short_margin_ratio"`
 
 	CloseReason  CloseReason `json:"close_reason,omitempty"`
 	ErrorMessage string      `json:"error_message,omitempty"`

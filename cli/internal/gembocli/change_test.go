@@ -1,0 +1,406 @@
+package gembocli
+
+// Tests of positions increase, reduce, add-margin and delete.
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+)
+
+// holding is an open position with long and short base quantities on its legs.
+func holding(long, short string) Position {
+	p := at(PositionStatusOpen)
+	p.LongFilledBaseQty, p.ShortFilledBaseQty = decimalOf(long), decimalOf(short)
+	p.LongCollateral, p.LongMarginRatio, p.LongLiquidationPrice = decimalOf("50"), decimalOf("0.08"), decimalOf("41000")
+	p.ShortCollateral = decimalOf("70")
+	return p
+}
+
+func saying(p Position, message string) Position {
+	p.ErrorMessage = message
+	return p
+}
+
+// changeAPI is a fake API in which pos-a is read as each of seen in turn: the
+// first read is the one before the question, and the rest are -wait's. A change
+// is accepted and answered with the first.
+func changeAPI(t *testing.T, seen ...Position) *fakeAPI {
+	t.Helper()
+	f := newFakeAPI(t)
+	readings(f, "pos-a", seen...)
+	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
+	f.onData("POST /v1/positions/pos-a/size", http.StatusAccepted, seen[0])
+	f.onData("POST /v1/positions/pos-a/margin", http.StatusAccepted, seen[0])
+	f.on("DELETE /v1/positions/pos-a", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return f
+}
+
+// ---- increase and reduce ----
+
+func TestResizeAsksFirst(t *testing.T) {
+	for _, action := range []string{"increase", "reduce"} {
+		f := changeAPI(t, holding("0.5", "0.5"))
+		r := f.run("n\n", "positions", action, "pos-a", "0.011")
+		wantCode(t, r, 1)
+		mustContain(t, "stderr", r.stderr, f.srv.URL, "pos-a", "BTC/USDT:USDT", "by 0.011 on each leg", "Order guard: mode live", "not confirmed")
+		nothingChanged(t, f)
+	}
+}
+
+func TestResizeAsksForTheChangeAndClaimsNoMore(t *testing.T) {
+	for _, action := range []string{"increase", "reduce"} {
+		f := changeAPI(t, holding("0.5", "0.5"))
+		r := f.run("y\n", "positions", action, "pos-a", "0.0110")
+		wantCode(t, r, 0)
+		wantExactBody(t, oneChange(t, f, "POST", "/v1/positions/pos-a/size"), map[string]any{"action": action, "delta_base_qty": "0.011"})
+		mustContain(t, "stdout", r.stdout, "Asked position-manager to "+action+" position pos-a by 0.011", "Nothing has changed yet", "positions show pos-a")
+	}
+}
+
+func TestResizeRefusesAWrongCommandLineBeforeAnythingIsSent(t *testing.T) {
+	f := changeAPI(t, holding("0.5", "0.5"))
+	for _, args := range [][]string{
+		{"increase"},
+		{"increase", "pos-a"},
+		{"increase", "pos-a", "0"},
+		{"increase", "pos-a", "lots"},
+		{"increase", "pos-a", "1", "2"},
+		{"reduce", "pos-a", "-1"},
+		{"reduce", "-wait", "-1s", "pos-a", "1"},
+		{"reduce", "-no-such-flag", "pos-a", "1"},
+	} {
+		if r := f.run("y\n", append([]string{"positions"}, args...)...); r.code != 2 {
+			t.Errorf("positions %v: exit %d, want 2\n%s", args, r.code, r.stderr)
+		}
+	}
+	wantCode(t, f.run("", "-json", "positions", "increase", "pos-a", "1"), 2)
+	if got := f.asked(); len(got) != 0 {
+		t.Errorf("sent %+v, want nothing", got)
+	}
+}
+
+func TestResizePrintsEachRefusalOfTheAPIInFull(t *testing.T) {
+	for name, tt := range map[string]struct {
+		status        int
+		code, message string
+		details       []ErrorDetail
+		want          []string
+	}{
+		"a venue's limits": {400, "order_size_rejected", "order size rejected, no order was sent", []ErrorDetail{
+			{Code: "min_contracts", Message: "below the minimum amount", Exchange: "bybit"},
+			{Code: "amount_step", Message: "not a whole number of steps", Exchange: "okx"},
+		}, []string{"[min_contracts] below the minimum amount (bybit)", "[amount_step] not a whole number of steps (okx)"}},
+		"more than is held":                {400, "reduce_exceeds_position", "delta_base_qty exceeds current open base quantity", nil, nil},
+		"not open":                         {409, "invalid_status", "position must be 'open' or 'partially_open' to adjust size, current: closing", nil, nil},
+		"position-manager is not there":    {503, "position_manager_unavailable", "position-manager is not listening", nil, nil},
+		"the position is not the caller's": {404, "not_found", "position not found", nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := changeAPI(t, holding("0.5", "0.5"))
+			f.on("POST /v1/positions/pos-a/size", func(w http.ResponseWriter, _ *http.Request) {
+				fail(w, tt.status, tt.code, tt.message, tt.details...)
+			})
+			// With -wait too: a refused change is not waited for.
+			r := f.run("", "positions", "reduce", "-yes", "-wait", "1m", "pos-a", "0.011")
+			wantCode(t, r, 1)
+			mustContain(t, "stderr", r.stderr, append([]string{tt.code, tt.message}, tt.want...)...)
+			mustNotContain(t, "stdout", r.stdout, "Asked")
+			if n := reads(f); n != 1 {
+				t.Errorf("position read %d times, want only the one before", n)
+			}
+		})
+	}
+}
+
+func TestResizeWaitFollowsUntilBothLegsHaveMoved(t *testing.T) {
+	fastPolls(t)
+	for action, after := range map[string][2]string{"increase": {"0.511", "0.511"}, "reduce": {"0.489", "0.489"}} {
+		before := holding("0.5", "0.5")
+		// One leg first: that is not done.
+		f := changeAPI(t, before, before, holding(after[0], "0.5"), holding(after[0], after[1]))
+		r := f.run("", "positions", action, "-yes", "pos-a", "0.011", "-wait", "1m")
+		wantCode(t, r, 0)
+		mustContain(t, "stdout", r.stdout, "Position pos-a "+action+"d by 0.011 on each leg, on "+f.srv.URL, "long 0.5 -> "+after[0], "short 0.5 -> "+after[1])
+		if n := reads(f); n != 4 {
+			t.Errorf("%s: position read %d times, want 4", action, n)
+		}
+	}
+}
+
+func TestResizeWaitExitsOneWhenTheChangeFailsAfterTheAccept(t *testing.T) {
+	fastPolls(t)
+	before := holding("0.5", "0.5")
+	for name, tt := range map[string]struct {
+		after Position
+		want  string
+	}{
+		"a leg refused, the other put back": {holding("0.5", "0.5"),
+			"size increase of 0.011 failed: short leg: insufficient balance; the long leg was put back"},
+		"the legs are left unequal": {holding("0.511", "0.5"),
+			"size increase of 0.011 failed: short leg: rejected; the legs are unequal, the long leg was not put back: rejected"},
+		"the order guard refused": {holding("0.5", "0.5"),
+			"size increase of 0.011 not sent: order guard refused (kill_switch): halted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := changeAPI(t, before, before, saying(tt.after, tt.want))
+			r := f.run("", "positions", "increase", "-yes", "-wait", "1m", "pos-a", "0.011")
+			wantCode(t, r, 1)
+			mustContain(t, "stdout", r.stdout, "On "+f.srv.URL, "was not seen to increase by 0.011: the change failed", "error: "+tt.want,
+				"long 0.5 -> "+tt.after.LongFilledBaseQty.String(), "positions show pos-a")
+		})
+	}
+}
+
+func TestResizeWaitExitsOneWhenTheTimeIsUp(t *testing.T) {
+	fastPolls(t)
+	f := changeAPI(t, holding("0.5", "0.5"))
+	r := f.run("", "positions", "increase", "-yes", "-wait", "30ms", "pos-a", "0.011")
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout, "was not seen to increase", "its legs have not both moved after 30ms")
+}
+
+func TestResizeWaitOnAPositionThatEndsFails(t *testing.T) {
+	fastPolls(t)
+	closed := holding("0.5", "0.5")
+	closed.Status = PositionStatusClosed
+	f := changeAPI(t, holding("0.5", "0.5"), closed)
+	r := f.run("", "positions", "reduce", "-yes", "-wait", "1m", "pos-a", "0.011")
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout, "the position is closed")
+}
+
+// A message left by an earlier request is not the failure of this one.
+func TestResizeWaitDoesNotTakeAnEarlierFailureForItsOwn(t *testing.T) {
+	fastPolls(t)
+	old := "size increase of 0.011 failed: short leg: insufficient balance"
+	before := saying(holding("0.5", "0.5"), old)
+	f := changeAPI(t, before, before, before, holding("0.511", "0.511"))
+	wantCode(t, f.run("", "positions", "increase", "-yes", "-wait", "1m", "pos-a", "0.011"), 0)
+
+	// And when nothing happens, it is printed as what was there before.
+	f = changeAPI(t, before)
+	r := f.run("", "positions", "increase", "-yes", "-wait", "30ms", "pos-a", "0.011")
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout, "it said this before this was asked", old)
+
+	// A message about another change is not this one's either.
+	f = changeAPI(t, holding("0.5", "0.5"), saying(holding("0.5", "0.5"), "size increase of 0.5 failed: x"), holding("0.511", "0.511"))
+	wantCode(t, f.run("", "positions", "increase", "-yes", "-wait", "1m", "pos-a", "0.011"), 0)
+}
+
+func TestResizeWaitJSONIsThePositionAsLastRead(t *testing.T) {
+	fastPolls(t)
+	message := "size reduce of 0.011 failed: long leg: rejected"
+	f := changeAPI(t, holding("0.5", "0.5"), saying(holding("0.5", "0.5"), message))
+	r := f.run("", "-json", "positions", "reduce", "-yes", "-wait", "1m", "pos-a", "0.011")
+	wantCode(t, r, 1)
+	var p Position
+	if err := json.Unmarshal([]byte(r.stdout), &p); err != nil || p.ErrorMessage != message {
+		t.Errorf("stdout is not the position: %v\n%s", err, r.stdout)
+	}
+	mustContain(t, "stderr", r.stderr, "the change failed", message)
+}
+
+// The kill switch and a missing cap hold back an increase and not a reduction;
+// the mode holds both. The request is still made, and position-manager records
+// what it did with it.
+func TestResizeSaysWhenTheOrderGuardWillRefuse(t *testing.T) {
+	missingCaps := guardData("live", false)
+	missingCaps["missing_caps"] = []string{"max_leverage"}
+	for name, tt := range map[string]struct {
+		guard  map[string]any
+		action string
+		code   int
+		want   string
+	}{
+		"mode off, reducing":          {guardData("off", false), "reduce", 1, "the order guard mode is off"},
+		"dry run, increasing":         {guardData("dry_run", false), "increase", 1, "the order guard mode is dry_run"},
+		"kill switch, increasing":     {guardData("live", true), "increase", 1, "the kill switch is ON"},
+		"kill switch, reducing":       {guardData("live", true), "reduce", 0, "kill switch ON"},
+		"a cap unset, increasing":     {missingCaps, "increase", 1, "caps are not set (max_leverage)"},
+		"a cap unset, reducing":       {missingCaps, "reduce", 0, "mode live"},
+		"everything allows, reducing": {guardData("live", false), "reduce", 0, "mode live"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := changeAPI(t, holding("0.5", "0.5"))
+			f.onData("GET /v1/order-guard", http.StatusOK, tt.guard)
+			r := f.run("y\n", "positions", tt.action, "pos-a", "0.011")
+			wantCode(t, r, tt.code)
+			mustContain(t, "stderr", r.stderr, tt.want)
+			if tt.code == 1 {
+				mustContain(t, "stderr", r.stderr, "the size will not change")
+			}
+			oneChange(t, f, "POST", "/v1/positions/pos-a/size")
+		})
+	}
+}
+
+// ---- add-margin ----
+
+func collateral(long string) Position {
+	p := holding("0.5", "0.5")
+	p.LongCollateral = decimalOf(long)
+	return p
+}
+
+func TestAddMarginAsksFirstWithTheLegAsItIs(t *testing.T) {
+	f := changeAPI(t, holding("0.5", "0.5"))
+	r := f.run("n\n", "positions", "add-margin", "pos-a", "-leg", "long", "10")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "long leg of position pos-a, on bybit", "collateral 50", "margin ratio 0.08",
+		"liquidation price 41000", "Add 10 USDT", f.srv.URL, "not confirmed")
+	nothingChanged(t, f)
+}
+
+func TestAddMarginSendsTheAmountAndClaimsNoMore(t *testing.T) {
+	for name, args := range map[string][]string{
+		"flags first":        {"-leg", "short", "-yes", "pos-a", "12.5"},
+		"flags after the ID": {"pos-a", "-leg", "short", "12.5", "-yes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := changeAPI(t, holding("0.5", "0.5"))
+			r := f.run("", append([]string{"positions", "add-margin"}, args...)...)
+			wantCode(t, r, 0)
+			wantExactBody(t, oneChange(t, f, "POST", "/v1/positions/pos-a/margin"), map[string]any{"leg": "short", "amount": "12.5"})
+			mustContain(t, "stdout", r.stdout, "Asked position-manager to add 12.5 USDT", "the short leg (okx)", "It is not added yet")
+		})
+	}
+}
+
+func TestAddMarginOfNothingOrLessSendsNothing(t *testing.T) {
+	f := changeAPI(t, holding("0.5", "0.5"))
+	for _, args := range [][]string{
+		{"-leg", "long", "pos-a", "0"},
+		{"-leg", "long", "pos-a", "-5"},
+		{"pos-a", "-leg", "long", "-0.5"},
+		{"-leg", "long", "pos-a", "ten"},
+		{"-leg", "long", "pos-a"},
+		{"pos-a", "10"},
+		{"-leg", "both", "pos-a", "10"},
+		{"-leg", "long", "-wait", "-1s", "pos-a", "10"},
+	} {
+		r := f.run("y\n", append([]string{"positions", "add-margin", "-yes"}, args...)...)
+		if r.code != 2 {
+			t.Errorf("add-margin %v: exit %d, want 2\n%s", args, r.code, r.stderr)
+		}
+	}
+	if got := f.asked(); len(got) != 0 {
+		t.Errorf("sent %+v, want nothing", got)
+	}
+	r := f.run("", "positions", "add-margin", "-leg", "long", "pos-a", "-5")
+	mustContain(t, "stderr", r.stderr, "margin can only be added")
+}
+
+func TestAddMarginWaitExitsOneWhenTheTransferFails(t *testing.T) {
+	fastPolls(t)
+	for _, message := range []string{
+		"margin transfer of 10 on the long leg failed: insufficient balance",
+		"margin transfer of 10 on the long leg not sent: order guard refused (mode_off): the order guard mode is off",
+	} {
+		f := changeAPI(t, collateral("50"), collateral("50"), saying(collateral("50"), message))
+		r := f.run("", "positions", "add-margin", "-leg", "long", "-yes", "-wait", "1m", "pos-a", "10")
+		wantCode(t, r, 1)
+		mustContain(t, "stdout", r.stdout, "On "+f.srv.URL, "was not seen to reach", "the transfer failed", "error: "+message)
+		mustNotContain(t, "stdout", r.stdout, "check the venue")
+	}
+}
+
+func TestAddMarginWaitSeesTheCollateralRise(t *testing.T) {
+	fastPolls(t)
+	// A move of the price is not the transfer; most of the amount is.
+	f := changeAPI(t, collateral("50"), collateral("50.4"), collateral("47"), collateral("59.7"))
+	r := f.run("", "positions", "add-margin", "-leg", "long", "-yes", "-wait", "1m", "pos-a", "10")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Margin added to the long leg (bybit) of position pos-a on "+f.srv.URL, "collateral 50 -> 59.7")
+	if n := reads(f); n != 4 {
+		t.Errorf("position read %d times, want 4", n)
+	}
+}
+
+func TestAddMarginWaitThatSeesNeitherSaysSo(t *testing.T) {
+	fastPolls(t)
+	for name, tt := range map[string]struct {
+		seen []Position
+		want []string
+	}{
+		"nothing moved":                {[]Position{collateral("50"), collateral("50.4")}, []string{"collateral 50 -> 50.4"}},
+		"no reading to compare with":   {[]Position{collateral("0"), collateral("60")}, []string{"no collateral reading", "collateral - -> 60"}},
+		"the other leg's rose instead": {[]Position{collateral("50")}, []string{"collateral 50 -> 50"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := changeAPI(t, tt.seen...)
+			r := f.run("", "positions", "add-margin", "-leg", "long", "-yes", "-wait", "30ms", "pos-a", "10")
+			wantCode(t, r, 1)
+			mustContain(t, "stdout", r.stdout, append(tt.want, "the venue has not reported it after 30ms", "check the venue before you add again")...)
+		})
+	}
+}
+
+func TestAddMarginSaysWhenTheModeSendsNothing(t *testing.T) {
+	f := changeAPI(t, holding("0.5", "0.5"))
+	f.onData("GET /v1/order-guard", http.StatusOK, guardData("off", false))
+	r := f.run("", "positions", "add-margin", "-leg", "long", "-yes", "pos-a", "10")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "the order guard mode is off", "no margin will be added")
+
+	// The kill switch does not hold margin back.
+	f = changeAPI(t, holding("0.5", "0.5"))
+	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", true))
+	wantCode(t, f.run("", "positions", "add-margin", "-leg", "long", "-yes", "pos-a", "10"), 0)
+}
+
+func TestShowPrintsTheMarginOfEachLeg(t *testing.T) {
+	f := changeAPI(t, holding("0.5", "0.5"))
+	f.onData("GET /v1/positions/pos-a/orders", http.StatusOK, []ExchangeOrder{})
+	r := f.run("", "positions", "show", "pos-a")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "long collateral 50, ratio 0.08; short collateral 70, ratio -")
+}
+
+// ---- delete ----
+
+func TestDeleteRemovesAPendingPosition(t *testing.T) {
+	f := changeAPI(t, at(PositionStatusPending))
+	r := f.run("y\n", "positions", "delete", "pos-a")
+	wantCode(t, r, 0)
+	oneChange(t, f, "DELETE", "/v1/positions/pos-a")
+	mustContain(t, "stderr", r.stderr, "sends no order and closes nothing", "Delete position pos-a", "pending", f.srv.URL)
+	mustContain(t, "stdout", r.stdout, "Deleted position pos-a", f.srv.URL)
+
+	f = changeAPI(t, at(PositionStatusPending))
+	r = f.run("", "-json", "positions", "delete", "pos-a", "-yes")
+	wantCode(t, r, 0)
+	var got map[string]any
+	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil || got["position_id"] != "pos-a" || got["deleted"] != true {
+		t.Errorf("stdout = %s (%v)", r.stdout, err)
+	}
+}
+
+func TestDeleteWithoutAYesSendsNothing(t *testing.T) {
+	for _, answer := range []string{"n\n", ""} {
+		f := changeAPI(t, at(PositionStatusPending))
+		wantCode(t, f.run(answer, "positions", "delete", "pos-a"), 1)
+		nothingChanged(t, f)
+	}
+	f := changeAPI(t, at(PositionStatusPending))
+	wantCode(t, f.run("", "-json", "positions", "delete", "pos-a"), 2)
+	wantCode(t, f.run("", "positions", "delete"), 2)
+	nothingChanged(t, f)
+}
+
+func TestDeleteOfAPositionThatIsNotPendingFails(t *testing.T) {
+	for _, status := range []PositionStatus{PositionStatusOpening, PositionStatusOpen, PositionStatusClosed, PositionStatusFailed} {
+		f := changeAPI(t, at(status))
+		message := "only pending positions can be deleted, current: " + string(status)
+		f.on("DELETE /v1/positions/pos-a", func(w http.ResponseWriter, _ *http.Request) {
+			fail(w, http.StatusConflict, "invalid_status", message)
+		})
+		r := f.run("", "positions", "delete", "-yes", "pos-a")
+		wantCode(t, r, 1)
+		mustContain(t, "stderr", r.stderr, "invalid_status", message)
+		mustNotContain(t, "stdout", r.stdout, "Deleted")
+	}
+}

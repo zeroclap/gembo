@@ -1,8 +1,8 @@
 package gembocli
 
-// A close or an open is a request that position-manager carries out. This is how
-// a script, or an operator after flatten, learns that it has, or that it will
-// not. It only reads.
+// A close, an open, a size change or a margin transfer is a request that
+// position-manager carries out. This is how a script, or an operator after
+// flatten, learns that it has, or that it will not. It only reads.
 
 import (
 	"context"
@@ -34,6 +34,17 @@ type waited struct {
 	err     error           // why the last read failed, nil if it did not
 	reached bool
 	why     string // why it was not reached
+	// pending says what has not happened yet, when the status does not.
+	pending string
+}
+
+// judge says of a position just read whether what is waited for has happened, or
+// why it will not by itself. Neither means that it may yet.
+type judge func(w *waited) (reached bool, why string)
+
+// untilStatus waits for a position to have a status.
+func untilStatus(want PositionStatus) judge {
+	return func(w *waited) (bool, string) { return w.settle(want) }
 }
 
 // settle judges a reading: whether it has the wanted status, or why it will not
@@ -70,13 +81,13 @@ func (w *waited) settle(want PositionStatus) (reached bool, why string) {
 
 // look reads a position once and reports whether there is nothing left to wait
 // for. A read that fails is tried again, unless the API refuses to serve it.
-func (a *app) look(ctx context.Context, w *waited, want PositionStatus) bool {
+func (a *app) look(ctx context.Context, w *waited, done judge) bool {
 	raw, err := a.call(ctx, http.MethodGet, positionPath(w.id, ""), nil, nil)
 	if err == nil {
 		var p Position
 		if err = json.Unmarshal(raw, &p); err == nil {
 			w.raw, w.p, w.err = raw, p, nil
-			w.reached, w.why = w.settle(want)
+			w.reached, w.why = done(w)
 			return w.reached || w.why != ""
 		}
 		err = fmt.Errorf("read position: %w", err)
@@ -93,10 +104,10 @@ func (a *app) look(ctx context.Context, w *waited, want PositionStatus) bool {
 	return false
 }
 
-// await reads the positions until each has the wanted status or will not get it,
-// for at most timeout. What it found is on each of them. It fails only when it
-// cannot sign in.
-func (a *app) await(ctx context.Context, want PositionStatus, timeout time.Duration, positions []*waited) error {
+// await reads the positions until each is where done wants it or will not get
+// there, for at most timeout. What it found is on each of them. It fails only
+// when it cannot sign in.
+func (a *app) await(ctx context.Context, done judge, timeout time.Duration, positions []*waited) error {
 	// Signed in first, so that a missing or ended sign-in is not retried until timeout.
 	if _, err := a.api(); err != nil {
 		return err
@@ -105,7 +116,7 @@ func (a *app) await(ctx context.Context, want PositionStatus, timeout time.Durat
 	defer cancel()
 	left := slices.Clone(positions)
 	for {
-		left = slices.DeleteFunc(left, func(w *waited) bool { return a.look(limited, w, want) })
+		left = slices.DeleteFunc(left, func(w *waited) bool { return a.look(limited, w, done) })
 		if len(left) == 0 {
 			return nil
 		}
@@ -126,6 +137,8 @@ func (w *waited) unfinished(ctx context.Context, timeout time.Duration) string {
 	switch {
 	case ctx.Err() != nil:
 		why = "stopped waiting"
+	case w.raw != nil && w.pending != "":
+		why = fmt.Sprintf("%s after %s", w.pending, timeout)
 	case w.raw != nil:
 		why = fmt.Sprintf("still %s after %s", w.p.Status, timeout)
 	default:
@@ -171,7 +184,7 @@ func (a *app) wait(ctx context.Context, args []string) error {
 	}
 
 	w := &waited{id: id}
-	if err := a.await(ctx, status, timeout, []*waited{w}); err != nil {
+	if err := a.await(ctx, untilStatus(status), timeout, []*waited{w}); err != nil {
 		return err
 	}
 	if w.raw == nil {

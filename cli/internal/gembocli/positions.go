@@ -23,6 +23,11 @@ const positionsUsage = `Usage:
   gembo positions funding ID          each funding payment of a position, with the sums
   gembo positions close ID            ask position-manager to close a position
   gembo positions wait ID             wait until a position is closed, or open
+  gembo positions increase ID QTY     ask for both legs to grow by QTY, in the base asset
+  gembo positions reduce ID QTY       ask for both legs to shrink by QTY
+  gembo positions add-margin -leg long|short ID AMOUNT
+                                      ask for isolated margin, in USDT, to be added to a leg
+  gembo positions delete ID           remove a pending position, one that never opened
 `
 
 func (a *app) positions(ctx context.Context, args []string) error {
@@ -45,6 +50,12 @@ func (a *app) positions(ctx context.Context, args []string) error {
 		return a.closePosition(ctx, rest)
 	case "wait":
 		return a.wait(ctx, rest)
+	case sizeIncrease, sizeReduce:
+		return a.resize(ctx, sub, rest)
+	case "add-margin":
+		return a.addMargin(ctx, rest)
+	case "delete":
+		return a.deletePosition(ctx, rest)
 	}
 	return usagef("unknown positions subcommand %q\n\n%s", sub, positionsUsage)
 }
@@ -589,7 +600,7 @@ func renderPositions(out *bytes.Buffer, ps []Position, now time.Time) {
 	tw.flush()
 }
 
-// oneID reads the position ID argument of show, close and wait.
+// oneID reads the position ID argument of a command that takes only that.
 func oneID(command string, rest []string) (string, error) {
 	if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
 		return "", usagef("%s takes one position ID", command)
@@ -677,6 +688,11 @@ func renderPosition(out *bytes.Buffer, p Position, orders []ExchangeOrder, now t
 	} {
 		fmt.Fprintf(out, "  %-11s %s, credential %s: filled %s base at %s, mark %s, exit %s, unrealized P&L %s, liquidation %s\n",
 			leg.name, clean(leg.exchange), clean(leg.cred), dec(leg.qty), dec(leg.entry), dec(leg.mark), dec(leg.exit), dec(leg.upnl), dec(leg.liq))
+	}
+	// As the venues last reported it; nothing yet for a position never read.
+	if !p.LongCollateral.IsZero() || !p.ShortCollateral.IsZero() {
+		fmt.Fprintf(out, "  margin      long collateral %s, ratio %s; short collateral %s, ratio %s\n",
+			dec(p.LongCollateral), dec(p.LongMarginRatio), dec(p.ShortCollateral), dec(p.ShortMarginRatio))
 	}
 	fmt.Fprintf(out, "  funding     %s (total paid and received as the venues report it; not net of fees)\n", dec(p.TotalFundingPnL))
 	fmt.Fprintf(out, "  fees        long %s + %s, short %s + %s (entry + close, as the orders report them)\n",

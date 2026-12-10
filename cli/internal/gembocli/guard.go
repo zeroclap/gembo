@@ -67,16 +67,27 @@ const (
 // when that cannot be told, which it says on stderr: reading the guard never
 // stands between an operator and a close.
 func (a *app) closeHeldBack(ctx context.Context) string {
+	return a.heldByMode(ctx, "a close")
+}
+
+// heldByMode is closeHeldBack for anything only the mode holds back, which what
+// names.
+func (a *app) heldByMode(ctx context.Context, what string) string {
 	g, _, err := a.readGuard(ctx)
 	switch {
 	case err != nil:
-		a.eprintf("gembo: warning: the order guard could not be read (%s), so whether a close is sent is unknown\n", clean(err.Error()))
+		a.eprintf("gembo: warning: the order guard could not be read (%s), so whether %s is sent is unknown\n", clean(err.Error()), what)
 	case g.Settings == nil:
-		a.eprintln("gembo: warning: position-manager has not published its order guard settings, so whether a close is sent is unknown")
+		a.eprintf("gembo: warning: position-manager has not published its order guard settings, so whether %s is sent is unknown\n", what)
 	case g.Settings.Mode != modeLive:
-		return fmt.Sprintf("the order guard mode is %s, so nothing will be sent to a venue", clean(g.Settings.Mode))
+		return modeHolds(g.Settings.Mode)
 	}
 	return ""
+}
+
+// modeHolds says that a guard mode other than live sends nothing.
+func modeHolds(mode string) string {
+	return fmt.Sprintf("the order guard mode is %s, so nothing will be sent to a venue", clean(mode))
 }
 
 func (a *app) readGuard(ctx context.Context) (guardState, json.RawMessage, error) {
@@ -425,7 +436,7 @@ func (a *app) awaitCloses(ctx context.Context, timeout time.Duration, results []
 		return 0, nil
 	}
 	a.eprintf("Waiting up to %s for %d close(s)...\n", timeout, len(positions))
-	if err := a.await(ctx, PositionStatusClosed, timeout, positions); err != nil {
+	if err := a.await(ctx, untilStatus(PositionStatusClosed), timeout, positions); err != nil {
 		return 0, err
 	}
 	stillClosing := 0

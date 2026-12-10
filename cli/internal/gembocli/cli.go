@@ -29,6 +29,8 @@ Usage:
 Commands:
   credentials list      the exchange accounts stored for you
   credentials add       store an exchange API key (-exchange, -title; secrets asked for, never a flag)
+  credentials update ID change a stored account's title, default flag or key (-title, -default, -new-key)
+  credentials remove ID forget a stored account and its key
   balances              what each account holds, and how old each reading is (-exchange, -all, -watch)
   exchanges             the exchanges the API serves market data for
   markets EXCHANGE      its contracts, or one: contract size, order limits, trading status
@@ -46,6 +48,13 @@ Commands:
   positions funding ID  each funding payment of a position, with the sums
   positions close ID    ask position-manager to close a position
   positions wait ID     wait until a position is closed, or open (-for, -timeout)
+  positions increase ID QTY
+                        ask for both legs to grow by QTY, in the base asset (-wait)
+  positions reduce ID QTY
+                        ask for both legs to shrink by QTY (-wait)
+  positions add-margin -leg long|short ID AMOUNT
+                        ask for isolated margin, in USDT, to be added to a leg (-wait)
+  positions delete ID   remove a pending position, one that never opened; sends no order
   pnl show ID           one position's net P&L: price, funding and fees, per leg (-fills)
   pnl summary           net P&L by UTC day, venue and strategy (-from, -to)
   pnl recompute         compute the stored P&L again from the stored fills; asks no venue
@@ -63,9 +72,13 @@ Commands:
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch
   flatten               ask for every open position to be closed (-wait to see it done)
+  health                whether the API answers; needs no sign-in
+  flush                 delete what the API keeps in Redis: market data, and today balances too
 
 -api, -json and -timeout go before the command; a command's own flags go before
 its arguments: gembo -json positions list -status open
+(credentials update and remove, and positions increase, reduce, add-margin and
+delete take them on either side.)
 
 -watch reads again every -interval (2s) until Ctrl-C. It only reads.
 
@@ -268,6 +281,20 @@ func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	return fs.Args(), nil
 }
 
+// parseAnywhere is parse for a command whose flags may follow its arguments, as
+// in "positions add-margin ID -leg long AMOUNT".
+func (a *app) parseAnywhere(fs *flag.FlagSet, args []string) ([]string, error) {
+	var arguments []string
+	for {
+		rest, err := a.parse(fs, args)
+		if err != nil || len(rest) == 0 {
+			return arguments, err
+		}
+		arguments = append(arguments, rest[0])
+		args = rest[1:]
+	}
+}
+
 func (a *app) dispatch(ctx context.Context, args []string) error {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -301,6 +328,10 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.resume(ctx, rest)
 	case "flatten":
 		return a.flatten(ctx, rest)
+	case "health":
+		return a.health(ctx, rest)
+	case "flush":
+		return a.flush(ctx, rest)
 	case "help":
 		a.print(usageText)
 		return nil

@@ -127,7 +127,7 @@ func (t *Trader) refuseOpen(ctx context.Context, p *domain.Position, refusal err
 // when the position already says so: an automatic path asks again on every
 // event.
 func (t *Trader) recordRefusal(ctx context.Context, p *domain.Position, what string, refusal error, wouldSend ...domain.ExchangeOrder) bool {
-	note := fmt.Sprintf("%s not sent: %v", what, refusal)
+	note := what + domain.ChangeNotSentNote + refusal.Error()
 	if p.ErrorMessage == note {
 		return false
 	}
