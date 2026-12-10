@@ -47,17 +47,29 @@ var wireTypes = map[string]reflect.Type{
 	"AccountReconciliation":  reflect.TypeFor[domain.AccountReconciliation](),
 	"LedgerReconciliation":   reflect.TypeFor[domain.LedgerReconciliation](),
 	// The credentials route serves a view of its own, which never holds a secret.
-	"Credential":          reflect.TypeFor[exchangeCredentialView](),
-	"Balance":             reflect.TypeFor[domain.Balance](),
-	"FundingPayment":      reflect.TypeFor[domain.FundingPayment](),
-	"QuoteTimes":          reflect.TypeFor[domain.QuoteTimes](),
-	"ArbitrageLeg":        reflect.TypeFor[domain.ArbitrageLeg](),
-	"ArbitrageFees":       reflect.TypeFor[domain.ArbitrageFees](),
-	"NextPaymentInfo":     reflect.TypeFor[domain.NextPaymentInfo](),
-	"FundingArbitrage":    reflect.TypeFor[domain.FundingArbitrage](),
-	"SpreadArbitrageFees": reflect.TypeFor[domain.SpreadArbitrageFees](),
-	"SpreadArbitrage":     reflect.TypeFor[domain.SpreadArbitrage](),
-	"Arbitrage":           reflect.TypeFor[domain.Arbitrage](),
+	"Credential":             reflect.TypeFor[exchangeCredentialView](),
+	"Balance":                reflect.TypeFor[domain.Balance](),
+	"FundingPayment":         reflect.TypeFor[domain.FundingPayment](),
+	"QuoteTimes":             reflect.TypeFor[domain.QuoteTimes](),
+	"ArbitrageLeg":           reflect.TypeFor[domain.ArbitrageLeg](),
+	"ArbitrageFees":          reflect.TypeFor[domain.ArbitrageFees](),
+	"NextPaymentInfo":        reflect.TypeFor[domain.NextPaymentInfo](),
+	"FundingArbitrage":       reflect.TypeFor[domain.FundingArbitrage](),
+	"SpreadArbitrageFees":    reflect.TypeFor[domain.SpreadArbitrageFees](),
+	"SpreadArbitrage":        reflect.TypeFor[domain.SpreadArbitrage](),
+	"Arbitrage":              reflect.TypeFor[domain.Arbitrage](),
+	"Market":                 reflect.TypeFor[domain.Market](),
+	"Ticker":                 reflect.TypeFor[domain.Ticker](),
+	"FundingRate":            reflect.TypeFor[domain.FundingRate](),
+	"SimulationEvent":        reflect.TypeFor[domain.SimulationEvent](),
+	"SimulationRow":          reflect.TypeFor[domain.SimulationRow](),
+	"LoopSimulation":         reflect.TypeFor[domain.LoopSimulation](),
+	"SimulationResult":       reflect.TypeFor[domain.SimulationResult](),
+	"SpreadSimulationResult": reflect.TypeFor[domain.SpreadSimulationResult](),
+	// The market data routes serve views that add the API's judgement of a reading.
+	"TickerView":      reflect.TypeFor[tickerView](),
+	"TickerRow":       reflect.TypeFor[tickerRow](),
+	"FundingRateView": reflect.TypeFor[fundingView](),
 }
 
 // wireConstants pairs each constant of wire.go with the value the backend writes.
@@ -79,6 +91,8 @@ var wireConstants = map[string]string{
 	"ReconcileMatches":            string(domain.ReconcileMatches),
 	"ReconcileDiffers":            string(domain.ReconcileDiffers),
 	"ReconcileIncomplete":         string(domain.ReconcileIncomplete),
+	"TradingStatusTrading":        string(domain.TradingStatusTrading),
+	"RowKindFunding":              string(domain.RowKindFunding),
 }
 
 // wireSource parses wire.go, or skips the test when the checkout has no CLI.
@@ -116,6 +130,11 @@ func jsonName(tag string) string {
 // without its package, and reads a named string, such as an order side, as a
 // plain string where it never compares it with a value.
 func sameType(wire string, domainType reflect.Type) bool {
+	// A list of a type that has a wire struct of its own, such as a view of this
+	// package, which the CLI names differently.
+	if elem, ok := strings.CutPrefix(wire, "[]"); ok && domainType.Kind() == reflect.Slice && wireTypes[elem] == domainType.Elem() {
+		return true
+	}
 	if wire == strings.ReplaceAll(domainType.String(), "domain.", "") {
 		return true
 	}

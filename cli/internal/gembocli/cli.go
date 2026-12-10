@@ -30,10 +30,17 @@ Commands:
   credentials list      the exchange accounts stored for you
   credentials add       store an exchange API key (-exchange, -title; secrets asked for, never a flag)
   balances              what each account holds, and how old each reading is (-exchange, -all)
+  exchanges             the exchanges the API serves market data for
+  markets EXCHANGE      its contracts, or one: contract size, order limits, trading status
+  tickers               bid, ask and last price, and each quote's age (-symbol, -limit, -watch)
+  funding-rates EXCHANGE
+                        funding rates, mark and index price, and their age (-symbol, -limit, -watch)
   opportunities funding funding-rate opportunities (-exchange, -symbol, -min-net-apr, -max-age, -limit)
   opportunities spread  price-spread opportunities (-exchange, -symbol, -min-net-spread, -max-age, -limit)
+  opportunities simulate funding|spread
+                        what a trade of a size would make; sends nothing
   positions preflight   check an open against both venues' limits; sends nothing
-  positions open        preflight, ask, then create a position for position-manager to open
+  positions open        preflight, show the edge, ask, then create a position (-min-net-apr, -min-net-spread)
   positions list        list positions (-status, -symbol)
   positions show ID     one position and its orders
   positions funding ID  each funding payment of a position, with the sums
@@ -93,6 +100,9 @@ type Process struct {
 	UserConfigDir func() (string, error)
 	// Now is the time on this machine. Nil is time.Now.
 	Now func() time.Time
+	// StdoutIsTerminal is that -watch may redraw the screen. Otherwise it
+	// appends, and writes no escape codes.
+	StdoutIsTerminal bool
 }
 
 // usageError is a wrong command line, which exits 2 and says how to ask for help.
@@ -259,6 +269,14 @@ func (a *app) parse(fs *flag.FlagSet, args []string) ([]string, error) {
 func (a *app) dispatch(ctx context.Context, args []string) error {
 	cmd, rest := args[0], args[1:]
 	switch cmd {
+	case "exchanges":
+		return a.exchanges(ctx, rest)
+	case "markets":
+		return a.markets(ctx, rest)
+	case "tickers":
+		return a.tickers(ctx, rest)
+	case "funding-rates":
+		return a.fundingRates(ctx, rest)
 	case "opportunities":
 		return a.opportunities(ctx, rest)
 	case "credentials":

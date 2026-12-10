@@ -63,6 +63,9 @@ type openFlags struct {
 	target, stopLoss    string
 	maxHold             time.Duration
 
+	// The least edge to open at, nil when not given.
+	minNetAPR, minNetSpread *decimal.Decimal
+
 	yes bool
 }
 
@@ -87,7 +90,9 @@ func (o *openFlags) register(fs *flag.FlagSet, forOpen bool) {
 	fs.StringVar(&o.target, "target-spread", "", "a spread position: close when the spread falls to this percent")
 	fs.StringVar(&o.stopLoss, "stop-loss-spread", "", "a spread position: close when the spread widens to this percent")
 	fs.DurationVar(&o.maxHold, "max-hold", 0, "a spread position: close after this long, like 4h; 0 has no limit")
-	fs.BoolVar(&o.yes, "yes", false, "do not ask for confirmation")
+	fs.Func("min-net-apr", "a funding position: create nothing unless the net APR after fees is still at least this, in percent", decimalFlag(&o.minNetAPR))
+	fs.Func("min-net-spread", "a spread position: create nothing unless the net spread is still at least this, in percent", decimalFlag(&o.minNetSpread))
+	fs.BoolVar(&o.yes, "yes", false, "do not ask for confirmation; -min-net-apr and -min-net-spread still apply")
 }
 
 // check refuses what cannot be a request, before anything is asked of the API.
@@ -119,6 +124,10 @@ func (o *openFlags) check(forOpen bool) error {
 		// The API counts whole seconds, and 0 means no limit: a fraction would
 		// be cut off, and under a second would silently remove the limit.
 		return usagef("-max-hold must be a whole number of seconds, like 90s or 4h")
+	case o.minNetAPR != nil && o.kind() == kindSpread:
+		return usagef("-min-net-apr is for a funding position, and -target-spread or -stop-loss-spread makes this a spread position: use -min-net-spread")
+	case o.minNetSpread != nil && o.kind() == kindFunding:
+		return usagef("-min-net-spread is for a spread position, one with -target-spread or -stop-loss-spread: use -min-net-apr")
 	}
 	for _, n := range []struct{ flag, value string }{
 		{"size", o.size}, {"portion", o.portion}, {"margin-capital", o.marginCapital},
@@ -354,9 +363,24 @@ func (a *app) guardSummary(ctx context.Context) (summary string, refusal error) 
 	return "order guard: mode live, kill switch off", nil
 }
 
+const openDescription = `Check an open, show the edge being bought, ask, then create a position.
+position-manager opens it: this command only creates the request, and the order
+guard decides whether anything is sent.
+
+The edge is the opportunity for the pair as the API has it just before the
+question: for a funding position the net rate, APR, net APR after fees, open
+spread and next payment; for a spread position the spread, the round-trip fees
+and the net spread.
+
+-min-net-apr, or -min-net-spread for a spread position, creates nothing and exits
+1 when the edge is lower than that, or there is no opportunity for the pair. It
+is read again after you answer, just before the position is created. The check
+is this command's and not the API's: the edge can still change on the way there.
+`
+
 func (a *app) open(ctx context.Context, args []string) error {
 	var o openFlags
-	fs := a.flags("positions open", "gembo positions open [flags]", "Check an open, ask, then create a position. position-manager opens it: this\ncommand only creates the request, and the order guard decides whether anything is sent.\n")
+	fs := a.flags("positions open", "gembo positions open [flags]", openDescription)
 	o.register(fs, true)
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -394,19 +418,27 @@ func (a *app) open(ctx context.Context, args []string) error {
 		return err
 	}
 	guard, refusal := a.guardSummary(ctx)
+	// The edge is read last, so that it is as fresh as it can be at the question.
+	opp := a.readEdge(ctx, o)
+	least, _ := o.minimum()
 	if !a.asJSON {
 		var out bytes.Buffer
 		pre.render(&out)
 		fmt.Fprintf(&out, "  accounts  long %s; short %s\n", longCred, shortCred)
+		opp.render(&out, least != nil)
 		fmt.Fprintf(&out, "  %s\n", guard)
 		a.write(out.Bytes())
+	}
+	// result is what -json prints: what was read, and the position if one was made.
+	result := func(position json.RawMessage) error {
+		return a.emit(map[string]any{"preflight": preRaw, "opportunity": opp.raw(), "position": position})
 	}
 	if !pre.CanOpen || refusal != nil {
 		if a.asJSON {
 			if refusal != nil {
 				a.eprintf("gembo: %s\n", guard)
 			}
-			if err := a.emit(map[string]any{"preflight": preRaw, "position": nil}); err != nil {
+			if err := result(nil); err != nil {
 				return err
 			}
 			return errReported
@@ -416,9 +448,25 @@ func (a *app) open(ctx context.Context, args []string) error {
 		}
 		return refusal
 	}
+	if err := opp.below(o); err != nil {
+		if a.asJSON {
+			a.eprintf("gembo: %v\n", err)
+			if err := result(nil); err != nil {
+				return err
+			}
+			return errReported
+		}
+		return err
+	}
 	if !o.yes {
 		if err := a.confirm(fmt.Sprintf("Create this position on %s?", a.target)); err != nil {
 			return err
+		}
+		// The answer may have taken a while, and an edge can go in that time.
+		if least != nil {
+			if err := a.readEdge(ctx, o).below(o); err != nil {
+				return fmt.Errorf("read again after your answer: %w", err)
+			}
 		}
 	}
 
@@ -427,7 +475,7 @@ func (a *app) open(ctx context.Context, args []string) error {
 		return err
 	}
 	if a.asJSON {
-		return a.emit(map[string]any{"preflight": preRaw, "position": posRaw})
+		return result(posRaw)
 	}
 	var p Position
 	if err := json.Unmarshal(posRaw, &p); err != nil {

@@ -15,8 +15,10 @@ import (
 )
 
 const opportunitiesUsage = `Usage:
-  gembo opportunities funding [flags]   funding-rate opportunities, highest APR first
-  gembo opportunities spread [flags]    price-spread opportunities, highest net spread first
+  gembo opportunities funding [flags]    funding-rate opportunities, highest APR first
+  gembo opportunities spread [flags]     price-spread opportunities, highest net spread first
+  gembo opportunities simulate funding   expected P&L of a funding position held for a time
+  gembo opportunities simulate spread    expected P&L of a spread trade that closes at a target
 `
 
 // defaultOpportunityLimit is how many rows are shown when -limit is not given.
@@ -37,6 +39,8 @@ func (a *app) opportunities(ctx context.Context, args []string) error {
 	switch sub {
 	case kindFunding, kindSpread:
 		return a.opportunitiesList(ctx, sub, rest)
+	case "simulate":
+		return a.simulate(ctx, rest)
 	}
 	return usagef("unknown opportunities subcommand %q\n\n%s", sub, opportunitiesUsage)
 }

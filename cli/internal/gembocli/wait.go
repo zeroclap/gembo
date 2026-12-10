@@ -86,8 +86,7 @@ func (a *app) look(ctx context.Context, w *waited, want PositionStatus) bool {
 		return false
 	}
 	w.err = err
-	var apiErr *APIError
-	if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Status != http.StatusTooManyRequests {
+	if !passingFailure(err) {
 		w.why = err.Error()
 		return true
 	}
