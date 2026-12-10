@@ -27,16 +27,19 @@ the command exits 1 after printing everything. Compare the numbers with the
 venue's own screen before trusting them with an order.
 
 A balance of zero is hidden unless -all.
+` + watchDescription + `A watch goes on when a reading is STALE, and says so on stderr each time.
 `
 
 func (a *app) balances(ctx context.Context, args []string) error {
 	var exchange string
 	var all bool
+	var w watchFlags
 	staleAfter := defaultBalanceStaleAfter
-	fs := a.flags("balances", "gembo balances [-exchange E] [-all] [-stale-after 2m]", balancesDescription)
+	fs := a.flags("balances", "gembo balances [-exchange E] [-all] [-stale-after 2m] [-watch] [-interval 2s]", balancesDescription)
 	fs.StringVar(&exchange, "exchange", "", "only this exchange")
 	fs.BoolVar(&all, "all", false, "also list the balances that are zero")
 	fs.DurationVar(&staleAfter, "stale-after", defaultBalanceStaleAfter, "mark a reading older than this as STALE")
+	w.register(fs)
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -46,6 +49,9 @@ func (a *app) balances(ctx context.Context, args []string) error {
 	}
 	if staleAfter <= 0 {
 		return usagef("-stale-after must be positive")
+	}
+	if err := w.check(fs); err != nil {
+		return err
 	}
 	// An empty -exchange is a wrong command line, not a request for every
 	// exchange: an unset variable in a script must not widen what is asked.
@@ -59,13 +65,19 @@ func (a *app) balances(ctx context.Context, args []string) error {
 		}
 		path = "/v1/exchanges/" + url.PathEscape(exchange) + "/balances"
 	}
+	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
+		return a.readBalances(ctx, path, staleAfter, all)
+	})
+}
+
+func (a *app) readBalances(ctx context.Context, path string, staleAfter time.Duration, all bool) (reading, error) {
 	raw, now, err := a.callAt(ctx, http.MethodGet, path, nil, nil)
 	if err != nil {
-		return err
+		return reading{}, err
 	}
 	var bs []Balance
 	if err := json.Unmarshal(raw, &bs); err != nil {
-		return fmt.Errorf("read balances: %w", err)
+		return reading{}, fmt.Errorf("read balances: %w", err)
 	}
 	stale := 0
 	for _, b := range bs {
@@ -73,20 +85,13 @@ func (a *app) balances(ctx context.Context, args []string) error {
 			stale++
 		}
 	}
-	if a.asJSON {
-		if err := a.emit(raw); err != nil {
-			return err
-		}
-	} else {
-		var out bytes.Buffer
-		a.renderBalances(&out, bs, now, staleAfter, all)
-		a.write(out.Bytes())
-	}
+	var out bytes.Buffer
+	a.renderBalances(&out, bs, now, staleAfter, all)
+	r := reading{text: out.Bytes(), data: raw}
 	if stale > 0 {
-		a.eprintf("gembo: %d of %d balance reading(s) are older than %s (or have no time): account-data-collector may not be running for that account\n", stale, len(bs), staleAfter)
-		return errReported
+		r.warning = fmt.Sprintf("%d of %d balance reading(s) are older than %s (or have no time): account-data-collector may not be running for that account", stale, len(bs), staleAfter)
 	}
-	return nil
+	return r, nil
 }
 
 // balanceStale says whether a reading is too old to be taken as current. One

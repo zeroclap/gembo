@@ -62,6 +62,10 @@ func flagSet(fs *flag.FlagSet, name string) bool {
 type reading struct {
 	text []byte
 	data json.RawMessage
+	// warning is why the answer is not to be relied on as it is, like an old
+	// balance. It is said on stderr; a single run then exits 1, and a watch goes
+	// on.
+	warning string
 }
 
 // passingFailure is whether a failed read may succeed if it is tried again:
@@ -83,9 +87,16 @@ func (a *app) printOrWatch(ctx context.Context, w watchFlags, read func(context.
 			return err
 		}
 		if a.asJSON {
-			return a.emit(r.data)
+			if err := a.emit(r.data); err != nil {
+				return err
+			}
+		} else {
+			a.write(r.text)
 		}
-		a.write(r.text)
+		if r.warning != "" {
+			a.warn(r.warning)
+			return errReported
+		}
 		return nil
 	}
 	// Signed in first, so that a missing or ended sign-in is not retried.
@@ -106,6 +117,10 @@ func (a *app) printOrWatch(ctx context.Context, w watchFlags, read func(context.
 			if err := a.drawReading(r, lastAt, w.interval); err != nil {
 				return err
 			}
+			// After the reading, so that a redraw does not wipe it.
+			if r.warning != "" {
+				a.warn(r.warning)
+			}
 		case !passingFailure(err):
 			return err
 		default:
@@ -121,6 +136,10 @@ func (a *app) printOrWatch(ctx context.Context, w watchFlags, read func(context.
 		case <-time.After(w.interval):
 		}
 	}
+}
+
+func (a *app) warn(warning string) {
+	a.eprintf("gembo: %s\n", warning)
 }
 
 // drawReading shows one successful reading of a watch.

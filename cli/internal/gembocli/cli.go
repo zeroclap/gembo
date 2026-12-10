@@ -29,20 +29,20 @@ Usage:
 Commands:
   credentials list      the exchange accounts stored for you
   credentials add       store an exchange API key (-exchange, -title; secrets asked for, never a flag)
-  balances              what each account holds, and how old each reading is (-exchange, -all)
+  balances              what each account holds, and how old each reading is (-exchange, -all, -watch)
   exchanges             the exchanges the API serves market data for
   markets EXCHANGE      its contracts, or one: contract size, order limits, trading status
   tickers               bid, ask and last price, and each quote's age (-symbol, -limit, -watch)
   funding-rates EXCHANGE
                         funding rates, mark and index price, and their age (-symbol, -limit, -watch)
-  opportunities funding funding-rate opportunities (-exchange, -symbol, -min-net-apr, -max-age, -limit)
-  opportunities spread  price-spread opportunities (-exchange, -symbol, -min-net-spread, -max-age, -limit)
+  opportunities funding funding-rate opportunities (-exchange, -symbol, -min-net-apr, -max-age, -limit, -watch)
+  opportunities spread  price-spread opportunities (-exchange, -symbol, -min-net-spread, -max-age, -limit, -watch)
   opportunities simulate funding|spread
                         what a trade of a size would make; sends nothing
   positions preflight   check an open against both venues' limits; sends nothing
   positions open        preflight, show the edge, ask, then create a position (-min-net-apr, -min-net-spread)
-  positions list        list positions (-status, -symbol)
-  positions show ID     one position and its orders
+  positions list        list positions (-status, -symbol, -watch)
+  positions show ID     one position and its orders (-watch)
   positions funding ID  each funding payment of a position, with the sums
   positions close ID    ask position-manager to close a position
   positions wait ID     wait until a position is closed, or open (-for, -timeout)
@@ -59,13 +59,15 @@ Commands:
   api list              the named APIs, the current one marked, and who is signed in to each
   api current           the current API
   api remove NAME       forget a name
-  guard                the order guard: mode, kill switch, caps and what is in use
+  guard                 the order guard: mode, kill switch, caps and what is in use (-watch)
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch
   flatten               ask for every open position to be closed (-wait to see it done)
 
 -api, -json and -timeout go before the command; a command's own flags go before
 its arguments: gembo -json positions list -status open
+
+-watch reads again every -interval (2s) until Ctrl-C. It only reads.
 
 -api takes the name of an API or its address. Without it a command goes to the
 current API ("gembo api use") and says so on stderr; with no current one,
