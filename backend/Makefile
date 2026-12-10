@@ -1,9 +1,9 @@
 .PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
         tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
-        reconnect-check private-reconnect-check e2e-private e2e-private-build \
+        reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
-        docker-build-private-reconnect-check \
+        docker-build-private-reconnect-check docker-build-private-integration \
         up down
 
 BIN_DIR  := bin
@@ -124,6 +124,16 @@ INTEGRATION_EXCHANGES ?= $(sort $(patsubst internal/exchanges/%/integration_test
 test-integration:
 	go test -tags integration -count=1 -v $(foreach e,$(INTEGRATION_EXCHANGES),./internal/exchanges/$(e)/...)
 
+# SENDS REAL ORDERS: makes every private call on the CI test accounts, with one
+# order on each (issue #73, see internal/privatelive/README.md). Needs the CI_*
+# keys in the environment and the address they are bound to, so it is normally the
+# private CI job that runs it. Run it only when the owner says so.
+# PRIVATE_INTEGRATION_EXCHANGES narrows it. One venue at a time (-p 1).
+PRIVATE_INTEGRATION_EXCHANGES ?= bybit binance okx
+test-private-integration:
+	go test -tags private_integration -count=1 -v -p 1 -timeout 20m -run '^TestPrivateIntegration$$' \
+		$(foreach e,$(PRIVATE_INTEGRATION_EXCHANGES),./internal/exchanges/$(e)/)
+
 # Process-level negative tests for e2e-public: doctored fixtures (stale feed,
 # zero bid, missing BTC, ...) must make the replay e2e fail. Builds its own
 # binaries and needs redis-server in PATH. Never run by `make test`.
@@ -217,6 +227,10 @@ docker-build-e2e-private:
 
 docker-build-private-flatten:
 	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-flatten -t gembo-private-flatten:latest .
+
+# `make test-private-integration` as an image, for the private CI job (issue #73).
+docker-build-private-integration:
+	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-integration -t gembo-private-integration:latest .
 
 # `make private-reconnect-check` as an image, so that the private CI job, whose
 # address the test accounts' keys are bound to, can run it (issue #68). The race

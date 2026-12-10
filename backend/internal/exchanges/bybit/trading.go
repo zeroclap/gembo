@@ -3,9 +3,11 @@ package bybit
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -30,6 +32,13 @@ func isPositionAlreadyClosed(err error) bool {
 		return false
 	}
 	return ccxtErr.Type == "InvalidOrder"
+}
+
+// isLeverageNotModified checks for Bybit's refusal to set the leverage a symbol
+// already has (retCode 110043).
+func isLeverageNotModified(err error) bool {
+	ccxtErr, ok := err.(*ccxt.Error)
+	return ok && strings.Contains(ccxtErr.Message, "\"retCode\":110043")
 }
 
 // HasCredentials returns true if API credentials are configured.
@@ -194,7 +203,9 @@ func (c *Client) FetchBalance(ctx context.Context) ([]base.Balance, error) {
 	return base.MapBalances(balances), nil
 }
 
-// SetMarginMode sets the margin mode ("cross" or "isolated") for a symbol.
+// SetMarginMode sets the margin mode ("cross" or "isolated"), and then the
+// symbol's leverage. On a unified account the mode is the whole account's, and
+// its request takes no leverage.
 func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, leverage int) error {
 	opts := []ccxt.SetMarginModeOptions{ccxt.WithSetMarginModeSymbol(symbol)}
 	if leverage > 0 {
@@ -206,21 +217,37 @@ func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, 
 	if err != nil {
 		return fmt.Errorf("bybit set margin mode %s %s: %w", symbol, mode, err)
 	}
+	if leverage > 0 {
+		_, err := c.api.SetLeverage(int64(leverage), ccxt.WithSetLeverageSymbol(symbol))
+		if err != nil && !isLeverageNotModified(err) {
+			return fmt.Errorf("bybit set leverage %s %d: %w", symbol, leverage, err)
+		}
+	}
 	return nil
 }
 
 // TransferIsolatedMargin adjusts the isolated margin for a position.
 // A positive amount adds margin; a negative amount removes margin.
 func (c *Client) TransferIsolatedMargin(ctx context.Context, symbol string, side domain.PositionSide, amount float64) error {
-	ccxtSide := "Buy"
-	if side == domain.PositionSideShort {
-		ccxtSide = "Sell"
+	what := fmt.Sprintf("bybit transfer isolated margin %s %s %.4f", symbol, side, amount)
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
 	}
-	_, err := c.api.SetMargin(symbol, amount, ccxt.WithSetMarginParams(map[string]any{
-		"side": ccxtSide,
-	}))
+	id, err := ccxtutil.MarketID(c.api, symbol)
 	if err != nil {
-		return fmt.Errorf("bybit transfer isolated margin %s %s %.4f: %w", symbol, ccxtSide, amount, err)
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	// CCXT has no method of its own for this on Bybit. A negative margin removes
+	// it, and position index 0 is the one position of one-way mode, which is all
+	// Gembo trades, so side is not sent.
+	res := <-c.api.PrivatePostV5PositionAddMargin(map[string]any{
+		"category":    "linear",
+		"symbol":      id,
+		"margin":      decimal.NewFromFloat(amount).Truncate(4).String(),
+		"positionIdx": 0,
+	})
+	if res.Err != nil {
+		return fmt.Errorf("%s: %w", what, res.Err)
 	}
 	return nil
 }
@@ -337,7 +364,9 @@ func (c *Client) FundingHistory(ctx context.Context) (<-chan []base.FundingHisto
 	return ch, nil
 }
 
-func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []base.FundingHistoryEntry) {
+// fetchFundingHistory is one read of the funding paid and received over the last
+// 48 hours.
+func (c *Client) fetchFundingHistory(ctx context.Context) ([]base.FundingHistoryEntry, error) {
 	since := time.Now().UTC().Add(-48 * time.Hour)
 	opts := []ccxt.FetchFundingHistoryOptions{
 		ccxt.WithFetchFundingHistorySince(since.UTC().UnixMilli()),
@@ -348,13 +377,19 @@ func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []bas
 		return c.api.FetchFundingHistory(opts...)
 	})
 	if err != nil {
+		return nil, err
+	}
+	return base.MapFundingHistory(rows), nil
+}
+
+func (c *Client) fetchAndEmitFundingHistory(ctx context.Context, ch chan<- []base.FundingHistoryEntry) {
+	out, err := c.fetchFundingHistory(ctx)
+	if err != nil {
 		if ctx.Err() == nil {
 			c.logger.Warn("fetch funding history error", "error", err)
 		}
 		return
 	}
-
-	out := base.MapFundingHistory(rows)
 	if len(out) == 0 {
 		return
 	}

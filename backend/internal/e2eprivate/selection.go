@@ -220,6 +220,30 @@ func Select(rules Rules, snap Snapshot, a, b string, want Window, onlySymbol str
 	return sel
 }
 
+// SelectOne applies the rules to one venue's markets, for checks that trade a
+// single venue (issue #73, "Single-venue tests apply the same rules to one
+// venue"). It leaves out what needs a second venue, and, like Select, the depth
+// rule; the funding time is the caller's to check. What passes is ranked
+// cheapest first, with the venue as both A and B.
+func SelectOne(rules Rules, snap Snapshot, venue string) []Candidate {
+	var out []Candidate
+	for symbol, v := range snap.Venues[venue] {
+		m := v.Market
+		if slices.Contains(rules.Deny, symbol) ||
+			m.MarketType != domain.MarketTypePerpetual || m.SettleAsset != "USDT" ||
+			m.TradingStatus != domain.TradingStatusTrading || m.AssetClass != domain.AssetClassCrypto ||
+			venueWhy(rules, snap.Now, v) != "" {
+			continue
+		}
+		if c, ok := size(rules, symbol, v, v); ok {
+			c.EstCost = c.EstCost.Div(decimal.NewFromInt(2)) // size counted both legs
+			out = append(out, c)
+		}
+	}
+	sortByCost(out)
+	return out
+}
+
 func sortByCost(cs []Candidate) {
 	sort.SliceStable(cs, func(i, j int) bool {
 		if c := cs[i].EstCost.Cmp(cs[j].EstCost); c != 0 {

@@ -1,0 +1,184 @@
+package privatelive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/ciaccounts"
+	"github.com/zeroclap/gembo/internal/config"
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/e2eprivate"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+)
+
+const (
+	// ConfigEnv names the configuration file the ci caps are read from.
+	ConfigEnv = "GEMBO_PRIVATE_CONFIG"
+	// defaultConfig is where it is from an adapter's package directory.
+	defaultConfig = "../../../configs/config.yaml"
+	// deadline is how long a venue's checks may take. The cleanup has its own
+	// time on top, and the test's -timeout must be above both.
+	deadline = 12 * time.Minute
+)
+
+// CCXT is the public data the market is picked from, read on the adapter's own
+// CCXT instance. The HTTP recorder is put on the same instance.
+type CCXT interface {
+	FetchTickers(options ...ccxt.FetchTickersOptions) (ccxt.Tickers, error)
+	FetchTicker(symbol string, options ...ccxt.FetchTickerOptions) (ccxt.Ticker, error)
+	FetchBidsAsks(options ...ccxt.FetchBidsAsksOptions) (ccxt.Tickers, error)
+	FetchFundingRate(symbol string, options ...ccxt.FetchFundingRateOptions) (ccxt.FundingRate, error)
+}
+
+// Exchange is what the checks use of an adapter, before the guard is put around
+// it.
+type Exchange interface {
+	base.PrivateExchange
+	base.DepthReader
+}
+
+// Adapter is one venue's adapter, built with its test account's key.
+type Adapter struct {
+	Client         Exchange
+	CCXT           CCXT
+	FundingHistory func(ctx context.Context) ([]base.FundingHistoryEntry, error)
+	// BookTicker says that FetchTickers holds no bid or ask, so they are read
+	// with FetchBidsAsks (Binance).
+	BookTicker bool
+	// Settings is Account.Settings, for a venue that needs it.
+	Settings func(ctx context.Context, p base.ExchangePosition) (mode string, leverage decimal.Decimal, err error)
+}
+
+// Test makes the checks on a venue's test account, each as a subtest of t. It
+// needs the account's CI_* key in the environment and fails without it: a run
+// that could not happen is not a pass. SENDS A REAL ORDER.
+//
+// It prints one "result <venue> <check> pass|fail|not_run" line per check, and,
+// when all passed, the redacted replies of the venue's private endpoints.
+func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adapter) {
+	t.Helper()
+	cred, complete := ciaccounts.Credential(venue, os.Getenv)
+	if !complete {
+		t.Fatalf("the %s test account's key is not complete in the environment (CI_*_API_KEY, _API_SECRET, and _API_PASSPHRASE for OKX)", venue)
+	}
+	path := os.Getenv(ConfigEnv)
+	if path == "" {
+		path = defaultConfig
+	}
+	// A missing file would load the defaults, which have no caps.
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("configuration: %v", err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("configuration: %v", err)
+	}
+
+	a := build(cred)
+	rec := &Recorder{}
+	if err := rec.Install(a.CCXT); err != nil {
+		t.Fatal(err)
+	}
+	guard, approve, err := newGuard(cfg, venue, a.ticker(venue))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := orderguard.Wrap(a.Client, guard)
+
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
+	defer cancel()
+	Run(ctx, Account{
+		Client:         client,
+		Approve:        approve,
+		FundingHistory: a.FundingHistory,
+		Settings:       a.Settings,
+		Pick: func(ctx context.Context) (Market, error) {
+			return pick(ctx, e2eprivate.DefaultRules(), a.data(venue))
+		},
+	}, DefaultTiming(), func(name string, check func() error) {
+		rec.Step(name)
+		t.Run(name, func(t *testing.T) {
+			err := check()
+			verdict := "pass"
+			switch {
+			case errors.Is(err, ErrNotRun):
+				verdict = "not_run"
+			case err != nil:
+				verdict = "fail"
+			}
+			fmt.Printf("result %s %s %s\n", venue, name, verdict)
+			switch verdict {
+			case "not_run":
+				t.Skip(err)
+			case "fail":
+				t.Error(err)
+			}
+		})
+	})
+
+	// Recordings are of a run that passed whole (issue #73).
+	if !t.Failed() {
+		if err := rec.Write(os.Stdout, venue, cred.APIKey, cred.APISecret, cred.Passphrase); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// ticker reads one market's price, for the guard to value an order at.
+func (a Adapter) ticker(venue string) tickerFunc {
+	return func(_ context.Context, symbol string) (*domain.Ticker, error) {
+		raw, err := a.CCXT.FetchTicker(symbol)
+		if err != nil {
+			return nil, fmt.Errorf("fetch ticker %s: %w", symbol, err)
+		}
+		t := ccxtutil.MapTicker(raw, venue, time.Now().UTC())
+		return &t, nil
+	}
+}
+
+func (a Adapter) data(venue string) marketData {
+	return marketData{
+		venue:   venue,
+		markets: a.Client.Markets,
+		tickers: func(context.Context) ([]domain.Ticker, error) {
+			now := time.Now().UTC()
+			raw, err := a.CCXT.FetchTickers()
+			if err != nil {
+				return nil, fmt.Errorf("fetch tickers: %w", err)
+			}
+			var books ccxt.Tickers
+			if a.BookTicker {
+				if books, err = a.CCXT.FetchBidsAsks(); err != nil {
+					return nil, fmt.Errorf("fetch best bids and asks: %w", err)
+				}
+			}
+			out := make([]domain.Ticker, 0, len(raw.Tickers))
+			for symbol, r := range raw.Tickers {
+				t := ccxtutil.MapTicker(r, venue, now)
+				if b, ok := books.Tickers[symbol]; ok {
+					best := ccxtutil.MapBidAsk(b, venue, now)
+					t.Bid, t.Ask = best.Bid, best.Ask
+				}
+				out = append(out, t)
+			}
+			return out, nil
+		},
+		nextFunding: func(_ context.Context, symbol string) (time.Time, error) {
+			raw, err := a.CCXT.FetchFundingRate(symbol)
+			if err != nil {
+				return time.Time{}, fmt.Errorf("fetch funding rate %s: %w", symbol, err)
+			}
+			return ccxtutil.MapFundingRate(raw, venue, time.Now().UTC()).NextFundingTime, nil
+		},
+		book: a.Client.FetchOrderBook,
+	}
+}

@@ -49,14 +49,15 @@ func TestPositionsRequiresCredentials(t *testing.T) {
 }
 
 func TestIsPositionAlreadyClosed(t *testing.T) {
-	err := &ccxt.Error{Type: "InvalidOrder"}
+	err := &ccxt.Error{Type: "ExchangeError", Message: `binance {"code":-2022,"msg":"ReduceOnly Order is rejected."}`}
 	if !isPositionAlreadyClosed(err) {
-		t.Fatal("expected InvalidOrder to be treated as already-closed position")
+		t.Fatal("expected -2022 to be treated as already-closed position")
 	}
 
-	err = &ccxt.Error{Type: "ExchangeError"}
+	// A filter failure leaves the position open.
+	err = &ccxt.Error{Type: "InvalidOrder", Message: `binance {"code":-1013,"msg":"Filter failure: LOT_SIZE"}`}
 	if isPositionAlreadyClosed(err) {
-		t.Fatal("expected non-InvalidOrder to not be treated as already-closed position")
+		t.Fatal("expected a filter failure to not be treated as already-closed position")
 	}
 }
 
