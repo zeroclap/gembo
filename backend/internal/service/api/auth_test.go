@@ -9,7 +9,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -165,32 +164,25 @@ func TestLoginIssuesATokenWithAnIDAndEveryLoginANewOne(t *testing.T) {
 	}
 }
 
-// A protected route is any route registered with auth(...). The routes are read
-// from routes.go, so that one added without auth, or one that skips the check
-// for ended tokens, fails here and not in a review.
-var (
-	routeRE     = regexp.MustCompile(`h\.mux\.HandleFunc\("([^"]+)",\s*(auth\()?`)
-	pathParamRE = regexp.MustCompile(`\{[^}]*\}`)
-)
+// A protected route is any route the handler serves that is not marked public.
+// The routes are read from its table (Handler.routes), so that one added without
+// auth, or one that skips the check for ended tokens, fails here and not in a
+// review.
+var pathParamRE = regexp.MustCompile(`\{[^}]*\}`)
 
-type route struct{ method, path string }
+type routeRequest struct{ method, path string }
 
-func routesOf(t *testing.T) (protected, public []route) {
-	t.Helper()
-	src, err := os.ReadFile("routes.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range routeRE.FindAllStringSubmatch(string(src), -1) {
-		method, path, ok := strings.Cut(m[1], " ")
+func routesOf(h *Handler) (protected, public []routeRequest) {
+	for _, r := range h.routes() {
+		method, path, ok := strings.Cut(r.pattern, " ")
 		if !ok { // a pattern with no method
-			method, path = http.MethodGet, m[1]
+			method, path = http.MethodGet, r.pattern
 		}
 		path = pathParamRE.ReplaceAllString(path, "x")
-		if m[2] == "" {
-			public = append(public, route{method, path})
+		if r.public {
+			public = append(public, routeRequest{method, path})
 		} else {
-			protected = append(protected, route{method, path})
+			protected = append(protected, routeRequest{method, path})
 		}
 	}
 	return protected, public
@@ -198,17 +190,13 @@ func routesOf(t *testing.T) (protected, public []route) {
 
 // assertEveryAuthenticatedRouteRefuses sends the token to every protected route
 // and wants 401 from each, with the message the API gives for that reason. The
-// routes are read from routes.go (see routesOf), so one added without auth, or
-// one that skips a check, fails here. A write route that ran would show in the
-// kill switch.
+// routes are the ones the handler serves (see routesOf), so one added without
+// auth, or one that skips a check, fails here. A write route that ran would show
+// in the kill switch.
 func assertEveryAuthenticatedRouteRefuses(t *testing.T, f *authFixture, token, wantMessage string) {
 	t.Helper()
-	protected, public := routesOf(t)
+	protected, public := routesOf(f.h)
 
-	// The reader is only as good as what it finds.
-	if len(protected) < 30 {
-		t.Fatalf("found %d protected routes in routes.go, want 30 or more: the pattern no longer matches how they are registered", len(protected))
-	}
 	wantPublic := map[string]bool{"GET /v1/health": true, "POST /v1/auth/login": true}
 	for _, r := range public {
 		if !wantPublic[r.method+" "+r.path] {
@@ -391,7 +379,7 @@ func TestWhenTheDenylistCannotBeReadNoTokenIsAccepted(t *testing.T) {
 	token := f.login(t)
 	f.deny.readErr = errors.New("dial tcp 10.0.0.5:6379: connection refused")
 
-	for _, r := range []route{
+	for _, r := range []routeRequest{
 		{http.MethodGet, "/v1/positions"},
 		{http.MethodPost, "/v1/order-guard/halt"},
 		{http.MethodGet, "/v1/account"},
@@ -536,7 +524,7 @@ func TestWhenTheUserCannotBeLookedUpNoTokenIsAccepted(t *testing.T) {
 	token := f.login(t)
 	f.spy.err = errors.New("get user by id: dial tcp 10.0.0.9:5432: i/o timeout")
 
-	for _, r := range []route{
+	for _, r := range []routeRequest{
 		{http.MethodGet, "/v1/positions"},
 		{http.MethodPost, "/v1/order-guard/halt"},
 		{http.MethodGet, "/v1/exchanges"},
