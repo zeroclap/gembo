@@ -6,6 +6,7 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
@@ -55,6 +56,13 @@ func (c *Client) unifiedSymbol(instID string) string {
 // mapLedger converts bills. A bill states the balance change, the realized P&L
 // and the fee, each signed as it moves the balance: OKX writes a fee paid as a
 // negative number. A funding bill carries the payment as its balance change.
+//
+// An isolated position holds its margin apart from the account, and a bill of
+// one states both sides: balChg is what it did to the account and posBalChg what
+// it did to the position. A trade moves margin from one to the other, so the
+// row's change is the two together, in which the margin cancels out. A cross
+// position holds nothing of its own, so its change is balChg alone.
+//
 // A row that cannot be read is dropped, so that the caller sees the ledger as
 // incomplete and not as zero.
 func mapLedger(rows []ccxt.LedgerEntry, symbolOf func(string) string) []base.LedgerEntry {
@@ -69,7 +77,13 @@ func mapLedger(rows []ccxt.LedgerEntry, symbolOf func(string) string) []base.Led
 		change, okChange := base.InfoDecimal(info, "balChg")
 		pnl, okPnL := base.InfoDecimal(info, "pnl")
 		fee, okFee := base.InfoDecimal(info, "fee")
-		if billID == "" || rowType == "" || !okChange || !okPnL || !okFee || base.InfoString(info, "balChg") == "" {
+		okPosition := true
+		if base.InfoString(info, "mgnMode") == "isolated" {
+			var posChange decimal.Decimal
+			posChange, okPosition = base.InfoDecimal(info, "posBalChg")
+			change = change.Add(posChange)
+		}
+		if billID == "" || rowType == "" || !okChange || !okPosition || !okPnL || !okFee || base.InfoString(info, "balChg") == "" {
 			continue
 		}
 		e := base.LedgerEntry{

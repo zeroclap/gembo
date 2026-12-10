@@ -1,5 +1,5 @@
 // Package privatelive makes every private call of a venue's adapter on its CI
-// test account, with one real order, and leaves the account flat (issue #73).
+// test account, with real orders, and leaves the account flat (issue #73).
 // See README.md.
 //
 // It is run by the tests with the build tag private_integration in the Bybit,
@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -24,8 +25,8 @@ import (
 )
 
 const (
-	// leverage and marginMode are what the one position is held at. Isolated,
-	// because margin can only be added to an isolated position.
+	// leverage and marginMode are what a position is held at. Isolated, because
+	// margin can only be added to an isolated position.
 	leverage   = 2
 	marginMode = "isolated"
 	// marginAdd is the margin added to the position, in USDT. It returns to the
@@ -43,7 +44,11 @@ var minFreeUSDT = decimal.NewFromInt(10)
 // It is not a pass.
 var ErrNotRun = errors.New("not run: a check it depends on failed")
 
-// Market is the contract the checks trade and the size of their one order.
+// ErrNothingToCheck marks a check the account holds nothing to make with. It
+// fails no run, and it is not a pass.
+var ErrNothingToCheck = errors.New("nothing to check")
+
+// Market is a contract the checks trade and the size of the order for it.
 type Market struct {
 	Symbol       string
 	Contracts    decimal.Decimal
@@ -65,6 +70,11 @@ type Account struct {
 	// Settings reads the margin mode and leverage a position is held at, for a
 	// venue whose position does not state both. Nil reads them off the position.
 	Settings func(ctx context.Context, p base.ExchangePosition) (mode string, leverage decimal.Decimal, err error)
+	// Second chooses a market to hold beside first, to see what the position
+	// stream says first with two positions open. Nil opens no second position.
+	Second func(ctx context.Context, first Market) (Market, error)
+	// Note records what a check saw that is neither a pass nor a failure.
+	Note func(text string)
 }
 
 // Timing is how long a venue is given for what it does not show at once.
@@ -88,8 +98,8 @@ func DefaultTiming() Timing {
 	}
 }
 
-// Step runs one named check and records its outcome: nil is a pass, ErrNotRun a
-// check that was not made, anything else a failure.
+// Step runs one named check and records its outcome: nil is a pass, ErrNotRun and
+// ErrNothingToCheck a check that was not made, anything else a failure.
 type Step func(name string, check func() error)
 
 // Run makes the checks in order. It sends nothing to an account that is short of
@@ -200,18 +210,61 @@ func (r *run) checks() {
 	defer r.endFlat()
 	r.trade(m, runID, start)
 
-	r.check("FetchFundingHistory", true, func() error {
-		rows, err := r.a.FundingHistory(r.ctx)
-		if err != nil {
+	var payments []base.FundingHistoryEntry
+	read := r.check("FetchFundingHistory", true, func() (err error) {
+		if payments, err = r.a.FundingHistory(r.ctx); err != nil {
 			return err
 		}
-		for _, row := range rows {
+		for _, row := range payments {
 			if row.Timestamp.IsZero() || row.Currency == "" {
 				return errors.New("a funding payment has no time or no currency")
 			}
 		}
 		return nil
 	})
+	r.check("FetchFundingHistory_sign", read, func() error { return r.fundingSign(payments) })
+}
+
+// fundingSign compares each payment of the funding history with what the ledger
+// says it moved, positive when the account received it, which is how Gembo books
+// it. Bybit documents its two as opposite (issue #41). A run holds its positions
+// for too short a time to be paid, so these are the payments of earlier runs that
+// held one through a settlement.
+func (r *run) fundingSign(payments []base.FundingHistoryEntry) error {
+	compared := 0
+	for _, p := range payments {
+		if p.Amount.IsZero() {
+			continue
+		}
+		page, err := r.a.Client.FetchLedger(r.ctx, base.LedgerQuery{
+			Since: p.Timestamp.Add(-time.Minute), Until: p.Timestamp.Add(time.Minute),
+		})
+		if err != nil {
+			return err
+		}
+		moved := decimal.Zero
+		for _, e := range page.Entries {
+			if e.Symbol == p.Symbol {
+				moved = moved.Add(e.Funding)
+			}
+		}
+		// The history is parsed through a float, so the two are compared to the
+		// eight places venues pay in.
+		said, did := p.Amount.Round(8), moved.Round(8)
+		switch {
+		case moved.IsZero():
+			continue // the ledger has no row for it
+		case said.Equal(did.Neg()):
+			return fmt.Errorf("the sign is inverted: the funding history says %s for a %s payment of %s in the ledger", p.Amount, p.Symbol, moved)
+		case !said.Equal(did):
+			return fmt.Errorf("the funding history says %s for a %s payment of %s in the ledger", p.Amount, p.Symbol, moved)
+		}
+		compared++
+	}
+	if compared == 0 {
+		return fmt.Errorf("%w: the funding history holds no payment the ledger also has", ErrNothingToCheck)
+	}
+	return nil
 }
 
 // trade opens one position of the smallest size, reads it every way the adapter
@@ -338,6 +391,10 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 		}
 	})
 
+	if r.a.Second != nil {
+		r.twoOpen(m, runID, held)
+	}
+
 	closeID := clientorder.ID(runID, "long", "close", 1)
 	var closing *domain.ExchangeOrder
 	closed := r.check("CloseOrder_reduce_only", sent, func() error {
@@ -396,6 +453,122 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 			return checkLedger(page.Entries, m)
 		})
 	})
+}
+
+// twoOpen opens a second position beside first, subscribes to the position stream
+// afresh and notes how many of the two its first message holds, then closes the
+// second. Since CCXT 4.5.92 Bybit's first message holds one however many are open
+// (issue #41). That is not a failure: the REST read beside the stream is what
+// lists them all (internal/pkg/positionfeed).
+func (r *run) twoOpen(first Market, runID string, held bool) {
+	c := r.a.Client
+	var second Market
+	sent := false
+	both := r.check("CreateOrder_second_position", held, func() (err error) {
+		if second, err = r.a.Second(r.ctx, first); err != nil {
+			return err
+		}
+		openCtx, err := r.a.Approve(r.ctx, second, second.Contracts)
+		if err != nil {
+			return err
+		}
+		if err := c.SetMarginMode(openCtx, second.Symbol, marginMode, leverage); err != nil {
+			return err
+		}
+		// A call that fails may still have opened it.
+		sent = true
+		if _, err := c.CreateMarketOrder(openCtx, second.Symbol, domain.OrderSideBuy,
+			second.Contracts.InexactFloat64(), clientorder.ID(runID, "second", "open", 1)); err != nil {
+			return err
+		}
+		return r.eventually(r.tm.Venue, func() error {
+			open, err := c.FetchPositions(r.ctx)
+			if err != nil {
+				return err
+			}
+			n, err := countOpen(open, first, second)
+			if err == nil && n != 2 {
+				err = fmt.Errorf("%d of the 2 positions listed", n)
+			}
+			return err
+		})
+	})
+
+	r.check("WatchPositions_two_open", both, func() error {
+		ctx, stop := context.WithCancel(r.ctx)
+		defer stop()
+		updates, err := c.Positions(ctx)
+		if err != nil {
+			return err
+		}
+		// Read to the end, so that the adapter is never left blocked on a send.
+		message := make(chan []base.ExchangePosition, 1)
+		go func() {
+			for positions := range updates {
+				select {
+				case message <- positions:
+				default:
+				}
+			}
+		}()
+		select {
+		case positions := <-message:
+			n, err := countOpen(positions, first, second)
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return errors.New("the first message holds neither of the 2 open positions")
+			}
+			r.note(fmt.Sprintf("the position stream's first message held %d of the 2 open positions", n))
+			return nil
+		case <-time.After(r.tm.Stream):
+			return fmt.Errorf("the stream said nothing within %s", r.tm.Stream)
+		case <-r.ctx.Done():
+			return r.ctx.Err()
+		}
+	})
+
+	r.check("CloseOrder_second_position", sent, func() error {
+		_, err := c.CloseMarketOrder(r.ctx, second.Symbol, domain.OrderSideSell,
+			second.Contracts.InexactFloat64(), clientorder.ID(runID, "second", "close", 1))
+		if err != nil && !errors.Is(err, base.ErrPositionAlreadyClosed) {
+			return err
+		}
+		return r.eventually(r.tm.Venue, func() error {
+			p, err := c.FetchPosition(r.ctx, second.Symbol)
+			if err != nil {
+				return err
+			}
+			if p != nil {
+				return errors.New("the position is still open")
+			}
+			return nil
+		})
+	})
+}
+
+func (r *run) note(text string) {
+	if r.a.Note != nil {
+		r.a.Note(text)
+	}
+}
+
+// countOpen counts the markets that have a position in the list, and fails on one
+// that is not as it was opened.
+func countOpen(positions []base.ExchangePosition, markets ...Market) (int, error) {
+	n := 0
+	for _, m := range markets {
+		i := slices.IndexFunc(positions, func(p base.ExchangePosition) bool { return p.Symbol == m.Symbol })
+		if i < 0 {
+			continue
+		}
+		if err := checkPosition(positions[i], m); err != nil {
+			return n, fmt.Errorf("%s: %w", m.Symbol, err)
+		}
+		n++
+	}
+	return n, nil
 }
 
 // endFlat closes whatever the account still holds, with time of its own, and
@@ -543,7 +716,8 @@ func checkTrades(trades []base.Trade, orderID string, side domain.OrderSide, m M
 }
 
 // checkLedger wants the fee of the open and of the close, each taken from the
-// balance.
+// balance, and nothing else moved by those rows than their price P&L, funding
+// and fee: a position whose rows move more gets no ledger verdict (issue #70).
 func checkLedger(entries []base.LedgerEntry, m Market) error {
 	fees := 0
 	for _, e := range entries {
@@ -555,6 +729,8 @@ func checkLedger(entries []base.LedgerEntry, m Market) error {
 			return fmt.Errorf("a %q row has a taker fee of %s, want a negative one", e.Type, e.Fee)
 		case e.Key == "" || e.Currency == "" || e.Timestamp.IsZero():
 			return fmt.Errorf("a %q row has no key, currency or time", e.Type)
+		case !e.Other().IsZero():
+			return fmt.Errorf("a %q row moves %s %s that is neither price P&L, funding nor a fee", e.Type, e.Other(), e.Currency)
 		}
 		fees++
 	}

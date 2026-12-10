@@ -156,6 +156,8 @@ func TestSpreadMonitorReachingTheTargetIsTested(t *testing.T) {
 	}
 }
 
+// The retry has to carry thresholds from the new quotes: the old ones are still
+// met, and the API refuses them however often they are sent.
 func TestSpreadThresholdMetByTheMarketIsAskedAgain(t *testing.T) {
 	w := newWorld()
 	w.f.thresholdMetOnce = true

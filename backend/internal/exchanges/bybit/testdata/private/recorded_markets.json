@@ -1,0 +1,53 @@
+{
+  "VVV/USDT:USDT": {
+    "info": {
+      "symbol": "VVVUSDT",
+      "contractType": "LinearPerpetual",
+      "status": "Trading",
+      "baseCoin": "VVV",
+      "quoteCoin": "USDT",
+      "launchTime": "1738038705000",
+      "deliveryTime": "0",
+      "deliveryFeeRate": "",
+      "priceScale": "4",
+      "leverageFilter": {
+        "minLeverage": "1",
+        "maxLeverage": "20.00",
+        "leverageStep": "0.01"
+      },
+      "priceFilter": {
+        "minPrice": "0.0010",
+        "maxPrice": "19999.9980",
+        "tickSize": "0.0010"
+      },
+      "lotSizeFilter": {
+        "maxOrderQty": "50000.00",
+        "minOrderQty": "0.01",
+        "qtyStep": "0.01",
+        "postOnlyMaxOrderQty": "50000.00",
+        "maxMktOrderQty": "10000.00",
+        "minNotionalValue": "5"
+      },
+      "unifiedMarginTrade": true,
+      "fundingInterval": 240,
+      "settleCoin": "USDT",
+      "copyTrading": "both",
+      "upperFundingRate": "0.025",
+      "lowerFundingRate": "-0.025",
+      "isPreListing": false,
+      "preListingInfo": null,
+      "riskParameters": {
+        "priceLimitRatioX": "0.15",
+        "priceLimitRatioY": "0.3"
+      },
+      "displayName": "VVVUSDT",
+      "symbolType": "",
+      "forbidUplWithdrawal": false,
+      "symbolId": 2209,
+      "fullName": "Venice Token",
+      "marketRegion": "",
+      "underlyingTicker": "",
+      "tags": []
+    }
+  }
+}

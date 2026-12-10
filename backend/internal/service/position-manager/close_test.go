@@ -249,6 +249,31 @@ func TestTheSpreadMonitorDoesNotSendAFailedCloseAgain(t *testing.T) {
 	}
 }
 
+// What the spread monitor closed a position for is what the closed position says.
+func TestACloseOfTheSpreadMonitorKeepsItsReason(t *testing.T) {
+	for _, reason := range []domain.CloseReason{
+		domain.CloseReasonTargetReached, domain.CloseReasonStopLoss, domain.CloseReasonTimeout,
+	} {
+		t.Run(string(reason), func(t *testing.T) {
+			ps, v := newMockPositionStore(), newVenues()
+			p := heldPosition(domain.PositionStatusOpen)
+			p.ArbitrageType = domain.ArbitrageTypeSpread
+			ps.positions[p.ID] = p
+			tr, _ := guardedTrader(ps, v, openSettings())
+
+			newSpreadMonitor(tr, tr.marketStore).triggerClose(context.Background(), p, reason)
+			if err := tr.executeClose(context.Background(), p.UserID, p.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			got := ps.positions[p.ID]
+			if got.Status != domain.PositionStatusClosed || got.CloseReason != reason {
+				t.Errorf("status %s, close reason %q; want closed and %q", got.Status, got.CloseReason, reason)
+			}
+		})
+	}
+}
+
 func TestAGuardRefusalIsNotLoggedAsAnError(t *testing.T) {
 	refusal := func(rule orderguard.Rule) error {
 		return fmt.Errorf("open not sent: %w", &orderguard.Refusal{Rule: rule, Detail: "test"})

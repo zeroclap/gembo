@@ -1,0 +1,7 @@
+{
+  "result": {},
+  "retCode": 110017,
+  "retExtInfo": {},
+  "retMsg": "current position is zero, cannot fix reduce-only order qty",
+  "time": 1796888701631
+}

@@ -1,0 +1,21 @@
+[
+  {
+    "baseQty": "0",
+    "buyer": false,
+    "commission": "0.00278320",
+    "commissionAsset": "USDT",
+    "id": 1988676267,
+    "maker": false,
+    "marginAsset": "USDT",
+    "orderId": 817668510663,
+    "pair": "ZECUSDT",
+    "positionSide": "BOTH",
+    "price": "795.20",
+    "qty": "0.007",
+    "quoteQty": "5.56640",
+    "realizedPnl": "0.00006999",
+    "side": "SELL",
+    "symbol": "ZECUSDT",
+    "time": 1796888720713
+  }
+]

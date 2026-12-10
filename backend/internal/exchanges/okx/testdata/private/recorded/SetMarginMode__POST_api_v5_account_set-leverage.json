@@ -1,0 +1,12 @@
+{
+  "code": "0",
+  "data": [
+    {
+      "instId": "BCH-USDT-SWAP",
+      "lever": "2",
+      "mgnMode": "isolated",
+      "posSide": ""
+    }
+  ],
+  "msg": ""
+}

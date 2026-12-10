@@ -1,0 +1,14 @@
+{
+  "code": "0",
+  "data": [
+    {
+      "amt": "0.5",
+      "ccy": "",
+      "instId": "BCH-USDT-SWAP",
+      "leverage": "2.00000000",
+      "posSide": "net",
+      "type": "add"
+    }
+  ],
+  "msg": ""
+}

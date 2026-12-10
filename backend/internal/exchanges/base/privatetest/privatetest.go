@@ -108,6 +108,12 @@ func (v *Venue) File(route, name string) {
 	v.Reply(route, http.StatusOK, Read(v.t, name))
 }
 
+// Recording answers route with status 200 and the named recording.
+func (v *Venue) Recording(route, name string) {
+	v.t.Helper()
+	v.Reply(route, http.StatusOK, Recorded(v.t, name))
+}
+
 // Lose makes route take the request and drop the connection without a reply:
 // the case in which an order may or may not have reached the venue.
 func (v *Venue) Lose(route string) {
@@ -210,6 +216,19 @@ func Read(t testing.TB, name string) string {
 	}
 	recent := strconv.FormatInt(time.Now().Add(-time.Hour).UnixMilli(), 10)
 	return recentWord.ReplaceAllString(string(data), recent)
+}
+
+// Recorded returns a reply the private integration test recorded, which is in
+// testdata/private/recorded/<name>.json. It is put back on one line, as the venue
+// sent it: the files are indented to be read, and an adapter may know an error
+// reply by its text, such as `"code":-2022`.
+func Recorded(t testing.TB, name string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := json.Compact(&out, []byte(Read(t, filepath.Join("recorded", name+".json")))); err != nil {
+		t.Fatalf("privatetest: recording %s: %v", name, err)
+	}
+	return out.String()
 }
 
 // Encode marshals v, for replies put together in a test.

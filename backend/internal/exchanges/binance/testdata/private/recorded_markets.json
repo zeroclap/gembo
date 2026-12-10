@@ -1,0 +1,90 @@
+{
+  "ZEC/USDT:USDT": {
+    "info": {
+      "symbol": "ZECUSDT",
+      "pair": "ZECUSDT",
+      "contractType": "PERPETUAL",
+      "deliveryDate": 4133404800000,
+      "onboardDate": 1580889600000,
+      "status": "TRADING",
+      "maintMarginPercent": "2.5000",
+      "requiredMarginPercent": "5.0000",
+      "baseAsset": "ZEC",
+      "quoteAsset": "USDT",
+      "marginAsset": "USDT",
+      "pricePrecision": 2,
+      "quantityPrecision": 3,
+      "baseAssetPrecision": 8,
+      "quotePrecision": 8,
+      "underlyingType": "COIN",
+      "underlyingSubType": [
+        "PoW",
+        "Crypto"
+      ],
+      "triggerProtect": "0.1000",
+      "liquidationFee": "0.015000",
+      "marketTakeBound": "0.10",
+      "maxMoveOrderLimit": 10000,
+      "filters": [
+        {
+          "minPrice": "2.85",
+          "maxPrice": "100000",
+          "tickSize": "0.01",
+          "filterType": "PRICE_FILTER"
+        },
+        {
+          "filterType": "LOT_SIZE",
+          "stepSize": "0.001",
+          "maxQty": "15000",
+          "minQty": "0.001"
+        },
+        {
+          "filterType": "MARKET_LOT_SIZE",
+          "stepSize": "0.001",
+          "minQty": "0.001",
+          "maxQty": "2000"
+        },
+        {
+          "filterType": "MAX_NUM_ORDERS",
+          "limit": 200
+        },
+        {
+          "filterType": "MIN_NOTIONAL",
+          "notional": "5"
+        },
+        {
+          "filterType": "PERCENT_PRICE",
+          "multiplierUp": "1.1000",
+          "multiplierDecimal": "4",
+          "multiplierDown": "0.9000"
+        },
+        {
+          "filterType": "POSITION_RISK_CONTROL",
+          "positionControlSide": "NONE"
+        }
+      ],
+      "orderTypes": [
+        "LIMIT",
+        "MARKET",
+        "STOP",
+        "STOP_MARKET",
+        "TAKE_PROFIT",
+        "TAKE_PROFIT_MARKET",
+        "TRAILING_STOP_MARKET"
+      ],
+      "timeInForce": [
+        "GTC",
+        "IOC",
+        "FOK",
+        "GTX",
+        "GTD"
+      ],
+      "permissionSets": [
+        "GRID",
+        "COPY",
+        "DCA",
+        "PSB"
+      ]
+    }
+  }
+}

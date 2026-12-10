@@ -1,0 +1,9 @@
+[
+  {
+    "isAutoAddMargin": false,
+    "leverage": 2,
+    "marginType": "ISOLATED",
+    "maxNotionalValue": "25000000",
+    "symbol": "ZECUSDT"
+  }
+]

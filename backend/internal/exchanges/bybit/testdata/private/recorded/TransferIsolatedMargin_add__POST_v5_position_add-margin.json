@@ -1,0 +1,31 @@
+{
+  "result": {
+    "autoAddMargin": 0,
+    "avgPrice": "25.30200000",
+    "bustPrice": "10.3760",
+    "category": "linear",
+    "createdTime": "1796888688619",
+    "cumRealisedPnl": "-0.00556644",
+    "leverage": "2.00",
+    "liqPrice": "10.6430",
+    "markPrice": "25.2973",
+    "positionIM": "3.28600322",
+    "positionIdx": 0,
+    "positionMM": "0.14191837",
+    "positionStatus": "Normal",
+    "positionValue": "5.56644000",
+    "riskId": 1,
+    "riskLimitValue": "5000",
+    "size": "0.22",
+    "stopLoss": "0.0",
+    "symbol": "VVVUSDT",
+    "takeProfit": "0.0",
+    "trailingStop": "0.0",
+    "unrealisedPnl": "-0.00103400",
+    "updatedTime": "1796888700933"
+  },
+  "retCode": 0,
+  "retExtInfo": {},
+  "retMsg": "OK",
+  "time": 1796888700934
+}

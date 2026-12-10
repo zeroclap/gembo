@@ -1,0 +1,17 @@
+{
+  "code": "0",
+  "data": [
+    {
+      "clOrdId": "g6cbd1b34ef12de8bdc1e6261071c28f",
+      "ordId": "4173712987223420930",
+      "sCode": "0",
+      "sMsg": "Order placed",
+      "subCode": "",
+      "tag": "",
+      "ts": "1796888739998"
+    }
+  ],
+  "inTime": "1796888739997679",
+  "msg": "",
+  "outTime": "1796888740000018"
+}

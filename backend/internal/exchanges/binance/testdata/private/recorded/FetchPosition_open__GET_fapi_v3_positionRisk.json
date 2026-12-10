@@ -1,0 +1,24 @@
+[
+  {
+    "adl": 0,
+    "askNotional": "0",
+    "bidNotional": "0",
+    "breakEvenPrice": "795.5875950000001",
+    "entryPrice": "795.19",
+    "initialMargin": "2.78244415",
+    "isolatedMargin": "2.78038183",
+    "isolatedWallet": "1",
+    "liquidationPrice": "401.80468543",
+    "maintMargin": "0.05564888",
+    "marginAsset": "USDT",
+    "markPrice": "794.98404216",
+    "notional": "5.56488829",
+    "openOrderInitialMargin": "0",
+    "positionAmt": "0.007",
+    "positionInitialMargin": "2.78244415",
+    "positionSide": "BOTH",
+    "symbol": "ZECUSDT",
+    "unRealizedProfit": "-0.00144170",
+    "updateTime": 1796888719120
+  }
+]

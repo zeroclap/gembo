@@ -1,0 +1,47 @@
+{
+  "result": {
+    "category": "linear",
+    "list": [
+      {
+        "adlRankIndicator": 0,
+        "autoAddMargin": 0,
+        "avgPrice": "",
+        "bustPrice": "",
+        "createdTime": "",
+        "cumRealisedPnl": "",
+        "curRealisedPnl": "",
+        "isReduceOnly": false,
+        "leverage": "10",
+        "leverageSysUpdatedTime": "",
+        "liqPrice": "",
+        "markPrice": "",
+        "mmrSysUpdatedTime": "",
+        "positionBalance": "",
+        "positionIM": "",
+        "positionIdx": 0,
+        "positionMM": "",
+        "positionStatus": "",
+        "positionValue": "",
+        "riskId": 1,
+        "riskLimitValue": "5000",
+        "seq": -1,
+        "sessionAvgPrice": "",
+        "side": "",
+        "size": "0",
+        "stopLoss": "",
+        "symbol": "VVVUSDT",
+        "takeProfit": "",
+        "tpslMode": "",
+        "tradeMode": 0,
+        "trailingStop": "",
+        "unrealisedPnl": "",
+        "updatedTime": ""
+      }
+    ],
+    "nextPageCursor": ""
+  },
+  "retCode": 0,
+  "retExtInfo": {},
+  "retMsg": "OK",
+  "time": 1796888687416
+}

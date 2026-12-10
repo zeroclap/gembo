@@ -256,6 +256,55 @@ func TestPrivateFetchLedgerDropsABillItCannotRead(t *testing.T) {
 	}
 }
 
+// An isolated position holds its margin apart from the account, so a trade's
+// bill also moves margin: balChg is what the bill did to the account and
+// posBalChg what it did to the position. Between the two, only the fee, the
+// price P&L and the funding are gained or lost.
+func TestPrivateFetchLedgerOfAnIsolatedPosition(t *testing.T) {
+	const route = "GET www.okx.com/api/v5/account/bills"
+	c, v := privateClient(t)
+	now := strconv.FormatInt(time.Now().Add(-time.Hour).UnixMilli(), 10)
+	bill := func(id, kind, order, trade, balChg, posBalChg, pnl, fee string) map[string]any {
+		return map[string]any{
+			"billId": id, "type": kind, "ordId": order, "tradeId": trade, "balChg": balChg, "posBalChg": posBalChg,
+			"pnl": pnl, "fee": fee, "ccy": "USDT", "instId": "BTC-USDT-SWAP", "instType": "SWAP",
+			"mgnMode": "isolated", "ts": now,
+		}
+	}
+	v.Reply(route, 200, privatetest.Encode(t, map[string]any{"code": "0", "msg": "", "data": []map[string]any{
+		bill("open", "2", "700", "101", "-2.753", "2.75", "0", "-0.003"), // 2.75 of margin to the position
+		bill("margin", "6", "", "", "-0.5", "0.5", "0", "0"),             // more added by hand
+		bill("funding", "8", "", "", "0", "-0.001", "0", "0"),            // taken from the margin
+		bill("close", "2", "701", "102", "3.2457", "-3.249", "-0.0003", "-0.003"),
+	}}))
+
+	page, err := c.FetchLedger(context.Background(), base.LedgerQuery{})
+	if err != nil || len(page.Entries) != 4 {
+		t.Fatalf("got %d rows, %v, want 4", len(page.Entries), err)
+	}
+	want := map[string]struct{ change, funding string }{
+		"open":    {"-0.003", "0"},
+		"margin":  {"0", "0"},
+		"funding": {"-0.001", "-0.001"},
+		"close":   {"-0.0033", "0"},
+	}
+	for _, e := range page.Entries {
+		w := want[e.Key]
+		if e.Change.String() != w.change || e.Funding.String() != w.funding || !e.Other().IsZero() {
+			t.Errorf("%s: change %s, funding %s, unexplained %s; want %s, %s and 0",
+				e.Key, e.Change, e.Funding, e.Other(), w.change, w.funding)
+		}
+	}
+
+	got := reconciletest.Run(t, "okx", btc, page, []reconciletest.Fill{
+		{TradeID: "101", OrderID: "700", Fee: "0.003"},
+		{TradeID: "102", OrderID: "701", Fee: "0.003", Close: true},
+	}, "-0.0003", "-0.001")
+	if got.Position.Status != domain.ReconcileMatches || len(got.Position.Issues) != 0 {
+		t.Errorf("status = %s, issues = %v, want matches", got.Position.Status, got.Position.Issues)
+	}
+}
+
 func TestPrivateFetchLedgerReportsAVenueError(t *testing.T) {
 	const route = "GET www.okx.com/api/v5/account/bills"
 	c, v := privateClient(t)

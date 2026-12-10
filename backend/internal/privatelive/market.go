@@ -3,6 +3,7 @@ package privatelive
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
@@ -29,8 +30,9 @@ type marketData struct {
 }
 
 // pick returns the cheapest market that passes the owner's rules on one venue
-// (issue #73), with the size to trade. When none does, nothing is sent.
-func pick(ctx context.Context, rules e2eprivate.Rules, d marketData) (Market, error) {
+// (issue #73), with the size to trade, leaving out the symbols in held. When none
+// does, nothing is sent.
+func pick(ctx context.Context, rules e2eprivate.Rules, d marketData, held ...string) (Market, error) {
 	markets, err := d.markets(ctx)
 	if err != nil {
 		return Market{}, fmt.Errorf("read markets: %w", err)
@@ -63,6 +65,9 @@ func pick(ctx context.Context, rules e2eprivate.Rules, d marketData) (Market, er
 	for i, c := range found {
 		if i == candidates {
 			break
+		}
+		if slices.Contains(held, c.Symbol) {
+			continue
 		}
 		next, err := d.nextFunding(ctx, c.Symbol)
 		if err != nil || next.IsZero() || time.Until(next) < rules.FundingClear {

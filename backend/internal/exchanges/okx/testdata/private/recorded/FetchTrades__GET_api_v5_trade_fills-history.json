@@ -1,0 +1,33 @@
+{
+  "code": "0",
+  "data": [
+    {
+      "billId": "4173712987256975362",
+      "clOrdId": "g6cbd1b34ef12de8bdc1e6261071c28f",
+      "execType": "T",
+      "fee": "-0.00280215",
+      "feeCcy": "USDT",
+      "fillFwdPx": "",
+      "fillIdxPx": "187",
+      "fillMarkPx": "186.81",
+      "fillMarkVol": "",
+      "fillPnl": "-0.0003",
+      "fillPx": "186.81",
+      "fillPxUsd": "",
+      "fillPxVol": "",
+      "fillSz": "0.3",
+      "fillTime": "1796888739999",
+      "instId": "BCH-USDT-SWAP",
+      "instType": "SWAP",
+      "ordId": "4173712987223420930",
+      "posSide": "net",
+      "side": "sell",
+      "subType": "2",
+      "tag": "",
+      "tradeId": "365190104",
+      "tradeQuoteCcy": "",
+      "ts": "1796888739999"
+    }
+  ],
+  "msg": ""
+}

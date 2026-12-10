@@ -1,0 +1,17 @@
+{
+  "code": "1",
+  "data": [
+    {
+      "clOrdId": "gde42be1f26a6330d822e93aea4e851b",
+      "ordId": "",
+      "sCode": "51169",
+      "sMsg": "Order failed because you don't have any positions in this direction for this contract to reduce or close. ",
+      "subCode": "",
+      "tag": "",
+      "ts": "1796888740735"
+    }
+  ],
+  "inTime": "1796888740734446",
+  "msg": "All operations failed",
+  "outTime": "1796888740736637"
+}
