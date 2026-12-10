@@ -4,10 +4,15 @@ package postgres
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
 
 	"github.com/golang-migrate/migrate/v4"
 	pgmigrate "github.com/golang-migrate/migrate/v4/database/postgres"
+	"github.com/golang-migrate/migrate/v4/source"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -49,8 +54,18 @@ func (s *Store) Close() {
 }
 
 // RunMigrations applies all pending database migrations.
+//
+// A database at a version this build has no migration for was migrated by a
+// newer release. It is left as it is, also when that release's migration
+// failed: this build has nothing to apply, and a release has to be able to be
+// rolled back (issue #76). So a migration must keep the release before it
+// working.
 func (s *Store) RunMigrations() error {
-	srcDriver, err := iofs.New(migrationsFS, "migrations")
+	return s.runMigrations(migrationsFS, "migrations")
+}
+
+func (s *Store) runMigrations(files fs.FS, dir string) error {
+	srcDriver, err := iofs.New(files, dir)
 	if err != nil {
 		return fmt.Errorf("migrations source: %w", err)
 	}
@@ -72,9 +87,44 @@ func (s *Store) RunMigrations() error {
 		return fmt.Errorf("migrations init: %w", err)
 	}
 
+	current, dirty, err := m.Version()
+	switch {
+	case errors.Is(err, migrate.ErrNilVersion): // nothing applied yet
+	case err != nil:
+		return fmt.Errorf("migrations version: %w", err)
+	default:
+		latest, err := latestVersion(srcDriver)
+		if err != nil {
+			return err
+		}
+		if current > latest {
+			slog.Warn("database schema is from a newer release: not migrating",
+				"database_version", current, "build_version", latest, "dirty", dirty)
+			return nil
+		}
+	}
+
 	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
 		return fmt.Errorf("migrations up: %w", err)
 	}
 
 	return nil
+}
+
+// latestVersion is the highest version src has a migration for.
+func latestVersion(src source.Driver) (uint, error) {
+	v, err := src.First()
+	if err != nil {
+		return 0, fmt.Errorf("migrations first version: %w", err)
+	}
+	for {
+		next, err := src.Next(v)
+		if errors.Is(err, os.ErrNotExist) {
+			return v, nil
+		}
+		if err != nil {
+			return 0, fmt.Errorf("migrations version after %d: %w", v, err)
+		}
+		v = next
+	}
 }

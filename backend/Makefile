@@ -1,4 +1,4 @@
-.PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
+.PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager migrate release-test \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
         tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
         reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration \
@@ -40,6 +40,12 @@ arbitrage-worker:
 position-manager:
 	@mkdir -p $(BIN_DIR)
 	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/position-manager ./cmd/position-manager
+
+# Applies the database migrations and exits. A release runs it before its
+# services start (issue #76).
+migrate:
+	@mkdir -p $(BIN_DIR)
+	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/migrate ./cmd/migrate
 
 run-market-data-collector: market-data-collector
 	./$(BIN_DIR)/market-data-collector
@@ -238,6 +244,14 @@ docker-build-private-integration:
 # not amd64 much longer, since the compiler then runs under emulation.
 docker-build-private-reconnect-check:
 	docker build --platform=linux/amd64 -f deployments/Dockerfile --target private-reconnect-check -t gembo-private-reconnect-check:latest .
+
+# ---- releases (issue #76) ------------------------------------------------
+
+# Builds releases and runs them on this machine as the production VM does:
+# deploy, roll back, a failed migration, backup and restore. Needs Docker; see
+# deployments/release/README.md.
+release-test:
+	./deployments/release/test.sh
 
 # ---- dev: full stack (infra + services) --------------------------------
 

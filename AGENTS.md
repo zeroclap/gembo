@@ -4,11 +4,11 @@
 
 Gembo is a cryptocurrency exchange monitoring platform. Monorepo with three components:
 
-- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), plus the operator tools that need its internals: `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `private-integration`, `create-user`, `delete-user`, and `ccxt-raw-positions`.
+- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), `migrate` (applies the database migrations once per release, then exits; issue #76), plus the operator tools that need its internals: `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `private-integration`, `create-user`, `delete-user`, and `ccxt-raw-positions`.
 - **CLI** (`cli/`): Go module `github.com/zeroclap/gembo/cli`, the `gembo` operator command line (`cli/cmd/gembo`, logic in `cli/internal/gembocli`). A client of the API that links none of the backend's code (issue #114); it is also where the terminal app of #101 would go once that is unfrozen.
 - **Frontend** (`frontend/`): TypeScript, Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui v4. Dashboards for tickers and exchange data.
 
-Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only) and watches positions via WebSocket.
+Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only; with none stored it waits for the first) and watches positions via WebSocket.
 
 > **Status: this repo is pre-production and under active reconciliation; see [ROADMAP.md](ROADMAP.md).** Nothing here authorizes execution, production deployment, or private-account access beyond what the owner has approved issue by issue.
 
@@ -34,6 +34,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make api` | Build API only |
 | `make arbitrage-worker` | Build arbitrage worker only |
 | `make position-manager` | Build position manager only |
+| `make migrate` | Build the migration command only |
 | `make test` | Run all Go tests (`go test ./...`) |
 | `make test-cli-contract` | Build the CLI (`../cli`) and run it against this backend's real API handlers (`TestGemboCLI...` in `internal/service/api`), never from the test cache. Part of `make test` too, but `go test` does not see a change that touches only `cli/`, so a cached result can predate it; CI runs this target (issue #114). Fails when `../cli` is missing |
 | `make test-integration` | Public API integration tests for every venue that has an `integration_test.go` (Bybit, Binance, Gate, OKX; `-tags integration`); needs direct REST and WebSocket access to the exchanges and non-US egress for Bybit and Binance; rewrites a venue's recorded fixtures only when all of that venue's tests pass. `INTEGRATION_EXCHANGES=gate` narrows it to one venue |
@@ -59,6 +60,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make docker-build-private-reconnect-check` | Build the `private-reconnect-check` image, with the race detector compiled in, so that the private CI can run the check from the address the test accounts' keys are bound to (issue #68) |
 | `make test-private-integration` | **Sends real orders** on the CI test accounts (issue #73): one test per private CCXT call on Bybit, Binance and OKX (`-tags private_integration`), ending flat. Needs the `CI_*` keys and the address they are bound to, so the private CI job normally runs it (`image=private-integration`, built by `make docker-build-private-integration` with `cmd/private-integration` as its runner). Run only when the owner says so. A change to a private call is accepted only with it. See `backend/internal/privatelive/README.md` |
 | `make docker-up` / `docker-down` | Full stack via docker-compose |
+| `make release-test` | Plays the production VM on this machine (issue #76): builds releases into a local registry, deploys, rolls back, fails a migration, backs up and restores. Needs Docker with Compose, `curl` and `openssl`, and ports 5055 and 18080; compiles every image, so it takes several minutes. See `backend/deployments/release/README.md` |
 
 The operator tools `exchange-probe`, `e2e-public`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `private-integration`, `create-user`, `delete-user`, and `ccxt-raw-positions` are operator utilities run directly with `go run ./cmd/<name>`; they have no `make` targets and no Docker images, except seven. (`gembo`, the operator CLI, is not one of them: it lives in `cli/`.) `reconnect-check` has `make reconnect-check`, which builds it with `-race`, and no image; `private-reconnect-check` has `make private-reconnect-check`, the same, and an image (`make docker-build-private-reconnect-check`) for the private CI job. `e2e-public` has make targets (`make e2e-public`, `make test-e2e`) and a container image (`make docker-build-e2e-public`), the image solely so the non-US egress CI job (`infra/ci-egress/`) can run it as a Cloud Run Job. `private-smoke` has a container image (`make docker-build-private-smoke`) so that the private CI (`infra/ci-private/`, issue #72) can run it as one. `e2e-private` has `make e2e-private` and an image (`make docker-build-e2e-private`), and `private-flatten` an image (`make docker-build-private-flatten`), for the same job. `private-integration` only runs the compiled private integration tests inside its image (`make docker-build-private-integration`), for that job too; elsewhere they run with `make test-private-integration`. None runs as a long-lived service.
 
@@ -97,7 +99,7 @@ No test framework is configured in the frontend.
 
 ### Project layout
 
-- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `private-integration/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
+- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, `migrate/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `private-integration/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
 - `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo` (the backend's, whatever its directory). The CLI's is `github.com/zeroclap/gembo/cli`, a module of its own in `cli/`: `cmd/gembo/` and `internal/gembocli/`, with its own `go.mod`.
@@ -137,6 +139,14 @@ import (
 - All price/volume/fee fields use `shopspring/decimal` (`decimal.Decimal`), serialized as strings in JSON
 - Domain models (`internal/domain/`) depend only on stdlib + `shopspring/decimal`
 - JSON envelope for REST responses: `{ data, error, ts }`
+
+### Database migrations and releases (issue #76)
+
+A release (`backend/deployments/release/README.md`) runs `cmd/migrate` once before its services start, and rolling one back runs the older build against the newer schema: `RunMigrations` leaves a database that is ahead of the build as it is.
+
+- **Every migration keeps the release before it working.** Add tables, and columns that are nullable or have a default. Drop, rename or tighten something only in a later release, once no released build uses it.
+- A migration file is applied as one transaction, which the recovery from a failed one relies on: no `BEGIN`, `COMMIT` or `CREATE INDEX CONCURRENTLY` in it.
+- A new service, or a new setting a service needs in production, goes into `deployments/release/compose.yml` too; a new service also into `deployments/release/build.sh`. `make release-test` checks the result.
 
 ### Order sizing
 

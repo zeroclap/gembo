@@ -28,6 +28,9 @@ const (
 	heartbeatEvery = 5 * time.Second
 	// heartbeatWarnEvery is how often a failing heartbeat write is logged.
 	heartbeatWarnEvery = time.Minute
+	// credentialsEvery is how often a collector with no credential looks for
+	// the first one.
+	credentialsEvery = 30 * time.Second
 )
 
 // Collector drives the private-data pipeline.
@@ -44,6 +47,8 @@ type Collector struct {
 	setHeartbeat   func(ctx context.Context, h positionfeed.Heartbeat) error
 	feedConfig     positionfeed.Config // zero: the defaults
 	heartbeatEvery time.Duration
+
+	credentialsEvery time.Duration
 }
 
 // New creates a Collector.
@@ -66,7 +71,8 @@ func New(
 		setHeartbeat: func(ctx context.Context, h positionfeed.Heartbeat) error {
 			return positionfeed.Publish(ctx, rc, h)
 		},
-		heartbeatEvery: heartbeatEvery,
+		heartbeatEvery:   heartbeatEvery,
+		credentialsEvery: credentialsEvery,
 	}
 }
 
@@ -77,12 +83,9 @@ func (c *Collector) Run(ctx context.Context) error {
 		return fmt.Errorf("user store is required for credential-based private collector")
 	}
 
-	clients, err := c.loadCredentialExchanges(ctx)
+	clients, err := c.waitForCredentials(ctx)
 	if err != nil {
-		return fmt.Errorf("load private collector credentials: %w", err)
-	}
-	if len(clients) == 0 {
-		return fmt.Errorf("no supported exchange credentials found")
+		return err
 	}
 
 	c.logger.Info("account-data collector starting",
@@ -106,6 +109,33 @@ type credentialExchange struct {
 	credentialID string
 	exchangeID   string
 	ex           base.PrivateExchange
+}
+
+// waitForCredentials returns the clients of the stored credentials, once there
+// is at least one. A new installation has none until the first is saved through
+// the api, and a service that exited for that would be restarted forever, which
+// a deploy reports as a failure (issue #76). Credentials saved later are read
+// at the next start.
+func (c *Collector) waitForCredentials(ctx context.Context) ([]credentialExchange, error) {
+	waiting := false
+	for {
+		clients, err := c.loadCredentialExchanges(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load private collector credentials: %w", err)
+		}
+		if len(clients) > 0 {
+			return clients, nil
+		}
+		if !waiting {
+			waiting = true
+			c.logger.Warn("no supported exchange credentials yet: waiting for one", "check_every", c.credentialsEvery.String())
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(c.credentialsEvery):
+		}
+	}
 }
 
 func (c *Collector) loadCredentialExchanges(ctx context.Context) ([]credentialExchange, error) {

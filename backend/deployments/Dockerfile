@@ -53,6 +53,11 @@ FROM deps AS build-position-manager
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/position-manager ./cmd/position-manager
 
+# migrate (issue #76) applies the database migrations once per release.
+FROM deps AS build-migrate
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/migrate ./cmd/migrate
+
 # private-smoke (issue #72) is the read-only check of the CI test accounts.
 FROM deps AS build-private-smoke
 COPY . .
@@ -135,6 +140,20 @@ FROM gcr.io/distroless/static-debian12 AS position-manager
 COPY --from=build-position-manager /out/position-manager /position-manager
 COPY configs/config.yaml /configs/config.yaml
 ENTRYPOINT ["/position-manager"]
+
+FROM gcr.io/distroless/static-debian12 AS migrate
+COPY --from=build-migrate /out/migrate /migrate
+COPY configs/config.yaml /configs/config.yaml
+ENTRYPOINT ["/migrate"]
+
+# Dumps the database into the backup bucket every day, and restores a dump
+# (issue #76). pg_dump refuses a server with a newer major version than its own.
+FROM alpine:3.21 AS backup
+RUN apk add --no-cache postgresql17-client curl jq && adduser -D -u 10001 backup
+COPY --chmod=0755 deployments/backup/backup.sh /usr/local/bin/gembo-backup
+USER backup
+ENTRYPOINT ["/usr/local/bin/gembo-backup"]
+CMD ["daily"]
 
 # Reads the CI test accounts (issue #72). Its keys arrive as environment
 # variables when it runs; the image holds none, and no config file.
