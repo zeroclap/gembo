@@ -396,7 +396,11 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 	now := time.Now().UTC()
 	p.Status = domain.PositionStatusClosed
 	p.ClosedAt = &now
-	p.CloseReason = domain.CloseReasonNormal
+	// The spread monitor marks a position with why it is closing it, which stays.
+	// Any other close that gets here was asked for through the API.
+	if closePath(p.CloseReason) != orderguard.PathSpreadMonitor {
+		p.CloseReason = domain.CloseReasonNormal
+	}
 	clearCloseFailure(p)
 	clearGuardNote(p)
 
