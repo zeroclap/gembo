@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
+
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
 )
 
@@ -42,6 +44,8 @@ func TestFundingSettlementsPagesThroughTheWindow(t *testing.T) {
 
 	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	v.Install(c.api)
+	// The history instance is built on the first read.
+	c.configure = func(api *ccxtpro.Gate) { v.Install(api) }
 	c.historyPage = 3
 	until := time.Unix(held[len(held)-1], 0).UTC()
 

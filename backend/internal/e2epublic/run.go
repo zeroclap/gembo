@@ -56,6 +56,12 @@ func Run(ctx context.Context, rc RunConfig) (Report, error) {
 	data := Gather(ctx, rc.Spec, api, stack.Reader(), stack.Alive)
 	progress("reading %s's funding history", rc.Spec.Exchange)
 	data.History = GatherHistory(ctx, rc.Spec, historyReader(rc.Stack))
+	progress("waiting for the collector to have stored it")
+	replay, wait := rc.Stack.Mode == ModeReplay, storedWaitLive
+	if replay {
+		wait = storedWaitReplay
+	}
+	data.Stored = GatherStoredHistory(ctx, rc.Spec, replay, api, stack.HistoryStore(), wait, stack.Alive)
 	if err := ctx.Err(); err != nil {
 		return Report{}, fmt.Errorf("e2e run interrupted: %w", err)
 	}

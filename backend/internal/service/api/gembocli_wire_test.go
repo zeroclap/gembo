@@ -29,7 +29,12 @@ import (
 // from. A struct that is not here fails the test, so that a new wire type
 // cannot be added without saying what it is read from.
 var wireTypes = map[string]reflect.Type{
-	"Position":               reflect.TypeFor[domain.Position](),
+	"Position": reflect.TypeFor[domain.Position](),
+	// Health serves a view of its own, which adds the age of the newest
+	// settlement to what the collector reported.
+	"Health":                 reflect.TypeFor[healthView](),
+	"FundingHistoryReport":   reflect.TypeFor[fundingHistoryView](),
+	"FundingHistoryStatus":   reflect.TypeFor[domain.FundingHistoryStatus](),
 	"ExchangeOrder":          reflect.TypeFor[domain.ExchangeOrder](),
 	"Fill":                   reflect.TypeFor[domain.Fill](),
 	"LegPnL":                 reflect.TypeFor[domain.LegPnL](),

@@ -32,7 +32,10 @@ type Handler struct {
 	// accepted: a token that cannot be ended is not one this API issues.
 	denylist store.TokenDenylist
 	quality  domain.QualityPolicy
-	identity arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
+	// fundingHistory says how far the stored funding history has come; nil
+	// leaves it out of health.
+	fundingHistory FundingHistoryStatusReader
+	identity       arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
 }
 
 // NewHandler creates a Handler and registers all routes.

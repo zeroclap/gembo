@@ -113,3 +113,83 @@ func TestEvaluateRequiresHistory(t *testing.T) {
 		t.Errorf("a venue without history was judged: %v %v", evidence, vs)
 	}
 }
+
+// goodStored is what a collector stores of goodHistory: the week and a margin.
+func goodStored(spec Spec, symbol string) StoredObs {
+	rows := goodHistory(spec, symbol).Rows
+	older := rows[0]
+	older.SettledAt = older.SettledAt.Add(-8 * time.Hour)
+	rows = append([]domain.FundingSettlement{older}, rows...)
+	return StoredObs{
+		Coverage: domain.FundingCoverage{
+			ExchangeID: spec.Exchange, Symbol: symbol, From: t0.Add(-historyWindow - 8*time.Hour), Through: t0,
+		},
+		Rows: rows,
+	}
+}
+
+// What the collector stored is judged as strictly as what the venue returned.
+func TestEvaluateStoredHistory(t *testing.T) {
+	spec := testSpec()
+	const symbol = "BTC/USDT:USDT"
+	good := func(replay bool) (StoredHistory, HistoryData) {
+		d := goodData(spec)
+		d.Stored.Replay = replay
+		return d.Stored, d.History
+	}
+	for _, replay := range []bool{false, true} {
+		stored, read := good(replay)
+		if evidence, vs := evaluateStored(spec, stored, read); len(vs) != 0 || len(evidence) != 2 {
+			t.Fatalf("replay=%v: a good store: %+v %+v", replay, evidence, vs)
+		}
+	}
+
+	edit := func(change func(*StoredObs)) func(*StoredHistory) {
+		return func(s *StoredHistory) {
+			obs := s.Symbols[symbol]
+			change(&obs)
+			s.Symbols[symbol] = obs
+		}
+	}
+	for name, tt := range map[string]struct {
+		replay bool
+		want   string
+		doctor func(*StoredHistory)
+	}{
+		"could not be read":     {false, KindHistoryError, func(s *StoredHistory) { s.Err = "redis down" }},
+		"no health row":         {false, KindHistoryStatus, func(s *StoredHistory) { s.Status = nil }},
+		"collector silent":      {false, KindHistoryStatus, func(s *StoredHistory) { s.Status.Reported = false }},
+		"replay incomplete":     {true, KindHistoryStatus, func(s *StoredHistory) { s.Status.Complete, s.Status.Pending = 1, 1 }},
+		"nothing stored":        {false, KindHistoryNotStored, edit(func(o *StoredObs) { *o = StoredObs{} })},
+		"the last read failed":  {false, KindHistoryError, edit(func(o *StoredObs) { o.Coverage.LastError = "refused" })},
+		"less than the window":  {false, KindHistoryWindow, edit(func(o *StoredObs) { o.Coverage.From = t0.Add(-24 * time.Hour) })},
+		"a hole":                {false, KindHistoryGap, edit(func(o *StoredObs) { o.Rows = slices.Delete(o.Rows, 4, 5) })},
+		"another rate":          {false, KindHistoryDiffers, edit(func(o *StoredObs) { o.Rows[5].Rate = decimal.RequireFromString("0.0002") })},
+		"moved, live":           {false, KindHistoryDiffers, edit(func(o *StoredObs) { o.Rows[5].SettledAt = o.Rows[5].SettledAt.Add(time.Second) })},
+		"moved too far, replay": {true, KindHistoryDiffers, edit(func(o *StoredObs) { o.Rows[5].SettledAt = o.Rows[5].SettledAt.Add(time.Hour) })},
+	} {
+		stored, read := good(tt.replay)
+		tt.doctor(&stored)
+		if _, vs := evaluateStored(spec, stored, read); !hasKind(vs, tt.want) {
+			t.Errorf("%s: want %s, got %v", name, tt.want, kinds(vs))
+		}
+	}
+
+	// A replay places a settlement a few seconds apart in each process, and a
+	// live venue may hold more contracts than were read yet.
+	stored, read := good(true)
+	edit(func(o *StoredObs) { o.Rows[5].SettledAt = o.Rows[5].SettledAt.Add(5 * time.Second) })(&stored)
+	if _, vs := evaluateStored(spec, stored, read); len(vs) != 0 {
+		t.Errorf("replay shift: %+v", vs)
+	}
+	stored, read = good(false)
+	stored.Status.Complete, stored.Status.Pending = 1, 1
+	if _, vs := evaluateStored(spec, stored, read); len(vs) != 0 {
+		t.Errorf("a live venue still backfilling: %+v", vs)
+	}
+
+	spec.Exchange = "htx"
+	if evidence, vs := evaluateStored(spec, StoredHistory{}, HistoryData{}); evidence != nil || vs != nil {
+		t.Errorf("a venue without history was judged: %v %v", evidence, vs)
+	}
+}

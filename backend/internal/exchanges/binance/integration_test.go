@@ -471,7 +471,7 @@ func TestIntegrationFundingSettlements(t *testing.T) {
 			t.Errorf("funding history %s of an empty window: %#v, %v, want an empty slice", symbol, none, err)
 		}
 
-		raw, err := c.historyRows(ctx, w, ccxt.WithFetchFundingRateHistorySymbol(symbol))
+		raw, err := c.historyRows(ctx, symbol, w)
 		if err != nil {
 			t.Fatal(err)
 		}

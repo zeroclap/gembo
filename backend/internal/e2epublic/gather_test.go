@@ -26,6 +26,7 @@ func run(t *testing.T, spec Spec, ms *miniStack, rd Reader, alive func() error) 
 	}
 	d := Gather(context.Background(), spec, ms.api, rd, alive)
 	d.History = GatherHistory(context.Background(), spec, ms.history)
+	d.Stored = GatherStoredHistory(context.Background(), spec, true, ms.api, ms.store, time.Second, alive)
 	return Evaluate(spec, d)
 }
 
@@ -54,6 +55,9 @@ func TestGatherPassesCleanRecording(t *testing.T) {
 			}
 			if len(rep.History) != want {
 				t.Errorf("history results = %d, want %d", len(rep.History), want)
+			}
+			if len(rep.Stored) != 2 || !rep.Stored[0].OK || rep.Stored[0].Settlements == 0 {
+				t.Errorf("stored history = %+v, want both required symbols", rep.Stored)
 			}
 			if len(rep.Readback) != 6 {
 				t.Errorf("readback results = %d, want 3 kinds x 2 symbols", len(rep.Readback))

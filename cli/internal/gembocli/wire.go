@@ -81,6 +81,30 @@ const (
 	ArbitrageTypeSpread  ArbitrageType = "spread"
 )
 
+// Health is what GET /v1/health serves.
+type Health struct {
+	Status              string                 `json:"status"`
+	FundingHistory      []FundingHistoryReport `json:"funding_history"`
+	FundingHistoryError string                 `json:"funding_history_error"`
+}
+
+// FundingHistoryReport is one venue's row of a health reply.
+type FundingHistoryReport struct {
+	FundingHistoryStatus
+	Reported                   bool   `json:"reported"`
+	NewestSettlementAgeSeconds *int64 `json:"newest_settlement_age_seconds"`
+}
+
+// FundingHistoryStatus counts the contracts of a venue by how far the
+// collector has come with the funding history of each.
+type FundingHistoryStatus struct {
+	ExchangeID string `json:"exchange_id"`
+	Tracked    int    `json:"tracked"`
+	Complete   int    `json:"complete"`
+	Pending    int    `json:"pending"`
+	Errors     int    `json:"errors"`
+}
+
 // Position is what GET /v1/positions and /v1/positions/{id} serve.
 type Position struct {
 	ID               string          `json:"id"`

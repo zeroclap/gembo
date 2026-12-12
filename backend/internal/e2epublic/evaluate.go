@@ -76,14 +76,18 @@ type Report struct {
 	// the run passed.
 	Violations []Violation
 
-	Markets   []MarketEvidence
-	Tickers   []TickerEvidence
-	Funding   []FundingEvidence
-	History   []HistoryEvidence // empty for a venue whose history is not read
-	Readback  []ReadbackResult
-	Totals    Totals
-	TotalsErr string
-	Polls     int
+	Markets []MarketEvidence
+	Tickers []TickerEvidence
+	Funding []FundingEvidence
+	History []HistoryEvidence // empty for a venue whose history is not read
+	Stored  []StoredEvidence  // what the collector stored of it, likewise
+	// HistoryStatus is health's row for the venue, nil if it had none.
+	HistoryStatus *HistoryStatusView
+	HistoryWaited time.Duration // for the collector to read the required symbols
+	Readback      []ReadbackResult
+	Totals        Totals
+	TotalsErr     string
+	Polls         int
 
 	// LogTail is the end of the collector and API logs, kept on failure so the
 	// evidence shows what the processes said.
@@ -116,6 +120,10 @@ func Evaluate(spec Spec, d Data) Report {
 	history, hvs := evaluateHistory(spec, d.History)
 	rep.History = history
 	all = append(all, hvs...)
+
+	stored, svs := evaluateStored(spec, d.Stored, d.History)
+	rep.Stored, rep.HistoryStatus, rep.HistoryWaited = stored, d.Stored.Status, d.Stored.Waited
+	all = append(all, svs...)
 
 	for _, rb := range d.Readback {
 		switch {

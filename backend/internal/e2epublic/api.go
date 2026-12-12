@@ -111,6 +111,27 @@ func (c *APIClient) Health(ctx context.Context) error {
 	return nil
 }
 
+// FundingHistory returns health's row of the venue's funding history, or nil
+// when it has none.
+func (c *APIClient) FundingHistory(ctx context.Context, exchange string) (*HistoryStatusView, error) {
+	var out struct {
+		FundingHistory      []HistoryStatusView `json:"funding_history"`
+		FundingHistoryError string              `json:"funding_history_error"`
+	}
+	if err := c.get(ctx, "/v1/health", &out); err != nil {
+		return nil, err
+	}
+	if out.FundingHistoryError != "" {
+		return nil, fmt.Errorf("e2e health: funding history %s", out.FundingHistoryError)
+	}
+	for _, row := range out.FundingHistory {
+		if row.ExchangeID == exchange {
+			return &row, nil
+		}
+	}
+	return nil, nil
+}
+
 func symbolPath(exchange, kind, symbol string) string {
 	return "/v1/exchanges/" + url.PathEscape(exchange) + "/" + kind + "/" + url.PathEscape(symbol)
 }

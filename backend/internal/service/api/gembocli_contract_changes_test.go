@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/store"
@@ -276,6 +277,23 @@ func TestGemboCLIHealthAndFlush(t *testing.T) {
 		srv := gemboServer(t, h)
 		env := map[string]string{"GEMBO_CONFIG_DIR": t.TempDir()}
 		runGemboWithEnv(t, env, "", "-api", srv.URL, "health").want(t, 0, "answers")
+	})
+
+	t.Run("health shows the funding history the collector reports", func(t *testing.T) {
+		settled := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Second)
+		with := NewHandler(historyRegistry(), &mockStore{}, WithFundingHistoryStatus(historyStatuses{
+			byVenue: map[string]domain.FundingHistoryStatus{"bybit": {
+				ExchangeID: "bybit", Tracked: 842, Complete: 800, Pending: 40, Errors: 2,
+				NewestSettlementAt: settled, UpdatedAt: settled,
+			}},
+		}))
+		srv := gemboServer(t, with)
+		env := map[string]string{"GEMBO_CONFIG_DIR": t.TempDir()}
+		run := runGemboWithEnv(t, env, "", "-api", srv.URL, "health")
+		run.want(t, 0, "answers")
+		for _, want := range []string{"bybit  842        800       40       2       2h 0m ago", "okx    not reported"} {
+			run.want(t, 0, want)
+		}
 	})
 
 	t.Run("health of an API that is down", func(t *testing.T) {

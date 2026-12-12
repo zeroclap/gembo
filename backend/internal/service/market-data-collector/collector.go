@@ -32,6 +32,8 @@ type Collector struct {
 
 	timings      *latency.Set // nil unless WithLatencyLog turns measurement on
 	timingsEvery time.Duration
+
+	history HistoryStore // nil unless WithFundingHistory
 }
 
 // Option configures a Collector.
@@ -87,21 +89,31 @@ func (c *Collector) runExchange(ctx context.Context, ex base.Exchange) error {
 	c.logger.Info("starting exchange (public)", "exchange", ex.ID())
 	g, ctx := errgroup.WithContext(ctx)
 
+	// Nil where the history is not kept: the venue's adapter does not read it.
+	var history *historyKeeper
+	if reader, ok := ex.(base.FundingHistoryReader); ok && c.history != nil {
+		history = newHistoryKeeper(ex.ID(), reader, c.history, c.logger)
+		g.Go(func() error {
+			history.run(ctx)
+			return nil
+		})
+	}
+
 	g.Go(func() error { return ex.Run(ctx) })
-	g.Go(func() error { return c.marketLoop(ctx, ex) })
+	g.Go(func() error { return c.marketLoop(ctx, ex, history) })
 	g.Go(func() error { return c.tickerLoop(ctx, ex) })
-	g.Go(func() error { return c.fundingRateLoop(ctx, ex) })
+	g.Go(func() error { return c.fundingRateLoop(ctx, ex, history) })
 
 	err := g.Wait()
 	c.logger.Info("exchange stopped (public)", "exchange", ex.ID(), "error", err)
 	return err
 }
 
-func (c *Collector) marketLoop(ctx context.Context, ex base.Exchange) error {
+func (c *Collector) marketLoop(ctx context.Context, ex base.Exchange, history *historyKeeper) error {
 	ticker := time.NewTicker(marketsPollInterval)
 	defer ticker.Stop()
 
-	c.fetchAndStoreMarkets(ctx, ex)
+	c.fetchAndStoreMarkets(ctx, ex, history)
 
 	for {
 		select {
@@ -109,12 +121,12 @@ func (c *Collector) marketLoop(ctx context.Context, ex base.Exchange) error {
 			c.logger.Info("market loop shutting down", "exchange", ex.ID())
 			return ctx.Err()
 		case <-ticker.C:
-			c.fetchAndStoreMarkets(ctx, ex)
+			c.fetchAndStoreMarkets(ctx, ex, history)
 		}
 	}
 }
 
-func (c *Collector) fetchAndStoreMarkets(ctx context.Context, ex base.Exchange) {
+func (c *Collector) fetchAndStoreMarkets(ctx context.Context, ex base.Exchange, history *historyKeeper) {
 	markets, err := ex.Markets(ctx)
 	if err != nil {
 		c.logger.Error("fetch markets error", "exchange", ex.ID(), "error", err)
@@ -142,6 +154,8 @@ func (c *Collector) fetchAndStoreMarkets(ctx context.Context, ex base.Exchange) 
 		}
 		c.emitMarket(ctx, m)
 	}
+
+	history.setMarkets(markets)
 
 	c.logger.Info("markets updated", "exchange", ex.ID(), "count", len(markets))
 }
@@ -196,7 +210,7 @@ func (c *Collector) subscribeToTickers(ctx context.Context, ex base.Exchange, sy
 	}
 }
 
-func (c *Collector) fundingRateLoop(ctx context.Context, ex base.Exchange) error {
+func (c *Collector) fundingRateLoop(ctx context.Context, ex base.Exchange, history *historyKeeper) error {
 	ch, err := ex.FundingRates(ctx)
 	if err != nil {
 		return fmt.Errorf("start funding rates for %s: %w", ex.ID(), err)
@@ -212,6 +226,7 @@ func (c *Collector) fundingRateLoop(ctx context.Context, ex base.Exchange) error
 				c.logger.Info("funding rate channel closed", "exchange", ex.ID())
 				return nil
 			}
+			history.observe(fr)
 			if err := c.store.SetFundingRate(ctx, fr); err != nil {
 				c.logger.Error("store funding rate error",
 					"exchange", ex.ID(),

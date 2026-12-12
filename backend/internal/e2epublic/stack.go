@@ -279,6 +279,9 @@ func (s *Stack) add(p *proc) { s.procs = append(s.procs, p) }
 // Reader returns the store the collector writes to, for the readback.
 func (s *Stack) Reader() Reader { return redistore.New(s.Redis) }
 
+// HistoryStore returns the store of the funding history the collector keeps.
+func (s *Stack) HistoryStore() StoredReader { return redistore.New(s.Redis) }
+
 // Alive returns an error naming the first process that has exited.
 func (s *Stack) Alive() error {
 	for _, p := range s.procs {

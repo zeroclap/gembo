@@ -37,6 +37,9 @@ type memStore struct {
 	markets map[string]domain.Market
 	tickers map[string]domain.Ticker
 	funding map[string]domain.FundingRate
+
+	history       map[string]StoredObs
+	historyStatus *domain.FundingHistoryStatus
 }
 
 // memDenylist is a store.TokenDenylist in memory, for the real API handler the
@@ -156,6 +159,60 @@ func (s *memStore) ListTickers(_ context.Context, ex string) ([]domain.Ticker, e
 	return out, nil
 }
 
+// storeFundingHistory does what market-data-collector's history loop does with
+// the replay of a recording, once for each market.
+func (s *memStore) storeFundingHistory(ctx context.Context, exchange string, reader base.FundingHistoryReader, markets []domain.Market) {
+	now := time.Now().UTC().Truncate(time.Second)
+	from := now.Add(-historyWindow - 8*time.Hour)
+	status := domain.FundingHistoryStatus{ExchangeID: exchange, Tracked: len(markets), UpdatedAt: now}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.history = map[string]StoredObs{}
+	for _, m := range markets {
+		obs := StoredObs{Coverage: domain.FundingCoverage{ExchangeID: exchange, Symbol: m.Symbol}}
+		rows, err := reader.FundingSettlements(ctx, m.Symbol, from, now)
+		if err != nil {
+			obs.Coverage.LastError = err.Error()
+			status.Errors++
+		} else {
+			obs.Coverage.From, obs.Coverage.Through, obs.Rows = from, now, rows
+			status.Complete++
+		}
+		s.history[m.Symbol] = obs
+	}
+	s.historyStatus = &status
+}
+
+func (s *memStore) FundingCoverage(_ context.Context, _ string, symbols []string) (map[string]domain.FundingCoverage, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[string]domain.FundingCoverage{}
+	for _, symbol := range symbols {
+		if obs, ok := s.history[symbol]; ok {
+			out[symbol] = obs.Coverage
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) FundingSettlements(_ context.Context, _, symbol string, since, until time.Time) ([]domain.FundingSettlement, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []domain.FundingSettlement
+	for _, r := range s.history[symbol].Rows {
+		if !r.SettledAt.Before(since) && !r.SettledAt.After(until) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) FundingHistoryStatus(context.Context, string) (*domain.FundingHistoryStatus, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.historyStatus, nil
+}
+
 func (s *memStore) ListFundingRates(_ context.Context, ex string) ([]domain.FundingRate, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -231,7 +288,10 @@ func startMiniStack(t *testing.T, spec Spec, dir string) *miniStack {
 		}
 	}()
 
+	st.storeFundingHistory(ctx, spec.Exchange, ex, markets)
+
 	handler := serviceapi.NewHandler(reg, st,
+		serviceapi.WithFundingHistoryStatus(st),
 		serviceapi.WithJWTSecret(testSecret),
 		serviceapi.WithTokenTTL(time.Hour),
 		serviceapi.WithTokenDenylist(&memDenylist{}),

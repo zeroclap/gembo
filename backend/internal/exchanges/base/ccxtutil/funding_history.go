@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/pacer"
 )
 
 // fundingHistoryFields names, for each venue whose funding history Gembo reads,
@@ -57,14 +58,15 @@ func NewHistoryWindow(since, until time.Time) (HistoryWindow, error) {
 // ReadNewestFirst reads every row of w from a venue that answers with the
 // newest rows of a window holding more than one page (Bybit, OKX, Gate). page
 // reads at most pageSize rows from w.SinceMs through untilMs, and is called
-// with an earlier untilMs until a page comes back short.
+// with an earlier untilMs until a page comes back short. Each call is one
+// request and waits for its turn on the context's pacer (pacer.With).
 func ReadNewestFirst(ctx context.Context, w HistoryWindow, pageSize int,
 	page func(untilMs int64) ([]ccxt.FundingRateHistory, error),
 ) ([]ccxt.FundingRateHistory, error) {
 	var all []ccxt.FundingRateHistory
 	until := w.UntilMs
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := pacer.Wait(ctx); err != nil {
 			return nil, err
 		}
 		rows, err := page(until)
@@ -102,7 +104,7 @@ func ReadOldestFirst(ctx context.Context, w HistoryWindow, pageSize int,
 	var all []ccxt.FundingRateHistory
 	since := w.SinceMs
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := pacer.Wait(ctx); err != nil {
 			return nil, err
 		}
 		rows, err := page(since)
