@@ -46,6 +46,7 @@ func TestAssetClassOf(t *testing.T) {
 		{"binance HK equity", "binance", map[string]any{"underlyingType": "HK_EQUITY"}, tradfi},
 		{"binance KR equity", "binance", map[string]any{"underlyingType": "KR_EQUITY"}, tradfi},
 		{"binance CN equity", "binance", map[string]any{"underlyingType": "CN_EQUITY"}, tradfi},
+		{"binance TW equity", "binance", map[string]any{"underlyingType": "TW_EQUITY"}, tradfi},
 		{"binance commodity", "binance", map[string]any{"underlyingType": "COMMODITY"}, tradfi},
 		{"binance FX", "binance", map[string]any{"underlyingType": "FX"}, tradfi},
 		// PREMARKET spans both kinds of asset, so contractType decides.
