@@ -54,6 +54,8 @@ func Run(ctx context.Context, rc RunConfig) (Report, error) {
 		time.Since(started).Round(100*time.Millisecond), rc.Spec.Exchange, rc.Spec.Window)
 	api := NewAPIClient(stack.APIURL, stack.Token)
 	data := Gather(ctx, rc.Spec, api, stack.Reader(), stack.Alive)
+	progress("reading %s's funding history", rc.Spec.Exchange)
+	data.History = GatherHistory(ctx, rc.Spec, historyReader(rc.Stack))
 	if err := ctx.Err(); err != nil {
 		return Report{}, fmt.Errorf("e2e run interrupted: %w", err)
 	}

@@ -279,6 +279,46 @@ func ValidateFundingRateValue(mapped domain.FundingRate, now time.Time) error {
 	return nil
 }
 
+// MaxSettlementGap is the longest time a BTC or ETH perpetual goes without a
+// funding settlement in a venue's history: 8 h, the longest interval in use for
+// them, and the time a venue may take to publish one.
+const MaxSettlementGap = 8*time.Hour + 15*time.Minute
+
+// ValidateFundingHistory asserts what an adapter served for symbol from since
+// through until: settlements of that venue and symbol, at whole seconds inside
+// the window, oldest first and one per time, with rates within
+// FundingRateSanityBound, and no stretch of the window longer than
+// MaxSettlementGap without one. A history cut short at either end, by a page
+// size the venue does not honour for one, fails the last rule.
+func ValidateFundingHistory(rows []domain.FundingSettlement, exchangeID, symbol string, since, until time.Time) error {
+	if len(rows) == 0 {
+		return fmt.Errorf("funding history %s: no settlements from %s to %s", symbol, since.Format(time.RFC3339), until.Format(time.RFC3339))
+	}
+	previous := since
+	for i, s := range rows {
+		at := s.SettledAt.Format(time.RFC3339Nano)
+		switch {
+		case s.ExchangeID != exchangeID || s.Symbol != symbol:
+			return fmt.Errorf("funding history %s: a settlement at %s is of %s %s", symbol, at, s.ExchangeID, s.Symbol)
+		case s.SettledAt.Nanosecond() != 0:
+			return fmt.Errorf("funding history %s: %s is not a whole second", symbol, at)
+		case s.SettledAt.Before(since.Truncate(time.Second)) || s.SettledAt.After(until):
+			return fmt.Errorf("funding history %s: a settlement at %s is outside the window", symbol, at)
+		case i > 0 && !s.SettledAt.After(rows[i-1].SettledAt):
+			return fmt.Errorf("funding history %s: %s does not follow %s", symbol, at, rows[i-1].SettledAt.Format(time.RFC3339))
+		case s.Rate.Abs().GreaterThan(FundingRateSanityBound):
+			return fmt.Errorf("funding history %s: rate %s at %s exceeds sanity bound %s", symbol, s.Rate, at, FundingRateSanityBound)
+		case s.SettledAt.Sub(previous) > MaxSettlementGap:
+			return fmt.Errorf("funding history %s: no settlement from %s to %s", symbol, previous.Format(time.RFC3339), at)
+		}
+		previous = s.SettledAt
+	}
+	if until.Sub(previous) > MaxSettlementGap {
+		return fmt.Errorf("funding history %s: no settlement from %s to %s", symbol, previous.Format(time.RFC3339), until.Format(time.RFC3339))
+	}
+	return nil
+}
+
 func validateStamped(what string, raw ccxt.Ticker, mapped domain.Ticker) error {
 	if mapped.Symbol == "" {
 		return fmt.Errorf("%s: missing symbol", what)

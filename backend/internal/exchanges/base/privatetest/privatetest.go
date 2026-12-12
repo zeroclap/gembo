@@ -65,6 +65,7 @@ type reply struct {
 	status int
 	body   string
 	lost   bool
+	answer func(Request) (status int, body string)
 }
 
 // Venue answers an adapter's REST requests. A route is "METHOD host/path", such
@@ -100,6 +101,12 @@ func (v *Venue) set(route string, r reply) {
 // Reply answers route with the given HTTP status and body.
 func (v *Venue) Reply(route string, status int, body string) {
 	v.set(route, reply{status: status, body: body})
+}
+
+// Handle answers route with what answer makes of each request, for a reply that
+// depends on it, such as a page of a list. answer must not call v.
+func (v *Venue) Handle(route string, answer func(Request) (status int, body string)) {
+	v.set(route, reply{answer: answer})
 }
 
 // File answers route with status 200 and the named reply file.
@@ -164,13 +171,14 @@ func (v *Venue) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.sent = append(v.sent, Request{
+	sent := Request{
 		Method: req.Method,
 		Host:   req.URL.Host,
 		Path:   req.URL.Path,
 		Query:  req.URL.Query(),
 		Body:   string(body),
-	})
+	}
+	v.sent = append(v.sent, sent)
 	route := req.Method + " " + req.URL.Host + req.URL.Path
 	r, ok := v.routes[route]
 	switch {
@@ -181,6 +189,8 @@ func (v *Venue) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("privatetest: no reply for " + route)
 	case r.lost:
 		return nil, errors.New("privatetest: connection closed with no reply")
+	case r.answer != nil:
+		r.status, r.body = r.answer(sent)
 	}
 	return &http.Response{
 		Status:     strconv.Itoa(r.status) + " " + http.StatusText(r.status),

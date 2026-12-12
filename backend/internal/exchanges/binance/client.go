@@ -71,6 +71,7 @@ type Client struct {
 
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
+	historyPage         int // rows asked for per page of funding history; smaller in tests
 
 	// Credentials for authenticated trading methods.
 	apiKey string
@@ -88,6 +89,7 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 		logger:              logger.With("exchange", exchangeID),
 		fundingPollInterval: fundingPollDefault,
 		marketsPollInterval: marketsPollDefault,
+		historyPage:         historyPageMax,
 	}
 	for _, o := range opts {
 		o(c)

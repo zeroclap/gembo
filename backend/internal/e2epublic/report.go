@@ -101,6 +101,23 @@ func (r Report) writeBlock(w io.Writer) {
 			ok(f.OK), f.Symbol, fr.Rate, interval, until, f.Polls, f.Invalid)
 	}
 
+	p("funding history (settlements of the last %s of each symbol, at most %s apart)", historyWindow, maxSettlementGap)
+	if len(r.History) == 0 {
+		p("  not read for this venue")
+	}
+	for _, h := range r.History {
+		if h.Symbol == "" {
+			p("  %s every contract  settlements=%d contracts=%d over %s", ok(h.OK), h.Settlements, h.Contracts, allHistoryWindow)
+			continue
+		}
+		if h.Settlements == 0 {
+			p("  %s %-15s no settlements", ok(h.OK), h.Symbol)
+			continue
+		}
+		p("  %s %-15s settlements=%d first=%s last=%s paid=%s%%", ok(h.OK), h.Symbol, h.Settlements,
+			h.First.Format(time.RFC3339), h.Last.Format(time.RFC3339), h.Paid.Shift(2).Round(4))
+	}
+
 	p("readback (API value equals the value the collector stored)")
 	if len(r.Readback) == 0 {
 		p("  none performed")

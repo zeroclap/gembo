@@ -1,0 +1,205 @@
+package ccxtutil
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+// fundingHistoryFields names, for each venue whose funding history Gembo reads,
+// the fields of the venue's own reply (CCXT's Info) that it takes.
+var fundingHistoryFields = map[string]struct {
+	rate string // the rate that was paid
+	// kind tells apart two payments of one second, "" where a venue has one
+	// kind. Binance pays a "Special" rate on top of the "Regular" one for a
+	// stock dividend.
+	kind string
+}{
+	"binance": {rate: "fundingRate", kind: "rateType"},
+	"bybit":   {rate: "fundingRate"},
+	"gate":    {rate: "r"},
+	// OKX's fundingRate is the rate it announced; realizedRate is what was paid.
+	"okx": {rate: "realizedRate"},
+}
+
+// HasFundingHistory reports whether Gembo reads this venue's funding history.
+func HasFundingHistory(exchangeID string) bool {
+	_, ok := fundingHistoryFields[exchangeID]
+	return ok
+}
+
+// HistoryWindow is the span of one funding history read, in the milliseconds
+// venues take. It covers whole seconds, which settlements are kept in.
+type HistoryWindow struct {
+	SinceMs, UntilMs int64
+}
+
+// NewHistoryWindow is the window from the second of since through the second of
+// until.
+func NewHistoryWindow(since, until time.Time) (HistoryWindow, error) {
+	if since.IsZero() || until.IsZero() {
+		return HistoryWindow{}, errors.New("both since and until are required")
+	}
+	if until.Before(since) {
+		return HistoryWindow{}, fmt.Errorf("until %s is before since %s", until.UTC(), since.UTC())
+	}
+	return HistoryWindow{SinceMs: since.Unix() * 1000, UntilMs: until.Unix()*1000 + 999}, nil
+}
+
+// ReadNewestFirst reads every row of w from a venue that answers with the
+// newest rows of a window holding more than one page (Bybit, OKX, Gate). page
+// reads at most pageSize rows from w.SinceMs through untilMs, and is called
+// with an earlier untilMs until a page comes back short.
+func ReadNewestFirst(ctx context.Context, w HistoryWindow, pageSize int,
+	page func(untilMs int64) ([]ccxt.FundingRateHistory, error),
+) ([]ccxt.FundingRateHistory, error) {
+	var all []ccxt.FundingRateHistory
+	until := w.UntilMs
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rows, err := page(until)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, rows...)
+		if len(rows) < pageSize {
+			return all, nil
+		}
+		oldest, _, err := timeRange(rows)
+		if err != nil {
+			return nil, err
+		}
+		if oldest <= w.SinceMs {
+			return all, nil
+		}
+		// A venue that stopped honouring the end of the window would answer
+		// with the same page for ever.
+		if oldest > until {
+			return nil, fmt.Errorf("a page asked to end at %d begins at %d", until, oldest)
+		}
+		until = oldest - 1
+	}
+}
+
+// ReadOldestFirst is ReadNewestFirst for a venue that answers with the oldest
+// rows of a window (Binance). page reads at most pageSize rows from sinceMs
+// through w.UntilMs. A page starts at the time the one before ended at, not
+// after it: rows of several contracts share a time, and a page can end among
+// them. The rows of that time are therefore read twice.
+func ReadOldestFirst(ctx context.Context, w HistoryWindow, pageSize int,
+	page func(sinceMs int64) ([]ccxt.FundingRateHistory, error),
+) ([]ccxt.FundingRateHistory, error) {
+	var all []ccxt.FundingRateHistory
+	since := w.SinceMs
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rows, err := page(since)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, rows...)
+		if len(rows) < pageSize {
+			return all, nil
+		}
+		_, newest, err := timeRange(rows)
+		if err != nil {
+			return nil, err
+		}
+		if newest <= since {
+			return nil, fmt.Errorf("a full page of %d rows from %d does not get past it", len(rows), since)
+		}
+		since = newest
+	}
+}
+
+// timeRange is the oldest and newest time of a page, which paging goes by.
+func timeRange(rows []ccxt.FundingRateHistory) (oldest, newest int64, err error) {
+	for i, row := range rows {
+		if row.Timestamp == nil || *row.Timestamp <= 0 {
+			return 0, 0, fmt.Errorf("a row of %q has no settlement time", DerefString(row.Symbol))
+		}
+		if i == 0 || *row.Timestamp < oldest {
+			oldest = *row.Timestamp
+		}
+		if i == 0 || *row.Timestamp > newest {
+			newest = *row.Timestamp
+		}
+	}
+	return oldest, newest, nil
+}
+
+// MapFundingHistory maps CCXT's rows to the settlements inside w: oldest first
+// and then by symbol, one per symbol and second. The same payment read twice
+// counts once, and two kinds of payment at one second are added up. A row that
+// states no paid rate is an error: leaving it out would read as nothing paid.
+func MapFundingHistory(rows []ccxt.FundingRateHistory, exchangeID string, w HistoryWindow) ([]domain.FundingSettlement, error) {
+	fields, ok := fundingHistoryFields[exchangeID]
+	if !ok {
+		return nil, fmt.Errorf("no funding history mapping for %q", exchangeID)
+	}
+	type settlement struct {
+		symbol string
+		second int64
+	}
+	paid := map[settlement]map[string]decimal.Decimal{} // by kind
+	for _, row := range rows {
+		symbol := DerefString(row.Symbol)
+		if symbol == "" {
+			return nil, errors.New("a row has no symbol")
+		}
+		if row.Timestamp == nil || *row.Timestamp <= 0 {
+			return nil, fmt.Errorf("a row of %s has no settlement time", symbol)
+		}
+		if *row.Timestamp < w.SinceMs || *row.Timestamp > w.UntilMs {
+			continue
+		}
+		// Read from the venue's own text, not from CCXT's float.
+		text, _ := row.Info[fields.rate].(string)
+		rate, err := decimal.NewFromString(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s at %d: %s is %q, not a rate", symbol, *row.Timestamp, fields.rate, text)
+		}
+		var kind string
+		if fields.kind != "" {
+			kind, _ = row.Info[fields.kind].(string)
+		}
+		key := settlement{symbol, *row.Timestamp / 1000}
+		if paid[key] == nil {
+			paid[key] = map[string]decimal.Decimal{}
+		}
+		paid[key][kind] = rate
+	}
+
+	out := make([]domain.FundingSettlement, 0, len(paid))
+	for key, kinds := range paid {
+		var total decimal.Decimal
+		for _, rate := range kinds {
+			total = total.Add(rate)
+		}
+		out = append(out, domain.FundingSettlement{
+			ExchangeID: exchangeID,
+			Symbol:     key.symbol,
+			SettledAt:  time.Unix(key.second, 0).UTC(),
+			Rate:       total,
+		})
+	}
+	slices.SortFunc(out, func(a, b domain.FundingSettlement) int {
+		if c := a.SettledAt.Compare(b.SettledAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Symbol, b.Symbol)
+	})
+	return out, nil
+}

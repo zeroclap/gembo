@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ var integrationNativeIDs = map[string]string{
 
 // recording is this venue's replay fixtures. TestMain writes it only if the
 // whole run passes and observed every file.
-var recording = venuetest.NewRecorder("markets.json", "tickers.json", "bids_asks.json", "funding_rates.json")
+var recording = venuetest.NewRecorder("markets.json", "tickers.json", "bids_asks.json", "funding_rates.json", "funding_history.json")
 
 func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
 
@@ -262,4 +263,76 @@ func TestIntegrationTickers(t *testing.T) {
 	for _, symbol := range venuetest.Symbols {
 		t.Logf("merged ticker %s: %d complete quotes, %d without a price before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
 	}
+}
+
+// runStarted ends the history window the recording holds, so that nothing in it
+// is later than the tickers this run observes, which replay dates the recording
+// by.
+var runStarted = time.Now().UTC()
+
+// TestIntegrationFundingSettlements asserts the funding history call ->
+// domain.FundingSettlement for BTC/USDT:USDT and ETH/USDT:USDT (issue #168): the
+// settlements of eight days with none missing, the same ones when the venue is
+// read in small pages, and a long window whole at the page size the adapter asks
+// for. An empty window is empty, and an unknown symbol an error.
+func TestIntegrationFundingSettlements(t *testing.T) {
+	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	// Eight days: replaying the recording serves a week of it.
+	since := runStarted.Add(-8 * 24 * time.Hour)
+	w, err := ccxtutil.NewHistoryWindow(since, runStarted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := make(map[string][]ccxt.FundingRateHistory, len(venuetest.Symbols))
+	for _, symbol := range venuetest.Symbols {
+		whole, err := c.FundingSettlements(ctx, symbol, since, runStarted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := venuetest.ValidateFundingHistory(whole, exchangeID, symbol, since, runStarted); err != nil {
+			t.Fatal(err)
+		}
+
+		c.historyPage = 5
+		paged, err := c.FundingSettlements(ctx, symbol, since, runStarted)
+		c.historyPage = historyPageMax
+		if err != nil {
+			t.Fatalf("in pages of 5: %v", err)
+		}
+		if !reflect.DeepEqual(paged, whole) {
+			t.Errorf("funding history %s: pages of 5 give %d settlements, one page %d: %v / %v", symbol, len(paged), len(whole), paged, whole)
+		}
+
+		// Further back than a venue keeps in one small page.
+		long := runStarted.Add(-80 * 24 * time.Hour)
+		rows, err := c.FundingSettlements(ctx, symbol, long, runStarted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := venuetest.ValidateFundingHistory(rows, exchangeID, symbol, long, runStarted); err != nil {
+			t.Errorf("over 80 days: %v", err)
+		}
+
+		// The second after a settlement has none.
+		after := whole[len(whole)-1].SettledAt.Add(time.Second)
+		none, err := c.FundingSettlements(ctx, symbol, after, after.Add(time.Second))
+		if err != nil || none == nil || len(none) != 0 {
+			t.Errorf("funding history %s of an empty window: %#v, %v, want an empty slice", symbol, none, err)
+		}
+
+		raw, err := c.historyRows(ctx, symbol, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture[symbol] = raw
+	}
+
+	if _, err := c.FundingSettlements(ctx, "NOSUCH/USDT:USDT", since, runStarted); err == nil {
+		t.Error("funding history of an unknown symbol: no error")
+	}
+
+	recording.Add(t, "funding_history.json", fixture)
 }

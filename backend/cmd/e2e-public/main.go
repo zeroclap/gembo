@@ -41,6 +41,8 @@ a bounded window, and checks what the API serves:
             age under -max-ticker-age
   funding   interval and next funding time known (never guessed), next funding
             time ahead within one interval, fetched under -max-funding-age ago
+  history   the venue's funding settlements of the last 7 days, read through its
+            adapter: present, in order, none missing (Bybit, Binance, OKX, Gate)
   readback  what the API serves equals what the collector stored in Redis
 
 It exits non-zero on missing, stale, invalid or unknown data and prints a short

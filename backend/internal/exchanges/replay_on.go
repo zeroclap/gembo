@@ -39,7 +39,7 @@ func replayRegistry(cfg *config.Config, logger *slog.Logger) (*base.Registry, bo
 			logger.Error("replay exchange unavailable", "exchange", ecfg.ID, "dir", dir, "error", err)
 			continue
 		}
-		reg.Register(ex)
+		reg.Register(ex.Adapter())
 	}
 	return reg, true
 }

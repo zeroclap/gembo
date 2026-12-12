@@ -1,6 +1,7 @@
 package e2epublic
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -8,9 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -172,7 +176,8 @@ type miniStack struct {
 	store    *memStore
 	secret   string
 	url      string
-	stopFeed context.CancelFunc // freezes the stored data, as a dead exchange feed would
+	history  base.FundingHistoryReader // what Run would read the history from
+	stopFeed context.CancelFunc        // freezes the stored data, as a dead exchange feed would
 }
 
 const testSecret = "unit-test-secret-not-used-anywhere-else"
@@ -238,14 +243,15 @@ func startMiniStack(t *testing.T, spec Spec, dir string) *miniStack {
 	if err != nil {
 		t.Fatalf("MintToken: %v", err)
 	}
-	return &miniStack{api: NewAPIClient(srv.URL, token), store: st, secret: testSecret, url: srv.URL, stopFeed: stopFeed}
+	history := historyReader(StackConfig{Exchange: spec.Exchange, Mode: ModeReplay, FixturesDir: dir})
+	return &miniStack{api: NewAPIClient(srv.URL, token), store: st, secret: testSecret, url: srv.URL, history: history, stopFeed: stopFeed}
 }
 
 // ---- fixture doctoring ------------------------------------------------------
 
 // fixtureFiles are the files of a recording; bids_asks.json exists only for a
 // venue whose book stream is separate from its ticker stream.
-var fixtureFiles = []string{"markets.json", "tickers.json", "bids_asks.json", "funding_rates.json"}
+var fixtureFiles = []string{"markets.json", "tickers.json", "bids_asks.json", "funding_rates.json", "funding_history.json"}
 
 // copyFixtureDir copies the recording in src into a fresh temp dir that a test
 // can doctor freely. Files the recording does not have are skipped.
@@ -279,7 +285,35 @@ func copyBaseFixtures(t *testing.T) string {
 	dir := copyFixtureDir(t, baseFixtures)
 	addAmountSteps(t, dir)
 	addTradingState(t, dir)
+	addHistory(t, dir)
 	return dir
+}
+
+// addHistory gives a copy of the frozen recording, which predates it, eight days
+// of 8 h settlements ending an hour before it was recorded. Each row states its
+// rate the way every venue does, so that the copy can be served as any of them.
+func addHistory(t *testing.T, dir string) {
+	t.Helper()
+	newest := recordedAt(t, dir).Add(-time.Hour)
+	history := map[string][]ccxt.FundingRateHistory{}
+	for _, symbol := range []string{btc, eth} {
+		symbol := symbol
+		for i := 24; i >= 0; i-- {
+			at := newest.Add(-time.Duration(i) * 8 * time.Hour).UnixMilli()
+			history[symbol] = append(history[symbol], ccxt.FundingRateHistory{
+				Symbol:    &symbol,
+				Timestamp: &at,
+				Info:      map[string]any{"fundingRate": "0.0001", "realizedRate": "0.0001", "r": "0.0001"},
+			})
+		}
+	}
+	b, err := json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "funding_history.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // addAmountSteps gives a copy of the frozen markets the amount steps that
@@ -396,6 +430,7 @@ func syntheticTwoStream(t *testing.T) recording {
 			t.Fatal(err)
 		}
 	}
+	addHistory(t, dir)
 	// "gate": the process-level tests serve it through the real collector, which
 	// only starts exchanges enabled in configs/config.yaml.
 	return recording{name: "synthetic-two-stream", exchange: "gate", dir: dir}
@@ -408,14 +443,14 @@ func allRecordings(t *testing.T) []recording {
 }
 
 // editFixture applies edit to the generic JSON object stored in dir/name.
-func editFixture(t *testing.T, dir, name string, edit func(m map[string]map[string]any)) {
+func editFixture[V any](t *testing.T, dir, name string, edit func(m map[string]V)) {
 	t.Helper()
 	path := filepath.Join(dir, name)
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	m := map[string]map[string]any{}
+	m := map[string]V{}
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatalf("decode %s: %v", path, err)
 	}
@@ -463,7 +498,7 @@ var scenarios = []scenario{
 				if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 					continue
 				}
-				editFixture(t, dir, f, func(m map[string]map[string]any) { delete(m, btc) })
+				editFixture(t, dir, f, func(m map[string]any) { delete(m, btc) })
 			}
 		},
 	},
@@ -504,4 +539,37 @@ var scenarios = []scenario{
 			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[eth]["Percentage"] = 370.1 })
 		},
 	},
+	{
+		// A history reply without the rate that was paid.
+		name: "history-without-paid-rate", wantKind: KindHistoryError,
+		doctor: func(t *testing.T, dir string) {
+			editHistory(t, dir, func(rows []map[string]any) []map[string]any {
+				for _, row := range rows {
+					row["Info"] = map[string]any{}
+				}
+				return rows
+			})
+		},
+	},
+	{
+		name: "history-with-a-hole", wantKind: KindHistoryGap,
+		doctor: func(t *testing.T, dir string) {
+			editHistory(t, dir, func(rows []map[string]any) []map[string]any {
+				slices.SortFunc(rows, func(a, b map[string]any) int { return cmp.Compare(a["Timestamp"].(float64), b["Timestamp"].(float64)) })
+				return slices.Delete(rows, len(rows)-5, len(rows)-2)
+			})
+		},
+	},
+	{
+		name: "empty-history", wantKind: KindHistoryMissing,
+		doctor: func(t *testing.T, dir string) {
+			editHistory(t, dir, func([]map[string]any) []map[string]any { return []map[string]any{} })
+		},
+	},
+}
+
+// editHistory applies edit to BTC's recorded settlements.
+func editHistory(t *testing.T, dir string, edit func([]map[string]any) []map[string]any) {
+	t.Helper()
+	editFixture(t, dir, "funding_history.json", func(m map[string][]map[string]any) { m[btc] = edit(m[btc]) })
 }
