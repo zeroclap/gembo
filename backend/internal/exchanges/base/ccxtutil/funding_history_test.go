@@ -1,0 +1,299 @@
+package ccxtutil
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+)
+
+// base is a settlement time: a whole second, in milliseconds.
+const historyBase = int64(1_796_688_000_000)
+
+func historyRow(symbol string, atMs int64, info map[string]any) ccxt.FundingRateHistory {
+	return ccxt.FundingRateHistory{Symbol: &symbol, Timestamp: &atMs, Info: info}
+}
+
+func bybitRow(symbol string, atMs int64, rate string) ccxt.FundingRateHistory {
+	return historyRow(symbol, atMs, map[string]any{"fundingRate": rate})
+}
+
+func window(since, until int64) HistoryWindow { return HistoryWindow{SinceMs: since, UntilMs: until} }
+
+func TestNewHistoryWindow(t *testing.T) {
+	since := time.UnixMilli(historyBase + 400)
+	got, err := NewHistoryWindow(since, since.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both ends are whole seconds, the last one to its last millisecond.
+	want := window(historyBase, historyBase+3_600_999)
+	if got != want {
+		t.Errorf("window = %+v, want %+v", got, want)
+	}
+
+	for name, ends := range map[string][2]time.Time{
+		"no since":     {{}, since},
+		"no until":     {since, {}},
+		"until before": {since, since.Add(-time.Second)},
+	} {
+		if _, err := NewHistoryWindow(ends[0], ends[1]); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// fakeHistory answers a page as a venue does: the rows of a range, cut to the
+// page size at one end or the other.
+type fakeHistory struct {
+	rows  []ccxt.FundingRateHistory // oldest first
+	pages int
+}
+
+func (f *fakeHistory) between(since, until int64) []ccxt.FundingRateHistory {
+	f.pages++
+	var out []ccxt.FundingRateHistory
+	for _, row := range f.rows {
+		if *row.Timestamp >= since && *row.Timestamp <= until {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func (f *fakeHistory) newest(since, until int64, n int) []ccxt.FundingRateHistory {
+	got := f.between(since, until)
+	return got[max(0, len(got)-n):]
+}
+
+func (f *fakeHistory) oldest(since, until int64, n int) []ccxt.FundingRateHistory {
+	got := f.between(since, until)
+	return got[:min(n, len(got))]
+}
+
+// settlements of each symbol, every hour from historyBase.
+func hourly(n int, symbols ...string) []ccxt.FundingRateHistory {
+	var rows []ccxt.FundingRateHistory
+	for i := range n {
+		for _, s := range symbols {
+			rows = append(rows, bybitRow(s, historyBase+int64(i)*3_600_000, "0.0001"))
+		}
+	}
+	return rows
+}
+
+func mapped(t *testing.T, rows []ccxt.FundingRateHistory, w HistoryWindow) []string {
+	t.Helper()
+	got, err := MapFundingHistory(rows, "bybit", w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, s := range got {
+		out = append(out, fmt.Sprintf("%s@%d", s.Symbol, (s.SettledAt.UnixMilli()-historyBase)/3_600_000))
+	}
+	return out
+}
+
+func TestReadNewestFirstReadsTheWholeWindow(t *testing.T) {
+	all := hourly(12, "A/USDT:USDT")
+	// The window leaves out the first and the last settlement.
+	w := window(historyBase+3_600_000, historyBase+10*3_600_000+999)
+	want := mapped(t, all, w)
+	if len(want) != 10 {
+		t.Fatalf("the window holds %d settlements, want 10", len(want))
+	}
+
+	// 5 and 10 end on a full page, so one more is asked for.
+	for size, pages := range map[int]int{2: 6, 3: 4, 5: 3, 10: 1, 100: 1} {
+		f := &fakeHistory{rows: all}
+		rows, err := ReadNewestFirst(context.Background(), w, size, func(until int64) ([]ccxt.FundingRateHistory, error) {
+			return f.newest(w.SinceMs, until, size), nil
+		})
+		if err != nil {
+			t.Fatalf("page size %d: %v", size, err)
+		}
+		if got := mapped(t, rows, w); !slices.Equal(got, want) {
+			t.Errorf("page size %d: got %v, want %v", size, got, want)
+		}
+		// A page that reaches since needs no further one.
+		if f.pages > pages {
+			t.Errorf("page size %d: %d pages, want at most %d", size, f.pages, pages)
+		}
+	}
+}
+
+// A venue that stops honouring the end of the window answers with the newest
+// rows every time.
+func TestReadNewestFirstDoesNotLoop(t *testing.T) {
+	f := &fakeHistory{rows: hourly(12, "A/USDT:USDT")}
+	w := window(historyBase, historyBase+11*3_600_000+999)
+	_, err := ReadNewestFirst(context.Background(), w, 3, func(int64) ([]ccxt.FundingRateHistory, error) {
+		return f.newest(w.SinceMs, w.UntilMs, 3), nil
+	})
+	if err == nil {
+		t.Fatal("a venue that ignores the end of the window was accepted")
+	}
+}
+
+// Rows of several contracts share a time, and a page can end among them.
+func TestReadOldestFirstReadsTheWholeWindow(t *testing.T) {
+	all := hourly(6, "A/USDT:USDT", "B/USDT:USDT", "C/USDT:USDT")
+	w := window(historyBase, historyBase+5*3_600_000+999)
+	want := mapped(t, all, w)
+	if len(want) != 18 {
+		t.Fatalf("the window holds %d settlements, want 18", len(want))
+	}
+
+	for _, size := range []int{4, 5, 6, 7, 18, 100} {
+		f := &fakeHistory{rows: all}
+		rows, err := ReadOldestFirst(context.Background(), w, size, func(since int64) ([]ccxt.FundingRateHistory, error) {
+			return f.oldest(since, w.UntilMs, size), nil
+		})
+		if err != nil {
+			t.Fatalf("page size %d: %v", size, err)
+		}
+		if got := mapped(t, rows, w); !slices.Equal(got, want) {
+			t.Errorf("page size %d: got %v, want %v", size, got, want)
+		}
+	}
+}
+
+// A page holding one time only cannot be paged past without losing rows.
+func TestReadOldestFirstRefusesAPageItCannotGetPast(t *testing.T) {
+	f := &fakeHistory{rows: hourly(3, "A/USDT:USDT", "B/USDT:USDT", "C/USDT:USDT")}
+	w := window(historyBase, historyBase+2*3_600_000+999)
+	_, err := ReadOldestFirst(context.Background(), w, 3, func(since int64) ([]ccxt.FundingRateHistory, error) {
+		return f.oldest(since, w.UntilMs, 3), nil
+	})
+	if err == nil {
+		t.Fatal("paging that cannot advance was accepted")
+	}
+}
+
+func TestPagingStopsOnErrorAndCancel(t *testing.T) {
+	w := window(historyBase, historyBase+999)
+	failed := errors.New("venue down")
+	page := func(int64) ([]ccxt.FundingRateHistory, error) { return nil, failed }
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	for name, read := range map[string]func(context.Context, HistoryWindow, int, func(int64) ([]ccxt.FundingRateHistory, error)) ([]ccxt.FundingRateHistory, error){
+		"newest first": ReadNewestFirst, "oldest first": ReadOldestFirst,
+	} {
+		if _, err := read(context.Background(), w, 10, page); !errors.Is(err, failed) {
+			t.Errorf("%s: error = %v, want the page's", name, err)
+		}
+		if _, err := read(cancelled, w, 10, page); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: error = %v, want context.Canceled", name, err)
+		}
+	}
+}
+
+func TestMapFundingHistoryReadsEachVenuesPaidRate(t *testing.T) {
+	w := window(historyBase, historyBase+999)
+	for venue, info := range map[string]map[string]any{
+		"binance": {"fundingRate": "0.00012345", "rateType": "Regular"},
+		"bybit":   {"fundingRate": "0.00012345"},
+		"gate":    {"r": "0.00012345"},
+		// OKX states the rate it announced and the rate it paid.
+		"okx": {"fundingRate": "0.00099", "realizedRate": "0.00012345"},
+	} {
+		got, err := MapFundingHistory([]ccxt.FundingRateHistory{historyRow("BTC/USDT:USDT", historyBase, info)}, venue, w)
+		if err != nil {
+			t.Fatalf("%s: %v", venue, err)
+		}
+		if len(got) != 1 || got[0].Rate.String() != "0.00012345" || got[0].ExchangeID != venue ||
+			got[0].Symbol != "BTC/USDT:USDT" || !got[0].SettledAt.Equal(time.UnixMilli(historyBase)) {
+			t.Errorf("%s: got %+v", venue, got)
+		}
+		if !HasFundingHistory(venue) {
+			t.Errorf("HasFundingHistory(%q) = false", venue)
+		}
+	}
+}
+
+// Binance's times carry milliseconds, which differ between two reads of one
+// settlement in nothing but the venue's own clock.
+func TestMapFundingHistoryOrdersAndDeduplicates(t *testing.T) {
+	const eth, btc = "ETH/USDT:USDT", "BTC/USDT:USDT"
+	regular := func(symbol string, at int64, rate string) ccxt.FundingRateHistory {
+		return historyRow(symbol, at, map[string]any{"fundingRate": rate, "rateType": "Regular"})
+	}
+	special := func(symbol string, at int64, rate string) ccxt.FundingRateHistory {
+		return historyRow(symbol, at, map[string]any{"fundingRate": rate, "rateType": "Special"})
+	}
+	rows := []ccxt.FundingRateHistory{
+		regular(eth, historyBase+3_600_002, "0.0002"),
+		regular(btc, historyBase+3_600_000, "0.0003"),
+		regular(eth, historyBase+13, "0.0001"),
+		regular(eth, historyBase+13, "0.0001"), // the same row from the page before
+		regular(btc, historyBase+7, "-0.0001"),
+		// Binance's extra payment for a dividend, at the second of the regular
+		// one, adds to it. One a second later is its own settlement.
+		special(btc, historyBase+500, "-0.0007"),
+		special(btc, historyBase+1001, "-0.0009"),
+		regular(eth, historyBase-1, "1"),         // before the window
+		regular(eth, historyBase+7_200_000, "1"), // after it
+	}
+
+	got, err := MapFundingHistory(rows, "binance", window(historyBase, historyBase+3_600_999))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, s := range got {
+		if s.SettledAt.Nanosecond() != 0 || s.SettledAt.Location() != time.UTC {
+			t.Errorf("settled_at %s is not a whole second in UTC", s.SettledAt)
+		}
+		lines = append(lines, fmt.Sprintf("%d %s %s", s.SettledAt.Unix()-historyBase/1000, s.Symbol, s.Rate))
+	}
+	want := []string{
+		"0 " + btc + " -0.0008",
+		"0 " + eth + " 0.0001",
+		"1 " + btc + " -0.0009",
+		"3600 " + btc + " 0.0003",
+		"3600 " + eth + " 0.0002",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestMapFundingHistoryRefusesWhatItCannotRead(t *testing.T) {
+	w := window(historyBase, historyBase+999)
+	symbol, empty, at := "BTC/USDT:USDT", "", historyBase
+	info := map[string]any{"fundingRate": "0.0001"}
+
+	for name, row := range map[string]ccxt.FundingRateHistory{
+		"no rate":           historyRow(symbol, at, map[string]any{}),
+		"empty rate":        historyRow(symbol, at, map[string]any{"fundingRate": ""}),
+		"rate not a number": historyRow(symbol, at, map[string]any{"fundingRate": "n/a"}),
+		"no time":           {Symbol: &symbol, Info: info},
+		"no symbol":         {Symbol: &empty, Timestamp: &at, Info: info},
+	} {
+		if _, err := MapFundingHistory([]ccxt.FundingRateHistory{row}, "bybit", w); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// OKX's announced rate does not stand in for the paid one.
+	row := historyRow(symbol, at, info)
+	if _, err := MapFundingHistory([]ccxt.FundingRateHistory{row}, "okx", w); err == nil {
+		t.Error("okx: a row without realizedRate was accepted")
+	}
+	if _, err := MapFundingHistory(nil, "htx", w); err == nil || HasFundingHistory("htx") {
+		t.Error("a venue with no mapping was accepted")
+	}
+}
+
+func TestMapFundingHistoryOfNothingIsEmptyNotNil(t *testing.T) {
+	got, err := MapFundingHistory(nil, "bybit", window(historyBase, historyBase+999))
+	if err != nil || got == nil || len(got) != 0 {
+		t.Errorf("got %#v, %v, want an empty slice", got, err)
+	}
+}

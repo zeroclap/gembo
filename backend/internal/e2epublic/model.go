@@ -11,6 +11,7 @@ const (
 	AreaMarkets  = "markets"
 	AreaTickers  = "tickers"
 	AreaFunding  = "funding"
+	AreaHistory  = "history"
 	AreaReadback = "readback"
 	AreaStack    = "stack"
 )
@@ -47,6 +48,13 @@ const (
 	KindFundingFuture   = "funding_fetched_in_future"
 	KindRateOutOfBounds = "rate_out_of_bounds"
 	KindHalfKnown       = "funding_half_known"
+
+	KindHistoryError   = "history_error"
+	KindHistoryMissing = "history_missing"
+	KindHistoryOrder   = "history_out_of_order"
+	KindHistoryWindow  = "history_outside_window"
+	KindHistoryGap     = "history_gap"
+	KindHistoryDiffers = "history_differs"
 
 	KindReadbackMismatch    = "readback_mismatch"
 	KindReadbackUnavailable = "readback_unavailable"
@@ -141,6 +149,7 @@ type Data struct {
 	TickerMisses map[string]int // polls answered 404, per symbol
 	Funding      map[string][]FundingObs
 	FundingMiss  map[string]int
+	History      HistoryData
 	Totals       Totals
 	TotalsErr    string
 	Readback     []ReadbackResult

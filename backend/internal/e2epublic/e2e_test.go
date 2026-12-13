@@ -112,6 +112,9 @@ func TestReplayE2EPasses(t *testing.T) {
 			if !rep.Passed() {
 				t.Fatalf("the committed recording must pass the replay e2e, got %v", rep.Violations)
 			}
+			if len(rep.History) == 0 {
+				t.Error("no funding history was checked")
+			}
 			for _, rb := range rep.Readback {
 				if !rb.Equal {
 					t.Errorf("readback %s %s differs: %v", rb.Kind, rb.Symbol, rb.Diff)

@@ -5,8 +5,10 @@
 // network is replaced by recorded data.
 //
 // Production code never constructs this adapter. The only place that wires it
-// into a binary is internal/exchanges/replay_on.go, which is compiled only
-// with the e2ereplay build tag.
+// into a collector is internal/exchanges/replay_on.go, which is compiled only
+// with the e2ereplay build tag. The e2e-public harness also reads a recording
+// with it, to check the funding history call in replay mode; it stores and
+// serves nothing.
 //
 // # Fixture directory
 //
@@ -14,6 +16,7 @@
 //	tickers.json        map[symbol]ccxt.Ticker
 //	bids_asks.json      optional: map[symbol]ccxt.Ticker
 //	funding_rates.json  map[symbol]ccxt.FundingRate
+//	funding_history.json  optional: map[symbol][]ccxt.FundingRateHistory
 //	meta.json           optional: {"recorded_at": "<RFC3339>"}
 //
 // # One stream or two
@@ -38,7 +41,13 @@
 //	emitted source time = now - (recorded_at - recorded source time)
 //	emitted next funding = now + (recorded next funding - recorded_at)
 //
-// recorded_at defaults to the newest timestamp in the fixtures, so a clean
+// Settlements of the funding history are moved by one offset, fixed when the
+// adapter is made, so that a settlement has the same time on every call:
+//
+//	emitted settlement time = recorded settlement time + (now - recorded_at)
+//
+// recorded_at defaults to the newest timestamp in the fixtures (the history is
+// not counted: it ends before the rest of a recording), so a clean
 // recording replays with its freshest quote at age zero. Setting recorded_at
 // later than that models a feed that lagged the local clock: with a
 // recorded_at five minutes after the newest timestamp, every ticker replays
@@ -69,6 +78,7 @@ const (
 	tickersFile  = "tickers.json"
 	bidsAsksFile = "bids_asks.json"
 	fundingFile  = "funding_rates.json"
+	historyFile  = "funding_history.json"
 	metaFile     = "meta.json"
 
 	defaultTickerInterval  = 200 * time.Millisecond
@@ -89,8 +99,11 @@ type Fixtures struct {
 	Tickers map[string]ccxt.Ticker
 	// BidsAsks is the venue's separate top-of-book stream, nil for a venue
 	// whose Tickers already carry it.
-	BidsAsks   map[string]ccxt.Ticker
-	Funding    map[string]ccxt.FundingRate
+	BidsAsks map[string]ccxt.Ticker
+	Funding  map[string]ccxt.FundingRate
+	// History holds the funding settlements of each symbol, nil when the
+	// recording has none.
+	History    map[string][]ccxt.FundingRateHistory
 	RecordedAt time.Time // zero when the fixtures carry no timestamps at all
 }
 
@@ -112,6 +125,9 @@ func LoadFixtures(dir string) (*Fixtures, error) {
 		return nil, err
 	}
 	if err := readJSON(filepath.Join(dir, fundingFile), &fx.Funding); err != nil {
+		return nil, err
+	}
+	if err := readJSON(filepath.Join(dir, historyFile), &fx.History); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 
@@ -188,6 +204,7 @@ type Client struct {
 	now             func() time.Time
 	tickerInterval  time.Duration
 	fundingInterval time.Duration
+	historyShift    time.Duration // how far the recorded settlements are moved
 }
 
 // Option configures a Client.
@@ -227,6 +244,9 @@ func New(logger *slog.Logger, id, dir string, opts ...Option) (*Client, error) {
 	for _, o := range opts {
 		o(c)
 	}
+	if !fx.RecordedAt.IsZero() {
+		c.historyShift = c.now().Sub(fx.RecordedAt)
+	}
 	c.logger.Warn("REPLAY MODE: serving recorded fixtures, NOT live exchange data",
 		"dir", dir,
 		"recorded_at", fx.RecordedAt,
@@ -234,6 +254,7 @@ func New(logger *slog.Logger, id, dir string, opts ...Option) (*Client, error) {
 		"tickers", len(fx.Tickers),
 		"bids_asks", len(fx.BidsAsks),
 		"funding_rates", len(fx.Funding),
+		"funding_histories", len(fx.History),
 	)
 	return c, nil
 }

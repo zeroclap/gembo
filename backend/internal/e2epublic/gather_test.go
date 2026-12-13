@@ -25,6 +25,7 @@ func run(t *testing.T, spec Spec, ms *miniStack, rd Reader, alive func() error) 
 		rd = ms.store
 	}
 	d := Gather(context.Background(), spec, ms.api, rd, alive)
+	d.History = GatherHistory(context.Background(), spec, ms.history)
 	return Evaluate(spec, d)
 }
 
@@ -46,6 +47,13 @@ func TestGatherPassesCleanRecording(t *testing.T) {
 				if te.Valid < spec.MinTickers {
 					t.Errorf("%s: %d valid observations, want >= %d", te.Symbol, te.Valid, spec.MinTickers)
 				}
+			}
+			want := 2 // the two required symbols
+			if rec.exchange == "binance" {
+				want = 3 // and every contract at once
+			}
+			if len(rep.History) != want {
+				t.Errorf("history results = %d, want %d", len(rep.History), want)
 			}
 			if len(rep.Readback) != 6 {
 				t.Errorf("readback results = %d, want 3 kinds x 2 symbols", len(rep.Readback))

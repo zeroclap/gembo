@@ -1,8 +1,10 @@
 # privatetest
 
-Runs a private adapter against canned venue replies, with no credentials and no
-network. The tests are `private_test.go` and `recorded_test.go` in the adapter's
-package.
+Runs an adapter against canned venue replies, with no credentials and no
+network. The tests are `private_test.go`, `recorded_test.go` and, for the public
+funding history call, `history_test.go` in the adapter's package. `Venue.Reply`
+serves a fixed reply, `Venue.Handle` one that depends on the request, such as a
+page of a list.
 
 - `Venue.Install` replaces the HTTP transport of the CCXT instance. URLs stay
   the venue's own, because CCXT picks some error codes by URL. A request with no

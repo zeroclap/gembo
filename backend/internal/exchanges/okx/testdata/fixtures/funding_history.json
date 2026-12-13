@@ -1,0 +1,726 @@
+{
+  "BTC/USDT:USDT": [
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000118295508684",
+        "fundingTime": "1796428800000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000118295508684"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796428800000,
+      "Datetime": "2026-12-05T00:00:00.000Z",
+      "FundingRate": -0.0000118295508684
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000256181124781",
+        "fundingTime": "1796457600000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000256181124781"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796457600000,
+      "Datetime": "2026-12-05T08:00:00.000Z",
+      "FundingRate": -0.0000256181124781
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000291336015472",
+        "fundingTime": "1796486400000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000291336015472"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796486400000,
+      "Datetime": "2026-12-05T16:00:00.000Z",
+      "FundingRate": 0.0000291336015472
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000149201324141",
+        "fundingTime": "1796515200000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000149201324141"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796515200000,
+      "Datetime": "2026-12-06T00:00:00.000Z",
+      "FundingRate": 0.0000149201324141
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000129728568923",
+        "fundingTime": "1796544000000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000129728568923"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796544000000,
+      "Datetime": "2026-12-06T08:00:00.000Z",
+      "FundingRate": 0.0000129728568923
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000546715101211",
+        "fundingTime": "1796572800000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000546715101211"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796572800000,
+      "Datetime": "2026-12-06T16:00:00.000Z",
+      "FundingRate": -0.0000546715101211
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000157136352002",
+        "fundingTime": "1796601600000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000157136352002"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796601600000,
+      "Datetime": "2026-12-07T00:00:00.000Z",
+      "FundingRate": 0.0000157136352002
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0001071829808715",
+        "fundingTime": "1796630400000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0001071829808715"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796630400000,
+      "Datetime": "2026-12-07T08:00:00.000Z",
+      "FundingRate": -0.0001071829808715
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000003315042228",
+        "fundingTime": "1796659200000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000003315042228"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796659200000,
+      "Datetime": "2026-12-07T16:00:00.000Z",
+      "FundingRate": 3.315042228e-7
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000127490910108",
+        "fundingTime": "1796688000000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000127490910108"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796688000000,
+      "Datetime": "2026-12-08T00:00:00.000Z",
+      "FundingRate": 0.0000127490910108
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000135759321178",
+        "fundingTime": "1796716800000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000135759321178"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796716800000,
+      "Datetime": "2026-12-08T08:00:00.000Z",
+      "FundingRate": -0.0000135759321178
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.000005592521334",
+        "fundingTime": "1796745600000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.000005592521334"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796745600000,
+      "Datetime": "2026-12-08T16:00:00.000Z",
+      "FundingRate": 0.000005592521334
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000067190965897",
+        "fundingTime": "1796774400000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000067190965897"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796774400000,
+      "Datetime": "2026-12-09T00:00:00.000Z",
+      "FundingRate": -0.0000067190965897
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000073752166779",
+        "fundingTime": "1796803200000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000073752166779"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796803200000,
+      "Datetime": "2026-12-09T08:00:00.000Z",
+      "FundingRate": 0.0000073752166779
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000377710391027",
+        "fundingTime": "1796832000000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000377710391027"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796832000000,
+      "Datetime": "2026-12-09T16:00:00.000Z",
+      "FundingRate": -0.0000377710391027
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000364206087707",
+        "fundingTime": "1796860800000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000364206087707"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796860800000,
+      "Datetime": "2026-12-10T00:00:00.000Z",
+      "FundingRate": -0.0000364206087707
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000062766479486",
+        "fundingTime": "1796889600000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000062766479486"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796889600000,
+      "Datetime": "2026-12-10T08:00:00.000Z",
+      "FundingRate": 0.0000062766479486
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000053415548762",
+        "fundingTime": "1796918400000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000053415548762"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796918400000,
+      "Datetime": "2026-12-10T16:00:00.000Z",
+      "FundingRate": 0.0000053415548762
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000224174601566",
+        "fundingTime": "1796947200000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000224174601566"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796947200000,
+      "Datetime": "2026-12-11T00:00:00.000Z",
+      "FundingRate": 0.0000224174601566
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.000013309699279",
+        "fundingTime": "1796976000000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.000013309699279"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796976000000,
+      "Datetime": "2026-12-11T08:00:00.000Z",
+      "FundingRate": -0.000013309699279
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000011119976425",
+        "fundingTime": "1797004800000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000011119976425"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797004800000,
+      "Datetime": "2026-12-11T16:00:00.000Z",
+      "FundingRate": -0.0000011119976425
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000603924066435",
+        "fundingTime": "1797033600000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000603924066435"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797033600000,
+      "Datetime": "2026-12-12T00:00:00.000Z",
+      "FundingRate": -0.0000603924066435
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000126923380247",
+        "fundingTime": "1797062400000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000126923380247"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797062400000,
+      "Datetime": "2026-12-12T08:00:00.000Z",
+      "FundingRate": -0.0000126923380247
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000065569682958",
+        "fundingTime": "1797091200000",
+        "instId": "BTC-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000065569682958"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797091200000,
+      "Datetime": "2026-12-12T16:00:00.000Z",
+      "FundingRate": 0.0000065569682958
+    }
+  ],
+  "ETH/USDT:USDT": [
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000512421500727",
+        "fundingTime": "1796428800000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000512421500727"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796428800000,
+      "Datetime": "2026-12-05T00:00:00.000Z",
+      "FundingRate": 0.0000512421500727
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000080374676897",
+        "fundingTime": "1796457600000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000080374676897"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796457600000,
+      "Datetime": "2026-12-05T08:00:00.000Z",
+      "FundingRate": -0.0000080374676897
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000335711932675",
+        "fundingTime": "1796486400000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000335711932675"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796486400000,
+      "Datetime": "2026-12-05T16:00:00.000Z",
+      "FundingRate": -0.0000335711932675
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000206010390473",
+        "fundingTime": "1796515200000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000206010390473"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796515200000,
+      "Datetime": "2026-12-06T00:00:00.000Z",
+      "FundingRate": -0.0000206010390473
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.000076550200255",
+        "fundingTime": "1796544000000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.000076550200255"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796544000000,
+      "Datetime": "2026-12-06T08:00:00.000Z",
+      "FundingRate": -0.000076550200255
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000778634163653",
+        "fundingTime": "1796572800000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000778634163653"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796572800000,
+      "Datetime": "2026-12-06T16:00:00.000Z",
+      "FundingRate": -0.0000778634163653
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000343665094132",
+        "fundingTime": "1796601600000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000343665094132"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796601600000,
+      "Datetime": "2026-12-07T00:00:00.000Z",
+      "FundingRate": -0.0000343665094132
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000222698183948",
+        "fundingTime": "1796630400000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000222698183948"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796630400000,
+      "Datetime": "2026-12-07T08:00:00.000Z",
+      "FundingRate": -0.0000222698183948
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000211371647521",
+        "fundingTime": "1796659200000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000211371647521"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796659200000,
+      "Datetime": "2026-12-07T16:00:00.000Z",
+      "FundingRate": -0.0000211371647521
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000152812123171",
+        "fundingTime": "1796688000000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000152812123171"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796688000000,
+      "Datetime": "2026-12-08T00:00:00.000Z",
+      "FundingRate": 0.0000152812123171
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000021713781868",
+        "fundingTime": "1796716800000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000021713781868"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796716800000,
+      "Datetime": "2026-12-08T08:00:00.000Z",
+      "FundingRate": 0.0000021713781868
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000499542481568",
+        "fundingTime": "1796745600000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000499542481568"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796745600000,
+      "Datetime": "2026-12-08T16:00:00.000Z",
+      "FundingRate": 0.0000499542481568
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000390838493962",
+        "fundingTime": "1796774400000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000390838493962"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796774400000,
+      "Datetime": "2026-12-09T00:00:00.000Z",
+      "FundingRate": 0.0000390838493962
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000358024499355",
+        "fundingTime": "1796803200000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000358024499355"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796803200000,
+      "Datetime": "2026-12-09T08:00:00.000Z",
+      "FundingRate": -0.0000358024499355
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000245700069509",
+        "fundingTime": "1796832000000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000245700069509"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796832000000,
+      "Datetime": "2026-12-09T16:00:00.000Z",
+      "FundingRate": 0.0000245700069509
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000474356975555",
+        "fundingTime": "1796860800000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000474356975555"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796860800000,
+      "Datetime": "2026-12-10T00:00:00.000Z",
+      "FundingRate": -0.0000474356975555
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000003717639476",
+        "fundingTime": "1796889600000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000003717639476"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796889600000,
+      "Datetime": "2026-12-10T08:00:00.000Z",
+      "FundingRate": -3.717639476e-7
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000006935627629",
+        "fundingTime": "1796918400000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000006935627629"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796918400000,
+      "Datetime": "2026-12-10T16:00:00.000Z",
+      "FundingRate": -6.935627629e-7
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000439473902923",
+        "fundingTime": "1796947200000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000439473902923"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796947200000,
+      "Datetime": "2026-12-11T00:00:00.000Z",
+      "FundingRate": 0.0000439473902923
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000027608695791",
+        "fundingTime": "1796976000000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000027608695791"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796976000000,
+      "Datetime": "2026-12-11T08:00:00.000Z",
+      "FundingRate": 0.0000027608695791
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.000007729790344",
+        "fundingTime": "1797004800000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.000007729790344"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797004800000,
+      "Datetime": "2026-12-11T16:00:00.000Z",
+      "FundingRate": 0.000007729790344
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "0.0000157381644779",
+        "fundingTime": "1797033600000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "0.0000157381644779"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797033600000,
+      "Datetime": "2026-12-12T00:00:00.000Z",
+      "FundingRate": 0.0000157381644779
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.000021469140794",
+        "fundingTime": "1797062400000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.000021469140794"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797062400000,
+      "Datetime": "2026-12-12T08:00:00.000Z",
+      "FundingRate": -0.000021469140794
+    },
+    {
+      "Info": {
+        "formulaType": "withRate",
+        "fundingRate": "-0.0000112405722601",
+        "fundingTime": "1797091200000",
+        "instId": "ETH-USDT-SWAP",
+        "instType": "SWAP",
+        "method": "current_period",
+        "realizedRate": "-0.0000112405722601"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797091200000,
+      "Datetime": "2026-12-12T16:00:00.000Z",
+      "FundingRate": -0.0000112405722601
+    }
+  ]
+}

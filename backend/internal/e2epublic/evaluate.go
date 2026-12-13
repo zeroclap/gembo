@@ -79,6 +79,7 @@ type Report struct {
 	Markets   []MarketEvidence
 	Tickers   []TickerEvidence
 	Funding   []FundingEvidence
+	History   []HistoryEvidence // empty for a venue whose history is not read
 	Readback  []ReadbackResult
 	Totals    Totals
 	TotalsErr string
@@ -111,6 +112,10 @@ func Evaluate(spec Spec, d Data) Report {
 		rep.Funding = append(rep.Funding, fe)
 		all = append(all, vs...)
 	}
+
+	history, hvs := evaluateHistory(spec, d.History)
+	rep.History = history
+	all = append(all, hvs...)
 
 	for _, rb := range d.Readback {
 		switch {
@@ -205,7 +210,7 @@ func evaluateFunding(spec Spec, symbol string, obs []FundingObs, misses int) (Fu
 	return ev, vs
 }
 
-var areaOrder = map[string]int{AreaStack: 0, AreaMarkets: 1, AreaTickers: 2, AreaFunding: 3, AreaReadback: 4}
+var areaOrder = map[string]int{AreaStack: 0, AreaMarkets: 1, AreaTickers: 2, AreaFunding: 3, AreaHistory: 4, AreaReadback: 5}
 
 // mergeViolations folds identical (area, symbol, kind) violations into one
 // carrying the first example and the total count, in a stable order.

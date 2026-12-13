@@ -1,0 +1,486 @@
+{
+  "BTC/USDT:USDT": [
+    {
+      "Info": {
+        "r": "-0.0000065",
+        "t": 1796428800
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796428800000,
+      "Datetime": "2026-12-05T00:00:00.000Z",
+      "FundingRate": -0.0000065
+    },
+    {
+      "Info": {
+        "r": "-0.0000215",
+        "t": 1796457600
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796457600000,
+      "Datetime": "2026-12-05T08:00:00.000Z",
+      "FundingRate": -0.0000215
+    },
+    {
+      "Info": {
+        "r": "-0.0000632",
+        "t": 1796486400
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796486400000,
+      "Datetime": "2026-12-05T16:00:00.000Z",
+      "FundingRate": -0.0000632
+    },
+    {
+      "Info": {
+        "r": "0.0000301",
+        "t": 1796515200
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796515200000,
+      "Datetime": "2026-12-06T00:00:00.000Z",
+      "FundingRate": 0.0000301
+    },
+    {
+      "Info": {
+        "r": "0.0000599",
+        "t": 1796544000
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796544000000,
+      "Datetime": "2026-12-06T08:00:00.000Z",
+      "FundingRate": 0.0000599
+    },
+    {
+      "Info": {
+        "r": "-0.0000032",
+        "t": 1796572800
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796572800000,
+      "Datetime": "2026-12-06T16:00:00.000Z",
+      "FundingRate": -0.0000032
+    },
+    {
+      "Info": {
+        "r": "0.0000382",
+        "t": 1796601600
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796601600000,
+      "Datetime": "2026-12-07T00:00:00.000Z",
+      "FundingRate": 0.0000382
+    },
+    {
+      "Info": {
+        "r": "-0.0000705",
+        "t": 1796630400
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796630400000,
+      "Datetime": "2026-12-07T08:00:00.000Z",
+      "FundingRate": -0.0000705
+    },
+    {
+      "Info": {
+        "r": "-0.0000015",
+        "t": 1796659200
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796659200000,
+      "Datetime": "2026-12-07T16:00:00.000Z",
+      "FundingRate": -0.0000015
+    },
+    {
+      "Info": {
+        "r": "0.0000227",
+        "t": 1796688000
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796688000000,
+      "Datetime": "2026-12-08T00:00:00.000Z",
+      "FundingRate": 0.0000227
+    },
+    {
+      "Info": {
+        "r": "-0.0000086",
+        "t": 1796716800
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796716800000,
+      "Datetime": "2026-12-08T08:00:00.000Z",
+      "FundingRate": -0.0000086
+    },
+    {
+      "Info": {
+        "r": "0.0000267",
+        "t": 1796745600
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796745600000,
+      "Datetime": "2026-12-08T16:00:00.000Z",
+      "FundingRate": 0.0000267
+    },
+    {
+      "Info": {
+        "r": "0.0000176",
+        "t": 1796774400
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796774400000,
+      "Datetime": "2026-12-09T00:00:00.000Z",
+      "FundingRate": 0.0000176
+    },
+    {
+      "Info": {
+        "r": "0.000028",
+        "t": 1796803200
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796803200000,
+      "Datetime": "2026-12-09T08:00:00.000Z",
+      "FundingRate": 0.000028
+    },
+    {
+      "Info": {
+        "r": "-0.0000341",
+        "t": 1796832000
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796832000000,
+      "Datetime": "2026-12-09T16:00:00.000Z",
+      "FundingRate": -0.0000341
+    },
+    {
+      "Info": {
+        "r": "0.0000363",
+        "t": 1796860800
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796860800000,
+      "Datetime": "2026-12-10T00:00:00.000Z",
+      "FundingRate": 0.0000363
+    },
+    {
+      "Info": {
+        "r": "0.0000537",
+        "t": 1796889600
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796889600000,
+      "Datetime": "2026-12-10T08:00:00.000Z",
+      "FundingRate": 0.0000537
+    },
+    {
+      "Info": {
+        "r": "-0.0000103",
+        "t": 1796918400
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796918400000,
+      "Datetime": "2026-12-10T16:00:00.000Z",
+      "FundingRate": -0.0000103
+    },
+    {
+      "Info": {
+        "r": "0.0000371",
+        "t": 1796947200
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796947200000,
+      "Datetime": "2026-12-11T00:00:00.000Z",
+      "FundingRate": 0.0000371
+    },
+    {
+      "Info": {
+        "r": "0.0000484",
+        "t": 1796976000
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1796976000000,
+      "Datetime": "2026-12-11T08:00:00.000Z",
+      "FundingRate": 0.0000484
+    },
+    {
+      "Info": {
+        "r": "0.000009",
+        "t": 1797004800
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797004800000,
+      "Datetime": "2026-12-11T16:00:00.000Z",
+      "FundingRate": 0.000009
+    },
+    {
+      "Info": {
+        "r": "0.0000116",
+        "t": 1797033600
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797033600000,
+      "Datetime": "2026-12-12T00:00:00.000Z",
+      "FundingRate": 0.0000116
+    },
+    {
+      "Info": {
+        "r": "0.0000814",
+        "t": 1797062400
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797062400000,
+      "Datetime": "2026-12-12T08:00:00.000Z",
+      "FundingRate": 0.0000814
+    },
+    {
+      "Info": {
+        "r": "0.0000326",
+        "t": 1797091200
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797091200000,
+      "Datetime": "2026-12-12T16:00:00.000Z",
+      "FundingRate": 0.0000326
+    }
+  ],
+  "ETH/USDT:USDT": [
+    {
+      "Info": {
+        "r": "0.0000176",
+        "t": 1796428800
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796428800000,
+      "Datetime": "2026-12-05T00:00:00.000Z",
+      "FundingRate": 0.0000176
+    },
+    {
+      "Info": {
+        "r": "-0.0000147",
+        "t": 1796457600
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796457600000,
+      "Datetime": "2026-12-05T08:00:00.000Z",
+      "FundingRate": -0.0000147
+    },
+    {
+      "Info": {
+        "r": "-0.0000928",
+        "t": 1796486400
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796486400000,
+      "Datetime": "2026-12-05T16:00:00.000Z",
+      "FundingRate": -0.0000928
+    },
+    {
+      "Info": {
+        "r": "-0.0000473",
+        "t": 1796515200
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796515200000,
+      "Datetime": "2026-12-06T00:00:00.000Z",
+      "FundingRate": -0.0000473
+    },
+    {
+      "Info": {
+        "r": "-0.0000436",
+        "t": 1796544000
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796544000000,
+      "Datetime": "2026-12-06T08:00:00.000Z",
+      "FundingRate": -0.0000436
+    },
+    {
+      "Info": {
+        "r": "0.0000003",
+        "t": 1796572800
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796572800000,
+      "Datetime": "2026-12-06T16:00:00.000Z",
+      "FundingRate": 3e-7
+    },
+    {
+      "Info": {
+        "r": "-0.0000623",
+        "t": 1796601600
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796601600000,
+      "Datetime": "2026-12-07T00:00:00.000Z",
+      "FundingRate": -0.0000623
+    },
+    {
+      "Info": {
+        "r": "-0.0000636",
+        "t": 1796630400
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796630400000,
+      "Datetime": "2026-12-07T08:00:00.000Z",
+      "FundingRate": -0.0000636
+    },
+    {
+      "Info": {
+        "r": "-0.0000384",
+        "t": 1796659200
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796659200000,
+      "Datetime": "2026-12-07T16:00:00.000Z",
+      "FundingRate": -0.0000384
+    },
+    {
+      "Info": {
+        "r": "0.0000486",
+        "t": 1796688000
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796688000000,
+      "Datetime": "2026-12-08T00:00:00.000Z",
+      "FundingRate": 0.0000486
+    },
+    {
+      "Info": {
+        "r": "-0.0000006",
+        "t": 1796716800
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796716800000,
+      "Datetime": "2026-12-08T08:00:00.000Z",
+      "FundingRate": -6e-7
+    },
+    {
+      "Info": {
+        "r": "0.0000594",
+        "t": 1796745600
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796745600000,
+      "Datetime": "2026-12-08T16:00:00.000Z",
+      "FundingRate": 0.0000594
+    },
+    {
+      "Info": {
+        "r": "0.0000357",
+        "t": 1796774400
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796774400000,
+      "Datetime": "2026-12-09T00:00:00.000Z",
+      "FundingRate": 0.0000357
+    },
+    {
+      "Info": {
+        "r": "-0.000007",
+        "t": 1796803200
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796803200000,
+      "Datetime": "2026-12-09T08:00:00.000Z",
+      "FundingRate": -0.000007
+    },
+    {
+      "Info": {
+        "r": "-0.0000025",
+        "t": 1796832000
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796832000000,
+      "Datetime": "2026-12-09T16:00:00.000Z",
+      "FundingRate": -0.0000025
+    },
+    {
+      "Info": {
+        "r": "-0.0000321",
+        "t": 1796860800
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796860800000,
+      "Datetime": "2026-12-10T00:00:00.000Z",
+      "FundingRate": -0.0000321
+    },
+    {
+      "Info": {
+        "r": "-0.0000053",
+        "t": 1796889600
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796889600000,
+      "Datetime": "2026-12-10T08:00:00.000Z",
+      "FundingRate": -0.0000053
+    },
+    {
+      "Info": {
+        "r": "-0.0000371",
+        "t": 1796918400
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796918400000,
+      "Datetime": "2026-12-10T16:00:00.000Z",
+      "FundingRate": -0.0000371
+    },
+    {
+      "Info": {
+        "r": "0.0000431",
+        "t": 1796947200
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796947200000,
+      "Datetime": "2026-12-11T00:00:00.000Z",
+      "FundingRate": 0.0000431
+    },
+    {
+      "Info": {
+        "r": "0.000007",
+        "t": 1796976000
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1796976000000,
+      "Datetime": "2026-12-11T08:00:00.000Z",
+      "FundingRate": 0.000007
+    },
+    {
+      "Info": {
+        "r": "-0.0000079",
+        "t": 1797004800
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797004800000,
+      "Datetime": "2026-12-11T16:00:00.000Z",
+      "FundingRate": -0.0000079
+    },
+    {
+      "Info": {
+        "r": "-0.00002",
+        "t": 1797033600
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797033600000,
+      "Datetime": "2026-12-12T00:00:00.000Z",
+      "FundingRate": -0.00002
+    },
+    {
+      "Info": {
+        "r": "-0.0000416",
+        "t": 1797062400
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797062400000,
+      "Datetime": "2026-12-12T08:00:00.000Z",
+      "FundingRate": -0.0000416
+    },
+    {
+      "Info": {
+        "r": "-0.0000056",
+        "t": 1797091200
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797091200000,
+      "Datetime": "2026-12-12T16:00:00.000Z",
+      "FundingRate": -0.0000056
+    }
+  ]
+}

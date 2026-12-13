@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 )
 
 // Issue #27 puts every venue behind the same standard as Bybit: integration
@@ -32,6 +34,9 @@ func requiredFixtureFiles(venue string) []string {
 	files := []string{"markets.json", "tickers.json", "funding_rates.json"}
 	if twoStreamVenues[venue] {
 		files = append(files, "bids_asks.json")
+	}
+	if ccxtutil.HasFundingHistory(venue) {
+		files = append(files, "funding_history.json")
 	}
 	return files
 }

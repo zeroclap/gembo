@@ -17,7 +17,7 @@ import (
 // public REST endpoints of each venue (issue #29), not documented guarantees:
 //
 //	bybit    symbolType      "" and innovation are crypto; stock, ETF, commodity, forex are TradFi
-//	binance  underlyingType  COIN, INDEX crypto; EQUITY, HK_EQUITY, KR_EQUITY, CN_EQUITY, COMMODITY, FX TradFi;
+//	binance  underlyingType  COIN, INDEX crypto; EQUITY, HK_EQUITY, KR_EQUITY, CN_EQUITY, TW_EQUITY, COMMODITY, FX TradFi;
 //	                         PREMARKET is split by contractType (PERPETUAL crypto, TRADIFI_PERPETUAL TradFi)
 //	okx      instCategory    1 crypto; 3 (stocks) and 4 (commodities) TradFi; the meaning of 3 and 4 is inferred
 //	                         from the instruments that carry them, not from OKX documentation
@@ -67,7 +67,7 @@ func binanceAssetClass(info map[string]any) domain.AssetClass {
 	switch v {
 	case "coin", "index":
 		return domain.AssetClassCrypto
-	case "equity", "hk_equity", "kr_equity", "cn_equity", "commodity", "fx":
+	case "equity", "hk_equity", "kr_equity", "cn_equity", "tw_equity", "commodity", "fx":
 		return domain.AssetClassTradFi
 	case "premarket":
 		// A pre-market contract can list either kind of asset; contractType

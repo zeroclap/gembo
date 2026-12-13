@@ -33,7 +33,13 @@ For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
 | markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; amount step > 0; taker fee > 0 and maker fee non-zero (a negative maker fee is a rebate, which Gate publishes; zero is indistinguishable from missing) |
 | tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run. `change_24h` (percent over a rolling 24 h) is served in at least one reading and every served value is within ±50 |
 | funding | `interval_hours` known (never guessed), next funding time known, after the time the rate was fetched and within one interval of it, fetched under `-max-funding-age` ago, rate within ±5 % |
+| history | The venue's funding settlements of the last 7 days, read through its adapter (see below): present, of this venue and symbol, at whole seconds inside the window, oldest first and one per time, rate within ±5 %, and no more than 8 h 15 min apart from the start of the window to its end. On Binance, which also serves every contract in one call, that call over a day must be in order and give the same settlements for each required symbol |
 | readback | The market, ticker and funding the API serves equal the values the collector stored in Redis, field by field |
+
+The API does not serve the funding history yet (issue #169 makes the collector
+keep it), so the e2e makes that call itself, on the adapter the collector is built
+with: the live one, or the replay of the recording. It is checked for Bybit,
+Binance, OKX and Gate; for any other venue the evidence says it was not read.
 
 The e2e does not trust the API's own `valid`/`stale`/`usable` flags: it
 re-derives them from the raw fields, and a disagreement is itself a failure.
@@ -104,7 +110,8 @@ integration tests cover that.
 ### One stream or two
 
 Bybit's and OKX's ticker streams carry the whole top of book, so their
-recordings are `markets.json`, `tickers.json` and `funding_rates.json`. Binance and Gate
+recordings are `markets.json`, `tickers.json`, `funding_rates.json` and
+`funding_history.json`. Binance and Gate
 deliver prices and the top of book as separate streams (`WatchTickers` and
 `WatchBidsAsks`) and their adapters merge them, so their recordings also hold
 `bids_asks.json`, and replay merges the two with the same `ccxtutil` functions
@@ -127,7 +134,11 @@ emitted source time  = now - (recorded_at - recorded source time)
 emitted next funding = now + (recorded next funding - recorded_at)
 ```
 
-`recorded_at` defaults to the newest timestamp in the fixtures, so a clean
+Settlements of `funding_history.json` are moved by `now - recorded_at` once, when
+the replay starts, so that each keeps one time for as long as it runs.
+
+`recorded_at` defaults to the newest timestamp in the fixtures (the history, which
+ends before the rest of a recording, is not counted), so a clean
 recording replays with its freshest quote at age zero. An optional
 `meta.json` (`{"recorded_at": "<RFC3339>"}`) overrides it; setting it later than
 the newest timestamp models a lagging feed (five minutes later means every
@@ -140,7 +151,9 @@ The replay collector is compiled with the `e2ereplay` build tag
 `bin/e2e/market-data-collector-replay`. Normal builds, `make build` and every
 Docker image compile `replay_off.go`, which ignores the environment variable that
 selects fixtures (a test asserts this). An empty or broken fixture directory
-makes the replay collector exit; it never falls back to live data.
+makes the replay collector exit; it never falls back to live data. The e2e
+command reads the recording too, to check the history call in replay mode; it
+stores and serves nothing.
 
 ## Credential safety
 
@@ -169,8 +182,10 @@ its lines does not. That test needs `bash`.
 
 Doctored recordings that must fail (`internal/e2epublic/support_test.go`):
 stale feed, zero bid, missing BTC, missing exchange timestamp, unknown funding
-interval, missing contract size, missing amount step. Each must fail for its own
-reason, on **every venue that has a recording**: the tests find them under
+interval, missing contract size, missing amount step, missing and mixed-unit
+`change_24h`, and a funding history with no paid rate, with a hole in it, or
+empty. Each must fail for its own reason, on **every venue that has a
+recording**: the tests find them under
 `internal/exchanges/*/testdata/fixtures`, so a venue is covered the day its
 recording is committed. They also run on one synthetic two-stream recording,
 built in the test and labelled as such, whose price stream has no timestamp, so

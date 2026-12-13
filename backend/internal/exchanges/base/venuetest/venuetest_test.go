@@ -896,3 +896,48 @@ func TestDroppedIntervalsNamesOnlyReportedAndUnmapped(t *testing.T) {
 		t.Fatalf("dropped = %v, want [%s]", got, want)
 	}
 }
+
+func TestValidateFundingHistory(t *testing.T) {
+	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	until := since.Add(48 * time.Hour)
+	const symbol = "BTC/USDT:USDT"
+	valid := func() []domain.FundingSettlement {
+		var rows []domain.FundingSettlement
+		for at := since; !at.After(until); at = at.Add(8 * time.Hour) {
+			rows = append(rows, domain.FundingSettlement{
+				ExchangeID: "bybit", Symbol: symbol, SettledAt: at, Rate: decimal.RequireFromString("0.0001"),
+			})
+		}
+		return rows
+	}
+	if err := ValidateFundingHistory(valid(), "bybit", symbol, since, until); err != nil {
+		t.Fatalf("a whole history was refused: %v", err)
+	}
+
+	for name, doctor := range map[string]func([]domain.FundingSettlement) []domain.FundingSettlement{
+		"nothing":        func([]domain.FundingSettlement) []domain.FundingSettlement { return nil },
+		"another symbol": func(r []domain.FundingSettlement) []domain.FundingSettlement { r[2].Symbol = "ETH/USDT:USDT"; return r },
+		"another venue":  func(r []domain.FundingSettlement) []domain.FundingSettlement { r[2].ExchangeID = "okx"; return r },
+		"milliseconds": func(r []domain.FundingSettlement) []domain.FundingSettlement {
+			r[2].SettledAt = r[2].SettledAt.Add(time.Millisecond)
+			return r
+		},
+		"outside": func(r []domain.FundingSettlement) []domain.FundingSettlement {
+			r[0].SettledAt = since.Add(-time.Second)
+			return r
+		},
+		"newest first": func(r []domain.FundingSettlement) []domain.FundingSettlement { slices.Reverse(r); return r },
+		"twice":        func(r []domain.FundingSettlement) []domain.FundingSettlement { return slices.Insert(r, 1, r[0]) },
+		"rate off scale": func(r []domain.FundingSettlement) []domain.FundingSettlement {
+			r[2].Rate = decimal.NewFromInt(1)
+			return r
+		},
+		"a hole":           func(r []domain.FundingSettlement) []domain.FundingSettlement { return slices.Delete(r, 2, 3) },
+		"cut at the start": func(r []domain.FundingSettlement) []domain.FundingSettlement { return r[2:] },
+		"cut at the end":   func(r []domain.FundingSettlement) []domain.FundingSettlement { return r[:len(r)-2] },
+	} {
+		if err := ValidateFundingHistory(doctor(valid()), "bybit", symbol, since, until); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
