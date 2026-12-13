@@ -34,7 +34,7 @@ issue:
   the size, and the impact is more than that.
 - **Reads**: the REST latency of `-depth-reads` reads (default 5), how old the
   venue's time on the book was when it arrived, and how many books would be
-  refused for sizing an order (older than `quote_quality.max_ticker_age`, no
+  refused for sizing an order (older than `quote_quality.max_book_age`, no
   venue time, or unusable).
 
 `-depth-levels` (default 50) asks for more levels. A venue may give fewer: Gate

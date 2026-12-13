@@ -46,6 +46,14 @@ type DepthReader interface {
 	FetchOrderBook(ctx context.Context, symbol string, limit int) (OrderBook, error)
 }
 
+// DepthWarmer is a DepthReader that can load what its reads need ahead of the
+// first one.
+type DepthWarmer interface {
+	// WarmDepth loads the venue's market list for the book reads. It is one
+	// slow call: Gate's takes seconds.
+	WarmDepth() error
+}
+
 // MapOrderBook converts a CCXT order book that was received at receivedAt. A
 // level that is not a price and a positive size is dropped: it says nothing
 // about what rests there.
@@ -95,7 +103,7 @@ func (b OrderBook) Validate() error {
 
 // CheckUsable returns nil if the book passes Validate and, at now, is fresh
 // enough to size an order by: it carries the venue's time, that time is no older
-// than p.MaxTickerAge, and no more than p.MaxFutureSkew ahead. The errors for
+// than p.MaxBookAge, and no more than p.MaxFutureSkew ahead. The errors for
 // the time are domain.ErrMissingSource, ErrStaleQuote and ErrSourceInFuture, as
 // for a ticker.
 func (b OrderBook) CheckUsable(now time.Time, p domain.QualityPolicy) error {
@@ -107,9 +115,9 @@ func (b OrderBook) CheckUsable(now time.Time, p domain.QualityPolicy) error {
 		return domain.ErrMissingSource
 	case b.SourceTime.After(now.Add(p.MaxFutureSkew)):
 		return domain.ErrSourceInFuture
-	case age > p.MaxTickerAge:
+	case age > p.MaxBookAge:
 		return fmt.Errorf("%w: the book is %s old, the limit is %s",
-			domain.ErrStaleQuote, age.Round(time.Millisecond), p.MaxTickerAge)
+			domain.ErrStaleQuote, age.Round(time.Millisecond), p.MaxBookAge)
 	}
 	return nil
 }

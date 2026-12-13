@@ -71,16 +71,60 @@ func resolvePositionSize(arb domain.FundingArbitrage, req domain.SimulationReque
 	return baseQty, contracts, actualSize
 }
 
+// SimulatedQuantity is the quantity, in base units, that Simulate opens on each
+// leg for req, and so the one to walk the books with. It is zero when the size
+// buys no whole contract.
+func SimulatedQuantity(arb domain.FundingArbitrage, req domain.SimulationRequest) decimal.Decimal {
+	baseQty, _, _ := resolvePositionSize(arb, req)
+	return baseQty
+}
+
+// bookPcts is what walking each leg's book adds to the cost of one way of a
+// trade, in percent of the leg's size. A figure is null when it is not known.
+type bookPcts struct{ long, short decimal.NullDecimal }
+
+// cost is what both legs add, in dollars, each leg being of size. It is unknown
+// unless both figures are there: a cost that leaves one out is not given.
+func (b bookPcts) cost(size decimal.Decimal) decimal.NullDecimal {
+	if !b.long.Valid || !b.short.Valid {
+		return decimal.NullDecimal{}
+	}
+	return decimal.NewNullDecimal(b.long.Decimal.Add(b.short.Decimal).Div(dec100).Mul(size))
+}
+
+// nothingToFill is what the books add to a size of zero.
+func nothingToFill() bookPcts {
+	zero := decimal.NewNullDecimal(decimal.Zero)
+	return bookPcts{zero, zero}
+}
+
 // Simulate computes the P&L simulation for a given arbitrage opportunity
 // and position sizing parameters. This is a pure function — it does not
 // touch the store, so it leaves FundingRange24h, which comes from the stored
 // funding history, to the caller.
-func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now time.Time) domain.SimulationResult {
+//
+// depth is both legs' books walked at SimulatedQuantity, nil when they could not
+// be used. What it adds to the costs is what they do not count already: going
+// in, the adverse open spread is at the best prices, so only what a fill loses
+// beyond them; coming out, nothing else counts the prices, so the whole impact
+// from the middle of each book. req.SlippagePct is charged on top, each way.
+// Without the figures a way needs, its cost, the total, the break-even and the
+// two loops are left unknown.
+func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, depth *domain.PairDepth, now time.Time) domain.SimulationResult {
 	baseQty, contracts, actualSize := resolvePositionSize(arb, req)
 
 	size := actualSize
 	slippage := req.SlippagePct
 	capital := size
+
+	var entryBook, exitBook bookPcts
+	switch {
+	case size.IsZero():
+		entryBook, exitBook = nothingToFill(), nothingToFill()
+	case depth != nil:
+		entryBook = bookPcts{depth.Long.In.BeyondBestPct, depth.Short.In.BeyondBestPct}
+		exitBook = bookPcts{depth.Long.Out.ImpactPct, depth.Short.Out.ImpactPct}
+	}
 
 	// Per-leg fee percentages (already in percent, e.g. 0.055).
 	longFeePct := arb.Long.TakerFeePct
@@ -100,20 +144,27 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 	closeFeesPct := arb.Fees.CloseFeesPct
 	closeFees := closeFeesPct.Div(dec100).Mul(size)
 
-	slippageCostPerSide := slippage.Div(dec100).Mul(size)
+	allowance := slippage.Div(dec100).Mul(size)
 
-	entryCost := spreadCost.Add(openFees).Add(slippageCostPerSide)
-	exitCost := closeFees.Add(slippageCostPerSide)
-	totalCost := entryCost.Add(exitCost)
+	entryDepthCost := entryBook.cost(size)
+	exitDepthCost := exitBook.cost(size)
+	var entryCost, exitCost, totalCost decimal.NullDecimal
+	if entryDepthCost.Valid {
+		entryCost = decimal.NewNullDecimal(spreadCost.Add(openFees).Add(allowance).Add(entryDepthCost.Decimal))
+	}
+	if exitDepthCost.Valid {
+		exitCost = decimal.NewNullDecimal(closeFees.Add(allowance).Add(exitDepthCost.Decimal))
+	}
+	if entryCost.Valid && exitCost.Valid {
+		totalCost = decimal.NewNullDecimal(entryCost.Decimal.Add(exitCost.Decimal))
+	}
 
 	// Total open cost as percentage of position size (negative = cost).
 	openCostPct := decimal.Zero
-	if size.IsPositive() {
-		openCostPct = entryCost.Div(size).Neg()
-	}
 	closeCostPct := decimal.Zero
-	if size.IsPositive() {
-		closeCostPct = exitCost.Div(size).Neg()
+	if size.IsPositive() && totalCost.Valid {
+		openCostPct = entryCost.Decimal.Div(size).Neg()
+		closeCostPct = exitCost.Decimal.Div(size).Neg()
 	}
 
 	// Per-exchange fee details for sub-rows.
@@ -125,6 +176,8 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 		shortFeePct:     shortFeePct,
 		halfSlippagePct: halfSlippage,
 		spreadCostPct:   spreadCostPct,
+		entryBook:       entryBook,
+		exitBook:        exitBook,
 		size:            size,
 	}
 
@@ -144,12 +197,14 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 
 	// Breakeven in hours: hours to recoup total cost from funding.
 	// fundingPerHour = funding8h / 8.
-	var breakevenHours decimal.Decimal
+	var breakevenHours decimal.NullDecimal
 	fundingPerHour := funding8h.Div(dec8)
-	if fundingPerHour.IsPositive() {
-		breakevenHours = totalCost.Div(fundingPerHour)
-	} else {
-		breakevenHours = decimal.NewFromInt(-1)
+	switch {
+	case !totalCost.Valid:
+	case fundingPerHour.IsPositive():
+		breakevenHours = decimal.NewNullDecimal(totalCost.Decimal.Div(fundingPerHour))
+	default:
+		breakevenHours = decimal.NewNullDecimal(decimal.NewFromInt(-1))
 	}
 
 	// LCM P&L: funding earned over one full LCM loop (no cost amortization).
@@ -178,11 +233,18 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 		}
 	}
 
-	// Build clean loop simulation (theoretical LCM-based).
-	cleanLoop := buildCleanLoop(arb, size, openCostPct, entryCost, closeCostPct, exitCost, feeDetail)
-
-	// Build hold-based simulation (time-aware).
-	holdSim := buildHoldSimulation(arb, size, openCostPct, entryCost, closeCostPct, exitCost, holdHours, now, feeDetail)
+	// The two loops start and end with the costs, so without them there is no
+	// running total to give.
+	cleanLoop := domain.LoopSimulation{
+		DurationHours: decimal.NewFromInt(int64(arb.FullLoop.DurationHours)),
+		Rows:          []domain.SimulationRow{},
+	}
+	holdSim := domain.LoopSimulation{DurationHours: holdHours, Rows: []domain.SimulationRow{}}
+	if totalCost.Valid {
+		// Theoretical LCM-based, and time-aware.
+		cleanLoop = buildCleanLoop(arb, size, openCostPct, entryCost.Decimal, closeCostPct, exitCost.Decimal, feeDetail)
+		holdSim = buildHoldSimulation(arb, size, openCostPct, entryCost.Decimal, closeCostPct, exitCost.Decimal, holdHours, now, feeDetail)
+	}
 
 	// Timing for countdowns.
 	var nextFundingAt *time.Time
@@ -201,6 +263,10 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 		EntryCost:          entryCost,
 		ExitCost:           exitCost,
 		TotalCost:          totalCost,
+		EntryDepthCost:     entryDepthCost,
+		ExitDepthCost:      exitDepthCost,
+		AllowanceCost:      allowance,
+		Depth:              depth,
 		Funding8h:          funding8h,
 		FundingHold:        fundingHold,
 		HoldHours:          holdHours,
@@ -225,15 +291,22 @@ type feeBreakdown struct {
 	shortFeePct     decimal.Decimal // short leg taker fee (percent)
 	halfSlippagePct decimal.Decimal // half the user-specified slippage (percent)
 	spreadCostPct   decimal.Decimal // adverse spread cost (percent, 0 if favorable)
+	entryBook       bookPcts        // what walking the books adds going in
+	exitBook        bookPcts        // and coming out
 	size            decimal.Decimal
 }
 
 // buildFeeSubRows creates per-exchange sub-details for an open or close fee row.
-// For open: long fee = takerFee + halfSlippage + spread, short fee = takerFee + halfSlippage.
-// For close: both legs = takerFee + halfSlippage.
+// For open: long fee = takerFee + halfSlippage + book + spread, short fee = takerFee + halfSlippage + book.
+// For close: both legs = takerFee + halfSlippage + book. The costs are known.
 func buildFeeEvents(kind domain.SimulationRowKind, fd feeBreakdown) []domain.SimulationEvent {
+	book := fd.entryBook
+	if kind == domain.RowKindClose {
+		book = fd.exitBook
+	}
+
 	// Long leg cost %.
-	longPct := fd.longFeePct.Add(fd.halfSlippagePct)
+	longPct := fd.longFeePct.Add(fd.halfSlippagePct).Add(book.long.Decimal)
 	if kind == domain.RowKindOpen {
 		longPct = longPct.Add(fd.spreadCostPct) // spread attributed to long (open only)
 	}
@@ -241,7 +314,7 @@ func buildFeeEvents(kind domain.SimulationRowKind, fd feeBreakdown) []domain.Sim
 	longUsd := longPctNeg.Mul(fd.size)
 
 	// Short leg cost %.
-	shortPct := fd.shortFeePct.Add(fd.halfSlippagePct)
+	shortPct := fd.shortFeePct.Add(fd.halfSlippagePct).Add(book.short.Decimal)
 	shortPctNeg := shortPct.Div(dec100).Neg()
 	shortUsd := shortPctNeg.Mul(fd.size)
 
@@ -386,8 +459,8 @@ func buildCleanLoop(
 	return domain.LoopSimulation{
 		DurationHours: durationHours,
 		Rows:          rows,
-		NetPnlPct:     cumPct,
-		NetPnlUsd:     cumUsd,
+		NetPnlPct:     decimal.NewNullDecimal(cumPct),
+		NetPnlUsd:     decimal.NewNullDecimal(cumUsd),
 	}
 }
 
@@ -542,8 +615,8 @@ func buildHoldSimulation(
 	return domain.LoopSimulation{
 		DurationHours: holdHours,
 		Rows:          rows,
-		NetPnlPct:     cumPct,
-		NetPnlUsd:     cumUsd,
+		NetPnlPct:     decimal.NewNullDecimal(cumPct),
+		NetPnlUsd:     decimal.NewNullDecimal(cumUsd),
 	}
 }
 

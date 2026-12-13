@@ -654,45 +654,95 @@ type SimulationRow struct {
 }
 
 // LoopSimulation is a simulated position from its opening to its closing.
-// NetPnlPct is a fraction despite its name: -0.001 is -0.1% of the size.
+// NetPnlPct is a fraction despite its name: -0.001 is -0.1% of the size. It has
+// no rows and no net when the costs are unknown.
 type LoopSimulation struct {
-	DurationHours decimal.Decimal `json:"duration_hours"`
-	Rows          []SimulationRow `json:"rows"`
-	NetPnlPct     decimal.Decimal `json:"net_pnl_pct"`
-	NetPnlUsd     decimal.Decimal `json:"net_pnl_usd"`
+	DurationHours decimal.Decimal     `json:"duration_hours"`
+	Rows          []SimulationRow     `json:"rows"`
+	NetPnlPct     decimal.NullDecimal `json:"net_pnl_pct"`
+	NetPnlUsd     decimal.NullDecimal `json:"net_pnl_usd"`
 }
+
+// DepthFill is what a market order of a size would take from one side of a book
+// (issue #176). Its figures are null when the levels read do not hold the size;
+// its impact is then more than ImpactOverPct. Percentages are in percent.
+type DepthFill struct {
+	AvgPrice      decimal.NullDecimal `json:"avg_price"`
+	ImpactPct     decimal.NullDecimal `json:"impact_pct"`
+	Exhausted     bool                `json:"exhausted"`
+	ImpactOverPct decimal.NullDecimal `json:"impact_over_pct"`
+}
+
+// LegDepth is what one leg's book says.
+type LegDepth struct {
+	ExchangeID string    `json:"exchange_id"`
+	In         DepthFill `json:"in"`
+	Out        DepthFill `json:"out"`
+	AgeMs      int64     `json:"age_ms"` // since the venue's time on the book
+}
+
+// PairDepth is one size walked in and out of both legs' books.
+type PairDepth struct {
+	Quantity       decimal.Decimal     `json:"quantity"` // base units
+	Long           LegDepth            `json:"long"`
+	Short          LegDepth            `json:"short"`
+	EntrySpreadPct decimal.NullDecimal `json:"entry_spread_pct"` // a gain is positive
+	ExitSpreadPct  decimal.NullDecimal `json:"exit_spread_pct"`
+}
+
+// DepthIssue is one reason a depth, or the costs that need it, is missing.
+type DepthIssue struct {
+	ExchangeID string `json:"exchange_id"`
+	Side       string `json:"side"`
+	Message    string `json:"message"`
+}
+
+// The codes of the preflight's warnings about thin books. Neither changes
+// can_open.
+const (
+	WarningThinDepth      = "thin_depth"
+	WarningDepthExhausted = "depth_exhausted"
+)
 
 // SimulationResult is what POST /v1/arbitrage/funding/simulate computes.
 type SimulationResult struct {
-	ActualPositionSize decimal.Decimal `json:"actual_position_size"`
-	Quantity           decimal.Decimal `json:"quantity"`
-	Contracts          decimal.Decimal `json:"contracts"`
-	EntryCost          decimal.Decimal `json:"entry_cost"`
-	ExitCost           decimal.Decimal `json:"exit_cost"`
-	TotalCost          decimal.Decimal `json:"total_cost"`
-	Funding8h          decimal.Decimal `json:"funding_8h"`
-	FundingHold        decimal.Decimal `json:"funding_hold"`
-	HoldHours          decimal.Decimal `json:"hold_hours"`
-	BreakevenHours     decimal.Decimal `json:"breakeven_hours"` // -1: never
-	NextPnL            decimal.Decimal `json:"next_pnl"`
-	OpenSpreadPct      decimal.Decimal `json:"open_spread_pct"` // percent
-	FundingRange24h    FundingRange24h `json:"funding_range_24h"`
-	CleanLoop          LoopSimulation  `json:"clean_loop"`
-	HoldSimulation     LoopSimulation  `json:"hold_simulation"`
+	ActualPositionSize decimal.Decimal     `json:"actual_position_size"`
+	Quantity           decimal.Decimal     `json:"quantity"`
+	Contracts          decimal.Decimal     `json:"contracts"`
+	EntryCost          decimal.NullDecimal `json:"entry_cost"` // null: the books could not say
+	ExitCost           decimal.NullDecimal `json:"exit_cost"`
+	TotalCost          decimal.NullDecimal `json:"total_cost"`
+	EntryDepthCost     decimal.NullDecimal `json:"entry_depth_cost"` // of the entry cost, what the books add
+	ExitDepthCost      decimal.NullDecimal `json:"exit_depth_cost"`
+	Depth              *PairDepth          `json:"depth"`
+	DepthIssues        []DepthIssue        `json:"depth_issues"`
+	Funding8h          decimal.Decimal     `json:"funding_8h"`
+	FundingHold        decimal.Decimal     `json:"funding_hold"`
+	HoldHours          decimal.Decimal     `json:"hold_hours"`
+	BreakevenHours     decimal.NullDecimal `json:"breakeven_hours"` // -1: never
+	NextPnL            decimal.Decimal     `json:"next_pnl"`
+	OpenSpreadPct      decimal.Decimal     `json:"open_spread_pct"` // percent
+	FundingRange24h    FundingRange24h     `json:"funding_range_24h"`
+	CleanLoop          LoopSimulation      `json:"clean_loop"`
+	HoldSimulation     LoopSimulation      `json:"hold_simulation"`
 }
 
 // SpreadSimulationResult is what POST /v1/arbitrage/spread/simulate computes.
 // Its percentages are in percent.
 type SpreadSimulationResult struct {
-	PositionSize       decimal.Decimal `json:"position_size"`
-	EntrySpreadPct     decimal.Decimal `json:"entry_spread_pct"`
-	TargetSpreadPct    decimal.Decimal `json:"target_spread_pct"`
-	SpreadCapturePct   decimal.Decimal `json:"spread_capture_pct"`
-	EntryCost          decimal.Decimal `json:"entry_cost"`
-	ExitCost           decimal.Decimal `json:"exit_cost"`
-	TotalCost          decimal.Decimal `json:"total_cost"`
-	GrossPnl           decimal.Decimal `json:"gross_pnl"`
-	NetPnl             decimal.Decimal `json:"net_pnl"`
-	NetPnlPct          decimal.Decimal `json:"net_pnl_pct"`
-	BreakevenSpreadPct decimal.Decimal `json:"breakeven_spread_pct"`
+	PositionSize       decimal.Decimal     `json:"position_size"`
+	EntrySpreadPct     decimal.Decimal     `json:"entry_spread_pct"`
+	TargetSpreadPct    decimal.Decimal     `json:"target_spread_pct"`
+	SpreadCapturePct   decimal.Decimal     `json:"spread_capture_pct"`
+	EntryCost          decimal.NullDecimal `json:"entry_cost"` // null: the books could not say
+	ExitCost           decimal.NullDecimal `json:"exit_cost"`
+	TotalCost          decimal.NullDecimal `json:"total_cost"`
+	EntryDepthCost     decimal.NullDecimal `json:"entry_depth_cost"`
+	ExitDepthCost      decimal.NullDecimal `json:"exit_depth_cost"`
+	Depth              *PairDepth          `json:"depth"`
+	DepthIssues        []DepthIssue        `json:"depth_issues"`
+	GrossPnl           decimal.Decimal     `json:"gross_pnl"`
+	NetPnl             decimal.NullDecimal `json:"net_pnl"`
+	NetPnlPct          decimal.NullDecimal `json:"net_pnl_pct"`
+	BreakevenSpreadPct decimal.NullDecimal `json:"breakeven_spread_pct"`
 }

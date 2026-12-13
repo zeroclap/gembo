@@ -91,7 +91,7 @@ func TestSimulate_BasicCalculation(t *testing.T) {
 		SlippagePct:     d("0.05"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	// Position size and capital should match.
 	assertDecimalEqual(t, "PositionSize", d("1000"), result.PositionSize)
@@ -168,7 +168,7 @@ func TestSimulate_NegativeSpread(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	// Spread cost = 0.10% of 1000 = 1.0
 	// EntryCost = spreadCost + openFees = 1.0 + 1.1 = 2.1
@@ -207,7 +207,7 @@ func TestSimulate_ZeroFunding_BreakevenNever(t *testing.T) {
 		SlippagePct:  d("0.05"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	// Breakeven should be -1 (never).
 	assertDecimalEqual(t, "BreakevenHours", d("-1"), result.BreakevenHours)
@@ -321,7 +321,7 @@ func TestSimulate_LoopPayments(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	if len(result.LoopPayments) != 2 {
 		t.Fatalf("expected 2 loop payments, got %d", len(result.LoopPayments))
@@ -380,7 +380,7 @@ func TestSimulate_LoopPayments_Empty(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	if len(result.LoopPayments) != 0 {
 		t.Fatalf("expected 0 loop payments, got %d", len(result.LoopPayments))
@@ -432,7 +432,7 @@ func TestSimulate_UsdMode_FloorRounding(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	// qty = floor(100 / 51) = 1
 	assertDecimalEqual(t, "Quantity", d("1"), result.Quantity)
@@ -484,7 +484,7 @@ func TestSimulate_UsdMode_CantAffordSingleContract(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	// 0 contracts, 0 everything.
 	assertDecimalEqual(t, "Quantity", d("0"), result.Quantity)
@@ -533,7 +533,7 @@ func TestSimulate_QtyMode(t *testing.T) {
 		SlippagePct: d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	assertDecimalEqual(t, "Quantity", d("5"), result.Quantity)
 	assertDecimalEqual(t, "Contracts", d("50"), result.Contracts)
@@ -586,7 +586,7 @@ func TestSimulate_UsdMode_SmallContractSize(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	assertDecimalEqual(t, "Quantity", d("0.02"), result.Quantity)
 	assertDecimalEqual(t, "Contracts", d("20"), result.Contracts)
@@ -631,7 +631,7 @@ func TestSimulate_UsdMode_PartialContract(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	// floor(75/50) = 1 contract
 	assertDecimalEqual(t, "Quantity", d("1"), result.Quantity)
@@ -680,7 +680,7 @@ func TestSimulate_UsdMode_DifferentContractSizes(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	assertDecimalEqual(t, "Quantity", d("0.5"), result.Quantity)
 	assertDecimalEqual(t, "Contracts", d("5"), result.Contracts)
@@ -757,7 +757,7 @@ func TestSimulate_CleanLoop_HasOpenAndCloseRows(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 	cl := result.CleanLoop
 
 	// Both funding payments are at the same AtHour=8, so they merge into
@@ -854,7 +854,7 @@ func TestSimulate_CleanLoop_CumulativeIncludesFees(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 	cl := result.CleanLoop
 
 	// Both funding payments are at AtHour=8, so they merge:
@@ -921,7 +921,7 @@ func TestSimulate_HoldSimulation_ProjectsFundingTimes(t *testing.T) {
 		HoldHours:    d("30"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 	hs := result.HoldSimulation
 
 	// Duration should be 30h.
@@ -1031,7 +1031,7 @@ func TestSimulate_HoldSimulation_DefaultHoldHours(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 	assertDecimalEqual(t, "HoldSim.DurationHours default", d("24"), result.HoldSimulation.DurationHours)
 }
 
@@ -1074,7 +1074,7 @@ func TestSimulate_HoldSimulation_DifferentIntervals(t *testing.T) {
 		HoldHours:    d("16"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 	hs := result.HoldSimulation
 
 	var fundingCount int
@@ -1128,7 +1128,7 @@ func TestSimulate_HoldSimulation_NextFundingInPast(t *testing.T) {
 		HoldHours:    d("10"),
 	}
 
-	result := Simulate(arb, req, now)
+	result := Simulate(arb, req, flatBooks(), now)
 
 	// Next funding should be at T+4h (pastFunding + 8h = 16:00).
 	// Hold ends at T+10h = 22:00.
@@ -1152,17 +1152,47 @@ func TestSimulate_HoldSimulation_NextFundingInPast(t *testing.T) {
 
 // --- helpers ---
 
-func assertDecimalEqual(t *testing.T, name string, expected, actual decimal.Decimal) {
+// figure is a number of a result: one it always has, or one it has only when
+// the books could say what the size would fill at.
+type figure interface {
+	decimal.Decimal | decimal.NullDecimal
+}
+
+// known is the figure, which must be there.
+func known[T figure](t *testing.T, name string, v T) decimal.Decimal {
 	t.Helper()
-	if !expected.Equal(actual) {
-		t.Errorf("%s: expected %s, got %s", name, expected, actual)
+	switch v := any(v).(type) {
+	case decimal.NullDecimal:
+		if !v.Valid {
+			t.Errorf("%s is unknown", name)
+		}
+		return v.Decimal
+	default:
+		return v.(decimal.Decimal)
 	}
 }
 
-func assertDecimalClose(t *testing.T, name string, expected, actual, tolerance decimal.Decimal) {
+func assertDecimalEqual[T figure](t *testing.T, name string, expected decimal.Decimal, actual T) {
 	t.Helper()
-	diff := expected.Sub(actual).Abs()
-	if diff.GreaterThan(tolerance) {
-		t.Errorf("%s: expected %s (+/-%s), got %s (diff=%s)", name, expected, tolerance, actual, diff)
+	if got := known(t, name, actual); !expected.Equal(got) {
+		t.Errorf("%s: expected %s, got %s", name, expected, got)
 	}
+}
+
+func assertDecimalClose[T figure](t *testing.T, name string, expected decimal.Decimal, actual T, tolerance decimal.Decimal) {
+	t.Helper()
+	got := known(t, name, actual)
+	diff := expected.Sub(got).Abs()
+	if diff.GreaterThan(tolerance) {
+		t.Errorf("%s: expected %s (+/-%s), got %s (diff=%s)", name, expected, tolerance, got, diff)
+	}
+}
+
+// flatBooks are books that add nothing to the costs: every size fills at the
+// best price, and that is the middle.
+func flatBooks() *domain.PairDepth {
+	zero := decimal.NewNullDecimal(decimal.Zero)
+	fill := domain.DepthFill{ImpactPct: zero, BeyondBestPct: zero}
+	leg := domain.LegDepth{In: fill, Out: fill}
+	return &domain.PairDepth{Long: leg, Short: leg}
 }

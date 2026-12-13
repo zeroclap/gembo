@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"testing"
 
+	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
+
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
 )
 
@@ -31,6 +33,8 @@ func TestFetchOrderBookAsksForASizeBinanceTakes(t *testing.T) {
 	} {
 		t.Run(strconv.Itoa(tc.asked), func(t *testing.T) {
 			c, v := privateClient(t)
+			// Books are read with an instance of their own.
+			c.configure = func(api *ccxtpro.Binance) { v.Install(api) }
 			v.Reply(route, 200, privatetest.Encode(t, map[string]any{"lastUpdateId": 1, "bids": bids, "asks": asks}))
 
 			ob, err := c.FetchOrderBook(context.Background(), btc, tc.asked)

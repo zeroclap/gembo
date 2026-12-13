@@ -153,7 +153,7 @@ type SimulationRequest struct {
 	PositionSize    decimal.Decimal `json:"position_size"` // notional value in USD (used when SizeType=price)
 	Quantity        decimal.Decimal `json:"quantity"`      // base quantity (used when SizeType=quantity)
 	SizeType        SizeType        `json:"size_type"`     // "price" or "quantity"
-	SlippagePct     decimal.Decimal `json:"slippage_pct"`  // slippage percentage, e.g. 0.05
+	SlippagePct     decimal.Decimal `json:"slippage_pct"`  // allowance beyond what the books say, in percent, each way
 	HoldHours       decimal.Decimal `json:"hold_hours"`    // hold period in hours for hold-based simulation (e.g. 30)
 }
 
@@ -165,16 +165,28 @@ type SimulationResult struct {
 	Contracts          decimal.Decimal `json:"contracts"`            // number of contracts
 	Capital            decimal.Decimal `json:"capital"`              // actual capital required
 
-	EntryCost decimal.Decimal `json:"entry_cost"` // $ cost to open (spread loss + open fees + slippage)
-	ExitCost  decimal.Decimal `json:"exit_cost"`  // $ cost to close (close fees + slippage)
-	TotalCost decimal.Decimal `json:"total_cost"` // entry + exit
+	// The costs are null when the books could not say what the size would fill
+	// at, and DepthIssues says why: no figure is given that leaves it out.
+	EntryCost decimal.NullDecimal `json:"entry_cost"` // $ to open: adverse open spread, open fees, the books and the allowance
+	ExitCost  decimal.NullDecimal `json:"exit_cost"`  // $ to close: close fees, the books and the allowance
+	TotalCost decimal.NullDecimal `json:"total_cost"` // entry + exit
+
+	// Of those, what walking the books adds (issue #176), and the allowance the
+	// request's slippage_pct adds on each way.
+	EntryDepthCost decimal.NullDecimal `json:"entry_depth_cost"` // beyond the best prices, which open_spread_pct already counts
+	ExitDepthCost  decimal.NullDecimal `json:"exit_depth_cost"`  // the whole impact from the middle of each book
+	AllowanceCost  decimal.Decimal     `json:"allowance_cost"`   // $ on the way in, and again on the way out
+
+	// Depth is what the two books say, null when they could not be used.
+	Depth       *PairDepth   `json:"depth"`
+	DepthIssues []DepthIssue `json:"depth_issues"` // empty when the costs are complete
 
 	Funding8h   decimal.Decimal `json:"funding_8h"`   // $ funding P&L per 8h period
 	FundingHold decimal.Decimal `json:"funding_hold"` // $ funding P&L over the hold period
 
 	HoldHours decimal.Decimal `json:"hold_hours"` // effective hold period in hours
 
-	BreakevenHours decimal.Decimal `json:"breakeven_hours"` // hours to recoup entry+exit cost from funding
+	BreakevenHours decimal.NullDecimal `json:"breakeven_hours"` // hours to recoup entry+exit cost from funding; -1 never
 
 	LcmPnL  decimal.Decimal `json:"lcm_pnl"`  // $ P&L for one full LCM loop (funding only)
 	NextPnL decimal.Decimal `json:"next_pnl"` // $ P&L for the next funding cycle
@@ -211,12 +223,13 @@ type FundingRange24h struct {
 	Missing       []FundingMissing    `json:"missing"`         // empty when the three are set
 }
 
-// LoopSimulation represents a complete funding schedule with open/close fee bookends.
+// LoopSimulation represents a complete funding schedule with open/close fee
+// bookends. It has no rows and no net when the costs are unknown.
 type LoopSimulation struct {
-	DurationHours decimal.Decimal `json:"duration_hours"` // total duration (LCM or hold period)
-	Rows          []SimulationRow `json:"rows"`           // ordered rows: open fee, funding payments..., close fee
-	NetPnlPct     decimal.Decimal `json:"net_pnl_pct"`    // total P&L % (fees + funding)
-	NetPnlUsd     decimal.Decimal `json:"net_pnl_usd"`    // total P&L $ (fees + funding)
+	DurationHours decimal.Decimal     `json:"duration_hours"` // total duration (LCM or hold period)
+	Rows          []SimulationRow     `json:"rows"`           // ordered rows: open fee, funding payments..., close fee
+	NetPnlPct     decimal.NullDecimal `json:"net_pnl_pct"`    // total P&L % (fees + funding)
+	NetPnlUsd     decimal.NullDecimal `json:"net_pnl_usd"`    // total P&L $ (fees + funding)
 }
 
 // SimulationRowKind identifies what type of event a simulation row represents.

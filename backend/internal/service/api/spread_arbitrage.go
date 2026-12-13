@@ -76,7 +76,7 @@ func (h *Handler) handleSimulateSpreadArbitrage(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	slippagePct, err := decimal.NewFromString(req.SlippagePct)
+	slippagePct, err := allowanceOf(req.SlippagePct)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request",
 			"slippage_pct must be a valid number")
@@ -105,6 +105,25 @@ func (h *Handler) handleSimulateSpreadArbitrage(w http.ResponseWriter, r *http.R
 		SlippagePct:     slippagePct,
 	}
 
-	result := arbitrage.SimulateSpread(*arb.Spread, simReq)
+	qty := arbitrage.SpreadQuantity(*arb.Spread, simReq)
+	depth, issues, err := h.simulationDepth(r.Context(), req.Symbol, req.BuyExchangeID, req.SellExchangeID, qty)
+	if err != nil {
+		writeDepthError(w, err)
+		return
+	}
+	if !qty.IsPositive() {
+		for _, leg := range []struct {
+			exchangeID string
+			side       domain.PositionSide
+		}{{req.BuyExchangeID, domain.PositionSideLong}, {req.SellExchangeID, domain.PositionSideShort}} {
+			issues = append(issues, domain.DepthIssue{
+				ExchangeID: leg.exchangeID, Side: leg.side, Reason: domain.DepthNoPrice,
+				Message: "the opportunity has no price to turn the size into a quantity",
+			})
+		}
+	}
+
+	result := arbitrage.SimulateSpread(*arb.Spread, simReq, depth)
+	result.DepthIssues = issues
 	writeOK(w, result)
 }

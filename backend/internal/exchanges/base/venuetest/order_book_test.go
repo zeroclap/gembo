@@ -37,7 +37,7 @@ func TestValidateOrderBook(t *testing.T) {
 	}
 	for name, doctor := range map[string]func(*ccxt.OrderBook){
 		"no venue time": func(ob *ccxt.OrderBook) { ob.Timestamp = nil },
-		"old":           stamped(now.Add(-time.Minute)),
+		"old":           stamped(now.Add(-2 * time.Minute)),
 		"in the future": stamped(now.Add(time.Minute)),
 		"no bids":       func(ob *ccxt.OrderBook) { ob.Bids = nil },
 		"four asks":     func(ob *ccxt.OrderBook) { ob.Asks = ob.Asks[:4] },

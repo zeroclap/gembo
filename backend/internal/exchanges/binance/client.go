@@ -71,8 +71,9 @@ type Client struct {
 
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
-	historyPage         int                                   // rows asked for per page of funding history; smaller in tests
-	history             ccxtutil.HistoryAPI[*ccxtpro.Binance] // the instance funding history is read with
+	historyPage         int                                    // rows asked for per page of funding history; smaller in tests
+	history             ccxtutil.ContractAPI[*ccxtpro.Binance] // the instance funding history is read with
+	depthAPI            ccxtutil.ContractAPI[*ccxtpro.Binance] // and the one order books are read with
 
 	// Credentials for authenticated trading methods.
 	apiKey string
@@ -97,6 +98,7 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	}
 	c.api = c.newAPI()
 	c.history.New = c.newAPI
+	c.depthAPI.New = c.newAPI
 	c.funding = c.api
 	c.live = &liveBooks{}
 	c.books = c.live

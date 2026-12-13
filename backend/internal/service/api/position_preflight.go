@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -49,6 +50,14 @@ type openPreflightResponse struct {
 	// this request, in order, and so what can_open was decided on. A size in
 	// money is floored to a whole number of steps on both venues (issue #48).
 	OrderBaseQtys []decimal.Decimal `json:"order_base_qtys"`
+
+	// What both venues' books say of the open (issue #176): of the whole size,
+	// base_qty_total, and of one portion, base_qty_step, when it goes in several
+	// orders. Null when the books could not be used, which depth_issues says.
+	// A thin book warns and never changes can_open.
+	Depth        *domain.PairDepth   `json:"depth"`
+	PortionDepth *domain.PairDepth   `json:"portion_depth"`
+	DepthIssues  []domain.DepthIssue `json:"depth_issues"`
 }
 
 type legOpenPreflight struct {
@@ -86,6 +95,11 @@ func (h *Handler) handlePreflightOpenPosition(w http.ResponseWriter, r *http.Req
 	}
 
 	out, err := h.buildOpenPreflight(r.Context(), req)
+	var refused *depthRefused
+	if errors.As(err, &refused) {
+		writeDepthRefused(w, refused)
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "preflight_input", err.Error())
 		return
@@ -137,6 +151,16 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 	errs = append(errs, violationItems(sizing.Violations)...)
 	warns := warnMarginConfig(req)
 
+	portionQty := decimal.Zero
+	if steps > 1 {
+		portionQty = sizing.BaseQtyStep
+	}
+	books, err := h.openDepth(ctx, req.Symbol, req.LongExchangeID, req.ShortExchangeID, sizing.BaseQtyTotal, portionQty)
+	if err != nil {
+		return nil, err
+	}
+	warns = append(warns, books.warnings(h.depthWarnImpact)...)
+
 	res := &openPreflightResponse{
 		Symbol:          req.Symbol,
 		LongExchangeID:  req.LongExchangeID,
@@ -155,6 +179,9 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 		Errors:          errs,
 		Warnings:        warns,
 		CanOpen:         len(errs) == 0,
+		Depth:           books.whole,
+		PortionDepth:    books.portion,
+		DepthIssues:     books.issues,
 	}
 
 	return res, nil

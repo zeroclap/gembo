@@ -60,7 +60,7 @@ type SpreadSimulationRequest struct {
 	SellExchangeID  string          `json:"sell_exchange_id"`
 	PositionSize    decimal.Decimal `json:"position_size"`     // notional value in USD
 	TargetSpreadPct decimal.Decimal `json:"target_spread_pct"` // expected exit spread (%), as ExitSpreadPct measures it
-	SlippagePct     decimal.Decimal `json:"slippage_pct"`      // slippage per side (%)
+	SlippagePct     decimal.Decimal `json:"slippage_pct"`      // allowance beyond what the books say, in percent, each way
 }
 
 // SpreadSimulationResult contains the computed P&L simulation for a spread
@@ -74,13 +74,25 @@ type SpreadSimulationResult struct {
 	SpreadCapturePct decimal.Decimal `json:"spread_capture_pct"` // entry - target spread (%)
 	SpreadCaptureUsd decimal.Decimal `json:"spread_capture_usd"` // spread capture in USD
 
-	EntryCost decimal.Decimal `json:"entry_cost"` // $ cost to open (fees + slippage)
-	ExitCost  decimal.Decimal `json:"exit_cost"`  // $ cost to close (fees + slippage)
-	TotalCost decimal.Decimal `json:"total_cost"` // entry + exit
+	// The costs, the net and the break-even are null when the books could not say
+	// what the size would fill at, and DepthIssues says why.
+	EntryCost decimal.NullDecimal `json:"entry_cost"` // $ to open: fees, the books and the allowance
+	ExitCost  decimal.NullDecimal `json:"exit_cost"`  // $ to close: the same
+	TotalCost decimal.NullDecimal `json:"total_cost"` // entry + exit
 
-	GrossPnl  decimal.Decimal `json:"gross_pnl"`   // spread capture in USD
-	NetPnl    decimal.Decimal `json:"net_pnl"`     // gross - total cost
-	NetPnlPct decimal.Decimal `json:"net_pnl_pct"` // net P&L as % of position size
+	// Of those, what walking the books adds beyond the best prices, which both
+	// spreads are already at (issue #176), and the allowance the request's
+	// slippage_pct adds on each way.
+	EntryDepthCost decimal.NullDecimal `json:"entry_depth_cost"`
+	ExitDepthCost  decimal.NullDecimal `json:"exit_depth_cost"`
+	AllowanceCost  decimal.Decimal     `json:"allowance_cost"`
 
-	BreakevenSpreadPct decimal.Decimal `json:"breakeven_spread_pct"` // spread at which P&L = 0 after fees
+	Depth       *PairDepth   `json:"depth"`
+	DepthIssues []DepthIssue `json:"depth_issues"`
+
+	GrossPnl  decimal.Decimal     `json:"gross_pnl"`   // spread capture in USD
+	NetPnl    decimal.NullDecimal `json:"net_pnl"`     // gross - total cost
+	NetPnlPct decimal.NullDecimal `json:"net_pnl_pct"` // net P&L as % of position size
+
+	BreakevenSpreadPct decimal.NullDecimal `json:"breakeven_spread_pct"` // spread at which P&L = 0 after costs
 }
