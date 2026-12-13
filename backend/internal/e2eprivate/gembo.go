@@ -280,11 +280,15 @@ func (g *GemboCLI) FundingRates(ctx context.Context, venue string) ([]e2epublic.
 
 // sizeArgs are the flags that preflight and open share.
 func sizeArgs(req OpenRequest) []string {
-	return []string{
+	args := []string{
 		"-symbol", req.Symbol, "-long", req.Long, "-short", req.Short,
 		"-size-type", string(domain.SizeTypeQuantity), "-size", req.Quantity.String(),
 		"-leverage", strconv.Itoa(req.Leverage),
 	}
+	if !req.MaxImpact.IsZero() {
+		args = append(args, "-max-impact", req.MaxImpact.String())
+	}
+	return args
 }
 
 // preflightReply is the part of the preflight the run reads.

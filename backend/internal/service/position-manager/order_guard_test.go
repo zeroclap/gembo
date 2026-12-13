@@ -87,6 +87,10 @@ type orderPath struct {
 	// is not current holds it back (issue #68). The paths an operator asks for,
 	// and what reconciliation does from its own reads, are not.
 	streamFed bool
+	// depthChecked is that it opens a position, so that the position's max
+	// impact is checked against both books before its orders (issue #177). No
+	// other path reads a book.
+	depthChecked bool
 	// records is that dry_run writes down the orders it would have sent.
 	records bool
 	// silent is that a refusal leaves nothing on the position.
@@ -105,7 +109,7 @@ func resize(action string) func(*testing.T, *Trader, *domain.Position) {
 
 var orderPaths = []orderPath{
 	{
-		name: "open", increases: true, records: true,
+		name: "open", increases: true, records: true, depthChecked: true,
 		setup: func(venues) *domain.Position {
 			return pendingPosition("open", domain.SizeTypeQuantity, "0.01", "", 0)
 		},
@@ -114,7 +118,7 @@ var orderPaths = []orderPath{
 		},
 	},
 	{
-		name: "stepped open", increases: true, records: true,
+		name: "stepped open", increases: true, records: true, depthChecked: true,
 		setup: func(venues) *domain.Position {
 			return pendingPosition("stepped", domain.SizeTypeQuantity, "0.02", "0.01", 2)
 		},

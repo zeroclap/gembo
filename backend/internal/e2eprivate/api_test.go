@@ -105,7 +105,7 @@ func TestCreateSendsTheCredentialsTheSizeAndTheThresholds(t *testing.T) {
 	f.answers["POST /v1/positions"] = `{"id":"p1","status":"pending"}`
 	_, err := c.Create(ctx, OpenRequest{
 		Symbol: "SOL/USDT:USDT", Long: "bybit", Short: "okx", Quantity: dec("3"), Leverage: 2,
-		Target: dec("0.05"), StopLoss: dec("0.2"), MaxHold: 45 * time.Second,
+		Target: dec("0.05"), StopLoss: dec("0.2"), MaxHold: 45 * time.Second, MaxImpact: dec("0.5"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -116,6 +116,7 @@ func TestCreateSendsTheCredentialsTheSizeAndTheThresholds(t *testing.T) {
 		"long_credential_id": "cred-bybit", "short_credential_id": "cred-okx",
 		"size_type": "quantity", "requested_size": "3", "leverage": float64(2),
 		"target_spread_pct": "0.05", "stop_loss_spread_pct": "0.2", "max_hold_duration": float64(45),
+		"max_impact_pct": "0.5",
 	} {
 		if b[k] != want {
 			t.Errorf("%s = %v, want %v", k, b[k], want)
@@ -126,7 +127,7 @@ func TestCreateSendsTheCredentialsTheSizeAndTheThresholds(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = f.bodies["POST /v1/positions"]
-	for _, k := range []string{"target_spread_pct", "stop_loss_spread_pct", "max_hold_duration"} {
+	for _, k := range []string{"target_spread_pct", "stop_loss_spread_pct", "max_hold_duration", "max_impact_pct"} {
 		if _, ok := b[k]; ok {
 			t.Errorf("a funding position was sent with %s", k)
 		}

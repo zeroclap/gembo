@@ -39,9 +39,13 @@ type createPositionRequest struct {
 	PortionSize       string `json:"portion_size"`   // size per step (optional; 0 or empty = single-shot)
 	PriceMin          string `json:"price_min"`      // min acceptable price (optional)
 	PriceMax          string `json:"price_max"`      // max acceptable price (optional)
-	SlippagePct       string `json:"slippage_pct"`   // max slippage % per portion (optional)
-	Leverage          int    `json:"leverage"`       // per-position leverage (1, 2, 3, etc.)
-	MarginCapital     string `json:"margin_capital"` // declared available collateral in USD (optional)
+	// The most, in percent, that the average fill of each order may be from the
+	// middle of its book, going in (issue #177); optional. slippage_pct is the
+	// older name of the same limit; see parseMaxImpact.
+	MaxImpactPct  string `json:"max_impact_pct"`
+	SlippagePct   string `json:"slippage_pct"`
+	Leverage      int    `json:"leverage"`       // per-position leverage (1, 2, 3, etc.)
+	MarginCapital string `json:"margin_capital"` // declared available collateral in USD (optional)
 
 	// Spread arbitrage parameters (optional; spread mode is inferred when target_spread_pct is set).
 	// Both thresholds are of the spread the position can be closed at; see domain.ExitSpreadPct.
@@ -128,7 +132,7 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Parse optional stepped execution parameters.
-	var portionSize, priceMin, priceMax, slippagePct, marginCapital decimal.Decimal
+	var portionSize, priceMin, priceMax, marginCapital decimal.Decimal
 
 	if req.PortionSize != "" {
 		portionSize, err = decimal.NewFromString(req.PortionSize)
@@ -161,12 +165,10 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.SlippagePct != "" {
-		slippagePct, err = decimal.NewFromString(req.SlippagePct)
-		if err != nil || slippagePct.LessThan(decimal.Zero) {
-			writeErr(w, http.StatusBadRequest, "invalid_slippage_pct", "slippage_pct must be a non-negative number")
-			return
-		}
+	maxImpact, err := parseMaxImpact(req.MaxImpactPct, req.SlippagePct)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_max_impact", err.Error())
+		return
 	}
 
 	if req.MarginCapital != "" {
@@ -197,6 +199,12 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// With a max impact, refuse an order either book would fill beyond it, or one
+	// that cannot be checked, before anything is stored (issue #177).
+	if !maxImpact.IsZero() && !h.checkMaxImpact(w, r, req, maxImpact, sizing.Orders) {
+		return
+	}
+
 	// Snapshot the current arbitrage opportunity for this symbol pair.
 	snapshot, err := h.snapshotArbitrage(r, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
 	if err != nil {
@@ -214,7 +222,7 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		PortionSize:       portionSize,
 		PriceMin:          priceMin,
 		PriceMax:          priceMax,
-		SlippagePct:       slippagePct,
+		MaxImpactPct:      maxImpact,
 		Leverage:          req.Leverage,
 		MarginCapital:     marginCapital,
 		StepsTotal:        stepsTotal,
@@ -288,6 +296,38 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		Error: nil,
 		TS:    nowTS(),
 	})
+}
+
+// checkMaxImpact reads both books and answers the request when an open with
+// this max impact must not be created. It reports whether it may be.
+func (h *Handler) checkMaxImpact(w http.ResponseWriter, r *http.Request, req createPositionRequest, limit decimal.Decimal, orders []decimal.Decimal) bool {
+	books, issues, err := h.readPairBooks(r.Context(), req.Symbol, req.LongExchangeID, req.ShortExchangeID)
+	var refused *depthRefused
+	if errors.As(err, &refused) {
+		writeDepthRefused(w, refused)
+		return false
+	}
+	var items []openPreflightItem
+	if err == nil {
+		items, err = preflightDepth{books: books, issues: issues}.limitRefusals(limit, orders)
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return false
+	}
+	if len(items) == 0 {
+		return true
+	}
+	code, messages := codeDepthLimit, make([]string, len(items))
+	for i, item := range items {
+		messages[i] = item.Message
+		if item.Code == codeDepthUnavailable {
+			code = codeDepthUnavailable
+		}
+	}
+	writeErrDetails(w, http.StatusBadRequest, code,
+		"the open is refused for its max impact, nothing was stored: "+strings.Join(messages, "; "), items)
+	return false
 }
 
 // withdrawOpen deals with a stored position whose open request failed, and

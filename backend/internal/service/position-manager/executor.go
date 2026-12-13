@@ -170,6 +170,14 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 		return t.failPosition(ctx, p, fmt.Errorf("resolved non-positive contracts: long=%s short=%s", longContracts, shortContracts))
 	}
 
+	// With a max impact, both books are read for the size of these orders right
+	// before they are sent (issue #177).
+	books, err := t.checkMaxImpact(ctx, p, baseQty, decimal.Zero, decimal.Zero)
+	if err != nil {
+		p.StopReason = domain.StopReasonDepth
+		return t.failPosition(ctx, p, err)
+	}
+
 	// The guard decides both legs, and their margin settings, before anything is
 	// sent to either venue.
 	ctx, err = t.approveOpen(ctx, p, true, baseQty)
@@ -194,6 +202,7 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	// Create order records in PG before submitting to exchanges.
 	longOrder := orderIntent(p, "long", "open", longContracts)
 	shortOrder := orderIntent(p, "short", "open", shortContracts)
+	books.predict(&longOrder, &shortOrder)
 
 	// Stored with their client order IDs before either is sent (issue #67).
 	if err := t.storeOrder(ctx, &longOrder); err != nil {
@@ -282,6 +291,7 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	p.ShortFilledBaseQty = contractsToBaseQty(shortResult.FilledQty, p.ShortContractSize)
 	p.ShortEntryCost = shortResult.Cost
 	p.ShortEntryFees = shortResult.FeeCost
+	books.recordExit(p)
 
 	if err := t.store.UpdatePosition(ctx, p); err != nil {
 		return fmt.Errorf("update position to open: %w", err)

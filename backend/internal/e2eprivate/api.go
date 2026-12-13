@@ -134,6 +134,9 @@ func (c *HTTPAPI) openBody(req OpenRequest) (map[string]any, error) {
 	if req.MaxHold > 0 {
 		body["max_hold_duration"] = int64(req.MaxHold / time.Second)
 	}
+	if !req.MaxImpact.IsZero() {
+		body["max_impact_pct"] = req.MaxImpact.String()
+	}
 	return body, nil
 }
 

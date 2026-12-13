@@ -142,7 +142,8 @@ All checks read what the venue says, with the account's own key, not only what
 `gembo` prints or Gembo's records say.
 
 **`open_close`**: for every chosen pair, one funding and one spread position.
-Preflight agrees that the size can be opened. Open; the position becomes `open`
+The funding one is opened with a max impact of 1 % and the spread one without
+(issue #177). Preflight agrees that the size can be opened. Open; the position becomes `open`
 and is listed as such; each venue holds its leg (the long on the long venue, the
 short on the short one, the size that was sent); its orders have the venue's own
 order IDs and are `filled`. Close; the position is `closed` with reason `normal`;
@@ -159,7 +160,8 @@ both accounts are flat; the close orders are recorded; it is listed as closed.
   tested**, and that is a skip.
 
 **`negative`**: on the cheapest pair, each refused with nothing reaching a venue.
-An order three times the size (over the order cap); an open under the kill switch,
+An open with a max impact no book can meet (0.0000001 %), refused before
+anything is stored; an order three times the size (over the order cap); an open under the kill switch,
 which `gembo` will not ask for and `position-manager` refuses when asked past it;
 any open with `position-manager` restarted in `dry_run`. It also checks that a
 **close** goes through under the kill switch. The kill switch is cleared
@@ -173,11 +175,28 @@ is none. It checks that the funding paid is recorded for both legs and that the
 P&L's funding is the sum of the payments.
 
 **At the end, for every position of the run**: the P&L is complete, each leg
-opened and closed the same quantity, fees were paid and are plausible, and net is
-price plus funding less fees; the reconciliation against the venue's own ledger
+opened and closed the same quantity, fees were paid and are plausible, net is
+price plus funding less fees, and a position opened with a max impact has a
+predicted fill on both legs, one without has none; the reconciliation against the venue's own ledger
 says `matches` (it waits up to 8 minutes for the ledgers to be read); and each
 account's equity change against the net P&L of its positions agrees, with no
 position of the run differing.
+
+### Max impact
+
+The positions opened with a max impact (`open_close`'s funding ones and the
+`funding` suite's) have both books read by `position-manager` right before their
+orders, and their P&L step prints, per leg, the quoted price, the average fill the
+book predicted and the one that filled:
+
+```
+pass open_close / bybit/okx / funding P&L: long quoted 8.001 predicted 8.001 filled 8.002; short quoted 8 predicted 8 filled 7.999
+```
+
+The line is information: a difference between predicted and filled does not fail
+the run. A live run exercises the refusal at create with the tiny limit. It cannot
+make a book turn thin between the create and the order, so `position-manager`'s own
+refusal is tested in its unit tests only.
 
 ## Which markets
 
@@ -265,6 +284,9 @@ run drives `gembo` (issue #119). A real run will show what the fakes could not:
 how long each venue takes to list a fill, a position and a ledger row, whether
 the timeouts in `DefaultTiming()` are right, and whether the account collector
 sees a leg closed at the venue in time for the reactor test.
+
+The max impact of an open (issue #177) has not run on the test accounts: it is
+verified against the fakes and the real handlers only, until the next run.
 
 The private CI job (`infra/ci-private/`) can run this image: `ci-private.yml` takes
 `image: e2e-private` and the run flags as inputs, and the job has the time, the

@@ -41,6 +41,8 @@ var wireTypes = map[string]reflect.Type{
 	"LegSlippage":            reflect.TypeFor[domain.LegSlippage](),
 	"ExpectedPnL":            reflect.TypeFor[domain.ExpectedPnL](),
 	"PositionPnL":            reflect.TypeFor[domain.PositionPnL](),
+	"LegPrediction":          reflect.TypeFor[domain.LegPrediction](),
+	"FillPrediction":         reflect.TypeFor[domain.FillPrediction](),
 	"PnLTotal":               reflect.TypeFor[domain.PnLTotal](),
 	"PnLSummary":             reflect.TypeFor[domain.PnLSummary](),
 	"ReconcilePart":          reflect.TypeFor[domain.ReconcilePart](),

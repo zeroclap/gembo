@@ -70,7 +70,7 @@ type openFlags struct {
 
 	longCred, shortCred string
 	priceMin, priceMax  string
-	slippage            string
+	maxImpact, slippage string // one limit under two names
 	target, stopLoss    string
 	maxHold             time.Duration
 
@@ -90,6 +90,7 @@ func (o *openFlags) register(fs *flag.FlagSet, forOpen bool) {
 	fs.IntVar(&o.leverage, "leverage", 0, "leverage; 0 is the configured default")
 	fs.StringVar(&o.marginCapital, "margin-capital", "", "declared collateral in USD; empty is unchecked")
 	fs.StringVar(&o.marginMode, "margin-mode", "", "cross or isolated; the preflight warns about a mismatch with the configuration")
+	fs.StringVar(&o.maxImpact, "max-impact", "", "the most, in percent, that the average fill of each order may be from the middle of its book; empty is no limit")
 	if !forOpen {
 		return
 	}
@@ -97,7 +98,7 @@ func (o *openFlags) register(fs *flag.FlagSet, forOpen bool) {
 	fs.StringVar(&o.shortCred, "short-credential", "", "credential ID of the short account; empty takes the only one stored for that exchange")
 	fs.StringVar(&o.priceMin, "price-min", "", "stop stepping below this price")
 	fs.StringVar(&o.priceMax, "price-max", "", "stop stepping above this price")
-	fs.StringVar(&o.slippage, "slippage", "", "stop stepping when a step's slippage exceeds this percent")
+	fs.StringVar(&o.slippage, "slippage", "", "the older name of -max-impact; give one of the two")
 	fs.StringVar(&o.target, "target-spread", "", "a spread position: close when the spread falls to this percent")
 	fs.StringVar(&o.stopLoss, "stop-loss-spread", "", "a spread position: close when the spread widens to this percent")
 	fs.DurationVar(&o.maxHold, "max-hold", 0, "a spread position: close after this long, like 4h; 0 has no limit")
@@ -139,6 +140,8 @@ func (o *openFlags) check(forOpen bool) error {
 		return usagef("-min-net-apr is for a funding position, and -target-spread or -stop-loss-spread makes this a spread position: use -min-net-spread")
 	case o.minNetSpread != nil && o.kind() == kindFunding:
 		return usagef("-min-net-spread is for a spread position, one with -target-spread or -stop-loss-spread: use -min-net-apr")
+	case o.maxImpact != "" && o.slippage != "":
+		return usagef("give one of -max-impact and -slippage: they are one limit")
 	}
 	for _, n := range []struct{ flag, value string }{
 		{"size", o.size}, {"portion", o.portion}, {"margin-capital", o.marginCapital},
@@ -152,7 +155,21 @@ func (o *openFlags) check(forOpen bool) error {
 			return usagef("-%s %q is not a number", n.flag, n.value)
 		}
 	}
+	// A limit that is given is one: zero is not "no limit".
+	for _, n := range []struct{ flag, value string }{{"max-impact", o.maxImpact}, {"slippage", o.slippage}} {
+		if d, err := decimal.NewFromString(n.value); n.value != "" && (err != nil || !d.IsPositive()) {
+			return usagef("-%s %q is not a positive number; leave it out for no limit", n.flag, n.value)
+		}
+	}
 	return nil
+}
+
+// limit is the max impact of the open, from either flag, or empty.
+func (o *openFlags) limit() string {
+	if o.maxImpact != "" {
+		return o.maxImpact
+	}
+	return o.slippage
 }
 
 type preflightRequest struct {
@@ -165,6 +182,7 @@ type preflightRequest struct {
 	Leverage        int    `json:"leverage,omitempty"`
 	MarginCapital   string `json:"margin_capital,omitempty"`
 	MarginMode      string `json:"margin_mode,omitempty"`
+	MaxImpactPct    string `json:"max_impact_pct,omitempty"`
 }
 
 func (o *openFlags) preflightRequest() preflightRequest {
@@ -172,6 +190,7 @@ func (o *openFlags) preflightRequest() preflightRequest {
 		Symbol: o.symbol, LongExchangeID: o.long, ShortExchangeID: o.short,
 		SizeType: o.sizeType, RequestedSize: o.size, PortionSize: o.portion,
 		Leverage: o.leverage, MarginCapital: o.marginCapital, MarginMode: o.marginMode,
+		MaxImpactPct: o.limit(),
 	}
 }
 
@@ -186,7 +205,7 @@ type createRequest struct {
 	PortionSize       string `json:"portion_size,omitempty"`
 	PriceMin          string `json:"price_min,omitempty"`
 	PriceMax          string `json:"price_max,omitempty"`
-	SlippagePct       string `json:"slippage_pct,omitempty"`
+	MaxImpactPct      string `json:"max_impact_pct,omitempty"`
 	Leverage          int    `json:"leverage,omitempty"`
 	MarginCapital     string `json:"margin_capital,omitempty"`
 	TargetSpreadPct   string `json:"target_spread_pct,omitempty"`
@@ -199,7 +218,7 @@ func (o *openFlags) createRequest(longCred, shortCred string) createRequest {
 		Symbol: o.symbol, LongExchangeID: o.long, LongCredentialID: longCred,
 		ShortExchangeID: o.short, ShortCredentialID: shortCred,
 		SizeType: o.sizeType, RequestedSize: o.size, PortionSize: o.portion,
-		PriceMin: o.priceMin, PriceMax: o.priceMax, SlippagePct: o.slippage,
+		PriceMin: o.priceMin, PriceMax: o.priceMax, MaxImpactPct: o.limit(),
 		Leverage: o.leverage, MarginCapital: o.marginCapital,
 		TargetSpreadPct: o.target, StopLossSpreadPct: o.stopLoss,
 		MaxHoldDuration: int64(o.maxHold / time.Second),
@@ -293,6 +312,10 @@ It also reads both venues' order books, 50 levels each, and prints how far from
 the middle of each the average fill of the size is, going in and coming out. A
 leg whose impact is above the API's warning threshold, or whose levels do not
 hold the size, is warned about; that never changes "can open".
+
+With -max-impact P, "can open" is no when a leg of the largest order, the size
+or one -portion of it, cannot be filled within P percent going in, or its book
+cannot be checked. Coming out is shown and never refuses.
 `
 
 func (a *app) preflight(ctx context.Context, args []string) error {
@@ -418,7 +441,15 @@ position-manager opens it: this command only creates the request, and the order
 guard decides whether anything is sent.
 
 The check is the preflight, with what both venues' order books say of the size:
-a thin book warns and does not stop the open.
+a thin book warns and does not stop the open, unless you give -max-impact.
+
+-max-impact P, in percent, is the most that the average fill of an order may be
+from the middle of its book, going in, on either leg. The API creates nothing
+when a book is over it or cannot be checked, and position-manager reads both
+books again right before each order, the pair of a single open and each
+-portion of a stepped one. An order over it is not sent, the reason is on the
+position, and what is already open stays. No close is ever held back by it.
+-slippage is the older name of the same limit.
 
 The edge is the opportunity for the pair as the API has it just before the
 question: for a funding position the net rate, APR, net APR after fees, open
@@ -703,6 +734,14 @@ func (a *app) readPosition(ctx context.Context, id string) (reading, error) {
 	return reading{text: out.Bytes(), data: data}, nil
 }
 
+// pctOrUnknown is pct of a figure that may not be known.
+func pctOrUnknown(d decimal.NullDecimal) string {
+	if !d.Valid {
+		return unknown
+	}
+	return pct(d.Decimal)
+}
+
 // renderPosition writes a position as of now, the API's time of reading it.
 func renderPosition(out *bytes.Buffer, p Position, orders []ExchangeOrder, now time.Time) {
 	fmt.Fprintf(out, "Position %s\n", clean(p.ID))
@@ -742,6 +781,10 @@ func renderPosition(out *bytes.Buffer, p Position, orders []ExchangeOrder, now t
 	if p.ArbitrageType == ArbitrageTypeSpread {
 		fmt.Fprintf(out, "  spread      entry %s%%, target %s%%, stop-loss %s%%, max hold %ds\n",
 			dec(p.EntrySpreadPct), dec(p.TargetSpreadPct), dec(p.StopLossSpreadPct), p.MaxHoldDuration)
+	}
+	if p.MaxImpactPct.IsPositive() {
+		fmt.Fprintf(out, "  max impact  %s%% on each open order; closing, as the books showed at the open: long %s, short %s\n",
+			p.MaxImpactPct, pctOrUnknown(p.LongExitImpactPct), pctOrUnknown(p.ShortExitImpactPct))
 	}
 	if p.StopReason != StopReasonNone {
 		fmt.Fprintf(out, "  stopped     %s\n", clean(string(p.StopReason)))

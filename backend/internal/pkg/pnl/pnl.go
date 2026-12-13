@@ -351,6 +351,7 @@ func Compute(in Input) domain.PositionPnL {
 	sort.SliceStable(r.Entries, func(i, j int) bool { return r.Entries[i].At.Before(r.Entries[j].At) })
 
 	r.Expected, r.ExpectedNote = expected(in, fills, legs)
+	r.Predicted = prediction(in.Orders, fills)
 	return r
 }
 

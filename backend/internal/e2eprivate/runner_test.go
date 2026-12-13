@@ -378,6 +378,9 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"the reactor not closing the other leg", func(w *world) { w.f.autoCloseOff = true }, []string{SuiteAutoPaths}, []string{"other leg closed"}},
 		{"the monitor not closing", func(w *world) { w.f.monitorOff = true }, []string{SuiteAutoPaths}, []string{"spread monitor", "closes the position"}},
 		{"a guard that refuses nothing", func(w *world) { w.f.guardAllowsAll = true }, []string{SuiteNegative}, []string{"is refused"}},
+		{"a max impact that is not checked", func(w *world) { w.f.impactIgnored = true }, []string{SuiteNegative}, []string{"over the max impact"}},
+		{"a limited open with no predicted fill", func(w *world) { w.f.noPrediction = true }, []string{SuiteOpenClose}, []string{"funding P&L"}},
+		{"books read with no max impact", func(w *world) { w.f.predictsAlways = true }, []string{SuiteOpenClose}, []string{"spread P&L"}},
 		{"a kill switch that cannot be cleared", func(w *world) { w.f.resumeFails = true }, []string{SuiteNegative}, []string{"kill switch off again"}},
 		{"a restart into dry_run that fails", func(w *world) { w.f.restartFails = orderguard.ModeDryRun }, []string{SuiteNegative}, []string{"in dry_run"}},
 
@@ -425,6 +428,45 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 				t.Errorf("the stack was left in %q", w.mode)
 			}
 		})
+	}
+}
+
+// The funding position of each pair is opened with a max impact and its report
+// sets the predicted fill beside the real one; the spread position is opened
+// without. The open over its limit is refused with nothing stored or sent.
+func TestTheRunOpensWithAndWithoutAMaxImpact(t *testing.T) {
+	w := newWorld()
+	rep := runIn(w, specOf(SuiteOpenClose))
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	for _, req := range w.creates {
+		limited := req.Target.IsZero()
+		if req.MaxImpact.IsZero() == limited {
+			t.Errorf("a request with target %s has max impact %s", req.Target, req.MaxImpact)
+		}
+	}
+	for _, s := range steps(rep, "funding P&L") {
+		if !strings.Contains(s.Detail, "long quoted") || !strings.Contains(s.Detail, "short quoted") || !strings.Contains(s.Detail, "predicted") {
+			t.Errorf("%s says %q, want the predicted and filled prices", label(s), s.Detail)
+		}
+	}
+	if len(steps(rep, "funding P&L")) != 3 {
+		t.Errorf("%d funding P&L steps, want one per pair", len(steps(rep, "funding P&L")))
+	}
+
+	w = newWorld()
+	rep = runIn(w, specOf(SuiteNegative))
+	if s := steps(rep, "an open over the max impact is refused"); len(s) != 1 || s[0].Status != StatusPass {
+		t.Fatalf("got %+v:\n%s", s, summary(rep))
+	}
+	for _, req := range w.creates {
+		if !req.MaxImpact.IsZero() {
+			t.Errorf("a position was stored with max impact %s", req.MaxImpact)
+		}
+	}
+	if !w.allFlat() || !rep.Flat() {
+		t.Error("not flat")
 	}
 }
 

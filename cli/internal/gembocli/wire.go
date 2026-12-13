@@ -65,7 +65,7 @@ const (
 	SizeTypeQuantity SizeType = "quantity"
 )
 
-// StopReason says why stepped execution stopped before all its steps.
+// StopReason says why an open stopped before all of it was sent.
 type StopReason string
 
 // StopReasonNone is the empty reason: all the steps completed.
@@ -123,6 +123,13 @@ type Position struct {
 	StepsCompleted int        `json:"steps_completed"`
 	StepsTotal     int        `json:"steps_total"` // 0 = single-shot
 	StopReason     StopReason `json:"stop_reason"`
+
+	// The most, in percent, that the average fill of each open order may be from
+	// the middle of its book; 0 = not checked. The exit impacts are what the
+	// books showed closing would cost at the open; null = not known.
+	MaxImpactPct       decimal.Decimal     `json:"max_impact_pct"`
+	LongExitImpactPct  decimal.NullDecimal `json:"long_exit_impact_pct"`
+	ShortExitImpactPct decimal.NullDecimal `json:"short_exit_impact_pct"`
 
 	LongExchangeID    string          `json:"long_exchange_id"`
 	LongCredentialID  string          `json:"long_credential_id"`
@@ -230,6 +237,22 @@ type ExpectedPnL struct {
 	Fees                 decimal.Decimal  `json:"fees"`
 }
 
+// LegPrediction sets what the books predicted for a leg's open orders beside
+// what they filled.
+type LegPrediction struct {
+	BaseQty        decimal.Decimal `json:"base_qty"`
+	QuotedPrice    decimal.Decimal `json:"quoted_price"`
+	PredictedPrice decimal.Decimal `json:"predicted_price"`
+	FilledPrice    decimal.Decimal `json:"filled_price"`
+}
+
+// FillPrediction is the predicted and filled prices of a position opened with a
+// max impact.
+type FillPrediction struct {
+	Long  *LegPrediction `json:"long,omitempty"`
+	Short *LegPrediction `json:"short,omitempty"`
+}
+
 // PositionPnL is a position's realized P&L.
 type PositionPnL struct {
 	PositionID   string          `json:"position_id"`
@@ -247,6 +270,7 @@ type PositionPnL struct {
 	Issues       []string        `json:"issues,omitempty"`
 	Expected     *ExpectedPnL    `json:"expected,omitempty"`
 	ExpectedNote string          `json:"expected_note,omitempty"`
+	Predicted    *FillPrediction `json:"predicted,omitempty"`
 	ComputedAt   time.Time       `json:"computed_at"`
 }
 

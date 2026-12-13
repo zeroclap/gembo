@@ -15,6 +15,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/depth"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -89,6 +90,9 @@ type faults struct {
 	capOver          bool // the stack's cap differs from the run's rules
 	autoPathsOff     bool
 	noFundingPay     bool
+	impactIgnored    bool // an open over its max impact is taken
+	noPrediction     bool // position-manager records no predicted fill
+	predictsAlways   bool // position-manager reads books with no max impact
 	accountsDiffer   bool
 	listenNever      bool
 	balanceReadFails bool
@@ -257,6 +261,9 @@ func (w *world) process(p *domain.Position) {
 			w.held[leg.venue] = append(w.held[leg.venue], base.ExchangePosition{Symbol: p.Symbol, Side: leg.side, Contracts: qty})
 		}
 		w.addOrder(p, leg.name, leg.venue, leg.order, "open", qty)
+		if (p.MaxImpactPct.IsPositive() && !w.f.noPrediction) || w.f.predictsAlways {
+			w.predict(p, leg.venue, leg.side, qty)
+		}
 	}
 	p.Status, p.LongFilledBaseQty, p.ShortFilledBaseQty = domain.PositionStatusOpen, qty, qty
 	w.openedAt[p.ID] = w.now
@@ -272,6 +279,47 @@ func (w *world) addOrder(p *domain.Position, leg, venue string, side domain.Orde
 		// What position-manager records for a filled order: the venue's status.
 		Action: action, FilledQty: qty, FilledBaseQty: qty, Status: "closed",
 	})
+}
+
+// fill walks the world's book of a venue as a market order opening a leg of this
+// side and size would.
+func (w *world) fill(venue, symbol string, side domain.PositionSide, qty decimal.Decimal) (best decimal.Decimal, res depth.Result) {
+	book := w.book(venue, symbol)
+	levels := book.Asks
+	if side == domain.PositionSideShort {
+		levels = book.Bids
+	}
+	one := decimal.NewFromInt(1)
+	mid, _ := book.Depth(one).Mid()
+	res, err := depth.Fill(levels, mid, one, qty)
+	if err != nil {
+		panic(err)
+	}
+	return levels[0].Price, res
+}
+
+// predict records on the last order what position-manager does with a book.
+func (w *world) predict(p *domain.Position, venue string, side domain.PositionSide, qty decimal.Decimal) {
+	best, res := w.fill(venue, p.Symbol, side, qty)
+	o := &w.orders[p.ID][len(w.orders[p.ID])-1]
+	o.QuotedPrice, o.PredictedPrice = decimal.NewNullDecimal(best), res.AvgPrice
+}
+
+// overLimit is why an open is over its max impact, as the API judges it.
+func (w *world) overLimit(req OpenRequest) []string {
+	if req.MaxImpact.IsZero() || w.f.impactIgnored {
+		return nil
+	}
+	var out []string
+	for _, leg := range []struct {
+		venue string
+		side  domain.PositionSide
+	}{{req.Long, domain.PositionSideLong}, {req.Short, domain.PositionSideShort}} {
+		if _, res := w.fill(leg.venue, req.Symbol, leg.side, req.Quantity); res.ImpactPct.Decimal.GreaterThan(req.MaxImpact) {
+			out = append(out, fmt.Sprintf("%s %s leg: the impact going in is %s%%", leg.venue, leg.side, res.ImpactPct.Decimal.Round(6)))
+		}
+	}
+	return out
 }
 
 // watch is what position-manager does to an open position by itself.
@@ -324,6 +372,9 @@ func (w *world) finishClose(p *domain.Position, reason domain.CloseReason, sendO
 // close.
 func (w *world) Create(_ context.Context, req OpenRequest) (domain.Position, error) {
 	w.apiCreates++
+	if over := w.overLimit(req); len(over) > 0 {
+		return domain.Position{}, &APIError{Status: 400, Code: "depth_limit", Message: strings.Join(over, "; ")}
+	}
 	return w.create(req)
 }
 
@@ -353,6 +404,7 @@ func (w *world) create(req OpenRequest) (domain.Position, error) {
 		ID: id, Symbol: req.Symbol, Status: domain.PositionStatusPending, ArbitrageType: domain.ArbitrageTypeFunding,
 		RequestedSize: req.Quantity, LongExchangeID: req.Long, ShortExchangeID: req.Short, Leverage: req.Leverage,
 		TargetSpreadPct: req.Target, StopLossSpreadPct: req.StopLoss, MaxHoldDuration: int64(req.MaxHold / time.Second),
+		MaxImpactPct: req.MaxImpact,
 	}
 	if !req.Target.IsZero() || !req.StopLoss.IsZero() {
 		p.ArbitrageType = domain.ArbitrageTypeSpread
@@ -439,6 +491,23 @@ func (w *world) pnl(id string) (domain.PositionPnL, error) {
 		Long: leg("long", p.LongExchangeID), Short: leg("short", p.ShortExchangeID),
 	}
 	out.Net, out.Funding = out.Long.Net.Add(out.Short.Net), out.Long.Funding.Add(out.Short.Funding)
+	for _, o := range w.orders[id] {
+		if !o.PredictedPrice.Valid {
+			continue
+		}
+		if out.Predicted == nil {
+			out.Predicted = &domain.FillPrediction{}
+		}
+		leg := &domain.LegPrediction{
+			BaseQty: o.FilledBaseQty, QuotedPrice: o.QuotedPrice.Decimal,
+			PredictedPrice: o.PredictedPrice.Decimal, FilledPrice: o.PredictedPrice.Decimal,
+		}
+		if o.Leg == "long" {
+			out.Predicted.Long = leg
+		} else {
+			out.Predicted.Short = leg
+		}
+	}
 	return out, nil
 }
 

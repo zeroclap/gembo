@@ -172,7 +172,7 @@ func TestOpenCreatesThePositionWhenConfirmed(t *testing.T) {
 			"symbol": "BTC/USDT:USDT", "long_exchange_id": "bybit", "long_credential_id": "cred-bybit",
 			"short_exchange_id": "okx", "short_credential_id": "cred-okx",
 			"size_type": "quantity", "requested_size": "0.002", "portion_size": "0.001",
-			"price_max": "99000", "slippage_pct": "0.1", "leverage": float64(2),
+			"price_max": "99000", "max_impact_pct": "0.1", "leverage": float64(2),
 			"target_spread_pct": "0.3", "stop_loss_spread_pct": "1.2", "max_hold_duration": float64(5400),
 		}
 		for k, v := range want {
@@ -237,6 +237,64 @@ func TestOpenDoesNotCreateWhenThePreflightRefuses(t *testing.T) {
 	var out map[string]any
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || out["position"] != nil {
 		t.Fatalf("json = %s (%v)", r.stdout, err)
+	}
+}
+
+// The max impact goes to the preflight, so that "can open" is judged with it, and
+// to the create, under either of its names (issue #177).
+func TestOpenSendsTheMaxImpact(t *testing.T) {
+	for _, flag := range []string{"-max-impact", "-slippage"} {
+		f := openAPI(t, "live", true)
+		wantCode(t, f.run("", append(openArgs, flag, "0.25", "-yes")...), 0)
+
+		for name, calls := range map[string][]recorded{
+			"preflight": f.askedFor("POST", "/v1/positions/preflight-open"), "create": createCalls(f),
+		} {
+			if len(calls) != 1 {
+				t.Fatalf("%s: %s calls = %d", flag, name, len(calls))
+			}
+			body := decodeBody(t, calls[0])
+			if _, older := body["slippage_pct"]; older || body["max_impact_pct"] != "0.25" {
+				t.Errorf("%s: %s request %v", flag, name, body)
+			}
+		}
+	}
+
+	f := openAPI(t, "live", true)
+	wantCode(t, f.run("", append(openArgs, "-yes")...), 0)
+	if body := decodeBody(t, createCalls(f)[0]); body["max_impact_pct"] != nil {
+		t.Errorf("no limit asked for, create request %v", body)
+	}
+
+	f = openAPI(t, "live", true)
+	wantCode(t, f.run("", "positions", "preflight", "-symbol", "BTC/USDT:USDT", "-long", "bybit", "-short", "okx",
+		"-size", "0.002", "-max-impact", "0.5"), 0)
+	if body := decodeBody(t, f.askedFor("POST", "/v1/positions/preflight-open")[0]); body["max_impact_pct"] != "0.5" {
+		t.Errorf("preflight request %v", body)
+	}
+}
+
+// A limit that is not one is refused before anything is asked.
+func TestOpenRefusesAMaxImpactThatIsNotOne(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		says string
+	}{
+		{[]string{"-max-impact", "0"}, "not a positive number"},
+		{[]string{"-max-impact", "-1"}, "not a positive number"},
+		{[]string{"-slippage", "0"}, "not a positive number"},
+		{[]string{"-max-impact", "thin"}, "not a positive number"},
+		{[]string{"-max-impact", "1", "-slippage", "1"}, "one limit"},
+	} {
+		f := openAPI(t, "live", true)
+		r := f.run("", append(openArgs, append(tc.args, "-yes")...)...)
+		if r.code == 0 {
+			t.Errorf("%v: exit status 0", tc.args)
+		}
+		mustContain(t, "stderr", r.stderr, tc.says)
+		if n := len(f.asked()); n != 0 {
+			t.Errorf("%v: %d requests, want none", tc.args, n)
+		}
 	}
 }
 
@@ -364,6 +422,7 @@ func TestShowPrintsThePositionAndItsOrders(t *testing.T) {
 	f.onData("GET /v1/positions/pos-1", http.StatusOK, Position{
 		ID: "pos-1", Symbol: "BTC/USDT:USDT", Status: PositionStatusFailed, ArbitrageType: "funding",
 		StopReason: "order_guard", ErrorMessage: "order guard refused\x1b[31m (max_leverage)",
+		MaxImpactPct: decimal.RequireFromString("0.5"), LongExitImpactPct: decimal.NewNullDecimal(decimal.RequireFromString("0.012")),
 		LongExchangeID: "bybit", ShortExchangeID: "okx", LongCredentialID: "cred-bybit", ShortCredentialID: "cred-okx",
 		TotalFundingPnL: decimal.RequireFromString("0.12"), CreatedAt: created,
 	})
@@ -375,7 +434,8 @@ func TestShowPrintsThePositionAndItsOrders(t *testing.T) {
 	r := f.run("", "positions", "show", "pos-1")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "Position pos-1", "failed", "order_guard", "max_leverage", "0.12", "cred-bybit",
-		"Orders:", "long", "open", "buy", "0/0.002", "not net of fees")
+		"Orders:", "long", "open", "buy", "0/0.002", "not net of fees",
+		"max impact  0.5% on each open order; closing, as the books showed at the open: long 0.012%, short unknown")
 	mustNotContain(t, "stdout", r.stdout, "\x1b")
 
 	r = f.run("", "-json", "positions", "show", "pos-1")

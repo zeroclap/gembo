@@ -18,8 +18,8 @@ func (s *Store) CreateOrder(ctx context.Context, o *domain.ExchangeOrder) error 
 			side, leg, action, requested_qty, requested_base_qty,
 			contract_size, filled_qty, filled_base_qty,
 			average_price, cost, fee_cost, status, raw_response,
-			client_order_id, step
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+			client_order_id, step, quoted_price, predicted_price
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 		RETURNING id, created_at, updated_at`,
 		o.UserID, o.PositionID, o.ExchangeID, nullableString(o.ExchangeOrderID), o.Symbol,
 		o.Side, o.Leg, o.Action,
@@ -27,7 +27,7 @@ func (s *Store) CreateOrder(ctx context.Context, o *domain.ExchangeOrder) error 
 		decimalToNullable(o.ContractSize), decimalToNullable(o.FilledQty), decimalToNullable(o.FilledBaseQty),
 		decimalToNullable(o.AveragePrice), decimalToNullable(o.Cost),
 		decimalToNullable(o.FeeCost), o.Status, nullableJSON(o.RawResponse),
-		nullableString(o.ClientOrderID), o.Step,
+		nullableString(o.ClientOrderID), o.Step, o.QuotedPrice, o.PredictedPrice,
 	)
 	if err := row.Scan(&o.ID, &o.CreatedAt, &o.UpdatedAt); err != nil {
 		return fmt.Errorf("postgres create order: %w", err)
@@ -81,6 +81,7 @@ const orderColumns = `
 	COALESCE(filled_qty, 0), COALESCE(filled_base_qty, 0),
 	COALESCE(average_price, 0), COALESCE(cost, 0),
 	COALESCE(fee_cost, 0), status, raw_response,
+	quoted_price, predicted_price,
 	created_at, updated_at`
 
 func scanOrders(rows pgx.Rows) ([]domain.ExchangeOrder, error) {
@@ -97,6 +98,7 @@ func scanOrders(rows pgx.Rows) ([]domain.ExchangeOrder, error) {
 			&o.FilledQty, &o.FilledBaseQty,
 			&o.AveragePrice, &o.Cost,
 			&o.FeeCost, &o.Status, &rawResp,
+			&o.QuotedPrice, &o.PredictedPrice,
 			&o.CreatedAt, &o.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("postgres scan order: %w", err)

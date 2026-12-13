@@ -3,7 +3,9 @@ package positionmanager
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -78,59 +80,6 @@ func TestVwapPrice_MultipleSteps(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: checkLegSlippage
-// ---------------------------------------------------------------------------
-
-func TestCheckLegSlippage_WithinTolerance(t *testing.T) {
-	tr := newTestTrader(newMockPositionStore())
-	ticker := &domain.Ticker{
-		Bid: dec("50000"),
-		Ask: dec("50010"), // spread = 10, mid = 50005, slippage = 5/50005*100 ≈ 0.01%
-	}
-	err := tr.checkLegSlippage(ticker, dec("0.1"), "long") // 0.1% tolerance
-	if err != nil {
-		t.Errorf("expected no error, got %v", err)
-	}
-}
-
-func TestCheckLegSlippage_ExceedsTolerance(t *testing.T) {
-	tr := newTestTrader(newMockPositionStore())
-	ticker := &domain.Ticker{
-		Bid: dec("49000"),
-		Ask: dec("51000"), // spread = 2000, mid = 50000, slippage = 1000/50000*100 = 2%
-	}
-	err := tr.checkLegSlippage(ticker, dec("0.1"), "long") // 0.1% tolerance
-	if err == nil {
-		t.Error("expected error for large slippage, got nil")
-	}
-}
-
-func TestCheckLegSlippage_ZeroBidAskAllowed(t *testing.T) {
-	tr := newTestTrader(newMockPositionStore())
-	ticker := &domain.Ticker{
-		Bid: decimal.Zero,
-		Ask: decimal.Zero,
-	}
-	// When bid/ask are zero, slippage can't be computed — allow the trade.
-	err := tr.checkLegSlippage(ticker, dec("0.1"), "long")
-	if err != nil {
-		t.Errorf("expected nil error for zero bid/ask, got %v", err)
-	}
-}
-
-func TestCheckLegSlippage_ShortLeg(t *testing.T) {
-	tr := newTestTrader(newMockPositionStore())
-	ticker := &domain.Ticker{
-		Bid: dec("49000"),
-		Ask: dec("51000"), // mid = 50000, short slippage = (50000-49000)/50000*100 = 2%
-	}
-	err := tr.checkLegSlippage(ticker, dec("0.1"), "short")
-	if err == nil {
-		t.Error("expected error for large short slippage, got nil")
-	}
-}
-
-// ---------------------------------------------------------------------------
 // Tests: findUSDTFree
 // ---------------------------------------------------------------------------
 
@@ -193,12 +142,6 @@ func TestResolveLeverage_GlobalFallback(t *testing.T) {
 // the stepper: Get for ticker data and Publish for position updates.
 // We use a real redis.Client stub in the Trader struct, but override
 // ticker reads by pre-populating the mock position store.
-
-// For ticker-based tests, we need to set up Redis key responses.
-// Since the Trader uses t.redis.Get() for tickers, and our test Redis
-// client is a stub that won't connect, we test the sub-functions
-// (checkPriceRange, checkSlippage) separately and test the full
-// executeSteppedOpen with positions that have no price/slippage limits.
 
 func TestExecuteSteppedOpen_AllStepsComplete(t *testing.T) {
 	ps := newMockPositionStore()
@@ -430,9 +373,8 @@ func TestExecuteSteppedOpen_PriceRange_StopsExecution(t *testing.T) {
 	okxMock := &mockTradingExchange{id: "okx"}
 	tr := newTestTrader(ps, bybitMock, okxMock)
 
-	// The ticker fetch from Redis will fail (stub client), causing
-	// checkPriceRange to return false (fail-safe). This means execution
-	// stops at step 0 with StopReasonPriceExceeded.
+	// The market store has no ticker, so checkPriceRange returns false
+	// (fail-safe): execution stops at step 0 with StopReasonPriceExceeded.
 	err := tr.executeSteppedOpen(operatorCtx(), p)
 	if err == nil {
 		t.Fatal("expected error when no steps completed, got nil")
@@ -469,52 +411,45 @@ func TestCheckPriceRange_NoBounds_AlwaysPass(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: checkSlippage
+// Tests: checkPriceRange with quotes
 // ---------------------------------------------------------------------------
 
-func TestCheckSlippage_NoBound_AlwaysPass(t *testing.T) {
-	tr := newTestTrader(newMockPositionStore())
-	p := &domain.Position{
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
-		SlippagePct:     decimal.Zero,
+// A quote that cannot be used says nothing about the price now, so it stops a
+// stepped open as a price out of range does (issue #177).
+func TestCheckPriceRangeReadsTheQuoteAndItsAge(t *testing.T) {
+	quote := func(age time.Duration, bid, ask string) *mockMarketStore {
+		ms := newMockMarketStore()
+		for _, venue := range []string{"bybit", "okx"} {
+			ms.setQuote(venue, "BTC/USDT:USDT", dec(bid), dec(ask), age)
+		}
+		return ms
 	}
-	ok, _ := tr.checkSlippage(context.Background(), p)
-	if !ok {
-		t.Error("expected checkSlippage to pass when slippage_pct=0")
+	tests := []struct {
+		name   string
+		quotes *mockMarketStore
+		ok     bool
+		says   string
+	}{
+		{name: "within", quotes: quote(0, "49999", "50001"), ok: true},
+		{name: "above", quotes: quote(0, "51999", "52001"), says: "price_max"},
+		{name: "below", quotes: quote(0, "47999", "48001"), says: "price_min"},
+		{name: "old", quotes: quote(time.Minute, "49999", "50001"), says: "stale"},
+		{name: "crossed", quotes: quote(0, "50001", "49999"), says: "cannot be used"},
+		{name: "none", quotes: newMockMarketStore(), says: "no ticker"},
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Tests: checkPriceRange with real ticker data
-// ---------------------------------------------------------------------------
-
-func TestCheckPriceRange_WithRedisTickerData(t *testing.T) {
-	ps := newMockPositionStore()
-
-	// Set up a real in-process mini-redis for ticker data.
-	// Since we can't easily do that, we test checkPriceRange indirectly
-	// by verifying the logic paths with the fetchTicker mock approach.
-
-	tr := newTestTrader(ps, &mockTradingExchange{id: "bybit"}, &mockTradingExchange{id: "okx"})
-
-	// Pre-populate tickers in Redis. Since our test redis client is a stub,
-	// we can test the sub-functions directly instead.
-	// This test validates the ticker read failure path.
-	p := &domain.Position{
-		LongExchangeID:  "bybit",
-		ShortExchangeID: "okx",
-		PriceMin:        dec("49000"),
-		PriceMax:        dec("51000"),
-	}
-
-	// fetchTicker will fail → checkPriceRange returns false (fail-safe).
-	ok, reason := tr.checkPriceRange(context.Background(), p)
-	if ok {
-		t.Error("expected checkPriceRange to fail when ticker fetch fails")
-	}
-	if reason == "" {
-		t.Error("expected non-empty reason")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tr := newTestTrader(newMockPositionStore())
+			tr.marketStore = tt.quotes
+			p := &domain.Position{
+				Symbol: "BTC/USDT:USDT", LongExchangeID: "bybit", ShortExchangeID: "okx",
+				PriceMin: dec("49000"), PriceMax: dec("51000"),
+			}
+			ok, reason := tr.checkPriceRange(context.Background(), p)
+			if ok != tt.ok || !strings.Contains(reason, tt.says) {
+				t.Errorf("ok %v, reason %q; want %v mentioning %q", ok, reason, tt.ok, tt.says)
+			}
+		})
 	}
 }
 
@@ -912,41 +847,6 @@ func TestRediskeyTickerFormat(t *testing.T) {
 	key := rediskey.Ticker("bybit", "BTC/USDT:USDT")
 	if key == "" {
 		t.Error("expected non-empty Redis key")
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Tests: checkPriceRange with mock ticker JSON
-// ---------------------------------------------------------------------------
-
-// To properly test checkPriceRange and checkSlippage with real ticker data,
-// we'd need a real Redis or an in-process mock. Instead, we test the
-// sub-functions (checkLegSlippage) which don't depend on Redis.
-
-func TestCheckLegSlippage_ExactlyAtThreshold(t *testing.T) {
-	tr := newTestTrader(newMockPositionStore())
-	// bid=99, ask=101 → mid=100 → slippage = 1/100*100 = 1%
-	ticker := &domain.Ticker{
-		Bid: dec("99"),
-		Ask: dec("101"),
-	}
-	// Tolerance is exactly 1% — should pass (not exceed).
-	err := tr.checkLegSlippage(ticker, dec("1"), "long")
-	if err != nil {
-		t.Errorf("expected no error at exactly threshold, got %v", err)
-	}
-}
-
-func TestCheckLegSlippage_JustAboveThreshold(t *testing.T) {
-	tr := newTestTrader(newMockPositionStore())
-	// bid=99, ask=101.1 → mid=100.05 → slippage = 1.05/100.05*100 ≈ 1.049%
-	ticker := &domain.Ticker{
-		Bid: dec("99"),
-		Ask: dec("101.1"),
-	}
-	err := tr.checkLegSlippage(ticker, dec("1"), "long") // 1% tolerance
-	if err == nil {
-		t.Error("expected error just above threshold")
 	}
 }
 

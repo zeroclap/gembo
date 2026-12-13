@@ -361,3 +361,41 @@ func TestGemboCLIDriverOfTheE2EOnPnL(t *testing.T) {
 		})
 	})
 }
+
+// The run opens with a max impact and expects one over its limit to be refused
+// by gembo, in these words, with nothing stored (issue #177).
+func TestGemboCLIDriverOfTheE2EOnMaxImpact(t *testing.T) {
+	a := api.NewDriverTradingAPI(t)
+	a.ImpactBooks()
+	g, ctx := driver(a), context.Background()
+	req := e2eprivate.OpenRequest{
+		Symbol: api.DriverSymbol, Long: "bybit", Short: "okx",
+		Quantity: decimal.RequireFromString("0.5"), Leverage: 2,
+		MaxImpact: decimal.RequireFromString("0.0000001"),
+	}
+	a.Do(func() {
+		pf, err := g.Preflight(ctx, req)
+		if err != nil || pf.CanOpen || len(pf.Problems) == 0 || !strings.HasPrefix(pf.Problems[0], "depth_limit: ") {
+			t.Fatalf("preflight over the limit: %+v, %v", pf, err)
+		}
+		if _, err := g.Open(ctx, req); err == nil || !strings.Contains(err.Error(), "depth_limit") {
+			t.Fatalf("open over the limit: %v", err)
+		}
+	})
+	if n, _ := a.Stored(""); n != 0 {
+		t.Fatalf("%d positions stored over the limit", n)
+	}
+
+	req.MaxImpact = decimal.RequireFromString("1")
+	var id string
+	a.Do(func() {
+		p, err := g.Open(ctx, req)
+		if err != nil {
+			t.Fatalf("open within the limit: %v", err)
+		}
+		id = p.ID
+	})
+	if _, p := a.Stored(id); !p.MaxImpactPct.Equal(req.MaxImpact) {
+		t.Errorf("stored max impact %s, want %s", p.MaxImpactPct, req.MaxImpact)
+	}
+}

@@ -101,6 +101,23 @@ type ExpectedPnL struct {
 	Fees decimal.Decimal `json:"fees"`
 }
 
+// LegPrediction sets what the books predicted for a leg's open orders beside
+// what they filled (issue #177). It covers the orders that have both a
+// prediction and fills, weighted by what each filled.
+type LegPrediction struct {
+	BaseQty        decimal.Decimal `json:"base_qty"`        // what those orders filled
+	QuotedPrice    decimal.Decimal `json:"quoted_price"`    // the best price right before each
+	PredictedPrice decimal.Decimal `json:"predicted_price"` // the average fill its size had then
+	FilledPrice    decimal.Decimal `json:"filled_price"`    // the average of its fills
+}
+
+// FillPrediction is the predicted and filled prices of a position opened with a
+// max impact. A leg is null when none of its orders has both.
+type FillPrediction struct {
+	Long  *LegPrediction `json:"long,omitempty"`
+	Short *LegPrediction `json:"short,omitempty"`
+}
+
 // PositionPnL is a position's realized P&L, computed from its stored fills and
 // funding payments. Unrealized P&L is not part of it.
 type PositionPnL struct {
@@ -122,8 +139,11 @@ type PositionPnL struct {
 	// Expected is nil when there is nothing to compare with; ExpectedNote says why.
 	Expected     *ExpectedPnL `json:"expected,omitempty"`
 	ExpectedNote string       `json:"expected_note,omitempty"`
-	Entries      []PnLEntry   `json:"entries"`
-	ComputedAt   time.Time    `json:"computed_at"`
+	// Predicted is what the books said right before the open orders, beside what
+	// they filled. Nil when no order was sent with a book read.
+	Predicted  *FillPrediction `json:"predicted,omitempty"`
+	Entries    []PnLEntry      `json:"entries"`
+	ComputedAt time.Time       `json:"computed_at"`
 }
 
 // PnLTotal is the sum of the P&L entries that share a key and a currency.

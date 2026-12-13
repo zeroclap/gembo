@@ -26,6 +26,9 @@ type OpenRequest struct {
 	// Target and StopLoss are of the exit spread, in percent.
 	Target, StopLoss decimal.Decimal
 	MaxHold          time.Duration
+	// MaxImpact is the max impact of the open, in percent (issue #177); zero is
+	// none.
+	MaxImpact decimal.Decimal
 }
 
 // Preflight is the API's answer to whether an open would be taken.

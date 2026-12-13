@@ -459,3 +459,53 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("a position outside the days is not named: %v", first.Incomplete)
 	}
 }
+
+// The quoted and predicted prices of each open order, weighted by what it filled,
+// beside the fills' average (issue #177).
+func TestPredictedAgainstFilled(t *testing.T) {
+	predicted := func(o *domain.ExchangeOrder, quoted, price string) {
+		o.QuotedPrice, o.PredictedPrice = decimal.NewNullDecimal(dec(quoted)), decimal.NewNullDecimal(dec(price))
+	}
+	l := newLedger()
+	// Two portions: 0.1 then 0.3 on the long side.
+	predicted(l.order("long", "open", t0, "0.04@50000/1", "0.06@50100/1"), "50000", "50040")
+	predicted(l.order("long", "open", t0.Add(time.Minute), "0.3@50200/1"), "50100", "50200")
+	// 0.1 in contracts of 0.01.
+	predicted(l.order("short", "open", t0, "10@50300/1"), "50310", "50305")
+	// A later increase with no prediction, and a close, are not in it.
+	l.order("short", "open", t0.Add(time.Hour), "10@50900/1")
+	l.order("long", "close", t0.Add(2*time.Hour), "0.4@50500/1")
+	l.order("short", "close", t0.Add(2*time.Hour), "20@50450/1")
+
+	got := l.compute().Predicted
+
+	if got == nil || got.Long == nil || got.Short == nil {
+		t.Fatalf("predicted = %+v", got)
+	}
+	equal(t, "long quantity", got.Long.BaseQty, "0.4")
+	equal(t, "long quoted", got.Long.QuotedPrice, "50075")       // (50000*0.1 + 50100*0.3) / 0.4
+	equal(t, "long predicted", got.Long.PredictedPrice, "50160") // (50040*0.1 + 50200*0.3) / 0.4
+	equal(t, "long filled", got.Long.FilledPrice, "50165")       // (2000 + 3006 + 15060) / 0.4
+	equal(t, "short quantity", got.Short.BaseQty, "0.1")
+	equal(t, "short quoted", got.Short.QuotedPrice, "50310")
+	equal(t, "short predicted", got.Short.PredictedPrice, "50305")
+	equal(t, "short filled", got.Short.FilledPrice, "50300")
+}
+
+// A position with no max impact has no prediction, and neither does an order
+// whose fills are not stored.
+func TestNoPredictionWithoutABook(t *testing.T) {
+	l := newLedger()
+	l.order("long", "open", t0, "0.1@50000/1")
+	l.order("short", "open", t0, "10@50300/1")
+	if got := l.compute().Predicted; got != nil {
+		t.Errorf("predicted = %+v, want none", got)
+	}
+
+	o := l.order("long", "open", t0, "0.1@50000/1")
+	o.QuotedPrice, o.PredictedPrice = decimal.NewNullDecimal(dec("50000")), decimal.NewNullDecimal(dec("50001"))
+	l.fills = l.fills[:len(l.fills)-1]
+	if got := l.compute().Predicted; got != nil {
+		t.Errorf("predicted without fills = %+v, want none", got)
+	}
+}
