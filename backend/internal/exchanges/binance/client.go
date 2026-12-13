@@ -57,7 +57,7 @@ func (b *liveBooks) Load(symbol any) (any, bool) {
 // published. Decoding every symbol on every sweep costs far more than
 // comparing them: most books have not changed.
 type bookFields struct {
-	timestamp, bid, ask any // CCXT stores numbers or nil
+	timestamp, bid, ask, bidVolume, askVolume any // CCXT stores numbers or nil
 }
 
 // Client is the Binance exchange adapter.
@@ -353,11 +353,14 @@ func (c *Client) publishBooks(
 		if !ok {
 			continue
 		}
-		fields := bookFields{timestamp: entry["timestamp"], bid: entry["bid"], ask: entry["ask"]}
+		fields := bookFields{
+			timestamp: entry["timestamp"], bid: entry["bid"], ask: entry["ask"],
+			bidVolume: entry["bidVolume"], askVolume: entry["askVolume"],
+		}
 		if fields == published[symbol] {
 			continue
 		}
-		dt := mapBidAsk(ccxt.NewTicker(entry), now)
+		dt := mapBidAsk(ccxt.NewTicker(entry), now, c.markets.ContractSize(symbol))
 		if dt.Symbol == "" {
 			continue
 		}

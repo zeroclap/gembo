@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -78,7 +80,8 @@ func (r Report) writeBlock(w io.Writer) {
 			if t.Last.Change24h.Valid {
 				change = t.Last.Change24h.Decimal.Round(3).String() + "%"
 			}
-			p("       last bid=%s ask=%s change_24h=%s source_time=%s", t.Last.Bid, t.Last.Ask, change, t.Last.SourceTime.Format(time.RFC3339Nano))
+			p("       last bid=%s x %s ask=%s x %s change_24h=%s source_time=%s",
+				t.Last.Bid, sizeOrNone(t.Last.BidQty), t.Last.Ask, sizeOrNone(t.Last.AskQty), change, t.Last.SourceTime.Format(time.RFC3339Nano))
 		}
 	}
 
@@ -212,4 +215,11 @@ func orUnknown(s string) string {
 		return "unknown"
 	}
 	return s
+}
+
+func sizeOrNone(qty decimal.NullDecimal) string {
+	if !qty.Valid {
+		return "none"
+	}
+	return qty.Decimal.String()
 }

@@ -377,6 +377,7 @@ func TestOpportunitiesRefusesAWrongCommandLineBeforeAnythingIsSent(t *testing.T)
 		"a paid minimum, not a number":   {"funding", "-min-paid-apr-7d", "x"},
 		"a negative count against":       {"funding", "-max-against-7d", "-1"},
 		"a count against, not a number":  {"funding", "-max-against-7d", "few"},
+		"a top minimum, not a number":    {"funding", "-min-top-usd", "10k"},
 		"an unknown sort":                {"funding", "-sort", "paid24h"},
 		"sort is for funding":            {"spread", "-sort", "apr"},
 		"complete-only is for funding":   {"spread", "-complete-only"},

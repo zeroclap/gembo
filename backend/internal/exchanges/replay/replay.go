@@ -357,14 +357,20 @@ func (c *Client) tickerAt(state map[string]*domain.Ticker, symbol string, now ti
 	raw := c.fx.Tickers[symbol]
 	raw.Timestamp = c.restampMillis(raw.Timestamp, now)
 	t := ccxtutil.MapTicker(raw, c.id, now)
+	// The adapters convert the sizes of the stream that carries the book, with
+	// the contract size of the market.
+	contractSize := ccxtutil.BaseContractSize(c.fx.Markets[symbol])
 	if c.fx.BidsAsks == nil {
+		ccxtutil.SetTopOfBook(&t, raw, contractSize)
 		return t
 	}
 
 	ccxtutil.ApplyTickerUpdate(state, t)
 	book := c.fx.BidsAsks[symbol]
 	book.Timestamp = c.restampMillis(book.Timestamp, now)
-	return *ccxtutil.ApplyBidAskUpdate(state, ccxtutil.MapBidAsk(book, c.id, now))
+	quote := ccxtutil.MapBidAsk(book, c.id, now)
+	ccxtutil.SetTopOfBook(&quote, book, contractSize)
+	return *ccxtutil.ApplyBidAskUpdate(state, quote)
 }
 
 // fundingAt maps the fixture for symbol, re-stamped to now.

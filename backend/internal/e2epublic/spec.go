@@ -41,6 +41,14 @@ const (
 	// baseline's mixed-unit value of 370 does (issue #31).
 	change24hBound = 50
 
+	// minTopOfBookUSD and maxTopOfBookUSD bound what rests at the best bid or
+	// ask of a required symbol (issue #174). The smallest order is worth a few
+	// dollars and no venue holds tens of millions of BTC or ETH at one price: a
+	// size in contracts served as base units is 100 (OKX) or 10,000 (Gate)
+	// times too large.
+	minTopOfBookUSD = 1
+	maxTopOfBookUSD = 50_000_000
+
 	// fundingIntervalSlack is how far past interval_hours the next funding time
 	// may be before the two are considered inconsistent.
 	fundingIntervalSlack = 5 * time.Minute

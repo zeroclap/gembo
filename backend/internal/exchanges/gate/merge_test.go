@@ -57,3 +57,50 @@ func TestMergePublishesNothingBeforeTheBook(t *testing.T) {
 		}
 	})
 }
+
+// Gate states sizes in contracts, 0.0001 BTC each: the book's are published in
+// base units, and a price update keeps them (issue #174).
+func TestMergePublishesSizesInBaseUnits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const symbol = "BTC/USDT:USDT"
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		c := &Client{}
+		if err := c.markets.Load(func(...any) (map[string]ccxt.MarketInterface, error) {
+			return map[string]ccxt.MarketInterface{symbol: {ContractSize: new(0.0001)}}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		prices, books := make(chan ccxt.Tickers), make(chan ccxt.Tickers)
+		out := make(chan domain.Ticker, 16)
+		go c.mergeTickerStreams(ctx, prices, books, out)
+
+		send := func(ch chan<- ccxt.Tickers, ticker ccxt.Ticker) domain.Ticker {
+			ticker.Symbol = new(symbol)
+			ch <- ccxt.Tickers{Tickers: map[string]ccxt.Ticker{symbol: ticker}}
+			synctest.Wait()
+			if len(out) != 1 {
+				t.Fatalf("published %d tickers, want 1", len(out))
+			}
+			return <-out
+		}
+		check := func(got domain.Ticker) {
+			t.Helper()
+			if !got.BidQty.Valid || !got.AskQty.Valid ||
+				got.BidQty.Decimal.String() != "0.0266" || got.AskQty.Decimal.String() != "1.5219" {
+				t.Errorf("bid_qty %v, ask_qty %v; want 0.0266 and 1.5219", got.BidQty, got.AskQty)
+			}
+		}
+
+		check(send(books, ccxt.Ticker{
+			Timestamp: new(int64(1000)), Bid: new(47800.0), BidVolume: new(266.0), Ask: new(47800.1), AskVolume: new(15219.0),
+		}))
+		check(send(prices, ccxt.Ticker{Last: new(47800.1)}))
+
+		// A book that states no size leaves none of the last one's.
+		if got := send(books, ccxt.Ticker{Timestamp: new(int64(2000)), Bid: new(47799.0), Ask: new(47800.1)}); got.BidQty.Valid || got.AskQty.Valid {
+			t.Errorf("bid_qty %v, ask_qty %v; want null", got.BidQty, got.AskQty)
+		}
+	})
+}

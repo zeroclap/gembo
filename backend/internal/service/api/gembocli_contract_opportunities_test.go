@@ -67,10 +67,15 @@ func TestGemboCLIOpportunitiesAgainstTheRealRoutes(t *testing.T) {
 			{ExchangeID: "binance", Side: domain.PositionSideShort, Reason: domain.FundingListedAfterWindowStart},
 		}},
 	}
+	// BTC's sizes at the touch are known both ways, ETH's are not.
+	paid.Funding.EntryTopUSD = decimal.NewNullDecimal(dec("38512.5"))
+	paid.Funding.ExitTopUSD = decimal.NewNullDecimal(dec("236000"))
+	deep := contractSpreadOpp("BTC/USDT:USDT", "bybit", "okx", "0.31", "0.1", 2*time.Second)
+	deep.Spread.EntryTopUSD = decimal.NewNullDecimal(dec("950.7"))
 	st := &mockStore{arbitrages: []domain.Arbitrage{
 		paid,
 		young,
-		contractSpreadOpp("BTC/USDT:USDT", "bybit", "okx", "0.31", "0.1", 2*time.Second),
+		deep,
 		contractSpreadOpp("ETH/USDT:USDT", "gate", "binance", "0.1", "-0.11", 30*time.Second),
 	}}
 	h := newTestHandler(newMockPositionStore(), st)
@@ -128,6 +133,31 @@ func TestGemboCLIOpportunitiesAgainstTheRealRoutes(t *testing.T) {
 		r.want(t, 0, "most paid over 7 days first", "PAID 7D")
 		if strings.Index(r.stdout, "BTC/USDT") > strings.Index(r.stdout, "ETH/USDT") {
 			t.Errorf("the pair whose week is not covered is not last:\n%s", r.stdout)
+		}
+	})
+
+	t.Run("the top of book each pair holds, and the filter on it", func(t *testing.T) {
+		r := cli("opportunities", "funding")
+		r.want(t, 0, "top $ 38.5k to go in, 236k to come out", "top $ — to go in, — to come out")
+		cli("opportunities", "funding", "-short").want(t, 0, "TOP $", "38.5k", "—")
+		cli("opportunities", "spread", "-short").want(t, 0, "TOP $", "950", "—")
+
+		for _, kind := range []string{"funding", "spread"} {
+			r = cli("opportunities", kind, "-short", "-min-top-usd", "900")
+			r.want(t, 0, "BTC/USDT:USDT")
+			if strings.Contains(r.stdout, "ETH/USDT") {
+				t.Errorf("%s: a pair whose value is not known passes -min-top-usd:\n%s", kind, r.stdout)
+			}
+		}
+		cli("opportunities", "spread", "-min-top-usd", "951").want(t, 0, "none match the filters (2 in all)")
+
+		rows := oneJSON[[]map[string]any](t, cli("-json", "opportunities", "funding", "-min-top-usd", "1000"))
+		if len(rows) != 1 {
+			t.Fatalf("rows = %d, want BTC's only", len(rows))
+		}
+		f := hasKeys(t, "funding", rows[0]["funding"], "entry_top_usd", "exit_top_usd")
+		if f["entry_top_usd"] != "38512.5" {
+			t.Errorf("entry_top_usd = %v, want the API's string", f["entry_top_usd"])
 		}
 	})
 

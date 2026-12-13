@@ -4,6 +4,7 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
@@ -25,9 +26,12 @@ func mapFundingRate(fr ccxt.FundingRate, updatedAt time.Time) domain.FundingRate
 }
 
 // mapBidAsk converts a CCXT Ticker from WatchBidsAsks into a partial
-// domain.Ticker containing only the bid/ask fields and symbol metadata.
-func mapBidAsk(t ccxt.Ticker, updatedAt time.Time) domain.Ticker {
-	return ccxtutil.MapBidAsk(t, exchangeID, updatedAt)
+// domain.Ticker containing only the bid/ask fields, their sizes and symbol
+// metadata. contractSize is the market's, zero when it is not known.
+func mapBidAsk(t ccxt.Ticker, updatedAt time.Time, contractSize decimal.Decimal) domain.Ticker {
+	dt := ccxtutil.MapBidAsk(t, exchangeID, updatedAt)
+	ccxtutil.SetTopOfBook(&dt, t, contractSize)
+	return dt
 }
 
 // applyTickerUpdate merges a full ticker update into in-memory state.

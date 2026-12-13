@@ -51,6 +51,14 @@ func (a *app) opportunities(ctx context.Context, args []string) error {
 	return usagef("unknown opportunities subcommand %q\n\n%s", sub, opportunitiesUsage)
 }
 
+// topDescription says what top $ is, for both lists.
+const topDescription = `  top $          the most that both legs can trade at the quoted prices, in
+                 USD: the smaller of the two sides at the best price, going in
+                 (and, without -short, coming out). It is one level of the
+                 book, so more may rest behind it. -min-top-usd hides a row
+                 whose value to go in is less, or is not known (` + noValue + `)
+`
+
 const fundingDescription = `List the funding-rate opportunities Gembo has computed: go long on the exchange
 where the funding rate is lower and short where it is higher, and be paid the
 difference at each settlement. They come as the API ranks them, highest APR
@@ -73,7 +81,7 @@ Every row ends with the positions open command that enters it.
                  hours, in percent
   open spread    what the legs' quotes give up or gain on entry, in percent
   next payment   the funding that falls due next, in percent of the size
-
+` + topDescription + `
 What was paid shows ` + noValue + ` where the stored history of either leg does not cover
 the time; -json says why. Such a row is not taken as 0: it fails
 -min-paid-apr-7d and -max-against-7d, and -sort paid7d puts it last. Paid is
@@ -97,7 +105,7 @@ one without is a funding position.
   spread       what selling at the bid and buying at the ask gives, in percent
   fees         taker fees on both legs, to open and again to close, in percent
   net spread   spread less fees
-
+` + topDescription + `
 A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
 ` + watchDescription + `-short keeps a watched list to one screen.
 `
@@ -112,6 +120,7 @@ type opportunityFilter struct {
 	minNetAPR        *decimal.Decimal
 	minSpread        *decimal.Decimal
 	minNetSpread     *decimal.Decimal
+	minTopUSD        *decimal.Decimal // of the value to go in, on both kinds
 	// On what the pair paid; see paid.go.
 	minPaidAPR7d *decimal.Decimal
 	maxAgainst7d *int
@@ -155,6 +164,18 @@ func quoteAge(q QuoteTimes, now time.Time) (time.Duration, bool) {
 	return max(0, now.Sub(q.SourceTime)), true
 }
 
+// topUSD is what both legs can trade at the quoted prices, going in and coming
+// out, in USD.
+func (r opportunityRow) topUSD() (entry, exit decimal.NullDecimal) {
+	switch {
+	case r.arb.Funding != nil:
+		return r.arb.Funding.EntryTopUSD, r.arb.Funding.ExitTopUSD
+	case r.arb.Spread != nil:
+		return r.arb.Spread.EntryTopUSD, r.arb.Spread.ExitTopUSD
+	}
+	return entry, exit
+}
+
 // oldestQuoteAge is the age of the older quote of the row, not known when either
 // quote's is not.
 func (r opportunityRow) oldestQuoteAge(now time.Time) (time.Duration, bool) {
@@ -179,6 +200,12 @@ func (f opportunityFilter) keep(r opportunityRow, now time.Time) bool {
 	}
 	if f.maxAge > 0 {
 		if age, ok := r.oldestQuoteAge(now); !ok || age > f.maxAge {
+			return false
+		}
+	}
+	// A value that is not known is not taken as enough.
+	if f.minTopUSD != nil {
+		if entry, _ := r.topUSD(); !entry.Valid || entry.Decimal.LessThan(*f.minTopUSD) {
 			return false
 		}
 	}
@@ -224,7 +251,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	var short bool
 	var limit int
 	var w watchFlags
-	var minAPR, minNetAPR, minSpread, minNetSpread, minPaidAPR7d string
+	var minAPR, minNetAPR, minSpread, minNetSpread, minPaidAPR7d, minTopUSD string
 	var maxAgainst7d int
 	sortBy := sortAPR
 	description := fundingDescription
@@ -237,6 +264,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	fs.DurationVar(&f.maxAge, "max-age", 0, "hide a row whose older quote is older than this, like 10s; 0 hides none")
 	fs.IntVar(&limit, "limit", defaultOpportunityLimit, "show at most this many rows; 0 shows all (with -json, every row unless -limit is given)")
 	fs.BoolVar(&short, "short", false, "one line per row, without the legs")
+	fs.StringVar(&minTopUSD, "min-top-usd", "", "only rows where both legs can trade at least this many USD at the quoted prices going in")
 	w.register(fs)
 	if kind == kindFunding {
 		fs.BoolVar(&f.recommended, "recommended", false, "only rows the API recommends: a positive net funding rate and a non-negative open spread")
@@ -284,6 +312,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 		{"min-apr", minAPR, &f.minAPR}, {"min-net-apr", minNetAPR, &f.minNetAPR},
 		{"min-spread", minSpread, &f.minSpread}, {"min-net-spread", minNetSpread, &f.minNetSpread},
 		{"min-paid-apr-7d", minPaidAPR7d, &f.minPaidAPR7d},
+		{"min-top-usd", minTopUSD, &f.minTopUSD},
 	} {
 		d, err := optionalDecimal(n.name, n.value)
 		if err != nil {
@@ -403,6 +432,39 @@ func (a *app) renderOpportunities(out *bytes.Buffer, kind string, shown []opport
 // pct prints a number that is already in percent.
 func pct(d decimal.Decimal) string { return d.Round(4).String() + "%" }
 
+// topText prints a value at the touch in three digits, rounded down, so that a
+// row never reads as holding more than it does or than -min-top-usd kept it
+// for: 950, 38.5k, 1.04M.
+func topText(v decimal.NullDecimal) string {
+	if !v.Valid {
+		return noValue
+	}
+	for _, unit := range []struct {
+		exp    int32
+		suffix string
+	}{{9, "B"}, {6, "M"}, {3, "k"}} {
+		n := v.Decimal.Shift(-unit.exp)
+		if n.LessThan(decimal.NewFromInt(1)) {
+			continue
+		}
+		places := int32(2)
+		switch {
+		case n.GreaterThanOrEqual(decimal.NewFromInt(100)):
+			places = 0
+		case n.GreaterThanOrEqual(decimal.NewFromInt(10)):
+			places = 1
+		}
+		return n.Truncate(places).String() + unit.suffix
+	}
+	return v.Decimal.Truncate(0).String()
+}
+
+// topLine is the line of a row's block that says what the books hold.
+func (r opportunityRow) topLine() string {
+	entry, exit := r.topUSD()
+	return fmt.Sprintf("   top $ %s to go in, %s to come out (both legs, at the quoted prices)\n", topText(entry), topText(exit))
+}
+
 // signedFractionPct prints a fraction as a percent with a plus for a gain.
 func signedFractionPct(d decimal.Decimal) string {
 	p := d.Mul(decimal.NewFromInt(100))
@@ -477,6 +539,7 @@ func (a *app) renderFundingBlock(out *bytes.Buffer, n int, r opportunityRow, now
 		pct(f.APR), pct(f.Fees.NetAPRAfterFees), pct(f.Fees.RoundTripFeesPct), fractionPct(f.NetRate8h), pct(f.OpenSpread))
 	day, week := paidAPRs(f.History)
 	fmt.Fprintf(out, "   paid 24h %s, paid 7d %s (APR); against 7d %s\n", paidText(day), paidText(week), againstText(f.History))
+	out.WriteString(r.topLine())
 	fmt.Fprintf(out, "   next payment %s\n", nextPaymentText(f.NextPayment, now))
 	tw := newTable(out)
 	tw.row("   LEG\tEXCHANGE\tBID\tASK\tMARK\tFUNDING RATE\tINTERVAL\tNEXT FUNDING\tTAKER FEE\tQUOTE AGE\tFUNDING AGE")
@@ -497,6 +560,7 @@ func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now 
 	s := r.arb.Spread
 	fmt.Fprintf(out, "\n%d. %s   buy (long) %s, sell (short) %s\n", n, clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID))
 	fmt.Fprintf(out, "   spread %s, round-trip fees %s, net spread %s\n", pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct))
+	out.WriteString(r.topLine())
 	tw := newTable(out)
 	tw.row("   SIDE\tEXCHANGE\tPRICE\tQUOTE AGE")
 	tw.row("   buy\t%s\task %s\t%s", clean(s.BuyExchangeID), dec(s.BuyAsk), quoteAgeText(s.BuyQuote, now))
@@ -508,7 +572,7 @@ func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now 
 
 func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
 	tw := newTable(out)
-	tw.row("SYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tNEXT PAYMENT\tQUOTE AGE\tREC")
+	tw.row("SYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tTOP $\tNEXT PAYMENT\tQUOTE AGE\tREC")
 	for _, r := range rows {
 		f := r.arb.Funding
 		age, ok := r.oldestQuoteAge(now)
@@ -517,20 +581,20 @@ func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time)
 			next = ts(f.NextPayment.At)
 		}
 		_, week := paidAPRs(f.History)
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
-			pct(f.APR), paidText(week), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), next, ageText(age, ok), yesNo(f.Recommended))
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
+			pct(f.APR), paidText(week), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), topText(f.EntryTopUSD), next, ageText(age, ok), yesNo(f.Recommended))
 	}
 	tw.flush()
 }
 
 func renderSpreadShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
 	tw := newTable(out)
-	tw.row("SYMBOL\tBUY (LONG)\tSELL (SHORT)\tBUY ASK\tSELL BID\tSPREAD\tFEES\tNET SPREAD\tQUOTE AGE")
+	tw.row("SYMBOL\tBUY (LONG)\tSELL (SHORT)\tBUY ASK\tSELL BID\tSPREAD\tFEES\tNET SPREAD\tTOP $\tQUOTE AGE")
 	for _, r := range rows {
 		s := r.arb.Spread
 		age, ok := r.oldestQuoteAge(now)
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID),
-			dec(s.BuyAsk), dec(s.SellBid), pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct), ageText(age, ok))
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID),
+			dec(s.BuyAsk), dec(s.SellBid), pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct), topText(s.EntryTopUSD), ageText(age, ok))
 	}
 	tw.flush()
 }

@@ -36,7 +36,7 @@ For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
 | Area | Requirement |
 |---|---|
 | markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; amount step > 0; taker fee > 0 and maker fee non-zero (a negative maker fee is a rebate, which Gate publishes; zero is indistinguishable from missing) |
-| tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run. `change_24h` (percent over a rolling 24 h) is served in at least one reading and every served value is within ±50 |
+| tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run. `change_24h` (percent over a rolling 24 h) is served in at least one reading and every served value is within ±50. Every reading has a positive `bid_qty` and `ask_qty` (base units), each worth $1 to $50M at its price, which a size in contracts served as base units is not |
 | funding | `interval_hours` known (never guessed), next funding time known, after the time the rate was fetched and within one interval of it, fetched under `-max-funding-age` ago, rate within ±5 % |
 | history | The venue's funding settlements of the last 7 days, read through its adapter (see below): present, of this venue and symbol, at whole seconds inside the window, oldest first and one per time, rate within ±5 %, and no more than 8 h 15 min apart from the start of the window to its end. On Binance, which also serves every contract in one call, that call over a day must be in order and give the same settlements for each required symbol |
 | history stored | What `market-data-collector` stored in Redis for each required symbol: a coverage of at least the last 7 days with no failed read, settlements that pass the same rules as the history above, and every settlement the e2e's own call returned (the same second live, within 2 min in replay, where each process moves the recording to its own start). `GET /v1/health` must report the venue; in replay every contract must be complete |
@@ -190,8 +190,8 @@ its lines does not. That test needs `bash`.
 Doctored recordings that must fail (`internal/e2epublic/support_test.go`):
 stale feed, zero bid, missing BTC, missing exchange timestamp, unknown funding
 interval, missing contract size, missing amount step, missing and mixed-unit
-`change_24h`, and a funding history with no paid rate, with a hole in it, or
-empty. Each must fail for its own reason, on **every venue that has a
+`change_24h`, a size at the touch removed or scaled up, and a funding history
+with no paid rate, with a hole in it, or empty. Each must fail for its own reason, on **every venue that has a
 recording**: the tests find them under
 `internal/exchanges/*/testdata/fixtures`, so a venue is covered the day its
 recording is committed. They also run on one synthetic two-stream recording,

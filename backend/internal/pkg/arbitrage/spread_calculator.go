@@ -140,6 +140,7 @@ func (c *SpreadCalculator) computeSpreadPair(
 	var buyVolume, sellVolume decimal.Decimal
 	var buyData, sellData *exchangeData
 	var buyQuote, sellQuote domain.QuoteTimes
+	var buyTicker, sellTicker domain.Ticker
 
 	if spreadAB.GreaterThanOrEqual(spreadBA) {
 		buyExID, sellExID = exA, exB
@@ -147,12 +148,14 @@ func (c *SpreadCalculator) computeSpreadPair(
 		buyVolume, sellVolume = tA.Volume24h, tB.Volume24h
 		buyData, sellData = dataA, dataB
 		buyQuote, sellQuote = domain.QuoteTimesOf(tA), domain.QuoteTimesOf(tB)
+		buyTicker, sellTicker = tA, tB
 	} else {
 		buyExID, sellExID = exB, exA
 		buyAsk, sellBid = tB.Ask, tA.Bid
 		buyVolume, sellVolume = tB.Volume24h, tA.Volume24h
 		buyData, sellData = dataB, dataA
 		buyQuote, sellQuote = domain.QuoteTimesOf(tB), domain.QuoteTimesOf(tA)
+		buyTicker, sellTicker = tB, tA
 	}
 
 	spreadAbs := sellBid.Sub(buyAsk)
@@ -179,6 +182,9 @@ func (c *SpreadCalculator) computeSpreadPair(
 
 	netSpreadPct := spreadPct.Sub(roundTripFeesPct)
 
+	// The buy exchange is the long leg.
+	entryTop, exitTop := topOfBook(buyTicker, sellTicker)
+
 	return &domain.Arbitrage{
 		Type:      domain.ArbitrageTypeSpread,
 		Symbol:    symbol,
@@ -194,6 +200,8 @@ func (c *SpreadCalculator) computeSpreadPair(
 			MidPrice:       midPrice,
 			SpreadPct:      spreadPct,
 			SpreadAbs:      spreadAbs,
+			EntryTopUSD:    entryTop,
+			ExitTopUSD:     exitTop,
 			BuyVolume24h:   buyVolume,
 			SellVolume24h:  sellVolume,
 			Fees: domain.SpreadArbitrageFees{

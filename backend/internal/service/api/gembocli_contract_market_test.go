@@ -99,6 +99,7 @@ func TestGemboCLIMarketDataAgainstTheRealRoutes(t *testing.T) {
 			ExchangeID: exchange, Symbol: sizedBTC, Price: dec(ask), Bid: dec(bid), Ask: dec(ask),
 			High24h: dec("62000"), Low24h: dec("59000"), Volume24h: dec("1234.5"),
 			Change24h:  decimal.NewNullDecimal(dec("1.5")),
+			BidQty:     decimal.NewNullDecimal(dec("6.6055")),
 			SourceTime: now.Add(-age), QuoteReceivedAt: now.Add(-age),
 		}
 	}
@@ -147,6 +148,9 @@ func TestGemboCLIMarketDataAgainstTheRealRoutes(t *testing.T) {
 	t.Run("tickers, with the API's judgement of each quote", func(t *testing.T) {
 		cli("tickers").want(t, 0, "EXCHANGE", "bybit", "okx", "61000.1", "61020.4", "STALE")
 		cli("tickers", "bybit").want(t, 0, "24H CHANGE", "+1.5%", "ok")
+		// The size the API serves at a price is shown beside it, and nothing
+		// where there is none.
+		cli("tickers", "bybit", sizedBTC).want(t, 0, "bid         61000.1, size 6.6055\n", "ask         61000.5\n")
 		r := cli("tickers", "bybit", sizedBTC)
 		r.want(t, 0, "bid         61000.1", "ask         61000.5", "old, ok", "change +1.5%")
 		if strings.Contains(r.stdout, "STALE") {

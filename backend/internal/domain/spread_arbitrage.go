@@ -29,6 +29,13 @@ type SpreadArbitrage struct {
 	SpreadPct decimal.Decimal `json:"spread_pct"` // (sell_bid - buy_ask) / mid_price * 100
 	SpreadAbs decimal.Decimal `json:"spread_abs"` // sell_bid - buy_ask
 
+	// What can be traded on both legs at the touch, in USD, as for a funding
+	// opportunity (FundingArbitrage.EntryTopUSD): going in buys at BuyAsk and
+	// sells at SellBid, coming out sells at the buy exchange's bid and buys at
+	// the sell exchange's ask. Null when a size it needs is unknown.
+	EntryTopUSD decimal.NullDecimal `json:"entry_top_usd"`
+	ExitTopUSD  decimal.NullDecimal `json:"exit_top_usd"`
+
 	BuyVolume24h  decimal.Decimal `json:"buy_volume_24h"`
 	SellVolume24h decimal.Decimal `json:"sell_volume_24h"`
 

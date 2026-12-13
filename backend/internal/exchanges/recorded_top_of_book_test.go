@@ -1,0 +1,131 @@
+package exchanges
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"testing"
+
+	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
+	"github.com/zeroclap/gembo/internal/exchanges/replay"
+)
+
+// The sizes served at the best bid and ask must be the venue's own contracts, as
+// its recorded reply states them, times the base asset one contract holds, as
+// its recorded market states it (issue #174), with no CCXT in between. The live
+// counterpart is each venue's ticker integration test.
+
+// statedContractSize reads the base asset one contract holds from a venue's raw
+// market reply. A linear Bybit or Binance contract is one unit of the base asset
+// and states no multiplier.
+var statedContractSize = map[string]func(info map[string]any) (decimal.Decimal, error){
+	"binance": func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
+	"bybit":   func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
+	"gate": func(info map[string]any) (decimal.Decimal, error) {
+		return rawPositive(info, "quanto_multiplier")
+	},
+	"okx": func(info map[string]any) (decimal.Decimal, error) {
+		value, err := rawPositive(info, "ctVal")
+		if err != nil {
+			return value, err
+		}
+		multiplier, err := rawPositive(info, "ctMult")
+		return value.Mul(multiplier), err
+	},
+}
+
+// statedSizes are each venue's own fields of the sizes at the best bid and ask,
+// and the file of its recording that holds them.
+var statedSizes = map[string]struct {
+	bid, ask  string
+	separated bool // in bids_asks.json rather than tickers.json
+}{
+	"binance": {bid: "B", ask: "A", separated: true},
+	"bybit":   {bid: "bid1Size", ask: "ask1Size"},
+	"gate":    {bid: "B", ask: "A", separated: true},
+	"okx":     {bid: "bidSz", ask: "askSz"},
+}
+
+func TestRecordedTopOfBookSizesAreInBaseUnits(t *testing.T) {
+	for venue, fields := range statedSizes {
+		t.Run(venue, func(t *testing.T) {
+			dir := filepath.Join(venue, "testdata", "fixtures")
+			fx, err := replay.LoadFixtures(dir)
+			if err != nil {
+				t.Fatalf("load recording: %v", err)
+			}
+			quotes := fx.Tickers
+			if fields.separated {
+				quotes = fx.BidsAsks
+			}
+			if len(quotes) == 0 {
+				t.Fatal("recording has no quotes")
+			}
+			served := replayedTickers(t, venue, dir, quotes)
+			for symbol, raw := range quotes {
+				got := served[symbol]
+				info, ok := raw.Info.(map[string]any)
+				if !ok {
+					t.Fatalf("%s: recorded quote has no info", symbol)
+				}
+				marketInfo, ok := fx.Markets[symbol].Info.(map[string]any)
+				if !ok {
+					t.Fatalf("%s: recorded market has no info", symbol)
+				}
+				contractSize, err := statedContractSize[venue](marketInfo)
+				if err != nil {
+					t.Fatalf("%s: %v", symbol, err)
+				}
+				for _, side := range []struct {
+					name, field string
+					qty         decimal.NullDecimal
+				}{{"bid_qty", fields.bid, got.BidQty}, {"ask_qty", fields.ask, got.AskQty}} {
+					contracts, err := decimal.NewFromString(fmt.Sprint(info[side.field]))
+					if err != nil {
+						t.Fatalf("%s: raw %q is %v: %v", symbol, side.field, info[side.field], err)
+					}
+					if want := contracts.Mul(contractSize); !side.qty.Valid || !side.qty.Decimal.Equal(want) {
+						t.Errorf("%s: %s = %v, the venue states %s contracts of %s, %s", symbol, side.name, side.qty, contracts, contractSize, want)
+					}
+				}
+				if err := venuetest.CheckTopOfBookValue(got); err != nil {
+					t.Error(err)
+				}
+				if err := venuetest.CheckTopOfBookSizes(venue, raw, got, contractSize); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}
+
+// replayedTickers is one ticker per symbol of want, as replay serves it.
+func replayedTickers(t *testing.T, venue, dir string, want map[string]ccxt.Ticker) map[string]domain.Ticker {
+	t.Helper()
+	c, err := replay.New(slog.New(slog.NewTextHandler(io.Discard, nil)), venue, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	symbols := make([]string, 0, len(want))
+	for symbol := range want {
+		symbols = append(symbols, symbol)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := c.Tickers(ctx, symbols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(map[string]domain.Ticker, len(symbols))
+	for len(served) < len(symbols) {
+		tk := <-ch
+		served[tk.Symbol] = tk
+	}
+	return served
+}

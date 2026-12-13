@@ -8,9 +8,10 @@ import (
 // in-memory state and returns the merged result. Fields from WatchTickers
 // (Price, High24h, Low24h, Volume24h, Change24h) always overwrite state.
 // Bid/Ask are only overwritten if the update carries non-zero values, preserving
-// values previously received from WatchBidsAsks. SourceTime and QuoteReceivedAt
-// always describe the bid/ask currently held, so they only change together with
-// Bid/Ask; ReceivedAt and UpdatedAt advance on every update.
+// values previously received from WatchBidsAsks. BidQty, AskQty, SourceTime and
+// QuoteReceivedAt always describe the bid/ask currently held, so they only
+// change together with Bid/Ask; ReceivedAt and UpdatedAt advance on every
+// update.
 func ApplyTickerUpdate(state map[string]*domain.Ticker, t domain.Ticker) *domain.Ticker {
 	existing, ok := state[t.Symbol]
 	if !ok {
@@ -30,11 +31,13 @@ func ApplyTickerUpdate(state map[string]*domain.Ticker, t domain.Ticker) *domain
 	// Only overwrite bid/ask if WatchTickers actually provided them (non-zero).
 	if !t.Bid.IsZero() {
 		existing.Bid = t.Bid
+		existing.BidQty = t.BidQty
 		existing.SourceTime = t.SourceTime
 		existing.QuoteReceivedAt = t.QuoteReceivedAt
 	}
 	if !t.Ask.IsZero() {
 		existing.Ask = t.Ask
+		existing.AskQty = t.AskQty
 		existing.SourceTime = t.SourceTime
 		existing.QuoteReceivedAt = t.QuoteReceivedAt
 	}
@@ -43,9 +46,9 @@ func ApplyTickerUpdate(state map[string]*domain.Ticker, t domain.Ticker) *domain
 }
 
 // ApplyBidAskUpdate merges a bid/ask update (from WatchBidsAsks) into the
-// in-memory state and returns the merged result. Only Bid, Ask, SourceTime,
-// QuoteReceivedAt, ReceivedAt, and UpdatedAt are overwritten; all other fields
-// are preserved from previous WatchTickers data.
+// in-memory state and returns the merged result. Only Bid, Ask, BidQty, AskQty,
+// SourceTime, QuoteReceivedAt, ReceivedAt, and UpdatedAt are overwritten; all
+// other fields are preserved from previous WatchTickers data.
 func ApplyBidAskUpdate(state map[string]*domain.Ticker, t domain.Ticker) *domain.Ticker {
 	existing, ok := state[t.Symbol]
 	if !ok {
@@ -56,6 +59,8 @@ func ApplyBidAskUpdate(state map[string]*domain.Ticker, t domain.Ticker) *domain
 
 	existing.Bid = t.Bid
 	existing.Ask = t.Ask
+	existing.BidQty = t.BidQty
+	existing.AskQty = t.AskQty
 	existing.UpdatedAt = t.UpdatedAt
 	existing.ReceivedAt = t.ReceivedAt
 	existing.SourceTime = t.SourceTime

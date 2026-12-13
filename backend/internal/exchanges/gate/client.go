@@ -247,7 +247,7 @@ func (c *Client) mergeTickerStreams(
 			}
 			now := time.Now().UTC()
 			for _, t := range tickers.Tickers {
-				dt := mapBidAsk(t, now)
+				dt := mapBidAsk(t, now, c.markets.ContractSize(ccxtutil.DerefString(t.Symbol)))
 				if dt.Symbol == "" {
 					continue
 				}

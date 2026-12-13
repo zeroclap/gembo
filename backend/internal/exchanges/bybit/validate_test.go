@@ -290,7 +290,7 @@ func TestValidateTicker(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			raw := tt.mutate(baseValidTicker())
-			mapped := mapTicker(raw, time.Now().UTC())
+			mapped := mapTicker(raw, time.Now().UTC(), decimal.NewFromInt(1))
 			assertErrContains(t, validateTicker(raw, mapped), tt.wantErr)
 		})
 	}

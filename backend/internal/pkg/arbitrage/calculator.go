@@ -218,6 +218,8 @@ func (c *Calculator) computePair(
 	longLeg := buildLeg(longEx, longFR, longTicker, longRate8h, longFees, longMarket)
 	shortLeg := buildLeg(shortEx, shortFR, shortTicker, shortRate8h, shortFees, shortMarket)
 
+	entryTop, exitTop := topOfBook(longTicker, shortTicker)
+
 	// Next payment info: which leg pays next?
 	nextPayment := computeNextPayment(longLeg, shortLeg, now)
 
@@ -246,6 +248,9 @@ func (c *Calculator) computePair(
 			NetRate8h:  netRate8h,
 			APR:        apr,
 			OpenSpread: openSpread,
+
+			EntryTopUSD: entryTop,
+			ExitTopUSD:  exitTop,
 			Fees: domain.ArbitrageFees{
 				OpenFeesPct:      openFeesPct,
 				CloseFeesPct:     closeFeesPct,

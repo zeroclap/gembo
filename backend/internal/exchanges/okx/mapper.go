@@ -4,6 +4,7 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
@@ -14,9 +15,12 @@ func mapMarket(m ccxt.MarketInterface, updatedAt time.Time) domain.Market {
 	return ccxtutil.MapMarket(m, exchangeID, updatedAt)
 }
 
-// mapTicker converts a CCXT Ticker to a domain.Ticker.
-func mapTicker(t ccxt.Ticker, updatedAt time.Time) domain.Ticker {
-	return ccxtutil.MapTicker(t, exchangeID, updatedAt)
+// mapTicker converts a CCXT Ticker, which holds the whole top of book, to a
+// domain.Ticker. contractSize is the market's, zero when it is not known.
+func mapTicker(t ccxt.Ticker, updatedAt time.Time, contractSize decimal.Decimal) domain.Ticker {
+	dt := ccxtutil.MapTicker(t, exchangeID, updatedAt)
+	ccxtutil.SetTopOfBook(&dt, t, contractSize)
+	return dt
 }
 
 // mapFundingRate converts a CCXT FundingRate to a domain.FundingRate.
