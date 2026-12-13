@@ -136,10 +136,10 @@ func renderPaid(out *bytes.Buffer, f *FundingArbitrage, r FundingRange24h) {
 	}
 	switch {
 	case r.MinRate8h.Valid && r.MaxRate8h.Valid && r.MeanRate8h.Valid:
-		// A mean has the digits of a division, so the three are rounded.
-		percent := func(d decimal.NullDecimal) string { return pct(d.Decimal.Mul(decimal.NewFromInt(100))) }
+		// A mean has the digits of a division, so all four are rounded.
+		percent := func(d decimal.Decimal) string { return pct(d.Mul(decimal.NewFromInt(100))) }
 		fmt.Fprintf(out, "  paid per 8h  %s to %s, mean %s, over the last 24h; net rate now %s\n",
-			percent(r.MinRate8h), percent(r.MaxRate8h), percent(r.MeanRate8h), fractionPct(r.CurrentRate8h))
+			percent(r.MinRate8h.Decimal), percent(r.MaxRate8h.Decimal), percent(r.MeanRate8h.Decimal), percent(r.CurrentRate8h))
 	case len(r.Missing) > 0:
 		fmt.Fprintf(out, "  paid per 8h  %s: %s\n", noValue, missingText(r.Missing))
 	default:

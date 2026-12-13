@@ -491,6 +491,10 @@ here and apply to `-json` too.
   `-sort paid7d` puts the most paid over 7 days first and such rows last;
   `-sort apr`, the default, is the API's order. The sort comes before `-limit`.
   Neither changes what the API ranks or recommends.
+- **A pair whose two rates are equal now has an APR of `0%`**, and its long leg
+  is only the exchange first in the alphabet, so the sign of what it paid says
+  nothing about which way to open it. Add `-min-apr 0.01` to leave such pairs out
+  of a list sorted or filtered on what was paid.
 - **Net APR is not what a short hold earns.** It is the APR less one round trip
   of taker fees taken once for the whole year. A position held for a day pays all
   of those fees against one day of funding.
