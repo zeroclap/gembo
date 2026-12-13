@@ -31,7 +31,7 @@ var recordingPending = map[string]string{}
 var twoStreamVenues = map[string]bool{"binance": true, "gate": true}
 
 func requiredFixtureFiles(venue string) []string {
-	files := []string{"markets.json", "tickers.json", "funding_rates.json"}
+	files := []string{"markets.json", "tickers.json", "funding_rates.json", "order_book.json"}
 	if twoStreamVenues[venue] {
 		files = append(files, "bids_asks.json")
 	}

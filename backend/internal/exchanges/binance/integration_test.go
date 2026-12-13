@@ -10,12 +10,13 @@
 //	go test -tags integration -count=1 -v ./internal/exchanges/binance/...
 //
 // There is one test per CCXT call the adapter makes (FetchMarkets,
-// FetchFundingRates, FetchFundingIntervals, WatchTickers, WatchBidsAsks), each
-// asserting the raw CCXT response and its mapping to the domain model, plus one
-// on the funding rows as the adapter emits them, one on the book cache the
-// adapter reads and one on its merged Tickers stream. The raw responses are recorded under testdata/fixtures/ for the
-// replay e2e (issue #7) only when the whole run passes and observed every file;
-// a failing run, or one narrowed with -run, records nothing.
+// FetchFundingRates, FetchFundingIntervals, FetchOrderBook, WatchTickers,
+// WatchBidsAsks), each asserting the raw CCXT response and its mapping to the
+// domain model, plus one on the funding rows as the adapter emits them, one on
+// the book cache the adapter reads and one on its merged Tickers stream. The
+// raw responses are recorded under testdata/fixtures/ for the replay e2e
+// (issue #7) only when the whole run passes and observed every file; a failing
+// run, or one narrowed with -run, records nothing.
 package binance
 
 import (
@@ -32,6 +33,7 @@ import (
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
 )
@@ -49,7 +51,7 @@ var integrationNativeIDs = map[string]string{
 
 // recording is this venue's replay fixtures. TestMain writes it only if the
 // whole run passes and observed every file.
-var recording = venuetest.NewRecorder("markets.json", "tickers.json", "bids_asks.json", "funding_rates.json", "funding_history.json")
+var recording = venuetest.NewRecorder("markets.json", "tickers.json", "bids_asks.json", "funding_rates.json", "funding_history.json", "order_book.json")
 
 func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
 
@@ -411,33 +413,40 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 }
 
-// TestIntegrationFetchOrderBook asserts the order book call the private e2e sizes
-// its markets by (issue #74): both sides hold levels, best price first, and the
-// best bid is below the best ask.
+// TestIntegrationFetchOrderBook asserts the order book call depth at size is
+// worked out from (issues #74, #175): both sides hold levels, best price first,
+// the best bid is below the best ask, and the book carries the venue's time,
+// which is recent.
 func TestIntegrationFetchOrderBook(t *testing.T) {
 	c := newIntegrationClient(t)
 
+	fixture := make(map[string]ccxt.OrderBook, len(venuetest.Symbols))
 	for _, symbol := range venuetest.Symbols {
-		// As many levels as the private e2e asks for, which is not a number
+		raw, err := c.api.FetchOrderBook(symbol, ccxt.WithFetchOrderBookLimit(venuetest.BookLevels))
+		if err != nil {
+			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
+		}
+		now := time.Now().UTC()
+		if err := venuetest.ValidateOrderBook(base.MapOrderBook(raw, symbol, now), symbol, now); err != nil {
+			t.Error(err)
+		}
+		fixture[symbol] = raw
+
+		// The adapter's own call, at as many levels as the private e2e asks
+		// for, which is not a number
 		// Binance's endpoint takes.
 		ob, err := c.FetchOrderBook(context.Background(), symbol, 200)
 		if err != nil {
 			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
 		}
+		if err := venuetest.ValidateOrderBook(ob, symbol, time.Now().UTC()); err != nil {
+			t.Error(err)
+		}
 		if len(ob.Bids) > 200 || len(ob.Asks) > 200 {
 			t.Errorf("order book %s has %d bids and %d asks, want at most the 200 asked for", symbol, len(ob.Bids), len(ob.Asks))
 		}
-		if err := ob.Validate(); err != nil {
-			t.Errorf("order book %s: %v", symbol, err)
-		}
-		if ob.Symbol != symbol {
-			t.Errorf("order book symbol = %q, want %q", ob.Symbol, symbol)
-		}
-		// A liquid market has more than the top of the book to sum depth over.
-		if len(ob.Bids) < 5 || len(ob.Asks) < 5 {
-			t.Errorf("order book %s has %d bids and %d asks, want at least 5 of each", symbol, len(ob.Bids), len(ob.Asks))
-		}
 	}
+	recording.Add(t, "order_book.json", fixture)
 }
 
 // runStarted ends the history window the recording holds, so that nothing in it

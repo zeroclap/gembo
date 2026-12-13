@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
 	"time"
@@ -46,6 +48,8 @@ func main() {
 		withPrivate   bool
 		printEgress   bool
 		egressURL     string
+		withDepth     bool
+		depthOpts     depthOptions
 	)
 
 	flag.StringVar(&cfgPath, "config", os.Getenv("CONFIG_PATH"), "path to config file")
@@ -59,7 +63,19 @@ func main() {
 	flag.BoolVar(&withPrivate, "private", false, "run authenticated checks (balances/positions)")
 	flag.BoolVar(&printEgress, "print-egress", false, "print the public-IP egress country and fail if it is US (non-US CI egress, issue #4)")
 	flag.StringVar(&egressURL, "egress-url", "https://ifconfig.co/country-iso", "URL returning the 2-letter egress country code as plain text")
+	flag.BoolVar(&withDepth, "depth", false, "instead of the checks: read order books of -symbols and print their depth, impact and latency (public, no keys)")
+	flag.IntVar(&depthOpts.top, "depth-top", 0, "with -depth, or alone: also read both legs of the top N pairs of a running API's opportunities; needs -api and -email, and the password on stdin")
+	flag.StringVar(&depthOpts.list, "depth-list", "funding", "with -depth-top: the opportunity list, funding or spread")
+	flag.StringVar(&depthOpts.api, "api", "", "with -depth-top: the API's address, such as http://localhost:8080")
+	flag.StringVar(&depthOpts.email, "email", "", "with -depth-top: who signs in to the API")
+	flag.IntVar(&depthOpts.levels, "depth-levels", 50, "with -depth: levels asked for on each side")
+	flag.IntVar(&depthOpts.reads, "depth-reads", 5, "with -depth: timed reads of each book")
 	flag.Parse()
+	withDepth = withDepth || depthOpts.top > 0
+	if withDepth && (withWS || withPrivate) {
+		fmt.Fprintln(os.Stderr, "-depth reads public order books only: it does not go with -ws or -private")
+		os.Exit(1)
+	}
 
 	if printEgress {
 		country, err := fetchEgressCountry(context.Background(), egressURL, timeout)
@@ -106,6 +122,22 @@ func main() {
 		fundingSymbols = symbols
 	}
 
+	if withDepth {
+		// With -depth-top and no -symbols, only the pairs are read: the default
+		// symbol is for the checks.
+		if depthOpts.top == 0 || flagWasSet(flag.CommandLine, "symbols") {
+			depthOpts.symbols = symbols
+		}
+		depthOpts.venues = wantedExchanges
+		depthOpts.timeout = timeout
+		depthOpts.quality = cfg.QuoteQuality.ToDomain()
+		if err := runDepthMode(depthOpts, cfg.Exchanges, logger); err != nil {
+			fmt.Fprintf(os.Stderr, "depth: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	byID := make(map[string]config.ExchangeCfg, len(cfg.Exchanges))
 	for _, ex := range cfg.Exchanges {
 		byID[ex.ID] = ex
@@ -133,6 +165,19 @@ func main() {
 	if failed {
 		os.Exit(1)
 	}
+}
+
+// runDepthMode runs the depth mode on the terminal's streams. The password is
+// read from stdin only when it is a pipe or a file: a terminal would show it.
+func runDepthMode(o depthOptions, exchanges []config.ExchangeCfg, logger *slog.Logger) error {
+	if o.top > 0 {
+		if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice != 0 {
+			return errors.New("-depth-top reads the password from stdin: pipe it in, see cmd/exchange-probe/README.md")
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return runDepth(ctx, os.Stdout, o, exchanges, logger, os.Stdin)
 }
 
 func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, withPrivate bool) (base.Exchange, error) {
