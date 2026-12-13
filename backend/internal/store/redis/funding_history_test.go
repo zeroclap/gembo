@@ -341,3 +341,62 @@ func TestFundingHistoryStatusExpiresAndAFlushDeletesAll(t *testing.T) {
 		t.Errorf("a flush left %q", left)
 	}
 }
+
+// The worker and the API read whole contracts, coverage and settlements
+// together (issue #170).
+func TestFundingHistoriesAreWhatWasStored(t *testing.T) {
+	s := New(testRedis(t))
+	ctx := context.Background()
+
+	if got, err := s.FundingHistorySymbols(ctx, "bybit"); err != nil || len(got) != 0 {
+		t.Fatalf("symbols of an empty store = %v, %v", got, err)
+	}
+
+	// More symbols than one transaction reads, one with a settlement, one that
+	// only ever failed, and one that was never written.
+	week := historyNow.Add(-168 * time.Hour)
+	var symbols []string
+	for i := range historyBatch + 1 {
+		span := historySpan(week, historyNow, 8, "0.0001", 0, "-0.0002")
+		span.Symbol = fmt.Sprintf("C%03d/USDT:USDT", i)
+		if err := s.SetFundingHistory(ctx, span); err != nil {
+			t.Fatal(err)
+		}
+		symbols = append(symbols, span.Symbol)
+	}
+	const failed, never = "FAILED/USDT:USDT", "NEVER/USDT:USDT"
+	if err := s.SetFundingHistoryError(ctx, "bybit", []string{failed}, "boom", historyNow); err != nil {
+		t.Fatal(err)
+	}
+
+	listed, err := s.FundingHistorySymbols(ctx, "bybit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := append(slices.Clone(symbols), failed); !slices.Equal(listed, want) {
+		t.Errorf("symbols = %d, from %v to %v; want %d", len(listed), listed[:1], listed[len(listed)-1:], len(want))
+	}
+	if other, err := s.FundingHistorySymbols(ctx, "okx"); err != nil || len(other) != 0 {
+		t.Errorf("symbols of another exchange = %v, %v", other, err)
+	}
+
+	got, err := s.FundingHistories(ctx, "bybit", append(slices.Clone(listed), never))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(listed) {
+		t.Fatalf("%d histories, want %d", len(got), len(listed))
+	}
+	last := got[symbols[len(symbols)-1]]
+	if !last.Coverage.From.Equal(week) || !last.Coverage.Through.Equal(historyNow) || len(last.Settlements) != 2 {
+		t.Fatalf("history = %+v", last)
+	}
+	first, second := last.Settlements[0], last.Settlements[1]
+	if !first.SettledAt.Equal(historyNow.Add(-8*time.Hour)) || first.Rate.String() != "0.0001" || second.Rate.String() != "-0.0002" ||
+		second.Symbol != symbols[len(symbols)-1] || second.ExchangeID != "bybit" {
+		t.Errorf("settlements = %+v", last.Settlements)
+	}
+	if h := got[failed]; h.Coverage.LastError != "boom" || !h.Coverage.Through.IsZero() || len(h.Settlements) != 0 {
+		t.Errorf("the failed one = %+v", h)
+	}
+}

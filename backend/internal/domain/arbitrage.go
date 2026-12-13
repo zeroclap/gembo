@@ -69,6 +69,10 @@ type FundingArbitrage struct {
 	NextPayment NextPaymentInfo `json:"next_payment"`
 	FullLoop    FullLoopInfo    `json:"full_loop"`
 
+	// History is what the pair has actually paid (issue #170). Ranking and
+	// Recommended do not look at it.
+	History *FundingPaid `json:"history,omitempty"`
+
 	// Recommendation flag — set by the recommendation engine at query time.
 	Recommended bool `json:"recommended"`
 }
@@ -170,9 +174,9 @@ type SimulationResult struct {
 	// Spread context — always present regardless of strategy.
 	OpenSpreadPct decimal.Decimal `json:"open_spread_pct"` // current spread % at entry
 
-	// 24h market context (mocked until historical data source is available).
+	// 24h market context. The spread's is mocked: there is no price history.
 	SpreadRange24h  SpreadRange24h  `json:"spread_range_24h"`  // spread volatility over 24h
-	FundingRange24h FundingRange24h `json:"funding_range_24h"` // funding rate volatility over 24h
+	FundingRange24h FundingRange24h `json:"funding_range_24h"` // what the pair paid per 8h over 24h
 
 	// Timing for countdowns.
 	NextFundingAt    *time.Time `json:"next_funding_at,omitempty"` // when the next funding payment occurs
@@ -194,12 +198,16 @@ type SpreadRange24h struct {
 	Current decimal.Decimal `json:"current"` // current spread %
 }
 
-// FundingRange24h captures net funding rate volatility over the last 24 hours.
+// FundingRange24h is what a pair paid, net, in each of the latest three whole
+// 8-hour UTC buckets, as fractions, beside the net rate it has now (issue #170;
+// internal/pkg/fundinghistory). The three are null when the stored history does
+// not cover those buckets, and Missing says why.
 type FundingRange24h struct {
-	MinRate8h     decimal.Decimal `json:"min_rate_8h"`     // worst 8h net rate in 24h
-	MaxRate8h     decimal.Decimal `json:"max_rate_8h"`     // best 8h net rate in 24h
-	MeanRate8h    decimal.Decimal `json:"mean_rate_8h"`    // average 8h net rate in 24h
-	CurrentRate8h decimal.Decimal `json:"current_rate_8h"` // current 8h net rate
+	MinRate8h     decimal.NullDecimal `json:"min_rate_8h"`     // the worst bucket
+	MaxRate8h     decimal.NullDecimal `json:"max_rate_8h"`     // the best bucket
+	MeanRate8h    decimal.NullDecimal `json:"mean_rate_8h"`    // the average bucket
+	CurrentRate8h decimal.Decimal     `json:"current_rate_8h"` // current 8h net rate
+	Missing       []FundingMissing    `json:"missing"`         // empty when the three are set
 }
 
 // LoopSimulation represents a complete funding schedule with open/close fee bookends.

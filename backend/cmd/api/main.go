@@ -65,7 +65,7 @@ func main() {
 	// Logout ends a token by writing its id here, so the api refuses every token
 	// until this is set (issue #112).
 	handlerOpts = append(handlerOpts, serviceapi.WithTokenDenylist(st))
-	handlerOpts = append(handlerOpts, serviceapi.WithFundingHistoryStatus(st))
+	handlerOpts = append(handlerOpts, serviceapi.WithFundingHistoryStatus(st), serviceapi.WithFundingHistory(st))
 
 	if cfg.Database.URL != "" {
 		ctx := context.Background()

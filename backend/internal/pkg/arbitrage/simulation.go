@@ -73,7 +73,8 @@ func resolvePositionSize(arb domain.FundingArbitrage, req domain.SimulationReque
 
 // Simulate computes the P&L simulation for a given arbitrage opportunity
 // and position sizing parameters. This is a pure function — it does not
-// touch the store.
+// touch the store, so it leaves FundingRange24h, which comes from the stored
+// funding history, to the caller.
 func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now time.Time) domain.SimulationResult {
 	baseQty, contracts, actualSize := resolvePositionSize(arb, req)
 
@@ -186,9 +187,8 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 	// Spread context.
 	currentSpreadPct := arb.OpenSpread
 
-	// Mock 24h ranges with ±15% variance for spread, ±20% for funding.
+	// Mock 24h spread range with ±15% variance.
 	spreadRange24h := mockSpreadRange24h(currentSpreadPct)
-	fundingRange24h := mockFundingRange24h(netRate8h)
 
 	// Timing for countdowns.
 	var nextFundingAt *time.Time
@@ -216,7 +216,6 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 		PnlHold:            pnlHold,
 		OpenSpreadPct:      currentSpreadPct,
 		SpreadRange24h:     spreadRange24h,
-		FundingRange24h:    fundingRange24h,
 		NextFundingAt:      nextFundingAt,
 		LcmDurationHours:   lcmDurationHours,
 		CleanLoop:          cleanLoop,
@@ -612,7 +611,7 @@ func computeNextPaymentPct(arb domain.FundingArbitrage) decimal.Decimal {
 }
 
 // ---------------------------------------------------------------------------
-// 24h range mocks — to be replaced with real historical data source.
+// 24h spread range mock: a real one needs price history.
 // ---------------------------------------------------------------------------
 
 // mockSpreadRange24h produces a mocked 24h spread range with ±15% variance
@@ -624,17 +623,5 @@ func mockSpreadRange24h(current decimal.Decimal) domain.SpreadRange24h {
 		Max:     current.Add(variance),
 		Mean:    current,
 		Current: current,
-	}
-}
-
-// mockFundingRange24h produces a mocked 24h funding rate range with ±20%
-// variance around the current net 8h rate.
-func mockFundingRange24h(currentRate8h decimal.Decimal) domain.FundingRange24h {
-	variance := currentRate8h.Abs().Mul(decimal.NewFromFloat(0.20))
-	return domain.FundingRange24h{
-		MinRate8h:     currentRate8h.Sub(variance),
-		MaxRate8h:     currentRate8h.Add(variance),
-		MeanRate8h:    currentRate8h,
-		CurrentRate8h: currentRate8h,
 	}
 }

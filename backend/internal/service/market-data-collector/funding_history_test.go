@@ -345,7 +345,7 @@ func TestEveryTrackedContractIsBackfilled(t *testing.T) {
 			t.Fatalf("%d reads, want one of each of BTC, ETH and PRE: %+v", got, venue.reads)
 		}
 		for _, r := range venue.reads {
-			if r.since != r.until.Add(-7*24*time.Hour-8*time.Hour) || r.until.Sub(start) > time.Second {
+			if r.since != r.until.Add(-7*24*time.Hour-16*time.Hour) || r.until.Sub(start) > time.Second {
 				t.Errorf("%s was read from %s to %s", r.symbol, r.since, r.until)
 			}
 		}
@@ -356,9 +356,9 @@ func TestEveryTrackedContractIsBackfilled(t *testing.T) {
 		if got := store.get(eth).ListedAt; !got.Equal(young.ListedAt) {
 			t.Errorf("ETH, listed yesterday, says %v", got)
 		}
-		// 7 days and 8 hours of an 8 hour contract.
-		if got := len(store.settled(btc, start)); got != 23 {
-			t.Errorf("%d BTC settlements stored, want 23", got)
+		// 7 days and 16 hours of an 8 hour contract.
+		if got := len(store.settled(btc, start)); got != 24 {
+			t.Errorf("%d BTC settlements stored, want 24", got)
 		}
 		if got := store.counts(); got != [4]int{3, 3, 0, 0} {
 			t.Errorf("tracked, complete, pending, errors = %v", got)
@@ -747,7 +747,7 @@ func TestAHoleInTheVenuesHistoryStaysAHole(t *testing.T) {
 		after(time.Minute)
 
 		got := store.settled(btc, start)
-		if len(got) != 22 || slices.Contains(got, -16*time.Hour) {
+		if len(got) != 23 || slices.Contains(got, -16*time.Hour) {
 			t.Errorf("stored %v", got)
 		}
 	})

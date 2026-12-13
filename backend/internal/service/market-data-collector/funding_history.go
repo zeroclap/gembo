@@ -36,10 +36,11 @@ import (
 
 const (
 	// historyWindow is the rolling window kept (issue #167). historyMargin is
-	// read and kept beyond it, so that the whole window is still there some
-	// hours after a read.
+	// read and kept beyond it: what a pair paid is also counted in whole 8 h
+	// buckets (issue #170), which start up to 8 h before the window, and the
+	// window is still there some hours after a read.
 	historyWindow = 7 * 24 * time.Hour
-	historyMargin = 8 * time.Hour
+	historyMargin = 16 * time.Hour
 	historySpan   = historyWindow + historyMargin
 
 	// A settlement is asked for this long after its funding time, at random in

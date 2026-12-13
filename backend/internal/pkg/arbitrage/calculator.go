@@ -11,6 +11,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/fundinghistory"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -29,6 +30,7 @@ type Calculator struct {
 	policy   domain.QualityPolicy
 	identity IdentityRules
 	reporter identityReporter
+	history  PaidHistory // nil: opportunities say nothing of what was paid
 }
 
 // NewCalculator creates a new arbitrage calculator.
@@ -39,6 +41,7 @@ func NewCalculator(st store.Store, logger *slog.Logger, opts ...Option) *Calcula
 		logger:   logger,
 		policy:   s.policy,
 		identity: s.identity,
+		history:  s.history,
 	}
 }
 
@@ -221,6 +224,15 @@ func (c *Calculator) computePair(
 	// Full loop info.
 	fullLoop := computeFullLoop(longLeg, shortLeg)
 
+	// What the pair has paid in this direction, which the current APR does not
+	// say.
+	var history *domain.FundingPaid
+	if c.history != nil {
+		paid := c.history.Paid(symbol, longLeg, shortLeg, now)
+		paid.CurrentVsPaid7d = fundinghistory.CurrentVsPaid(apr, paid.PaidAPR7d)
+		history = &paid
+	}
+
 	// Ensure exchangeA < exchangeB alphabetically in the stored key.
 	// The Long/Short assignment is independent of key ordering.
 	return &domain.Arbitrage{
@@ -242,6 +254,7 @@ func (c *Calculator) computePair(
 			},
 			NextPayment: nextPayment,
 			FullLoop:    fullLoop,
+			History:     history,
 		},
 		UpdatedAt: now,
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/fundinghistory"
 )
 
 // simulateRequest is the JSON body for the simulate endpoint.
@@ -101,6 +103,42 @@ func (h *Handler) handleSimulateFundingArbitrage(w http.ResponseWriter, r *http.
 
 	now := time.Now().UTC()
 	result := arbitrage.Simulate(*arb.Funding, simReq, now)
+	result.FundingRange24h, err = h.fundingRange24h(r.Context(), req.Symbol, *arb.Funding, now)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
 
 	writeOK(w, result)
+}
+
+// FundingHistoryReader reads what market-data-collector stored of contracts'
+// funding history (issue #169). The Redis store implements it.
+type FundingHistoryReader interface {
+	FundingHistories(ctx context.Context, exchangeID string, symbols []string) (map[string]domain.ContractFundingHistory, error)
+}
+
+// WithFundingHistory has the funding simulation say what the pair paid over the
+// last 24 hours. Without it that is served as not yet backfilled.
+func WithFundingHistory(r FundingHistoryReader) HandlerOption {
+	return func(h *Handler) { h.paidHistory = r }
+}
+
+// fundingRange24h is what the pair paid, read as the arbitrage worker reads it
+// (issue #170). One pair is read for each request.
+func (h *Handler) fundingRange24h(
+	ctx context.Context, symbol string, pair domain.FundingArbitrage, now time.Time,
+) (domain.FundingRange24h, error) {
+	var legs [2]fundinghistory.Leg
+	for i, leg := range []domain.ArbitrageLeg{pair.Long, pair.Short} {
+		var stored map[string]domain.ContractFundingHistory
+		if h.paidHistory != nil {
+			var err error
+			if stored, err = h.paidHistory.FundingHistories(ctx, leg.ExchangeID, []string{symbol}); err != nil {
+				return domain.FundingRange24h{}, err
+			}
+		}
+		legs[i] = fundinghistory.LegOf(leg, stored[symbol])
+	}
+	return fundinghistory.Range24h(legs[0], legs[1], pair.NetRate8h, now), nil
 }
