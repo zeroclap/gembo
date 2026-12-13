@@ -520,10 +520,11 @@ store nothing: no order is sent and nothing is created, so nothing is asked.
   it can say there is one the other way round.
 - It is a projection from the rates and quotes of now. Rates change at each
   funding, and the prices you will close at are not known.
-- The 24-hour ranges the API also sends for a funding simulation
-  (`spread_range_24h`, `funding_range_24h`) are placeholders with no
-  measurement behind them, so they are not shown. `-json` prints the reply as it
-  came.
+- The API also sends two 24-hour ranges for a funding simulation, and no
+  command shows them yet. `funding_range_24h` is what the pair paid per 8 hours
+  over the last day, or null with the reason in `missing` when the stored
+  funding history does not cover it. `spread_range_24h` is a placeholder with no
+  measurement behind it. `-json` prints the reply as it came.
 
 ### Open
 

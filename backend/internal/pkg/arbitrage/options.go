@@ -1,11 +1,23 @@
 package arbitrage
 
-import "github.com/zeroclap/gembo/internal/domain"
+import (
+	"time"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
 
 // settings is what an Option configures.
 type settings struct {
 	policy   domain.QualityPolicy
 	identity IdentityRules
+	history  PaidHistory
+}
+
+// PaidHistory says what a funding pair has actually paid, long one leg and
+// short the other (issue #170). Calculator asks it for every pair of every
+// recompute, so it must answer from memory.
+type PaidHistory interface {
+	Paid(symbol string, long, short domain.ArbitrageLeg, now time.Time) domain.FundingPaid
 }
 
 // Option configures a Calculator or SpreadCalculator.
@@ -20,6 +32,12 @@ func WithQualityPolicy(p domain.QualityPolicy) Option {
 // venues' contracts for a symbol are the same instrument.
 func WithIdentityRules(r IdentityRules) Option {
 	return func(s *settings) { s.identity = r }
+}
+
+// WithFundingHistory has Calculator say what each funding pair has paid.
+// Without it, opportunities carry no history. SpreadCalculator ignores it.
+func WithFundingHistory(h PaidHistory) Option {
+	return func(s *settings) { s.history = h }
 }
 
 func applyOptions(opts []Option) settings {

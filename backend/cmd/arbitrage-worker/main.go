@@ -60,7 +60,10 @@ func main() {
 	// The calculators read and write through timings, which is how the worker
 	// measures them (internal/service/arbitrage-worker/README.md).
 	timings := arbitrageworker.NewTimings(st, latency.IntervalFromEnv())
-	calc := arbitrage.NewCalculator(timings, log, quality)
+	// What each funding pair has paid, from the history the collector stores,
+	// kept in memory beside the recompute.
+	history := arbitrageworker.NewFundingHistory(rc, st, exchangeIDs, log)
+	calc := arbitrage.NewCalculator(timings, log, quality, arbitrage.WithFundingHistory(history))
 	spreadCalc := arbitrage.NewSpreadCalculator(timings, log, quality)
 
 	w := arbitrageworker.New(rc, calc, spreadCalc, exchangeIDs, log, arbitrageworker.WithTimings(timings))
@@ -69,6 +72,7 @@ func main() {
 	defer stop()
 
 	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return history.Run(ctx) })
 	g.Go(func() error { return w.Run(ctx) })
 
 	log.Info("arbitrage-worker starting", "exchanges", exchangeIDs)

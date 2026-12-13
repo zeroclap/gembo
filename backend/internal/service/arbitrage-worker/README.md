@@ -4,6 +4,22 @@ Waits for ticker and funding updates, then recomputes every funding and spread
 opportunity (`worker.go`). The first update starts a 2 s timer; updates that
 arrive meanwhile join the same recompute.
 
+## What a pair paid
+
+Each funding opportunity carries `history`: what the pair actually paid over the
+last 24 h, 3 d and 7 d in its current direction (issue #170). The rules, among
+them when a window is incomplete and has no value, are the package doc of
+`internal/pkg/fundinghistory`. Nothing ranks or recommends on it.
+
+The recompute reads none of the history from Redis. `history.go` keeps every
+contract's settlements in memory: it loads them at start, reads one contract
+again when `market-data-collector` publishes that it changed, and reads all of
+them again every 5 minutes, for a notice that was missed and for a flush. A
+pair's result is kept until a leg's history or funding schedule changes, or the
+next quarter hour. That loading is beside the recompute loop, so it is in none of
+the stages below; working out the pairs that changed is part of
+`funding_compute`.
+
 ## Where the time goes
 
 The collector and the worker log how long their stages take (issue #33), one

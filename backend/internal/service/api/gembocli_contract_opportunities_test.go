@@ -47,8 +47,12 @@ func contractSpreadOpp(symbol, buyEx, sellEx, spread, net string, quoteAge time.
 }
 
 func TestGemboCLIOpportunitiesAgainstTheRealRoutes(t *testing.T) {
+	paid := contractFundingOpp("BTC/USDT:USDT", "bybit", "okx", "10.95", "10.74", "0.0311", 2*time.Second)
+	paid.Funding.History = &domain.FundingPaid{Window7d: domain.FundingWindow{Missing: []domain.FundingMissing{
+		{ExchangeID: "okx", Side: domain.PositionSideShort, Reason: domain.FundingGap},
+	}}}
 	st := &mockStore{arbitrages: []domain.Arbitrage{
-		contractFundingOpp("BTC/USDT:USDT", "bybit", "okx", "10.95", "10.74", "0.0311", 2*time.Second),
+		paid,
 		contractFundingOpp("ETH/USDT:USDT", "gate", "binance", "30", "29.79", "-0.01", 30*time.Second),
 		contractSpreadOpp("BTC/USDT:USDT", "bybit", "okx", "0.31", "0.1", 2*time.Second),
 		contractSpreadOpp("ETH/USDT:USDT", "gate", "binance", "0.1", "-0.11", 30*time.Second),
@@ -106,6 +110,11 @@ func TestGemboCLIOpportunitiesAgainstTheRealRoutes(t *testing.T) {
 			}
 			hasKeys(t, "fees", f["fees"], "round_trip_fees_pct", "net_apr_after_fees")
 			hasKeys(t, "next_payment", f["next_payment"], "exchange_id", "side", "payment_pct", "at", "time_until_secs")
+			// What was paid is passed through, for the row that has it.
+			if row["symbol"] == "BTC/USDT:USDT" {
+				history := hasKeys(t, "history", f["history"], "paid_apr_24h", "paid_apr_7d", "window_7d", "against_buckets_7d", "current_vs_paid_7d")
+				hasKeys(t, "window_7d", history["window_7d"], "complete", "missing")
+			}
 		}
 	})
 

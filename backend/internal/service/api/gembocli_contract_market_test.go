@@ -216,7 +216,13 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 	t.Run("funding as json is the API's result", func(t *testing.T) {
 		got := oneJSON[map[string]any](t, cli(with([]string{"-json"}, with(fundingArgs, "-size", "0.5", "-slippage", "0.1")...)...))
 		hasKeys(t, "simulation", got, "actual_position_size", "quantity", "contracts", "entry_cost", "exit_cost", "total_cost",
-			"funding_8h", "funding_hold", "hold_hours", "breakeven_hours", "next_pnl", "open_spread_pct", "clean_loop", "hold_simulation")
+			"funding_8h", "funding_hold", "hold_hours", "breakeven_hours", "next_pnl", "open_spread_pct", "clean_loop", "hold_simulation",
+			"funding_range_24h")
+		// With no stored funding history the range says so, and has no values.
+		paid := hasKeys(t, "funding_range_24h", got["funding_range_24h"], "min_rate_8h", "max_rate_8h", "mean_rate_8h", "current_rate_8h", "missing")
+		if missing, _ := paid["missing"].([]any); paid["min_rate_8h"] != nil || len(missing) != 2 {
+			t.Errorf("funding_range_24h = %v, want no values and both legs missing", paid)
+		}
 		hold := hasKeys(t, "hold_simulation", got["hold_simulation"], "duration_hours", "rows", "net_pnl_pct", "net_pnl_usd")
 		rows, _ := hold["rows"].([]any)
 		if len(rows) == 0 {

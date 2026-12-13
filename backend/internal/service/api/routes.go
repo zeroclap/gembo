@@ -35,7 +35,10 @@ type Handler struct {
 	// fundingHistory says how far the stored funding history has come; nil
 	// leaves it out of health.
 	fundingHistory FundingHistoryStatusReader
-	identity       arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
+	// paidHistory is the stored funding history, for what a pair has paid; nil
+	// reads as nothing stored.
+	paidHistory FundingHistoryReader
+	identity    arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
 }
 
 // NewHandler creates a Handler and registers all routes.
