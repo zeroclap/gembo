@@ -1,6 +1,6 @@
 module github.com/zeroclap/gembo/cli
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/shopspring/decimal v1.4.0
