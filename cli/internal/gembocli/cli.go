@@ -37,7 +37,8 @@ Commands:
   tickers               bid, ask and last price, and each quote's age (-symbol, -limit, -watch)
   funding-rates EXCHANGE
                         funding rates, mark and index price, and their age (-symbol, -limit, -watch)
-  opportunities funding funding-rate opportunities (-exchange, -symbol, -min-net-apr, -max-age, -limit, -watch)
+  opportunities funding funding-rate opportunities and what they paid (-symbol, -min-net-apr,
+                        -min-paid-apr-7d, -max-against-7d, -sort, -watch)
   opportunities spread  price-spread opportunities (-exchange, -symbol, -min-net-spread, -max-age, -limit, -watch)
   opportunities simulate funding|spread
                         what a trade of a size would make; sends nothing

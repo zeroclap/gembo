@@ -198,7 +198,7 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `markets [-symbol TEXT] [-limit N] EXCHANGE [SYMBOL]` | An exchange's contracts, or one in full: contract size, order limits, trading status and fees (`GET /v1/exchanges/{exchange}/markets`, `.../markets/{symbol}`) ([Market data](#market-data)). |
 | `tickers [-symbol TEXT] [-limit N] [-watch] [EXCHANGE [SYMBOL]]` | Bid, ask, last price and each quote's age: of every exchange, of one, or of one contract (`GET /v1/tickers`, `GET /v1/exchanges/{exchange}/tickers`, `.../tickers/{symbol}`). |
 | `funding-rates [-symbol TEXT] [-limit N] [-watch] EXCHANGE [SYMBOL]` | Funding rates with interval, next funding time, mark and index price, and each reading's age (`GET /v1/exchanges/{exchange}/funding-rates`, `.../funding-rates/{symbol}`). |
-| `opportunities funding [-watch] [flags]` | The funding-rate opportunities, highest APR first, with both legs' prices, rates, fees and quote ages, and the `positions open` command that enters each (`GET /v1/arbitrage/funding`) ([Opportunities](#opportunities)). |
+| `opportunities funding [-watch] [flags]` | The funding-rate opportunities, highest APR first, with what each pair actually paid, both legs' prices, rates, fees and quote ages, and the `positions open` command that enters each (`GET /v1/arbitrage/funding`) ([Opportunities](#opportunities)). |
 | `opportunities spread [-watch] [flags]` | The price-spread opportunities, highest net spread first (`GET /v1/arbitrage/spread`). |
 | `opportunities simulate funding -symbol S -long A -short B -size N [flags]` | What a funding position of that size would make over a hold (`POST /v1/arbitrage/funding/simulate`). Sends no order and creates nothing ([What a trade would make](#what-a-trade-would-make)). |
 | `opportunities simulate spread -symbol S -buy A -sell B -size USD -target-spread PCT` | What a spread trade would make if its spread narrowed to the target (`POST /v1/arbitrage/spread/simulate`). Sends no order and creates nothing. |
@@ -463,11 +463,12 @@ show`, `guard`, `balances`, `opportunities funding`, `opportunities spread`,
 gembo opportunities funding -recommended -min-net-apr 10 -max-age 10s -limit 5
 gembo opportunities spread -exchange okx -min-net-spread 0.1
 gembo opportunities funding -short                         # one line per row
+gembo opportunities funding -short -sort paid7d -max-against-7d 3
 ```
 
 The opportunities the arbitrage worker has computed (issue #132), as the API
-ranks them. The API takes no query for any filter, so they are applied here and
-apply to `-json` too.
+ranks them. The API takes no query for any filter or order, so they are applied
+here and apply to `-json` too.
 
 - **A row is what you compare with the venues' screens.** For funding: both
   legs' bid, ask, mark price, funding rate, interval, next funding time and taker
@@ -476,6 +477,20 @@ apply to `-json` too.
   spread: the two prices, the spread, the round-trip fees and the net spread.
   Percentages are in percent; a funding rate is shown as a percent too
   (`0.0001` is `0.01%`).
+- **What a pair actually paid is beside the APR** (issue #171). The APR is one
+  rate extrapolated over a year; `paid 24h` and `paid 7d` are what the pair paid
+  in its current direction over that time, also as a year's rate, and `against
+  7d` is how many of the 8-hour periods of the last 7 days it paid the wrong way
+  in, like `3/21`. `-short` keeps only `PAID 7D`. A time that the stored funding
+  history of either leg does not cover shows `—`, and `-json` says why, in
+  `history`. Paid is not earned: price moves and fees are not in it, and it is
+  no forecast.
+- **Filters and order on what was paid**, funding only: `-min-paid-apr-7d PCT`,
+  `-max-against-7d N` and `-complete-only` (the history covers the last 7 days).
+  A row that does not have the value is not taken as 0: it fails the filter.
+  `-sort paid7d` puts the most paid over 7 days first and such rows last;
+  `-sort apr`, the default, is the API's order. The sort comes before `-limit`.
+  Neither changes what the API ranks or recommends.
 - **Net APR is not what a short hold earns.** It is the APR less one round trip
   of taker fees taken once for the whole year. A position held for a day pays all
   of those fees against one day of funding.
@@ -520,11 +535,17 @@ store nothing: no order is sent and nothing is created, so nothing is asked.
   it can say there is one the other way round.
 - It is a projection from the rates and quotes of now. Rates change at each
   funding, and the prices you will close at are not known.
-- The API also sends two 24-hour ranges for a funding simulation, and no
-  command shows them yet. `funding_range_24h` is what the pair paid per 8 hours
-  over the last day, or null with the reason in `missing` when the stored
-  funding history does not cover it. `spread_range_24h` is a placeholder with no
-  measurement behind it. `-json` prints the reply as it came.
+- `funding` also shows what the pair actually paid: over 24 hours and 7 days,
+  as in `opportunities`, and the least, most and mean it paid per 8 hours over
+  the last day (`funding_range_24h`). What the stored funding history does not
+  cover shows `—` with the reason. It prints a `Warning` when the current APR is
+  more than 3 times what was paid over 7 days, or when the pair paid nothing or
+  the wrong way over them: the projection then assumes a rate the pair has not
+  paid recently. Without 7 days of history there is nothing to warn from.
+- `-json` prints the simulation reply as it came. What was paid over 24 hours
+  and 7 days is not in it: it is in `history` of `-json opportunities funding`.
+  The reply's `spread_range_24h` is a placeholder with no measurement behind it,
+  and no command shows it.
 
 ### Open
 

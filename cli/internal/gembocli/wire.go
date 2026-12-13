@@ -449,6 +449,55 @@ type NextPaymentInfo struct {
 	TimeUntilSecs int64           `json:"time_until_secs"`
 }
 
+// FundingMissingReason says why a leg's stored funding history does not cover a
+// window.
+type FundingMissingReason string
+
+const (
+	FundingNoHistory              FundingMissingReason = "no_history"
+	FundingListedAfterWindowStart FundingMissingReason = "listed_after_window_start"
+	FundingGap                    FundingMissingReason = "gap"
+	FundingNotYetBackfilled       FundingMissingReason = "not_yet_backfilled"
+)
+
+// FundingMissing is a leg whose history does not cover a window, and why.
+type FundingMissing struct {
+	ExchangeID string               `json:"exchange_id"`
+	Side       string               `json:"side"` // "long" or "short"
+	Reason     FundingMissingReason `json:"reason"`
+}
+
+// FundingWindow says whether the stored history of both legs covers a window.
+type FundingWindow struct {
+	Complete bool             `json:"complete"`
+	Missing  []FundingMissing `json:"missing"`
+}
+
+// FundingPaid is what a funding pair has actually paid, in its current
+// direction. A value over a window that is not complete is null. The APRs are in
+// percent. AgainstBuckets7d is how many of the Buckets7d 8-hour periods of the
+// last 7 days the pair paid the wrong way in.
+type FundingPaid struct {
+	PaidAPR24h       decimal.NullDecimal `json:"paid_apr_24h"`
+	PaidAPR7d        decimal.NullDecimal `json:"paid_apr_7d"`
+	Window24h        FundingWindow       `json:"window_24h"`
+	Window7d         FundingWindow       `json:"window_7d"`
+	AgainstBuckets7d *int                `json:"against_buckets_7d"`
+	Buckets7d        *int                `json:"buckets_7d"`
+	CurrentVsPaid7d  decimal.NullDecimal `json:"current_vs_paid_7d"` // apr over PaidAPR7d
+}
+
+// FundingRange24h is what a pair paid, net, per 8 hours over the last day, as
+// fractions, beside the net rate it has now. The three are null when the stored
+// history does not cover them, and Missing says why.
+type FundingRange24h struct {
+	MinRate8h     decimal.NullDecimal `json:"min_rate_8h"`
+	MaxRate8h     decimal.NullDecimal `json:"max_rate_8h"`
+	MeanRate8h    decimal.NullDecimal `json:"mean_rate_8h"`
+	CurrentRate8h decimal.Decimal     `json:"current_rate_8h"`
+	Missing       []FundingMissing    `json:"missing"`
+}
+
 // FundingArbitrage is a funding opportunity: long where the funding rate is
 // lower, short where it is higher.
 type FundingArbitrage struct {
@@ -459,6 +508,7 @@ type FundingArbitrage struct {
 	OpenSpread  decimal.Decimal `json:"open_spread"` // percent
 	Fees        ArbitrageFees   `json:"fees"`
 	NextPayment NextPaymentInfo `json:"next_payment"`
+	History     *FundingPaid    `json:"history,omitempty"`
 	Recommended bool            `json:"recommended"`
 }
 
@@ -605,8 +655,7 @@ type LoopSimulation struct {
 }
 
 // SimulationResult is what POST /v1/arbitrage/funding/simulate computes. No
-// command reads the 24 h ranges the API also sends: the spread's is a
-// placeholder.
+// command reads the 24 h spread range the API also sends: it is a placeholder.
 type SimulationResult struct {
 	ActualPositionSize decimal.Decimal `json:"actual_position_size"`
 	Quantity           decimal.Decimal `json:"quantity"`
@@ -620,6 +669,7 @@ type SimulationResult struct {
 	BreakevenHours     decimal.Decimal `json:"breakeven_hours"` // -1: never
 	NextPnL            decimal.Decimal `json:"next_pnl"`
 	OpenSpreadPct      decimal.Decimal `json:"open_spread_pct"` // percent
+	FundingRange24h    FundingRange24h `json:"funding_range_24h"`
 	CleanLoop          LoopSimulation  `json:"clean_loop"`
 	HoldSimulation     LoopSimulation  `json:"hold_simulation"`
 }

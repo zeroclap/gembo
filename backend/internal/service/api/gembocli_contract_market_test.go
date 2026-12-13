@@ -194,9 +194,8 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 	for _, leg := range []*domain.ArbitrageLeg{&funding.Funding.Long, &funding.Funding.Short} {
 		leg.Price, leg.ContractSize = dec("61000"), dec("0.001")
 	}
-	st := &marketDataStore{mockStore: &mockStore{arbitrages: []domain.Arbitrage{
-		funding, contractSpreadOpp(sizedBTC, "bybit", "okx", "0.31", "0.1", time.Second),
-	}}}
+	spread := contractSpreadOpp(sizedBTC, "bybit", "okx", "0.31", "0.1", time.Second)
+	st := &marketDataStore{mockStore: &mockStore{arbitrages: []domain.Arbitrage{funding, spread}}}
 	cli := gembo(t, marketDataHandler(st))
 	fundingArgs := []string{"opportunities", "simulate", "funding", "-symbol", sizedBTC, "-long", "bybit", "-short", "okx"}
 	spreadArgs := []string{"opportunities", "simulate", "spread", "-symbol", sizedBTC, "-buy", "bybit", "-sell", "okx", "-size", "1000", "-target-spread", "0.05"}
@@ -229,6 +228,33 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 			t.Fatal("the simulation has no rows")
 		}
 		hasKeys(t, "row", rows[0], "kind", "label", "pnl_usd", "cumulative_usd")
+	})
+
+	t.Run("funding, beside what the pair paid", func(t *testing.T) {
+		// The range comes from the stored history, and the rest from the
+		// history on the opportunity, which the worker puts there.
+		past := funding
+		body := *funding.Funding
+		against, periods := 0, 21
+		body.History = &domain.FundingPaid{
+			PaidAPR24h: decimal.NewNullDecimal(dec("2.19")), PaidAPR7d: decimal.NewNullDecimal(dec("2.19")),
+			Window24h:        domain.FundingWindow{Complete: true, Missing: []domain.FundingMissing{}},
+			Window7d:         domain.FundingWindow{Complete: true, Missing: []domain.FundingMissing{}},
+			AgainstBuckets7d: &against, Buckets7d: &periods,
+			CurrentVsPaid7d: decimal.NewNullDecimal(dec("5")),
+		}
+		next := time.Now().UTC().Truncate(8 * time.Hour).Add(8 * time.Hour)
+		body.Long.NextFundingAt, body.Short.NextFundingAt = next, next
+		past.Funding = &body
+		h := marketDataHandler(&marketDataStore{mockStore: &mockStore{arbitrages: []domain.Arbitrage{past}}})
+		WithFundingHistory(storedPairs{stored: map[string]domain.ContractFundingHistory{
+			"bybit": paidEvery8h("0.0001"), "okx": paidEvery8h("0.00012"),
+		}})(h)
+
+		gembo(t, h)(with(fundingArgs, "-size", "0.5")...).want(t, 0,
+			"paid         24h 2.19%, 7d 2.19% (APR; current APR 10.95%); against 7d 0/21",
+			"paid per 8h  0.002% to 0.002%, mean 0.002%, over the last 24h; net rate now 0.01%",
+			"Warning: the projection assumes a rate the pair has not paid recently: over the last 7 days the current APR is 5 times the 2.19% APR it paid.")
 	})
 
 	t.Run("spread", func(t *testing.T) {

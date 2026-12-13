@@ -84,26 +84,27 @@ func sizeAndSlippage(size, slippage string) (decimal.Decimal, decimal.Decimal, e
 
 // runSimulation asks the API what a trade on the pair would make. The
 // opportunities are read first, so that a pair with none is told what there is,
-// the opposite trade included.
-func (a *app) runSimulation(ctx context.Context, pair pairRef, request any) (json.RawMessage, error) {
+// the opposite trade included; the pair's opportunity is returned with the
+// result.
+func (a *app) runSimulation(ctx context.Context, pair pairRef, request any) (*opportunityRow, json.RawMessage, error) {
 	opp, err := a.readPairOpportunity(ctx, pair)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	gone := func() error {
 		return fmt.Errorf("%s: nothing to simulate. See what there is with %q",
 			opp.missing(), a.command("opportunities "+pair.kind+" -symbol "+shellWord(pair.symbol)))
 	}
 	if opp.row == nil {
-		return nil, gone()
+		return nil, nil, gone()
 	}
 	raw, err := a.call(ctx, http.MethodPost, "/v1/arbitrage/"+pair.kind+"/simulate", nil, request)
 	// It can go between the two requests.
 	var apiErr *APIError
 	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
-		return nil, fmt.Errorf("%w\n%w", gone(), err)
+		return nil, nil, fmt.Errorf("%w\n%w", gone(), err)
 	}
-	return raw, err
+	return opp.row, raw, err
 }
 
 const simulateFundingDescription = `Work out what a funding position of a size would make if it were held for a
@@ -119,6 +120,12 @@ and creates nothing, so it asks nothing first.
 The net over the hold counts the funding times that fall within it, at today's
 rates, less the fees, the slippage and an open spread that is against you. Rates
 change from one funding to the next, and the prices you close at are not known.
+
+Beside it is what the pair actually paid: over 24 hours and 7 days as a year's
+rate, and per 8 hours over the last day. A warning is printed when the current
+APR is more than 3 times what was paid over 7 days, or when the pair paid
+nothing or the wrong way over them: the projection then assumes a rate the pair
+has not paid recently. Paid is not earned: price moves and fees are not in it.
 `
 
 // fundingSimulateRequest is the body of POST /v1/arbitrage/funding/simulate.
@@ -181,7 +188,7 @@ func (a *app) simulateFunding(ctx context.Context, args []string) error {
 		req.HoldHours = decimal.NewFromInt(int64(hold)).Div(decimal.NewFromInt(int64(time.Hour))).String()
 	}
 
-	raw, err := a.runSimulation(ctx, pair, req)
+	row, raw, err := a.runSimulation(ctx, pair, req)
 	if err != nil {
 		return err
 	}
@@ -195,7 +202,7 @@ func (a *app) simulateFunding(ctx context.Context, args []string) error {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "Funding simulation on %s: %s\n", a.target, pair)
 	fmt.Fprintln(&out, "A what-if: nothing was sent or created.")
-	renderSimulation(&out, res, slippageValue)
+	renderSimulation(&out, res, row.arb.Funding, slippageValue)
 	a.write(out.Bytes())
 	return nil
 }
@@ -211,7 +218,7 @@ func netText(l LoopSimulation) string {
 	return fmt.Sprintf("%s (%s of the size)", signedAmount(l.NetPnlUsd), pct(l.NetPnlPct.Mul(decimal.NewFromInt(100))))
 }
 
-func renderSimulation(out *bytes.Buffer, r SimulationResult, slippage decimal.Decimal) {
+func renderSimulation(out *bytes.Buffer, r SimulationResult, opp *FundingArbitrage, slippage decimal.Decimal) {
 	fmt.Fprintf(out, "  size         %s: %s base, %s contracts\n", amount(r.ActualPositionSize), amount(r.Quantity), amount(r.Contracts))
 	if r.ActualPositionSize.IsZero() {
 		fmt.Fprintln(out, "  The size buys no whole contract, so every amount below is 0.")
@@ -221,6 +228,7 @@ func renderSimulation(out *bytes.Buffer, r SimulationResult, slippage decimal.De
 		amount(r.EntryCost), amount(r.ExitCost), amount(r.TotalCost), slippage)
 	fmt.Fprintf(out, "  funding      %s per 8h at today's net rate, %s over %sh at that rate; next payment %s\n",
 		signedAmount(r.Funding8h), signedAmount(r.FundingHold), amount(r.HoldHours), signedAmount(r.NextPnL))
+	renderPaid(out, opp, r.FundingRange24h)
 	breakEven := "never: the funding does not earn"
 	if !r.BreakevenHours.IsNegative() {
 		breakEven = fmt.Sprintf("after %sh of funding", r.BreakevenHours.Round(1))
@@ -241,6 +249,9 @@ func renderSimulation(out *bytes.Buffer, r SimulationResult, slippage decimal.De
 	fmt.Fprintf(out, "\nExpected net over the hold: %s\n", netText(r.HoldSimulation))
 	if !r.CleanLoop.DurationHours.IsZero() {
 		fmt.Fprintf(out, "One whole funding cycle of %sh, opened and closed around it: %s\n", amount(r.CleanLoop.DurationHours), netText(r.CleanLoop))
+	}
+	if warning := paidWarning(opp); warning != "" {
+		fmt.Fprintf(out, "\n%s\n", warning)
 	}
 }
 
@@ -309,7 +320,7 @@ func (a *app) simulateSpread(ctx context.Context, args []string) error {
 		return err
 	}
 
-	raw, err := a.runSimulation(ctx, pair, spreadSimulateRequest{
+	_, raw, err := a.runSimulation(ctx, pair, spreadSimulateRequest{
 		Symbol: pair.symbol, BuyExchangeID: pair.long, SellExchangeID: pair.short,
 		PositionSize: sizeValue.String(), TargetSpreadPct: targetValue.String(), SlippagePct: slippageValue.String(),
 	})

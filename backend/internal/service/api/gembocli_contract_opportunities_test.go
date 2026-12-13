@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
@@ -47,13 +49,27 @@ func contractSpreadOpp(symbol, buyEx, sellEx, spread, net string, quoteAge time.
 }
 
 func TestGemboCLIOpportunitiesAgainstTheRealRoutes(t *testing.T) {
+	// BTC's history covers the week, ETH's only the last day.
 	paid := contractFundingOpp("BTC/USDT:USDT", "bybit", "okx", "10.95", "10.74", "0.0311", 2*time.Second)
-	paid.Funding.History = &domain.FundingPaid{Window7d: domain.FundingWindow{Missing: []domain.FundingMissing{
-		{ExchangeID: "okx", Side: domain.PositionSideShort, Reason: domain.FundingGap},
-	}}}
+	against, periods := 3, 21
+	paid.Funding.History = &domain.FundingPaid{
+		PaidAPR24h: decimal.NewNullDecimal(dec("12.5")), PaidAPR7d: decimal.NewNullDecimal(dec("2.19")),
+		Window24h:        domain.FundingWindow{Complete: true, Missing: []domain.FundingMissing{}},
+		Window7d:         domain.FundingWindow{Complete: true, Missing: []domain.FundingMissing{}},
+		AgainstBuckets7d: &against, Buckets7d: &periods,
+		CurrentVsPaid7d: decimal.NewNullDecimal(dec("5")),
+	}
+	young := contractFundingOpp("ETH/USDT:USDT", "gate", "binance", "30", "29.79", "-0.01", 30*time.Second)
+	young.Funding.History = &domain.FundingPaid{
+		PaidAPR24h: decimal.NewNullDecimal(dec("40")),
+		Window24h:  domain.FundingWindow{Complete: true, Missing: []domain.FundingMissing{}},
+		Window7d: domain.FundingWindow{Missing: []domain.FundingMissing{
+			{ExchangeID: "binance", Side: domain.PositionSideShort, Reason: domain.FundingListedAfterWindowStart},
+		}},
+	}
 	st := &mockStore{arbitrages: []domain.Arbitrage{
 		paid,
-		contractFundingOpp("ETH/USDT:USDT", "gate", "binance", "30", "29.79", "-0.01", 30*time.Second),
+		young,
 		contractSpreadOpp("BTC/USDT:USDT", "bybit", "okx", "0.31", "0.1", 2*time.Second),
 		contractSpreadOpp("ETH/USDT:USDT", "gate", "binance", "0.1", "-0.11", 30*time.Second),
 	}}
@@ -96,6 +112,25 @@ func TestGemboCLIOpportunitiesAgainstTheRealRoutes(t *testing.T) {
 		cli("opportunities", "funding", "-short").want(t, 0, "SYMBOL", "NET APR", "yes", "no")
 	})
 
+	t.Run("what each pair paid, from the history the route serves", func(t *testing.T) {
+		r := cli("opportunities", "funding")
+		r.want(t, 0, "paid 24h 12.5%, paid 7d 2.19% (APR); against 7d 3/21", "paid 24h 40%, paid 7d — (APR); against 7d —")
+
+		// ETH's week is not covered, so it fails both filters, and comes last.
+		for _, filter := range [][]string{{"-min-paid-apr-7d", "-100"}, {"-max-against-7d", "21"}, {"-complete-only"}} {
+			r = cli(append([]string{"opportunities", "funding", "-short"}, filter...)...)
+			r.want(t, 0, "BTC/USDT:USDT")
+			if strings.Contains(r.stdout, "ETH/USDT") {
+				t.Errorf("%v shows a pair whose week is not covered:\n%s", filter, r.stdout)
+			}
+		}
+		r = cli("opportunities", "funding", "-short", "-sort", "paid7d")
+		r.want(t, 0, "most paid over 7 days first", "PAID 7D")
+		if strings.Index(r.stdout, "BTC/USDT") > strings.Index(r.stdout, "ETH/USDT") {
+			t.Errorf("the pair whose week is not covered is not last:\n%s", r.stdout)
+		}
+	})
+
 	t.Run("funding as json keeps the API's rows", func(t *testing.T) {
 		rows := oneJSON[[]map[string]any](t, cli("-json", "opportunities", "funding"))
 		if len(rows) != 2 {
@@ -110,10 +145,15 @@ func TestGemboCLIOpportunitiesAgainstTheRealRoutes(t *testing.T) {
 			}
 			hasKeys(t, "fees", f["fees"], "round_trip_fees_pct", "net_apr_after_fees")
 			hasKeys(t, "next_payment", f["next_payment"], "exchange_id", "side", "payment_pct", "at", "time_until_secs")
-			// What was paid is passed through, for the row that has it.
-			if row["symbol"] == "BTC/USDT:USDT" {
-				history := hasKeys(t, "history", f["history"], "paid_apr_24h", "paid_apr_7d", "window_7d", "against_buckets_7d", "current_vs_paid_7d")
-				hasKeys(t, "window_7d", history["window_7d"], "complete", "missing")
+			history := hasKeys(t, "history", f["history"], "paid_apr_24h", "paid_apr_7d", "window_24h", "window_7d",
+				"against_buckets_7d", "buckets_7d", "current_vs_paid_7d")
+			window := hasKeys(t, "window_7d", history["window_7d"], "complete", "missing")
+			if row["symbol"] == "ETH/USDT:USDT" {
+				missing, _ := window["missing"].([]any)
+				if len(missing) != 1 {
+					t.Fatalf("missing = %v, want one leg", window["missing"])
+				}
+				hasKeys(t, "missing", missing[0], "exchange_id", "side", "reason")
 			}
 		}
 	})

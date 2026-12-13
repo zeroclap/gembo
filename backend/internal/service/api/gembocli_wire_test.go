@@ -60,6 +60,10 @@ var wireTypes = map[string]reflect.Type{
 	"ArbitrageFees":          reflect.TypeFor[domain.ArbitrageFees](),
 	"NextPaymentInfo":        reflect.TypeFor[domain.NextPaymentInfo](),
 	"FundingArbitrage":       reflect.TypeFor[domain.FundingArbitrage](),
+	"FundingPaid":            reflect.TypeFor[domain.FundingPaid](),
+	"FundingWindow":          reflect.TypeFor[domain.FundingWindow](),
+	"FundingMissing":         reflect.TypeFor[domain.FundingMissing](),
+	"FundingRange24h":        reflect.TypeFor[domain.FundingRange24h](),
 	"SpreadArbitrageFees":    reflect.TypeFor[domain.SpreadArbitrageFees](),
 	"SpreadArbitrage":        reflect.TypeFor[domain.SpreadArbitrage](),
 	"Arbitrage":              reflect.TypeFor[domain.Arbitrage](),
@@ -102,6 +106,11 @@ var wireConstants = map[string]string{
 	"ReconcileIncomplete":         string(domain.ReconcileIncomplete),
 	"TradingStatusTrading":        string(domain.TradingStatusTrading),
 	"RowKindFunding":              string(domain.RowKindFunding),
+
+	"FundingNoHistory":              string(domain.FundingNoHistory),
+	"FundingListedAfterWindowStart": string(domain.FundingListedAfterWindowStart),
+	"FundingGap":                    string(domain.FundingGap),
+	"FundingNotYetBackfilled":       string(domain.FundingNotYetBackfilled),
 }
 
 // wireSource parses wire.go, or skips the test when the checkout has no CLI.
