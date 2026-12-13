@@ -64,7 +64,8 @@ func (c *Client) AllFundingSettlements(ctx context.Context, since, until time.Ti
 }
 
 // historyRows reads the rows of w, of symbol, or of every contract when it is
-// "". Binance answers oldest first.
+// "". Binance answers oldest first, and newest first of all where no start is
+// given (see restOfInstant).
 func (c *Client) historyRows(ctx context.Context, symbol string, w ccxtutil.HistoryWindow) ([]ccxt.FundingRateHistory, error) {
 	var which []ccxt.FetchFundingRateHistoryOptions
 	if symbol != "" {
@@ -74,11 +75,55 @@ func (c *Client) historyRows(ctx context.Context, symbol string, w ccxtutil.Hist
 	if err != nil {
 		return nil, err
 	}
-	return ccxtutil.ReadOldestFirst(ctx, w, c.historyPage, func(sinceMs int64) ([]ccxt.FundingRateHistory, error) {
-		return api.FetchFundingRateHistory(append(slices.Clone(which),
-			ccxt.WithFetchFundingRateHistorySince(sinceMs),
-			ccxt.WithFetchFundingRateHistoryLimit(int64(c.historyPage)),
-			ccxt.WithFetchFundingRateHistoryParams(map[string]any{"until": w.UntilMs}),
-		)...)
+	fetch := func(limit int, untilMs int64, from ...ccxt.FetchFundingRateHistoryOptions) ([]ccxt.FundingRateHistory, error) {
+		return api.FetchFundingRateHistory(slices.Concat(which, from, []ccxt.FetchFundingRateHistoryOptions{
+			ccxt.WithFetchFundingRateHistoryLimit(int64(limit)),
+			ccxt.WithFetchFundingRateHistoryParams(map[string]any{"until": untilMs}),
+		})...)
+	}
+	return ccxtutil.ReadOldestFirst(ctx, w, c.historyPage,
+		func(sinceMs int64) ([]ccxt.FundingRateHistory, error) {
+			return fetch(c.historyPage, w.UntilMs, ccxt.WithFetchFundingRateHistorySince(sinceMs))
+		},
+		func(atMs int64, oldest []ccxt.FundingRateHistory) ([]ccxt.FundingRateHistory, error) {
+			// One row fewer than a page: see restOfInstant.
+			newest, err := fetch(c.historyPage-1, atMs)
+			if err != nil {
+				return nil, err
+			}
+			return restOfInstant(atMs, oldest, newest)
+		})
+}
+
+// restOfInstant returns the rows of atMs among newest, once they are known to
+// hold every row of that time that oldest, a full page of it, does not. About
+// 830 contracts settle together at 00:00 UTC, and a page holds 1000 rows.
+//
+// Binance orders the rows of one time by its own symbol and takes no offset.
+// Asked for an end and no start it answers with the newest rows up to the end,
+// so the two pages read such a time from both its ends. They are all of it when
+// newest reaches back to the last contract of oldest. newest is asked for one row
+// fewer than a page, so that a venue that answered both requests with the same
+// rows does not pass. Anything else is an error: a partial answer would be
+// stored as the missing contracts having paid nothing.
+func restOfInstant(atMs int64, oldest, newest []ccxt.FundingRateHistory) ([]ccxt.FundingRateHistory, error) {
+	// CCXT sorts by time only, and not stably, so the last contract is found by
+	// its symbol.
+	var last string
+	for _, row := range oldest {
+		last = max(last, nativeSymbol(row))
+	}
+	newest = slices.DeleteFunc(newest, func(row ccxt.FundingRateHistory) bool {
+		return row.Timestamp == nil || *row.Timestamp != atMs
 	})
+	if last == "" || !slices.ContainsFunc(newest, func(row ccxt.FundingRateHistory) bool { return nativeSymbol(row) == last }) {
+		return nil, fmt.Errorf("the newest %d rows of that time do not reach back to %q, so some may be in neither", len(newest), last)
+	}
+	return newest, nil
+}
+
+// nativeSymbol is the contract of a row as Binance names it.
+func nativeSymbol(row ccxt.FundingRateHistory) string {
+	symbol, _ := row.Info["symbol"].(string)
+	return symbol
 }

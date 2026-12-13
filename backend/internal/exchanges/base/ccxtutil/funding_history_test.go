@@ -154,7 +154,7 @@ func TestReadOldestFirstReadsTheWholeWindow(t *testing.T) {
 		f := &fakeHistory{rows: all}
 		rows, err := ReadOldestFirst(context.Background(), w, size, func(since int64) ([]ccxt.FundingRateHistory, error) {
 			return f.oldest(since, w.UntilMs, size), nil
-		})
+		}, noInstant(t))
 		if err != nil {
 			t.Fatalf("page size %d: %v", size, err)
 		}
@@ -164,15 +164,73 @@ func TestReadOldestFirstReadsTheWholeWindow(t *testing.T) {
 	}
 }
 
-// A page holding one time only cannot be paged past without losing rows.
-func TestReadOldestFirstRefusesAPageItCannotGetPast(t *testing.T) {
+// noInstant is for reads in which no time fills a page.
+func noInstant(t *testing.T) func(int64, []ccxt.FundingRateHistory) ([]ccxt.FundingRateHistory, error) {
+	return func(at int64, _ []ccxt.FundingRateHistory) ([]ccxt.FundingRateHistory, error) {
+		t.Errorf("the rows of %d were asked for", at)
+		return nil, errors.New("not expected")
+	}
+}
+
+// A time whose rows fill a page is asked for whole, and reading goes on after it.
+func TestReadOldestFirstGetsPastATimeThatFillsAPage(t *testing.T) {
+	all := hourly(4, "A/USDT:USDT", "B/USDT:USDT", "C/USDT:USDT")
+	// The window ends on the last time, which fills a page too.
+	w := window(historyBase, historyBase+3*3_600_000)
+	want := mapped(t, all, w)
+	if len(want) != 12 {
+		t.Fatalf("the window holds %d settlements, want 12", len(want))
+	}
+
+	for _, size := range []int{1, 2, 3} {
+		f := &fakeHistory{rows: all}
+		var asked []int64
+		rows, err := ReadOldestFirst(context.Background(), w, size, func(since int64) ([]ccxt.FundingRateHistory, error) {
+			return f.oldest(since, w.UntilMs, size), nil
+		}, func(at int64, page []ccxt.FundingRateHistory) ([]ccxt.FundingRateHistory, error) {
+			if len(page) != size || *page[0].Timestamp != at {
+				t.Errorf("page size %d: asked for %d with a page of %d rows from %d", size, at, len(page), *page[0].Timestamp)
+			}
+			asked = append(asked, (at-historyBase)/3_600_000)
+			return f.between(at, at), nil
+		})
+		if err != nil {
+			t.Fatalf("page size %d: %v", size, err)
+		}
+		if got := mapped(t, rows, w); !slices.Equal(got, want) {
+			t.Errorf("page size %d: got %v, want %v", size, got, want)
+		}
+		if !slices.Equal(asked, []int64{0, 1, 2, 3}) {
+			t.Errorf("page size %d: asked for the times %v, want each once", size, asked)
+		}
+	}
+}
+
+// Without the whole time there is nothing to go on from: rows would be lost.
+func TestReadOldestFirstFailsWhenATimeCannotBeReadWhole(t *testing.T) {
 	f := &fakeHistory{rows: hourly(3, "A/USDT:USDT", "B/USDT:USDT", "C/USDT:USDT")}
 	w := window(historyBase, historyBase+2*3_600_000+999)
-	_, err := ReadOldestFirst(context.Background(), w, 3, func(since int64) ([]ccxt.FundingRateHistory, error) {
+	partial := errors.New("some rows may be missing")
+	rows, err := ReadOldestFirst(context.Background(), w, 3, func(since int64) ([]ccxt.FundingRateHistory, error) {
 		return f.oldest(since, w.UntilMs, 3), nil
+	}, func(int64, []ccxt.FundingRateHistory) ([]ccxt.FundingRateHistory, error) {
+		return nil, partial
 	})
+	if !errors.Is(err, partial) || rows != nil {
+		t.Errorf("rows = %d, error = %v, want none and the instant's error", len(rows), err)
+	}
+}
+
+// A venue that stops honouring the start of the window answers with the oldest
+// rows every time.
+func TestReadOldestFirstDoesNotLoop(t *testing.T) {
+	f := &fakeHistory{rows: hourly(12, "A/USDT:USDT")}
+	w := window(historyBase, historyBase+11*3_600_000+999)
+	_, err := ReadOldestFirst(context.Background(), w, 3, func(int64) ([]ccxt.FundingRateHistory, error) {
+		return f.oldest(w.SinceMs, w.UntilMs, 3), nil
+	}, noInstant(t))
 	if err == nil {
-		t.Fatal("paging that cannot advance was accepted")
+		t.Fatal("a venue that ignores the start of the window was accepted")
 	}
 }
 
@@ -183,8 +241,13 @@ func TestPagingStopsOnErrorAndCancel(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 
+	oldestFirst := func(ctx context.Context, w HistoryWindow, size int,
+		page func(int64) ([]ccxt.FundingRateHistory, error),
+	) ([]ccxt.FundingRateHistory, error) {
+		return ReadOldestFirst(ctx, w, size, page, noInstant(t))
+	}
 	for name, read := range map[string]func(context.Context, HistoryWindow, int, func(int64) ([]ccxt.FundingRateHistory, error)) ([]ccxt.FundingRateHistory, error){
-		"newest first": ReadNewestFirst, "oldest first": ReadOldestFirst,
+		"newest first": ReadNewestFirst, "oldest first": oldestFirst,
 	} {
 		if _, err := read(context.Background(), w, 10, page); !errors.Is(err, failed) {
 			t.Errorf("%s: error = %v, want the page's", name, err)
