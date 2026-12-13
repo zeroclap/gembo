@@ -487,8 +487,9 @@ func TestIntegrationFundingSettlements(t *testing.T) {
 
 // TestIntegrationAllFundingSettlements asserts the history call without a
 // symbol: every contract's settlements of a day, which is several pages, in
-// order, the same for another page size, and for BTC and ETH what the call for
-// one symbol gives.
+// order, for BTC and ETH what the call for one symbol gives, and the same with
+// pages too small for the busiest time, which is then read from both its ends:
+// the request with an end and no start.
 func TestIntegrationAllFundingSettlements(t *testing.T) {
 	c := newIntegrationClient(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -529,13 +530,43 @@ func TestIntegrationAllFundingSettlements(t *testing.T) {
 		}
 	}
 
-	c.historyPage = 700
+	// A page smaller than the busiest time makes sure that restOfInstant reads
+	// it, however many contracts settle together when this runs.
+	busiest := busiestTime(ctx, t, c, since, until)
+	c.historyPage = busiest * 3 / 4
 	paged, err := c.AllFundingSettlements(ctx, since, until)
+	pageSize := c.historyPage
 	c.historyPage = historyPageMax
 	if err != nil {
-		t.Fatalf("in pages of 700: %v", err)
+		t.Fatalf("in pages of %d, with %d contracts at one time: %v", pageSize, busiest, err)
 	}
 	if !reflect.DeepEqual(paged, all) {
-		t.Errorf("pages of 700 give %d settlements, pages of %d give %d", len(paged), historyPageMax, len(all))
+		t.Errorf("pages of %d give %d settlements, pages of %d give %d", pageSize, len(paged), historyPageMax, len(all))
 	}
+}
+
+// busiestTime is the most contracts Binance settled at one millisecond from
+// since through until.
+func busiestTime(ctx context.Context, t *testing.T, c *Client, since, until time.Time) int {
+	t.Helper()
+	w, err := ccxtutil.NewHistoryWindow(since, until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := c.historyRows(ctx, "", w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contracts := map[int64]map[string]bool{}
+	busiest := 0
+	for _, row := range rows {
+		at := *row.Timestamp
+		if contracts[at] == nil {
+			contracts[at] = map[string]bool{}
+		}
+		contracts[at][nativeSymbol(row)] = true
+		busiest = max(busiest, len(contracts[at]))
+	}
+	t.Logf("AllFundingSettlements: at most %d contracts settled at one millisecond", busiest)
+	return busiest
 }

@@ -98,8 +98,15 @@ func ReadNewestFirst(ctx context.Context, w HistoryWindow, pageSize int,
 // through w.UntilMs. A page starts at the time the one before ended at, not
 // after it: rows of several contracts share a time, and a page can end among
 // them. The rows of that time are therefore read twice.
+//
+// A time whose rows fill a whole page cannot be got past that way. instant is
+// then called with that time and the page, and returns the rows of the time that
+// the page may not hold. It must fail unless the two are known to be all of
+// them: reading goes on after the time, so a row missed here is never read. Its
+// call is one request and waits for its turn like a page.
 func ReadOldestFirst(ctx context.Context, w HistoryWindow, pageSize int,
 	page func(sinceMs int64) ([]ccxt.FundingRateHistory, error),
+	instant func(atMs int64, page []ccxt.FundingRateHistory) ([]ccxt.FundingRateHistory, error),
 ) ([]ccxt.FundingRateHistory, error) {
 	var all []ccxt.FundingRateHistory
 	since := w.SinceMs
@@ -115,14 +122,32 @@ func ReadOldestFirst(ctx context.Context, w HistoryWindow, pageSize int,
 		if len(rows) < pageSize {
 			return all, nil
 		}
-		_, newest, err := timeRange(rows)
+		oldest, newest, err := timeRange(rows)
 		if err != nil {
 			return nil, err
 		}
-		if newest <= since {
-			return nil, fmt.Errorf("a full page of %d rows from %d does not get past it", len(rows), since)
+		switch {
+		case newest > since:
+			since = newest
+		// A venue that stopped honouring the start of the window would answer
+		// with the same page for ever.
+		case oldest < since:
+			return nil, fmt.Errorf("a page asked to start at %d holds rows from %d to %d", since, oldest, newest)
+		// Every row of the page is of since.
+		default:
+			if err := pacer.Wait(ctx); err != nil {
+				return nil, err
+			}
+			rest, err := instant(since, rows)
+			if err != nil {
+				return nil, fmt.Errorf("a full page of %d rows at %d: %w", len(rows), since, err)
+			}
+			all = append(all, rest...)
+			if since >= w.UntilMs {
+				return all, nil
+			}
+			since++
 		}
-		since = newest
 	}
 }
 

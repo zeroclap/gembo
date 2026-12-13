@@ -142,7 +142,7 @@ func TestEveryPageWaitsForItsTurn(t *testing.T) {
 				return nil, nil
 			}
 			return row(page * 2_000), nil
-		}); err != nil {
+		}, nil); err != nil {
 			t.Fatal(err)
 		}
 
