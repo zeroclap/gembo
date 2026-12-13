@@ -179,3 +179,22 @@ func TestTokensRevokedBeforeKeyIsUnderTheAuthPrefix(t *testing.T) {
 		t.Errorf("a user's cutoff and a token's entry share the key %q", got)
 	}
 }
+
+func TestFundingHistoryKeys(t *testing.T) {
+	symbol := "BTC/USDT:USDT"
+	for got, want := range map[string]string{
+		FundingHistory("bybit", symbol):         "gembo:bybit:funding_history:BTC/USDT:USDT",
+		FundingHistoryCoverage("bybit", symbol): "gembo:bybit:funding_history_coverage:BTC/USDT:USDT",
+		FundingHistoryStatus("bybit"):           "gembo:bybit:funding_history_status",
+		FundingHistoryPubSub("bybit"):           "gembo:bybit:funding_history:updates",
+		FundingHistoryCoveragePattern():         "gembo:*:funding_history_coverage:*",
+	} {
+		if got != want {
+			t.Errorf("key = %q, want %q", got, want)
+		}
+		// A flush must delete them: they are market data, read again from the venues.
+		if strings.HasPrefix(got, AuthPrefix) || strings.HasPrefix(got, UserPrefix) {
+			t.Errorf("%q would survive a flush", got)
+		}
+	}
+}

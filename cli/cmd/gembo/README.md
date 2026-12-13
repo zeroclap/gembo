@@ -221,7 +221,7 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
 | `flatten [-stale-after 5m] [-wait 5m]` | Asks for every open or partially open position to be closed. |
-| `health` | Whether the API answers (`GET /v1/health`). Needs no sign-in. Exits 1 when it does not. It checks nothing behind the API ([Health and flush](#health-and-flush)). |
+| `health` | Whether the API answers (`GET /v1/health`), and how much funding history is stored for each venue. Needs no sign-in. Exits 1 when the API does not answer, whatever else it says ([Health and flush](#health-and-flush)). |
 | `flush [-yes]` | Asks, then deletes the market data the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
 
 ### Who may resume
@@ -754,11 +754,30 @@ gembo -api dev flush
 ```
 
 `health` says whether the API answers, with no sign-in, and exits 1 when it does
-not (issue #146). The route checks nothing behind the API, so an answer says
-nothing about its database, Redis, `position-manager` or the collectors.
+not (issue #146). An answer says nothing about its database or
+`position-manager`.
+
+It also shows how far `market-data-collector` has come with the funding
+settlements it keeps for the last 7 days (issue #169):
+
+```
+Funding history of the last 7 days:
+VENUE    CONTRACTS  COMPLETE  PENDING  ERRORS  NEWEST SETTLEMENT
+binance  776        776       0        0       12m ago
+bybit    842        840       2        0       3m ago
+okx      not reported by market-data-collector
+```
+
+`CONTRACTS` counts the USDT perpetuals the collector keeps history for.
+`COMPLETE` have been read by the running collector, `PENDING` not yet, and the
+last read of `ERRORS` failed. After a start or a `flush` every contract is
+pending until it is read, which takes some minutes. `not reported` means that no
+collector has said anything of the venue lately. None of this changes the exit
+status.
 
 `flush` deletes the market data the API keeps in Redis, which the collectors and
-the arbitrage worker write again, and prints how many keys it deleted. It asks
+the arbitrage worker write again (the funding history is read from the venues
+again), and prints how many keys it deleted. It asks
 first. Users' balances and position feed heartbeats stay, so `position-manager`
 goes on with its automatic orders, and tokens that were logged out stay logged
 out.

@@ -6,11 +6,6 @@ import (
 	"time"
 )
 
-// handleHealth returns a simple 200 OK health check.
-func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, map[string]string{"status": "ok"})
-}
-
 // handleExchanges lists all registered exchange IDs.
 func (h *Handler) handleExchanges(w http.ResponseWriter, r *http.Request) {
 	ids := h.registry.IDs()

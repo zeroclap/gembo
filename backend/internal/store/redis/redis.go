@@ -457,22 +457,28 @@ func (s *Store) RemoveArbitrage(ctx context.Context, arbType domain.ArbitrageTyp
 // under rediskey.UserPrefix are the users' balances and position feed
 // heartbeats: without a heartbeat position-manager holds its automatic orders
 // (issue #149).
+//
+// The coverage of each contract's funding history is deleted again once all
+// else is gone. Keys go one at a time, so market-data-collector can write a
+// contract in between and leave its coverage without its settlements, which
+// would read as nothing paid. A coverage that lasts was written after them.
 func (s *Store) FlushAll(ctx context.Context) (int64, error) {
 	var deleted int64
-	pattern := rediskey.Prefix + ":*"
-	iter := s.client.Scan(ctx, 0, pattern, 100).Iterator()
-
-	for iter.Next(ctx) {
-		if strings.HasPrefix(iter.Val(), rediskey.AuthPrefix) || strings.HasPrefix(iter.Val(), rediskey.UserPrefix) {
-			continue
+	for _, pattern := range []string{rediskey.Prefix + ":*", rediskey.FundingHistoryCoveragePattern()} {
+		iter := s.client.Scan(ctx, 0, pattern, 100).Iterator()
+		for iter.Next(ctx) {
+			if strings.HasPrefix(iter.Val(), rediskey.AuthPrefix) || strings.HasPrefix(iter.Val(), rediskey.UserPrefix) {
+				continue
+			}
+			n, err := s.client.Del(ctx, iter.Val()).Result()
+			if err != nil {
+				return deleted, fmt.Errorf("delete key %s: %w", iter.Val(), err)
+			}
+			deleted += n
 		}
-		if err := s.client.Del(ctx, iter.Val()).Err(); err != nil {
-			return deleted, fmt.Errorf("delete key %s: %w", iter.Val(), err)
+		if err := iter.Err(); err != nil {
+			return deleted, fmt.Errorf("scan keys %s: %w", pattern, err)
 		}
-		deleted++
-	}
-	if err := iter.Err(); err != nil {
-		return deleted, fmt.Errorf("scan keys %s: %w", pattern, err)
 	}
 	return deleted, nil
 }

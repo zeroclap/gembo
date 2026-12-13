@@ -118,6 +118,22 @@ func (r Report) writeBlock(w io.Writer) {
 			h.First.Format(time.RFC3339), h.Last.Format(time.RFC3339), h.Paid.Shift(2).Round(4))
 	}
 
+	p("funding history stored by the collector (waited %s)", r.HistoryWaited.Round(time.Second))
+	if len(r.Stored) == 0 {
+		p("  not read for this venue")
+	}
+	if s := r.HistoryStatus; s != nil && s.Reported {
+		p("  health: tracked=%d complete=%d pending=%d errors=%d", s.Tracked, s.Complete, s.Pending, s.Errors)
+	}
+	for _, s := range r.Stored {
+		if s.Through.IsZero() {
+			p("  %s %-15s nothing stored", ok(s.OK), s.Symbol)
+			continue
+		}
+		p("  %s %-15s settlements=%d from=%s through=%s", ok(s.OK), s.Symbol, s.Settlements,
+			s.From.Format(time.RFC3339), s.Through.Format(time.RFC3339))
+	}
+
 	p("readback (API value equals the value the collector stored)")
 	if len(r.Readback) == 0 {
 		p("  none performed")

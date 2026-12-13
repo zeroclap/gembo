@@ -22,7 +22,12 @@ credentials, no Postgres, and no `.env`.
 2. Mints a JWT with that secret (the API runs without Postgres, so there is no
    login) and polls the API for a bounded window (`-window`, default 60 s live,
    10 s replay).
-3. Judges what the API served, prints a short evidence summary, and exits.
+3. Reads the venue's funding history, then waits for the collector to have
+   stored it for the required symbols, and in replay for every contract (at most
+   6 minutes live, 30 s replay: live, the collector reads every contract of the
+   venue within a budget).
+4. Judges what was served and stored, prints a short evidence summary, and
+   exits.
 
 ## What it checks
 
@@ -34,12 +39,14 @@ For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
 | tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run. `change_24h` (percent over a rolling 24 h) is served in at least one reading and every served value is within ±50 |
 | funding | `interval_hours` known (never guessed), next funding time known, after the time the rate was fetched and within one interval of it, fetched under `-max-funding-age` ago, rate within ±5 % |
 | history | The venue's funding settlements of the last 7 days, read through its adapter (see below): present, of this venue and symbol, at whole seconds inside the window, oldest first and one per time, rate within ±5 %, and no more than 8 h 15 min apart from the start of the window to its end. On Binance, which also serves every contract in one call, that call over a day must be in order and give the same settlements for each required symbol |
+| history stored | What `market-data-collector` stored in Redis for each required symbol: a coverage of at least the last 7 days with no failed read, settlements that pass the same rules as the history above, and every settlement the e2e's own call returned (the same second live, within 2 min in replay, where each process moves the recording to its own start). `GET /v1/health` must report the venue; in replay every contract must be complete |
 | readback | The market, ticker and funding the API serves equal the values the collector stored in Redis, field by field |
 
-The API does not serve the funding history yet (issue #169 makes the collector
-keep it), so the e2e makes that call itself, on the adapter the collector is built
-with: the live one, or the replay of the recording. It is checked for Bybit,
-Binance, OKX and Gate; for any other venue the evidence says it was not read.
+No route serves the settlements yet (issue #170 serves what a pair paid), so the
+e2e makes the history call itself, on the adapter the collector is built with:
+the live one, or the replay of the recording. It reads what the collector stored
+from Redis, and its counts from health. Both are checked for Bybit, Binance, OKX
+and Gate; for any other venue the evidence says it was not read.
 
 The e2e does not trust the API's own `valid`/`stale`/`usable` flags: it
 re-derives them from the raw fields, and a disagreement is itself a failure.

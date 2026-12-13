@@ -2,6 +2,7 @@ package ccxtutil
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -31,5 +32,24 @@ func TestIsRetryable(t *testing.T) {
 				t.Errorf("IsRetryable() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestIsRefusal(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want bool
+	}{
+		{ccxt.RateLimitExceeded("429"), true},
+		{ccxt.DDoSProtection("418"), true},
+		{fmt.Errorf("bybit fetch funding history: %w", ccxt.RateLimitExceeded("429")), true},
+		{ccxt.NetworkError("reset"), false},
+		{ccxt.BadSymbol("NEW"), false},
+		{errors.New("RateLimitExceeded"), false},
+		{nil, false},
+	} {
+		if got := IsRefusal(tt.err); got != tt.want {
+			t.Errorf("IsRefusal(%v) = %v, want %v", tt.err, got, tt.want)
+		}
 	}
 }

@@ -30,6 +30,39 @@ func TestHealthSaysTheAPIAnswersAndNeedsNoSignIn(t *testing.T) {
 	}
 }
 
+func TestHealthShowsTheFundingHistoryOfEachVenue(t *testing.T) {
+	f := newFakeAPI(t)
+	f.onData("GET /v1/health", http.StatusOK, map[string]any{
+		"status": "ok",
+		"funding_history": []map[string]any{
+			{"exchange_id": "bybit", "reported": true, "tracked": 842, "complete": 840, "pending": 1, "errors": 1, "newest_settlement_age_seconds": 185},
+			{"exchange_id": "gate", "reported": true, "tracked": 3, "pending": 3, "newest_settlement_age_seconds": nil},
+			{"exchange_id": "okx\x1b[2J", "reported": false},
+		},
+	})
+	r := f.runSignedOut("", "health")
+	wantCode(t, r, 0)
+	for _, want := range []string{
+		"The API " + f.srv.URL + " answers.",
+		"Funding history of the last 7 days:",
+		"VENUE    CONTRACTS  COMPLETE  PENDING  ERRORS  NEWEST SETTLEMENT",
+		"bybit    842        840       1        1       3m ago",
+		"gate     3          0         3        0       none",
+		"okx?[2J  not reported by market-data-collector",
+	} {
+		mustContain(t, "stdout", r.stdout, want)
+	}
+}
+
+// What cannot be read is said, and the API still answers.
+func TestHealthWhenTheFundingHistoryCannotBeRead(t *testing.T) {
+	f := newFakeAPI(t)
+	f.onData("GET /v1/health", http.StatusOK, map[string]string{"status": "ok", "funding_history_error": "unavailable"})
+	r := f.runSignedOut("", "health")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "could not be read: unavailable.")
+}
+
 func TestHealthOfAnAPIThatIsDownExitsOne(t *testing.T) {
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()

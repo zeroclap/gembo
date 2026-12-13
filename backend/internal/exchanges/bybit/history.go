@@ -36,13 +36,14 @@ func (c *Client) FundingSettlements(ctx context.Context, symbol string, since, u
 
 // historyRows reads symbol's rows of w. Bybit answers newest first.
 func (c *Client) historyRows(ctx context.Context, symbol string, w ccxtutil.HistoryWindow) ([]ccxt.FundingRateHistory, error) {
-	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+	api, err := c.history.For(symbol)
+	if err != nil {
 		return nil, err
 	}
 	return ccxtutil.ReadNewestFirst(ctx, w, c.historyPage, func(untilMs int64) ([]ccxt.FundingRateHistory, error) {
 		// Both ends are given: without an end CCXT works one out from the
 		// funding interval in its market cache, which goes stale.
-		return c.api.FetchFundingRateHistory(
+		return api.FetchFundingRateHistory(
 			ccxt.WithFetchFundingRateHistorySymbol(symbol),
 			ccxt.WithFetchFundingRateHistorySince(w.SinceMs),
 			ccxt.WithFetchFundingRateHistoryLimit(int64(c.historyPage)),

@@ -55,6 +55,9 @@ const (
 	KindHistoryWindow  = "history_outside_window"
 	KindHistoryGap     = "history_gap"
 	KindHistoryDiffers = "history_differs"
+	// Of what the collector stored and reported.
+	KindHistoryNotStored = "history_not_stored"
+	KindHistoryStatus    = "history_status"
 
 	KindReadbackMismatch    = "readback_mismatch"
 	KindReadbackUnavailable = "readback_unavailable"
@@ -150,6 +153,7 @@ type Data struct {
 	Funding      map[string][]FundingObs
 	FundingMiss  map[string]int
 	History      HistoryData
+	Stored       StoredHistory
 	Totals       Totals
 	TotalsErr    string
 	Readback     []ReadbackResult

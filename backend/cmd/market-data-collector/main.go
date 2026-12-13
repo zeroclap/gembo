@@ -78,7 +78,8 @@ func main() {
 	}
 
 	c := marketdatacollector.New(reg, st, rc, emitter, log, mf.ToDomain(),
-		marketdatacollector.WithLatencyLog(latency.IntervalFromEnv()))
+		marketdatacollector.WithLatencyLog(latency.IntervalFromEnv()),
+		marketdatacollector.WithFundingHistory(st))
 
 	pprofAddr := os.Getenv("PPROF_ADDR")
 	if pprofAddr == "" {

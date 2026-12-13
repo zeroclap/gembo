@@ -25,7 +25,7 @@ func (c *Client) FundingSettlements(ctx context.Context, symbol string, since, u
 	if err != nil {
 		return nil, fmt.Errorf("binance fetch funding history %s: %w", symbol, err)
 	}
-	rows, err := c.historyRows(ctx, w, ccxt.WithFetchFundingRateHistorySymbol(symbol))
+	rows, err := c.historyRows(ctx, symbol, w)
 	if err != nil {
 		return nil, fmt.Errorf("binance fetch funding history %s: %w", symbol, err)
 	}
@@ -43,7 +43,7 @@ func (c *Client) AllFundingSettlements(ctx context.Context, since, until time.Ti
 	if err != nil {
 		return nil, fmt.Errorf("binance fetch all funding history: %w", err)
 	}
-	rows, err := c.historyRows(ctx, w)
+	rows, err := c.historyRows(ctx, "", w)
 	if err != nil {
 		return nil, fmt.Errorf("binance fetch all funding history: %w", err)
 	}
@@ -63,14 +63,19 @@ func (c *Client) AllFundingSettlements(ctx context.Context, since, until time.Ti
 	return settlements, nil
 }
 
-// historyRows reads the rows of w, of one symbol when which names it and of
-// every contract otherwise. Binance answers oldest first.
-func (c *Client) historyRows(ctx context.Context, w ccxtutil.HistoryWindow, which ...ccxt.FetchFundingRateHistoryOptions) ([]ccxt.FundingRateHistory, error) {
-	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+// historyRows reads the rows of w, of symbol, or of every contract when it is
+// "". Binance answers oldest first.
+func (c *Client) historyRows(ctx context.Context, symbol string, w ccxtutil.HistoryWindow) ([]ccxt.FundingRateHistory, error) {
+	var which []ccxt.FetchFundingRateHistoryOptions
+	if symbol != "" {
+		which = append(which, ccxt.WithFetchFundingRateHistorySymbol(symbol))
+	}
+	api, err := c.history.For(symbol)
+	if err != nil {
 		return nil, err
 	}
 	return ccxtutil.ReadOldestFirst(ctx, w, c.historyPage, func(sinceMs int64) ([]ccxt.FundingRateHistory, error) {
-		return c.api.FetchFundingRateHistory(append(slices.Clone(which),
+		return api.FetchFundingRateHistory(append(slices.Clone(which),
 			ccxt.WithFetchFundingRateHistorySince(sinceMs),
 			ccxt.WithFetchFundingRateHistoryLimit(int64(c.historyPage)),
 			ccxt.WithFetchFundingRateHistoryParams(map[string]any{"until": w.UntilMs}),

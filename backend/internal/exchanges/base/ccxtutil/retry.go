@@ -1,6 +1,7 @@
 package ccxtutil
 
 import (
+	"errors"
 	"math"
 	"time"
 
@@ -27,6 +28,17 @@ func IsRetryable(err error) bool {
 		return true
 	}
 	return false
+}
+
+// IsRefusal reports whether the venue refused the call for asking too much:
+// its rate limit (HTTP 429) or the ban that follows ignoring it (418). The
+// error may be wrapped.
+func IsRefusal(err error) bool {
+	var ccxtErr *ccxt.Error
+	if !errors.As(err, &ccxtErr) {
+		return false
+	}
+	return ccxtErr.Type == "RateLimitExceeded" || ccxtErr.Type == "DDoSProtection"
 }
 
 // NextBackoff returns the next exponential backoff duration using the golden

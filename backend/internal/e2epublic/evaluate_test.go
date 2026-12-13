@@ -22,7 +22,13 @@ func goodData(spec Spec) Data {
 		FundingMiss:  map[string]int{},
 		Polls:        40,
 		History:      HistoryData{Symbols: map[string]HistoryObs{}},
-		Totals:       Totals{Markets: 2, Tickers: 2, TickersValid: 2, Funding: 2, FundingKnown: 2},
+		Stored: StoredHistory{
+			Symbols: map[string]StoredObs{},
+			Status: &HistoryStatusView{Reported: true, FundingHistoryStatus: domain.FundingHistoryStatus{
+				ExchangeID: spec.Exchange, Tracked: 2, Complete: 2,
+			}},
+		},
+		Totals: Totals{Markets: 2, Tickers: 2, TickersValid: 2, Funding: 2, FundingKnown: 2},
 	}
 	for _, sym := range spec.Symbols {
 		d.Markets[sym] = goodMarket(sym)
@@ -32,6 +38,7 @@ func goodData(spec Spec) Data {
 		}
 		d.Funding[sym] = []FundingObs{goodFundingObs(sym, t0)}
 		d.History.Symbols[sym] = goodHistory(spec, sym)
+		d.Stored.Symbols[sym] = goodStored(spec, sym)
 		for _, kind := range []string{"market", "ticker", "funding"} {
 			d.Readback = append(d.Readback, ReadbackResult{Kind: kind, Symbol: sym, Attempts: 1, Equal: true})
 		}

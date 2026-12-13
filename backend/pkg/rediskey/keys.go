@@ -69,6 +69,44 @@ func FundingRatePubSub(exchangeID string) string {
 	return fmt.Sprintf("%s:%s:funding:updates", prefix, exchangeID)
 }
 
+// FundingHistory returns the sorted set that holds a contract's funding
+// settlements of the rolling window, scored by settlement time.
+//
+//	gembo:<exchange>:funding_history:<symbol>
+func FundingHistory(exchangeID, symbol string) string {
+	return fmt.Sprintf("%s:%s:funding_history:%s", prefix, exchangeID, symbol)
+}
+
+// FundingHistoryCoverage returns the hash that says how much of a contract's
+// funding history is stored. A contract without one has not been read.
+//
+//	gembo:<exchange>:funding_history_coverage:<symbol>
+func FundingHistoryCoverage(exchangeID, symbol string) string {
+	return fmt.Sprintf("%s:%s:funding_history_coverage:%s", prefix, exchangeID, symbol)
+}
+
+// FundingHistoryCoveragePattern matches the coverage keys of every contract.
+func FundingHistoryCoveragePattern() string {
+	return prefix + ":*:funding_history_coverage:*"
+}
+
+// FundingHistoryStatus returns the key under which market-data-collector keeps
+// how far one venue's funding history has come. It expires: without one, no
+// collector has reported lately.
+//
+//	gembo:<exchange>:funding_history_status
+func FundingHistoryStatus(exchangeID string) string {
+	return fmt.Sprintf("%s:%s:funding_history_status", prefix, exchangeID)
+}
+
+// FundingHistoryPubSub returns the Pub/Sub channel that names each contract of
+// an exchange whose stored funding history changed. The payload is the symbol.
+//
+//	gembo:<exchange>:funding_history:updates
+func FundingHistoryPubSub(exchangeID string) string {
+	return fmt.Sprintf("%s:%s:funding_history:updates", prefix, exchangeID)
+}
+
 // Balance returns the key for a single balance by exchange and currency.
 //
 //	gembo:<exchange>:balance:<currency>

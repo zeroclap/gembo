@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
+
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
 )
 
@@ -59,6 +61,8 @@ func historyClient(t *testing.T) (*Client, *privatetest.Venue) {
 
 	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	v.Install(c.api)
+	// The history instance is built on the first read.
+	c.configure = func(api *ccxtpro.Binance) { v.Install(api) }
 	c.historyPage = 3
 	return c, v
 }
