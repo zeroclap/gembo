@@ -174,8 +174,8 @@ type SimulationResult struct {
 	// Spread context — always present regardless of strategy.
 	OpenSpreadPct decimal.Decimal `json:"open_spread_pct"` // current spread % at entry
 
-	// 24h market context. The spread's is mocked: there is no price history.
-	SpreadRange24h  SpreadRange24h  `json:"spread_range_24h"`  // spread volatility over 24h
+	// 24h market context. There is none for the spread: that needs price
+	// history, which is not stored (issue #172).
 	FundingRange24h FundingRange24h `json:"funding_range_24h"` // what the pair paid per 8h over 24h
 
 	// Timing for countdowns.
@@ -188,14 +188,6 @@ type SimulationResult struct {
 
 	// Deprecated: kept for backward compatibility. Use CleanLoop.Rows instead.
 	LoopPayments []SimulationLoopPayment `json:"loop_payments"`
-}
-
-// SpreadRange24h captures spread % volatility over the last 24 hours.
-type SpreadRange24h struct {
-	Min     decimal.Decimal `json:"min"`     // minimum spread % in 24h
-	Max     decimal.Decimal `json:"max"`     // maximum spread % in 24h
-	Mean    decimal.Decimal `json:"mean"`    // average spread % in 24h
-	Current decimal.Decimal `json:"current"` // current spread %
 }
 
 // FundingRange24h is what a pair paid, net, in each of the latest three whole

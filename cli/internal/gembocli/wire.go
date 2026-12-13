@@ -654,8 +654,7 @@ type LoopSimulation struct {
 	NetPnlUsd     decimal.Decimal `json:"net_pnl_usd"`
 }
 
-// SimulationResult is what POST /v1/arbitrage/funding/simulate computes. No
-// command reads the 24 h spread range the API also sends: it is a placeholder.
+// SimulationResult is what POST /v1/arbitrage/funding/simulate computes.
 type SimulationResult struct {
 	ActualPositionSize decimal.Decimal `json:"actual_position_size"`
 	Quantity           decimal.Decimal `json:"quantity"`

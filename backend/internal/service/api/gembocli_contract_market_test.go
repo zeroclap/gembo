@@ -217,6 +217,10 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 		hasKeys(t, "simulation", got, "actual_position_size", "quantity", "contracts", "entry_cost", "exit_cost", "total_cost",
 			"funding_8h", "funding_hold", "hold_hours", "breakeven_hours", "next_pnl", "open_spread_pct", "clean_loop", "hold_simulation",
 			"funding_range_24h")
+		// There is no price history, so no range of the spread is served.
+		if v, ok := got["spread_range_24h"]; ok {
+			t.Errorf("the reply has spread_range_24h = %v", v)
+		}
 		// With no stored funding history the range says so, and has no values.
 		paid := hasKeys(t, "funding_range_24h", got["funding_range_24h"], "min_rate_8h", "max_rate_8h", "mean_rate_8h", "current_rate_8h", "missing")
 		if missing, _ := paid["missing"].([]any); paid["min_rate_8h"] != nil || len(missing) != 2 {

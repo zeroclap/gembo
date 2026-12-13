@@ -306,13 +306,6 @@ export interface LoopSimulation {
   net_pnl_usd: string;
 }
 
-export interface SpreadRange24h {
-  min: string;
-  max: string;
-  mean: string;
-  current: string;
-}
-
 export interface FundingRange24h {
   min_rate_8h: string;
   max_rate_8h: string;
@@ -337,7 +330,6 @@ export interface SimulationResult {
   next_pnl: string;
   pnl_hold: string;
   open_spread_pct: string;
-  spread_range_24h: SpreadRange24h;
   funding_range_24h: FundingRange24h;
   next_funding_at: string | null;
   lcm_duration_hours: number;
