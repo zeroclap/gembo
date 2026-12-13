@@ -548,8 +548,6 @@ store nothing: no order is sent and nothing is created, so nothing is asked.
   paid recently. Without 7 days of history there is nothing to warn from.
 - `-json` prints the simulation reply as it came. What was paid over 24 hours
   and 7 days is not in it: it is in `history` of `-json opportunities funding`.
-  The reply's `spread_range_24h` is a placeholder with no measurement behind it,
-  and no command shows it.
 
 ### Open
 

@@ -1052,10 +1052,6 @@ function SimSummary({ result, estimatedSteps }: { result: SimulationResult; esti
         )}>
           {formatPct(result.open_spread_pct)}
         </span>
-        <span className="text-muted-foreground">Spread 24h range</span>
-        <span className="font-mono tabular-nums text-right text-muted-foreground">
-          {formatPct(result.spread_range_24h.min)} – {formatPct(result.spread_range_24h.max)}
-        </span>
 
         <span className="col-span-2 border-t border-border/30 my-0.5" />
 

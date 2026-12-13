@@ -184,12 +184,6 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 	// Build hold-based simulation (time-aware).
 	holdSim := buildHoldSimulation(arb, size, openCostPct, entryCost, closeCostPct, exitCost, holdHours, now, feeDetail)
 
-	// Spread context.
-	currentSpreadPct := arb.OpenSpread
-
-	// Mock 24h spread range with ±15% variance.
-	spreadRange24h := mockSpreadRange24h(currentSpreadPct)
-
 	// Timing for countdowns.
 	var nextFundingAt *time.Time
 	if !arb.NextPayment.At.IsZero() {
@@ -214,8 +208,7 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, now tim
 		LcmPnL:             lcmPnL,
 		NextPnL:            nextPnL,
 		PnlHold:            pnlHold,
-		OpenSpreadPct:      currentSpreadPct,
-		SpreadRange24h:     spreadRange24h,
+		OpenSpreadPct:      arb.OpenSpread,
 		NextFundingAt:      nextFundingAt,
 		LcmDurationHours:   lcmDurationHours,
 		CleanLoop:          cleanLoop,
@@ -608,20 +601,4 @@ func computeNextPaymentPct(arb domain.FundingArbitrage) decimal.Decimal {
 		return longPnl
 	}
 	return shortPnl
-}
-
-// ---------------------------------------------------------------------------
-// 24h spread range mock: a real one needs price history.
-// ---------------------------------------------------------------------------
-
-// mockSpreadRange24h produces a mocked 24h spread range with ±15% variance
-// around the current spread value.
-func mockSpreadRange24h(current decimal.Decimal) domain.SpreadRange24h {
-	variance := current.Abs().Mul(decimal.NewFromFloat(0.15))
-	return domain.SpreadRange24h{
-		Min:     current.Sub(variance),
-		Max:     current.Add(variance),
-		Mean:    current,
-		Current: current,
-	}
 }
