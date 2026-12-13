@@ -1,0 +1,84 @@
+# Dependabot version updates: it opens pull requests and merges nothing.
+#
+# Not updated through this file, so moved by hand:
+# - The `go` line of backend/go.mod and cli/go.mod, which CI takes its Go
+#   version from. Dependabot does not follow Go releases, not even one that fixes
+#   a standard library advisory (issue #180): govulncheck failing in CI is what
+#   says so.
+# - govulncheck's version in backend/Makefile and cli/Makefile (change both).
+# - golangci-lint's and Node's versions and the postgres service image in
+#   .github/workflows/ci.yml.
+# - backend/deployments/docker-compose.yml: its images float within a major
+#   (redis:7, postgres:17, golang:1.26), and a new major is a migration.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      backend-minor-and-patch:
+        patterns: ["*"]
+        # CCXT keeps a pull request of its own. A green check does not accept
+        # it: only the rule in backend/cmd/reconnect-check/README.md does.
+        exclude-patterns: ["github.com/ccxt/ccxt/go/v4"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /cli
+    schedule:
+      interval: weekly
+    groups:
+      cli-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # One pull request for all actions. CI runs on it, but what only
+  # ci-private.yml and e2e-live.yml use is first exercised when those run.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # CI builds no image, so a green check says nothing about a change here.
+  - package-ecosystem: docker
+    directory: /backend/deployments
+    schedule:
+      interval: monthly
+    ignore:
+      # The images' Go release follows the `go` line of go.mod. Moved alone, they
+      # would ship a Go that CI never tested.
+      - dependency-name: golang
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+
+  # CI runs no Terraform, so a green check says nothing about a change here.
+  - package-ecosystem: terraform
+    directories:
+      - /infra/ci-egress
+      - /infra/ci-private
+    schedule:
+      interval: monthly
+    groups:
+      providers:
+        patterns: ["*"]
+        group-by: dependency-name
+
+  # CI lints and type-checks the frontend but does not build it.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: monthly
+    groups:
+      # Packages that have to move together, majors included.
+      react:
+        patterns: [react, react-dom, "@types/react", "@types/react-dom"]
+      next:
+        patterns: [next, eslint-config-next]
+      frontend-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
