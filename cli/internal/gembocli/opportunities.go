@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,12 @@ const (
 	kindSpread  = "spread"
 )
 
+// The orders of -sort: the API's own, and the most paid over 7 days first.
+const (
+	sortAPR    = "apr"
+	sortPaid7d = "paid7d"
+)
+
 func (a *app) opportunities(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return usagef("opportunities needs a subcommand\n\n%s", opportunitiesUsage)
@@ -47,7 +54,7 @@ func (a *app) opportunities(ctx context.Context, args []string) error {
 const fundingDescription = `List the funding-rate opportunities Gembo has computed: go long on the exchange
 where the funding rate is lower and short where it is higher, and be paid the
 difference at each settlement. They come as the API ranks them, highest APR
-first, and the filters below are applied here.
+first; the filters and -sort below are applied here.
 
 Each row shows both legs' bid, ask, mark price, funding rate, interval, next
 funding time and taker fee, and how old each quote and funding rate is, as of
@@ -55,6 +62,10 @@ the API's clock. Compare them with the venues' own screens before opening.
 Every row ends with the positions open command that enters it.
 
   APR            the net funding rate for a year, in percent
+  paid 24h, 7d   what the pair actually paid over the last 24 hours and 7
+                 days, as a year's rate to set beside the APR
+  against 7d     how many of the 8-hour periods of the last 7 days it paid the
+                 wrong way in, like 3/21
   net APR        APR less one round trip of taker fees, taken once for the
                  year: a position held for a day pays all of that cost against
                  one day of funding
@@ -62,6 +73,11 @@ Every row ends with the positions open command that enters it.
                  hours, in percent
   open spread    what the legs' quotes give up or gain on entry, in percent
   next payment   the funding that falls due next, in percent of the size
+
+What was paid shows ` + noValue + ` where the stored history of either leg does not cover
+the time; -json says why. Such a row is not taken as 0: it fails
+-min-paid-apr-7d and -max-against-7d, and -sort paid7d puts it last. Paid is
+not earned: price moves and fees are not in it, and it is no forecast.
 
 A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
 ` + watchDescription + `-short keeps a watched list to one screen.
@@ -96,6 +112,10 @@ type opportunityFilter struct {
 	minNetAPR        *decimal.Decimal
 	minSpread        *decimal.Decimal
 	minNetSpread     *decimal.Decimal
+	// On what the pair paid; see paid.go.
+	minPaidAPR7d *decimal.Decimal
+	maxAgainst7d *int
+	completeOnly bool
 }
 
 // opportunityRow is one row as the API wrote it, and as it was read.
@@ -166,7 +186,8 @@ func (f opportunityFilter) keep(r opportunityRow, now time.Time) bool {
 		switch {
 		case f.recommended && !fu.Recommended,
 			f.minAPR != nil && fu.APR.LessThan(*f.minAPR),
-			f.minNetAPR != nil && fu.Fees.NetAPRAfterFees.LessThan(*f.minNetAPR):
+			f.minNetAPR != nil && fu.Fees.NetAPRAfterFees.LessThan(*f.minNetAPR),
+			!f.keepPaid(fu.History):
 			return false
 		}
 	}
@@ -203,7 +224,9 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	var short bool
 	var limit int
 	var w watchFlags
-	var minAPR, minNetAPR, minSpread, minNetSpread string
+	var minAPR, minNetAPR, minSpread, minNetSpread, minPaidAPR7d string
+	var maxAgainst7d int
+	sortBy := sortAPR
 	description := fundingDescription
 	if kind == kindSpread {
 		description = spreadDescription
@@ -219,6 +242,10 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 		fs.BoolVar(&f.recommended, "recommended", false, "only rows the API recommends: a positive net funding rate and a non-negative open spread")
 		fs.StringVar(&minAPR, "min-apr", "", "only rows with at least this APR, in percent")
 		fs.StringVar(&minNetAPR, "min-net-apr", "", "only rows with at least this net APR after fees, in percent")
+		fs.StringVar(&minPaidAPR7d, "min-paid-apr-7d", "", "only rows that paid at least this APR over the last 7 days, in percent")
+		fs.IntVar(&maxAgainst7d, "max-against-7d", 0, "only rows that paid the wrong way in at most this many 8-hour periods of the last 7 days")
+		fs.BoolVar(&f.completeOnly, "complete-only", false, "only rows whose history covers the last 7 days")
+		fs.StringVar(&sortBy, "sort", sortAPR, "apr, the API's order, or paid7d, the most paid over the last 7 days first")
 	} else {
 		fs.StringVar(&minSpread, "min-spread", "", "only rows with at least this spread, in percent")
 		fs.StringVar(&minNetSpread, "min-net-spread", "", "only rows with at least this net spread after fees, in percent")
@@ -240,6 +267,15 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	if f.maxAge < 0 {
 		return usagef("-max-age must not be negative")
 	}
+	if flagSet(fs, "max-against-7d") {
+		if maxAgainst7d < 0 {
+			return usagef("-max-against-7d must not be negative")
+		}
+		f.maxAgainst7d = &maxAgainst7d
+	}
+	if sortBy != sortAPR && sortBy != sortPaid7d {
+		return usagef("-sort must be %s or %s, not %q", sortAPR, sortPaid7d, sortBy)
+	}
 	f.exchange, f.symbol = strings.ToLower(strings.TrimSpace(f.exchange)), strings.TrimSpace(f.symbol)
 	for _, n := range []struct {
 		name, value string
@@ -247,6 +283,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	}{
 		{"min-apr", minAPR, &f.minAPR}, {"min-net-apr", minNetAPR, &f.minNetAPR},
 		{"min-spread", minSpread, &f.minSpread}, {"min-net-spread", minNetSpread, &f.minNetSpread},
+		{"min-paid-apr-7d", minPaidAPR7d, &f.minPaidAPR7d},
 	} {
 		d, err := optionalDecimal(n.name, n.value)
 		if err != nil {
@@ -255,17 +292,19 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 		*n.into = d
 	}
 
-	view := opportunityView{short: short, limit: limit, limitSet: limitSet}
+	view := opportunityView{short: short, limit: limit, limitSet: limitSet, paidFirst: sortBy == sortPaid7d}
 	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
 		return a.readOpportunities(ctx, kind, f, view)
 	})
 }
 
-// opportunityView is how much of the rows that pass the filter is shown.
+// opportunityView is how much of the rows that pass the filter is shown, and in
+// what order.
 type opportunityView struct {
-	short    bool
-	limit    int
-	limitSet bool
+	short     bool
+	limit     int
+	limitSet  bool
+	paidFirst bool // -sort paid7d; else the order of the API
 }
 
 func (a *app) readOpportunities(ctx context.Context, kind string, f opportunityFilter, view opportunityView) (reading, error) {
@@ -296,6 +335,11 @@ func (a *app) readOpportunities(ctx context.Context, kind string, f opportunityF
 			matching = append(matching, row)
 		}
 	}
+	// Before the cut-off, so that -limit keeps the most paid. Stable: rows that
+	// paid the same stay as the API ranked them.
+	if view.paidFirst {
+		slices.SortStableFunc(matching, morePaidFirst)
+	}
 	shown := matching
 	// The default cut-off is for a screen. A script that reads -json gets every
 	// row, unless it asked for fewer.
@@ -311,14 +355,17 @@ func (a *app) readOpportunities(ctx context.Context, kind string, f opportunityF
 		return reading{}, fmt.Errorf("encode output: %w", err)
 	}
 	var out bytes.Buffer
-	a.renderOpportunities(&out, kind, shown, len(matching), len(all), malformed, now, view.short)
+	a.renderOpportunities(&out, kind, shown, len(matching), len(all), malformed, now, view)
 	return reading{text: out.Bytes(), data: data}, nil
 }
 
-func (a *app) renderOpportunities(out *bytes.Buffer, kind string, shown []opportunityRow, matching, all, malformed int, now time.Time, short bool) {
+func (a *app) renderOpportunities(out *bytes.Buffer, kind string, shown []opportunityRow, matching, all, malformed int, now time.Time, view opportunityView) {
 	order := "highest APR first"
-	if kind == kindSpread {
+	switch {
+	case kind == kindSpread:
 		order = "highest net spread first"
+	case view.paidFirst:
+		order = "most paid over 7 days first"
 	}
 	fmt.Fprintf(out, "%s opportunities on %s, as of %s (%s; ages are as of then)\n", strings.ToUpper(kind[:1])+kind[1:], a.target, ts(now), order)
 	if malformed > 0 {
@@ -333,9 +380,9 @@ func (a *app) renderOpportunities(out *bytes.Buffer, kind string, shown []opport
 		return
 	}
 	switch {
-	case short && kind == kindFunding:
+	case view.short && kind == kindFunding:
 		renderFundingShort(out, shown, now)
-	case short:
+	case view.short:
 		renderSpreadShort(out, shown, now)
 	default:
 		for i, r := range shown {
@@ -428,6 +475,8 @@ func (a *app) renderFundingBlock(out *bytes.Buffer, n int, r opportunityRow, now
 	fmt.Fprintf(out, "\n%d. %s   long %s, short %s%s\n", n, clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID), rec)
 	fmt.Fprintf(out, "   APR %s, net APR after fees %s (round trip %s); net rate %s per 8h; open spread %s\n",
 		pct(f.APR), pct(f.Fees.NetAPRAfterFees), pct(f.Fees.RoundTripFeesPct), fractionPct(f.NetRate8h), pct(f.OpenSpread))
+	day, week := paidAPRs(f.History)
+	fmt.Fprintf(out, "   paid 24h %s, paid 7d %s (APR); against 7d %s\n", paidText(day), paidText(week), againstText(f.History))
 	fmt.Fprintf(out, "   next payment %s\n", nextPaymentText(f.NextPayment, now))
 	tw := newTable(out)
 	tw.row("   LEG\tEXCHANGE\tBID\tASK\tMARK\tFUNDING RATE\tINTERVAL\tNEXT FUNDING\tTAKER FEE\tQUOTE AGE\tFUNDING AGE")
@@ -459,7 +508,7 @@ func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now 
 
 func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
 	tw := newTable(out)
-	tw.row("SYMBOL\tLONG\tSHORT\tAPR\tNET APR\tNET RATE 8H\tOPEN SPREAD\tNEXT PAYMENT\tQUOTE AGE\tREC")
+	tw.row("SYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tNEXT PAYMENT\tQUOTE AGE\tREC")
 	for _, r := range rows {
 		f := r.arb.Funding
 		age, ok := r.oldestQuoteAge(now)
@@ -467,8 +516,9 @@ func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time)
 		if !f.NextPayment.At.IsZero() {
 			next = ts(f.NextPayment.At)
 		}
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
-			pct(f.APR), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), next, ageText(age, ok), yesNo(f.Recommended))
+		_, week := paidAPRs(f.History)
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
+			pct(f.APR), paidText(week), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), next, ageText(age, ok), yesNo(f.Recommended))
 	}
 	tw.flush()
 }

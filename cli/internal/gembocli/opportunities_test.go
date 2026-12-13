@@ -374,6 +374,12 @@ func TestOpportunitiesRefusesAWrongCommandLineBeforeAnythingIsSent(t *testing.T)
 		"recommended is for funding":     {"spread", "-recommended"},
 		"min-apr is for funding":         {"spread", "-min-apr", "1"},
 		"min-spread is for spread":       {"funding", "-min-spread", "1"},
+		"a paid minimum, not a number":   {"funding", "-min-paid-apr-7d", "x"},
+		"a negative count against":       {"funding", "-max-against-7d", "-1"},
+		"a count against, not a number":  {"funding", "-max-against-7d", "few"},
+		"an unknown sort":                {"funding", "-sort", "paid24h"},
+		"sort is for funding":            {"spread", "-sort", "apr"},
+		"complete-only is for funding":   {"spread", "-complete-only"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := opportunitiesAPI(t)
