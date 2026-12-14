@@ -1,14 +1,14 @@
 {
   "BTC/USDT:USDT": {
     "Symbol": "BTC/USDT:USDT",
-    "Timestamp": 1797109938428,
-    "Datetime": "2026-12-12T21:12:18.428Z",
+    "Timestamp": 1797167542415,
+    "Datetime": "2026-12-13T13:12:22.415Z",
     "High": null,
     "Low": null,
-    "Bid": 47800,
-    "BidVolume": 266,
-    "Ask": 47800.1,
-    "AskVolume": 15219,
+    "Bid": 47690,
+    "BidVolume": 19680,
+    "Ask": 47690.1,
+    "AskVolume": 17786,
     "Vwap": null,
     "Open": null,
     "Close": null,
@@ -22,25 +22,25 @@
     "IndexPrice": null,
     "MarkPrice": null,
     "Info": {
-      "A": "15219",
-      "B": "266",
-      "a": "47800.1",
-      "b": "47800",
+      "A": "17786",
+      "B": "19680",
+      "a": "47690.1",
+      "b": "47690",
       "s": "BTC_USDT",
-      "t": 1797109938428,
-      "u": 140336459399
+      "t": 1797167542415,
+      "u": 140455857257
     }
   },
   "ETH/USDT:USDT": {
     "Symbol": "ETH/USDT:USDT",
-    "Timestamp": 1797109939164,
-    "Datetime": "2026-12-12T21:12:19.164Z",
+    "Timestamp": 1797167542789,
+    "Datetime": "2026-12-13T13:12:22.789Z",
     "High": null,
     "Low": null,
-    "Bid": 1462.36,
-    "BidVolume": 3296.1,
-    "Ask": 1462.37,
-    "AskVolume": 11935,
+    "Bid": 1472.34,
+    "BidVolume": 7454.2,
+    "Ask": 1472.35,
+    "AskVolume": 0.2,
     "Vwap": null,
     "Open": null,
     "Close": null,
@@ -54,13 +54,13 @@
     "IndexPrice": null,
     "MarkPrice": null,
     "Info": {
-      "A": "11935",
-      "B": "3296.1",
-      "a": "1462.37",
-      "b": "1462.36",
+      "A": "0.2",
+      "B": "7454.2",
+      "a": "1472.35",
+      "b": "1472.34",
       "s": "ETH_USDT",
-      "t": 1797109939164,
-      "u": 120142847779
+      "t": 1797167542789,
+      "u": 120202043114
     }
   }
 }

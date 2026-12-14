@@ -32,7 +32,7 @@ gembo/
 | `market-data-collector` | Public markets, tickers, funding rates → Redis | none |
 | `arbitrage-worker` | Computes spread and funding opportunities from Redis | none |
 | `api` | REST + WebSocket API (JWT auth; Postgres optional for read-only data) | API secret |
-| `exchange-probe` | Live check of public exchange endpoints | none |
+| `exchange-probe` | Live check of public exchange endpoints and order book depth | none |
 | `e2e-public` | Starts Redis + collector + API and verifies the served public market data (live or replay) | none |
 | `account-data-collector` | Positions, balances, funding payments | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
@@ -57,6 +57,7 @@ make run-market-data-collector     # public data only, no credentials
 make run-arbitrage-worker
 make run-api
 go run ./cmd/exchange-probe -exchanges bybit -symbols BTC/USDT:USDT -ws   # with -symbols, the funding check fails unless every symbol has a funding row
+go run ./cmd/exchange-probe -depth -symbols BTC/USDT:USDT  # order book depth, impact and latency; see backend/cmd/exchange-probe/README.md
 make e2e-public EXCHANGE=bybit     # is Bybit's market data correct and fresh right now? (needs redis-server)
 ```
 

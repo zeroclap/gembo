@@ -2,26 +2,6 @@
   "BTC/USDT:USDT": [
     {
       "Info": {
-        "r": "-0.0000065",
-        "t": 1796428800
-      },
-      "Symbol": "BTC/USDT:USDT",
-      "Timestamp": 1796428800000,
-      "Datetime": "2026-12-05T00:00:00.000Z",
-      "FundingRate": -0.0000065
-    },
-    {
-      "Info": {
-        "r": "-0.0000215",
-        "t": 1796457600
-      },
-      "Symbol": "BTC/USDT:USDT",
-      "Timestamp": 1796457600000,
-      "Datetime": "2026-12-05T08:00:00.000Z",
-      "FundingRate": -0.0000215
-    },
-    {
-      "Info": {
         "r": "-0.0000632",
         "t": 1796486400
       },
@@ -239,29 +219,29 @@
       "Timestamp": 1797091200000,
       "Datetime": "2026-12-12T16:00:00.000Z",
       "FundingRate": 0.0000326
+    },
+    {
+      "Info": {
+        "r": "0.0000313",
+        "t": 1797120000
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797120000000,
+      "Datetime": "2026-12-13T00:00:00.000Z",
+      "FundingRate": 0.0000313
+    },
+    {
+      "Info": {
+        "r": "0.0000094",
+        "t": 1797148800
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797148800000,
+      "Datetime": "2026-12-13T08:00:00.000Z",
+      "FundingRate": 0.0000094
     }
   ],
   "ETH/USDT:USDT": [
-    {
-      "Info": {
-        "r": "0.0000176",
-        "t": 1796428800
-      },
-      "Symbol": "ETH/USDT:USDT",
-      "Timestamp": 1796428800000,
-      "Datetime": "2026-12-05T00:00:00.000Z",
-      "FundingRate": 0.0000176
-    },
-    {
-      "Info": {
-        "r": "-0.0000147",
-        "t": 1796457600
-      },
-      "Symbol": "ETH/USDT:USDT",
-      "Timestamp": 1796457600000,
-      "Datetime": "2026-12-05T08:00:00.000Z",
-      "FundingRate": -0.0000147
-    },
     {
       "Info": {
         "r": "-0.0000928",
@@ -481,6 +461,26 @@
       "Timestamp": 1797091200000,
       "Datetime": "2026-12-12T16:00:00.000Z",
       "FundingRate": -0.0000056
+    },
+    {
+      "Info": {
+        "r": "-0.0000148",
+        "t": 1797120000
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797120000000,
+      "Datetime": "2026-12-13T00:00:00.000Z",
+      "FundingRate": -0.0000148
+    },
+    {
+      "Info": {
+        "r": "-0.0000354",
+        "t": 1797148800
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797148800000,
+      "Datetime": "2026-12-13T08:00:00.000Z",
+      "FundingRate": -0.0000354
     }
   ]
 }

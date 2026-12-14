@@ -12,6 +12,7 @@ import (
 	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/depth"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 )
 
@@ -403,8 +404,8 @@ func ApplyDepth(rules Rules, cands []Candidate, books func(venue, symbol string)
 			}
 			need := c.Notional[venue].Mul(rules.MinDepthMultiple)
 			cs := ordersize.ContractSize(v.Market)
-			if Resting(book.Bids, rules.DepthBandPct, true, cs).LessThan(need) ||
-				Resting(book.Asks, rules.DepthBandPct, false, cs).LessThan(need) {
+			if depth.Within(depth.Bids, book.Bids, cs, rules.DepthBandPct).LessThan(need) ||
+				depth.Within(depth.Asks, book.Asks, cs, rules.DepthBandPct).LessThan(need) {
 				why[WhyDepth]++
 				ok = false
 				break
@@ -415,28 +416,6 @@ func ApplyDepth(rules Rules, cands []Candidate, books func(venue, symbol string)
 		}
 	}
 	return kept, why
-}
-
-// Resting is the value, in the quote currency, of what rests within bandPct
-// percent of the best price on one side of a book. Levels hold contracts, which
-// contractSize turns into base units. bids says the side is the bids, which
-// reach down from the best price; the asks reach up.
-func Resting(levels []base.BookLevel, bandPct decimal.Decimal, bids bool, contractSize decimal.Decimal) decimal.Decimal {
-	total := decimal.Zero
-	if len(levels) == 0 {
-		return total
-	}
-	best := levels[0].Price
-	band := best.Mul(bandPct).Div(decimal.NewFromInt(100))
-	for _, l := range levels {
-		within := l.Price.Sub(best).Abs().LessThanOrEqual(band)
-		wrongWay := (bids && l.Price.GreaterThan(best)) || (!bids && l.Price.LessThan(best))
-		if !within || wrongWay {
-			continue
-		}
-		total = total.Add(l.Price.Mul(l.Amount).Mul(contractSize))
-	}
-	return total
 }
 
 // Pair is two venues that are traded against each other.

@@ -8,15 +8,14 @@
 //	go test -tags integration -count=1 -v ./internal/exchanges/okx/...
 //
 // There is one test per CCXT call the adapter makes for public data
-// (FetchMarkets, FetchFundingRates, WatchTickers), each asserting the raw CCXT
-// response and its mapping to the domain model, and one on the adapter's own
-// Tickers stream for every contract, which needs more than one connection. One
-// more sends a signed request with a made-up key.
+// (FetchMarkets, FetchFundingRates, FetchOrderBook, WatchTickers), each
+// asserting the raw CCXT response and its mapping to the domain model, and one
+// on the adapter's own Tickers stream for every contract, which needs more
+// than one connection. One more sends a signed request with a made-up key.
 // OKX's ticker channel carries the whole quote, so it is a one-stream venue,
-// like Bybit. The raw responses are
-// recorded under testdata/fixtures/ for the replay e2e (issue #7) only when the
-// whole run passes and observed every file; a failing run, or one narrowed with
-// -run, records nothing.
+// like Bybit. The raw responses are recorded under testdata/fixtures/ for the
+// replay e2e (issue #7) only when the whole run passes and observed every
+// file; a failing run, or one narrowed with -run, records nothing.
 package okx
 
 import (
@@ -31,8 +30,10 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
 )
@@ -54,7 +55,7 @@ var integrationNativeIDs = map[string]string{
 
 // recording is this venue's replay fixtures. TestMain writes it only if the
 // whole run passes and observed every file.
-var recording = venuetest.NewRecorder("markets.json", "tickers.json", "funding_rates.json", "funding_history.json")
+var recording = venuetest.NewRecorder("markets.json", "tickers.json", "funding_rates.json", "funding_history.json", "order_book.json")
 
 func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
 
@@ -320,29 +321,47 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 }
 
-// TestIntegrationFetchOrderBook asserts the order book call the private e2e sizes
-// its markets by (issue #74): both sides hold levels, best price first, and the
-// best bid is below the best ask.
+// TestIntegrationFetchOrderBook asserts the order book call depth at size is
+// worked out from (issues #74, #175): both sides hold levels, best price first,
+// the best bid is below the best ask, and the book carries the venue's time,
+// which is recent.
 func TestIntegrationFetchOrderBook(t *testing.T) {
 	c := newIntegrationClient(t)
+	// The unit trap: a level is in contracts, and OKX's contract is not one
+	// unit of the base asset. Read as base units its book would be far too deep.
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		t.Fatal(err)
+	}
 
+	fixture := make(map[string]ccxt.OrderBook, len(venuetest.Symbols))
 	for _, symbol := range venuetest.Symbols {
-		// As many levels as the private e2e asks for.
+		raw, err := c.api.FetchOrderBook(symbol, ccxt.WithFetchOrderBookLimit(venuetest.BookLevels))
+		if err != nil {
+			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
+		}
+		now := time.Now().UTC()
+		if err := venuetest.ValidateOrderBook(base.MapOrderBook(raw, symbol, now), symbol, now); err != nil {
+			t.Error(err)
+		}
+		fixture[symbol] = raw
+
+		// The adapter's own call, at as many levels as the private e2e asks
+		// for.
 		ob, err := c.FetchOrderBook(context.Background(), symbol, 200)
 		if err != nil {
 			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
 		}
-		if err := ob.Validate(); err != nil {
-			t.Errorf("order book %s: %v", symbol, err)
+		if err := venuetest.ValidateOrderBook(ob, symbol, time.Now().UTC()); err != nil {
+			t.Error(err)
 		}
-		if ob.Symbol != symbol {
-			t.Errorf("order book symbol = %q, want %q", ob.Symbol, symbol)
+		if len(ob.Bids) > 200 || len(ob.Asks) > 200 {
+			t.Errorf("order book %s has %d bids and %d asks, want at most the 200 asked for", symbol, len(ob.Bids), len(ob.Asks))
 		}
-		// A liquid market has more than the top of the book to sum depth over.
-		if len(ob.Bids) < 5 || len(ob.Asks) < 5 {
-			t.Errorf("order book %s has %d bids and %d asks, want at least 5 of each", symbol, len(ob.Bids), len(ob.Asks))
+		if size := c.markets.ContractSize(symbol); !size.IsPositive() || size.Equal(decimal.NewFromInt(1)) {
+			t.Errorf("%s: contract size = %s, want the fraction of the base asset one contract holds", symbol, size)
 		}
 	}
+	recording.Add(t, "order_book.json", fixture)
 }
 
 // runStarted ends the history window the recording holds, so that nothing in it

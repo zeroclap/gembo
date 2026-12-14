@@ -3,6 +3,7 @@ package bybit
 import (
 	"context"
 	"fmt"
+	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
@@ -18,5 +19,5 @@ func (c *Client) FetchOrderBook(ctx context.Context, symbol string, limit int) (
 	if err != nil {
 		return base.OrderBook{}, fmt.Errorf("bybit fetch order book %s: %w", symbol, err)
 	}
-	return base.MapOrderBook(ob, symbol), nil
+	return base.MapOrderBook(ob, symbol, time.Now().UTC()), nil
 }

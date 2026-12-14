@@ -19,6 +19,9 @@
 //	funding_history.json  optional: map[symbol][]ccxt.FundingRateHistory
 //	meta.json           optional: {"recorded_at": "<RFC3339>"}
 //
+// A recording also holds order_book.json, map[symbol]ccxt.OrderBook (issue #175).
+// Nothing replays it: internal/pkg/depth's tests read it.
+//
 // # One stream or two
 //
 // Bybit's ticker stream carries the whole top of book, so its tickers.json is

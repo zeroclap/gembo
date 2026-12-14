@@ -9,12 +9,12 @@
 //	go test -tags integration -count=1 -v ./internal/exchanges/gate/...
 //
 // There is one test per CCXT call the adapter makes (FetchMarkets,
-// FetchFundingRates, WatchTickers, WatchBidsAsks), each asserting the raw CCXT
-// response and its mapping to the domain model, and one on the adapter's own
-// merged Tickers stream. The raw responses are recorded under
-// testdata/fixtures/ for the replay e2e (issue #7) only when the whole run
-// passes and observed every file; a failing run, or one narrowed with -run,
-// records nothing.
+// FetchFundingRates, FetchOrderBook, WatchTickers, WatchBidsAsks), each
+// asserting the raw CCXT response and its mapping to the domain model, and one
+// on the adapter's own merged Tickers stream. The raw responses are recorded
+// under testdata/fixtures/ for the replay e2e (issue #7) only when the whole
+// run passes and observed every file; a failing run, or one narrowed with
+// -run, records nothing.
 package gate
 
 import (
@@ -27,8 +27,10 @@ import (
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
 )
@@ -47,7 +49,7 @@ var integrationNativeIDs = map[string]string{
 
 // recording is this venue's replay fixtures. TestMain writes it only if the
 // whole run passes and observed every file.
-var recording = venuetest.NewRecorder("markets.json", "tickers.json", "bids_asks.json", "funding_rates.json", "funding_history.json")
+var recording = venuetest.NewRecorder("markets.json", "tickers.json", "bids_asks.json", "funding_rates.json", "funding_history.json", "order_book.json")
 
 func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
 
@@ -287,6 +289,58 @@ func TestIntegrationTickers(t *testing.T) {
 	for _, symbol := range venuetest.Symbols {
 		t.Logf("merged ticker %s: %d complete quotes, %d without a price before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
 	}
+}
+
+// TestIntegrationFetchOrderBook asserts the order book call depth at size is
+// worked out from (issues #74, #175): both sides hold levels, best price first,
+// the best bid is below the best ask, and the book carries the venue's time,
+// which is recent.
+func TestIntegrationFetchOrderBook(t *testing.T) {
+	c := newIntegrationClient(t)
+	// The unit trap: a level is in contracts, and Gate's contract is not one
+	// unit of the base asset. Read as base units its book would be far too deep.
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture := make(map[string]ccxt.OrderBook, len(venuetest.Symbols))
+	for _, symbol := range venuetest.Symbols {
+		raw, err := c.api.FetchOrderBook(symbol, ccxt.WithFetchOrderBookLimit(venuetest.BookLevels))
+		if err != nil {
+			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
+		}
+		now := time.Now().UTC()
+		if err := venuetest.ValidateOrderBook(base.MapOrderBook(raw, symbol, now), symbol, now); err != nil {
+			t.Error(err)
+		}
+		fixture[symbol] = raw
+
+		// The adapter's own call, at as many levels as the private e2e asks
+		// for.
+		ob, err := c.FetchOrderBook(context.Background(), symbol, 200)
+		if err != nil {
+			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
+		}
+		if err := venuetest.ValidateOrderBook(ob, symbol, time.Now().UTC()); err != nil {
+			t.Error(err)
+		}
+		if len(ob.Bids) > 200 || len(ob.Asks) > 200 {
+			t.Errorf("order book %s has %d bids and %d asks, want at most the 200 asked for", symbol, len(ob.Bids), len(ob.Asks))
+		}
+		if size := c.markets.ContractSize(symbol); !size.IsPositive() || size.Equal(decimal.NewFromInt(1)) {
+			t.Errorf("%s: contract size = %s, want the fraction of the base asset one contract holds", symbol, size)
+		}
+
+		// A perpetual's book holds 300 levels; asking for more gets those.
+		deep, err := c.FetchOrderBook(context.Background(), symbol, 1000)
+		if err != nil {
+			t.Fatalf("FetchOrderBook %s at 1000 levels: %v", symbol, err)
+		}
+		if len(deep.Bids) > 300 || len(deep.Asks) > 300 {
+			t.Errorf("order book %s has %d bids and %d asks, want at most 300", symbol, len(deep.Bids), len(deep.Asks))
+		}
+	}
+	recording.Add(t, "order_book.json", fixture)
 }
 
 // runStarted ends the history window the recording holds, so that nothing in it

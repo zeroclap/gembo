@@ -199,30 +199,6 @@ func TestApplyDepth(t *testing.T) {
 	}
 }
 
-func TestRestingSumsTheBandOnOneSideInContracts(t *testing.T) {
-	bids := []base.BookLevel{
-		{Price: dec("100"), Amount: dec("2")},
-		{Price: dec("99.95"), Amount: dec("3")}, // within 0.1% of 100
-		{Price: dec("99.5"), Amount: dec("50")}, // outside
-	}
-	// 1 contract = 0.5 of the base asset: (100*2 + 99.95*3) * 0.5
-	got := Resting(bids, dec("0.1"), true, dec("0.5"))
-	if want := dec("100").Mul(dec("2")).Add(dec("99.95").Mul(dec("3"))).Mul(dec("0.5")); !got.Equal(want) {
-		t.Errorf("got %s, want %s", got, want)
-	}
-	asks := []base.BookLevel{{Price: dec("100"), Amount: dec("1")}, {Price: dec("100.05"), Amount: dec("1")}, {Price: dec("101"), Amount: dec("9")}}
-	if got := Resting(asks, dec("0.1"), false, dec("1")); !got.Equal(dec("200.05")) {
-		t.Errorf("asks: got %s, want 200.05", got)
-	}
-	if got := Resting(nil, dec("0.1"), true, dec("1")); !got.IsZero() {
-		t.Errorf("an empty book rests %s", got)
-	}
-	// A level on the wrong side of the best price is not resting liquidity.
-	if got := Resting([]base.BookLevel{{Price: dec("100"), Amount: dec("1")}, {Price: dec("100.01"), Amount: dec("1")}}, dec("0.1"), true, dec("1")); !got.Equal(dec("100")) {
-		t.Errorf("a bid above the best was counted: %s", got)
-	}
-}
-
 func TestOrderSizeRespectsTheContractSize(t *testing.T) {
 	// OKX-like: a contract is 0.1 of the base asset; both venues must trade the
 	// same base quantity, a whole number of steps on each.

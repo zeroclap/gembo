@@ -2,32 +2,6 @@
   "BTC/USDT:USDT": [
     {
       "Info": {
-        "fundingRate": "0.00001304",
-        "fundingTime": 1796428800003,
-        "markPrice": "45466.80000000",
-        "rateType": "Regular",
-        "symbol": "BTCUSDT"
-      },
-      "Symbol": "BTC/USDT:USDT",
-      "Timestamp": 1796428800003,
-      "Datetime": "2026-12-05T00:00:00.003Z",
-      "FundingRate": 0.00001304
-    },
-    {
-      "Info": {
-        "fundingRate": "-0.00002168",
-        "fundingTime": 1796457600003,
-        "markPrice": "44842.27117391",
-        "rateType": "Regular",
-        "symbol": "BTCUSDT"
-      },
-      "Symbol": "BTC/USDT:USDT",
-      "Timestamp": 1796457600003,
-      "Datetime": "2026-12-05T08:00:00.003Z",
-      "FundingRate": -0.00002168
-    },
-    {
-      "Info": {
         "fundingRate": "0.00006574",
         "fundingTime": 1796486400002,
         "markPrice": "42254.10000000",
@@ -311,35 +285,35 @@
       "Timestamp": 1797091200000,
       "Datetime": "2026-12-12T16:00:00.000Z",
       "FundingRate": -0.00001782
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00001966",
+        "fundingTime": 1797120000001,
+        "markPrice": "47602.90000000",
+        "rateType": "Regular",
+        "symbol": "BTCUSDT"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797120000001,
+      "Datetime": "2026-12-13T00:00:00.001Z",
+      "FundingRate": 0.00001966
+    },
+    {
+      "Info": {
+        "fundingRate": "-0.00000220",
+        "fundingTime": 1797148800000,
+        "markPrice": "48631.17081884",
+        "rateType": "Regular",
+        "symbol": "BTCUSDT"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797148800000,
+      "Datetime": "2026-12-13T08:00:00.000Z",
+      "FundingRate": -0.0000022
     }
   ],
   "ETH/USDT:USDT": [
-    {
-      "Info": {
-        "fundingRate": "0.00007714",
-        "fundingTime": 1796428800003,
-        "markPrice": "1413.71000000",
-        "rateType": "Regular",
-        "symbol": "ETHUSDT"
-      },
-      "Symbol": "ETH/USDT:USDT",
-      "Timestamp": 1796428800003,
-      "Datetime": "2026-12-05T00:00:00.003Z",
-      "FundingRate": 0.00007714
-    },
-    {
-      "Info": {
-        "fundingRate": "-0.00001277",
-        "fundingTime": 1796457600003,
-        "markPrice": "1409.10000000",
-        "rateType": "Regular",
-        "symbol": "ETHUSDT"
-      },
-      "Symbol": "ETH/USDT:USDT",
-      "Timestamp": 1796457600003,
-      "Datetime": "2026-12-05T08:00:00.003Z",
-      "FundingRate": -0.00001277
-    },
     {
       "Info": {
         "fundingRate": "-0.00000371",
@@ -625,6 +599,32 @@
       "Timestamp": 1797091200000,
       "Datetime": "2026-12-12T16:00:00.000Z",
       "FundingRate": 0.00002197
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00001514",
+        "fundingTime": 1797120000001,
+        "markPrice": "1457.50754264",
+        "rateType": "Regular",
+        "symbol": "ETHUSDT"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797120000001,
+      "Datetime": "2026-12-13T00:00:00.001Z",
+      "FundingRate": 0.00001514
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00000249",
+        "fundingTime": 1797148800000,
+        "markPrice": "1492.44772868",
+        "rateType": "Regular",
+        "symbol": "ETHUSDT"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797148800000,
+      "Datetime": "2026-12-13T08:00:00.000Z",
+      "FundingRate": 0.00000249
     }
   ]
 }

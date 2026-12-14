@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
@@ -23,7 +24,7 @@ func (c *Client) FetchOrderBook(ctx context.Context, symbol string, limit int) (
 	if err != nil {
 		return base.OrderBook{}, fmt.Errorf("binance fetch order book %s: %w", symbol, err)
 	}
-	book := base.MapOrderBook(ob, symbol)
+	book := base.MapOrderBook(ob, symbol, time.Now().UTC())
 	book.Bids = book.Bids[:max(0, min(limit, len(book.Bids)))]
 	book.Asks = book.Asks[:max(0, min(limit, len(book.Asks)))]
 	return book, nil
