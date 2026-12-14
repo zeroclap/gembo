@@ -501,15 +501,19 @@ type FundingRange24h struct {
 // FundingArbitrage is a funding opportunity: long where the funding rate is
 // lower, short where it is higher.
 type FundingArbitrage struct {
-	Long        ArbitrageLeg    `json:"long"`
-	Short       ArbitrageLeg    `json:"short"`
-	NetRate8h   decimal.Decimal `json:"net_rate_8h"` // a fraction
-	APR         decimal.Decimal `json:"apr"`         // percent
-	OpenSpread  decimal.Decimal `json:"open_spread"` // percent
-	Fees        ArbitrageFees   `json:"fees"`
-	NextPayment NextPaymentInfo `json:"next_payment"`
-	History     *FundingPaid    `json:"history,omitempty"`
-	Recommended bool            `json:"recommended"`
+	Long       ArbitrageLeg    `json:"long"`
+	Short      ArbitrageLeg    `json:"short"`
+	NetRate8h  decimal.Decimal `json:"net_rate_8h"` // a fraction
+	APR        decimal.Decimal `json:"apr"`         // percent
+	OpenSpread decimal.Decimal `json:"open_spread"` // percent
+	// What the books hold at the touch for both legs, in USD, going in and
+	// coming out; null where a size is unknown.
+	EntryTopUSD decimal.NullDecimal `json:"entry_top_usd"`
+	ExitTopUSD  decimal.NullDecimal `json:"exit_top_usd"`
+	Fees        ArbitrageFees       `json:"fees"`
+	NextPayment NextPaymentInfo     `json:"next_payment"`
+	History     *FundingPaid        `json:"history,omitempty"`
+	Recommended bool                `json:"recommended"`
 }
 
 // SpreadArbitrageFees are a spread opportunity's taker fees, in percent.
@@ -527,6 +531,8 @@ type SpreadArbitrage struct {
 	BuyQuote       QuoteTimes          `json:"buy_quote"`
 	SellQuote      QuoteTimes          `json:"sell_quote"`
 	SpreadPct      decimal.Decimal     `json:"spread_pct"`
+	EntryTopUSD    decimal.NullDecimal `json:"entry_top_usd"` // as FundingArbitrage's
+	ExitTopUSD     decimal.NullDecimal `json:"exit_top_usd"`
 	Fees           SpreadArbitrageFees `json:"fees"`
 	NetSpreadPct   decimal.Decimal     `json:"net_spread_pct"`
 }
@@ -578,6 +584,8 @@ type Ticker struct {
 	Price           decimal.Decimal     `json:"price"` // last traded
 	Bid             decimal.Decimal     `json:"bid"`
 	Ask             decimal.Decimal     `json:"ask"`
+	BidQty          decimal.NullDecimal `json:"bid_qty"` // base units at the bid; null where unknown
+	AskQty          decimal.NullDecimal `json:"ask_qty"`
 	High24h         decimal.Decimal     `json:"high_24h"`
 	Low24h          decimal.Decimal     `json:"low_24h"`
 	Volume24h       decimal.Decimal     `json:"volume_24h"`

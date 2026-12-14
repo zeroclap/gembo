@@ -583,6 +583,8 @@ type MergedObservation struct {
 	// Regressions holds one error for each emission that lost a quote the
 	// symbol had already completed. That is a merge bug, never a venue quirk.
 	Regressions []error
+	// Quotes are the complete quotes counted in Valid, in order.
+	Quotes []domain.Ticker
 }
 
 // ObserveMerged reads domain tickers from ch until every symbol in want has min
@@ -618,6 +620,7 @@ func ObserveMerged(ctx context.Context, ch <-chan domain.Ticker, want []string, 
 			switch {
 			case err == nil:
 				obs.Valid[t.Symbol]++
+				obs.Quotes = append(obs.Quotes, t)
 			case obs.Valid[t.Symbol] > 0:
 				obs.Regressions = append(obs.Regressions, fmt.Errorf("after %d complete quotes: %w", obs.Valid[t.Symbol], err))
 			default:

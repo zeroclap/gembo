@@ -478,8 +478,8 @@ func syntheticTwoStream(t *testing.T) recording {
 		eth: {"Symbol": eth, "Last": 2431.85, "Percentage": -6.5076},
 	}
 	book := map[string]map[string]any{
-		btc: {"Symbol": btc, "Timestamp": bookMillis, "Bid": 76789.3, "Ask": 76789.4},
-		eth: {"Symbol": eth, "Timestamp": bookMillis - 300, "Bid": 2431.8, "Ask": 2431.9},
+		btc: {"Symbol": btc, "Timestamp": bookMillis, "Bid": 76789.3, "BidVolume": 2.3, "Ask": 76789.4, "AskVolume": 6.7},
+		eth: {"Symbol": eth, "Timestamp": bookMillis - 300, "Bid": 2431.8, "BidVolume": 0.45, "Ask": 2431.9, "AskVolume": 115},
 	}
 	for name, v := range map[string]any{"tickers.json": price, "bids_asks.json": book} {
 		b, err := json.Marshal(v)
@@ -597,6 +597,22 @@ var scenarios = []scenario{
 		name: "mixed-unit-change-24h", wantKind: KindChangeBounds,
 		doctor: func(t *testing.T, dir string) {
 			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[eth]["Percentage"] = 370.1 })
+		},
+	},
+	{
+		name: "size-removed", wantKind: KindSizeMissing,
+		doctor: func(t *testing.T, dir string) {
+			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[eth]["BidVolume"] = nil })
+		},
+	},
+	{
+		// Far past what a missed contract size does, so that it shows on a
+		// recording taken when little rested at the touch.
+		name: "size-scaled", wantKind: KindSizeBounds,
+		doctor: func(t *testing.T, dir string) {
+			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) {
+				m[btc]["AskVolume"] = m[btc]["AskVolume"].(float64) * 1e9
+			})
 		},
 	},
 	{

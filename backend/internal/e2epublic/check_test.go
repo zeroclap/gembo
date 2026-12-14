@@ -45,6 +45,8 @@ func goodTickerObs(symbol string, at time.Time) TickerObs {
 			ExchangeID: "bybit", Symbol: symbol, Bid: dec("100.1"), Ask: dec("100.2"),
 			SourceTime: src, ReceivedAt: src.Add(40 * time.Millisecond),
 			Change24h: decimal.NewNullDecimal(dec("-1.25")),
+			BidQty:    decimal.NewNullDecimal(dec("2.5")),
+			AskQty:    decimal.NewNullDecimal(dec("4")),
 		},
 		AgeMs: 300, Valid: true, Usable: true,
 	}}
@@ -185,6 +187,20 @@ func TestCheckTicker(t *testing.T) {
 		{name: "change_24h implausibly negative", mutate: func(o *TickerObs) {
 			o.View.Change24h = decimal.NewNullDecimal(dec("-50.5"))
 		}, want: KindChangeBounds},
+		{name: "no bid size", mutate: func(o *TickerObs) {
+			o.View.BidQty = decimal.NullDecimal{}
+		}, want: KindSizeMissing},
+		{name: "zero ask size", mutate: func(o *TickerObs) {
+			o.View.AskQty = decimal.NewNullDecimal(decimal.Zero)
+		}, want: KindSizeMissing},
+		// 2.5 BTC served as the 25,000 Gate contracts it is, at 47,800.
+		{name: "size in contracts", mutate: func(o *TickerObs) {
+			o.View.BidQty = decimal.NewNullDecimal(dec("25000"))
+			o.View.Bid, o.View.Ask = dec("47800"), dec("47801")
+		}, want: KindSizeBounds},
+		{name: "size worth nothing", mutate: func(o *TickerObs) {
+			o.View.AskQty = decimal.NewNullDecimal(dec("0.000001"))
+		}, want: KindSizeBounds},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

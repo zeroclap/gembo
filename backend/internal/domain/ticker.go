@@ -13,9 +13,16 @@ type Ticker struct {
 	Price      decimal.Decimal `json:"price"` // last traded price
 	Bid        decimal.Decimal `json:"bid"`
 	Ask        decimal.Decimal `json:"ask"`
-	High24h    decimal.Decimal `json:"high_24h"`
-	Low24h     decimal.Decimal `json:"low_24h"`
-	Volume24h  decimal.Decimal `json:"volume_24h"`
+	// BidQty and AskQty are the sizes at Bid and Ask, in base units (a venue
+	// that states contracts has them converted). Null where the venue did not
+	// send one, the market's contract size is not known, or the venue's unit is
+	// not verified (ccxtutil.SetTopOfBook). They belong to the quote: they
+	// change with Bid and Ask and are as old.
+	BidQty    decimal.NullDecimal `json:"bid_qty"`
+	AskQty    decimal.NullDecimal `json:"ask_qty"`
+	High24h   decimal.Decimal     `json:"high_24h"`
+	Low24h    decimal.Decimal     `json:"low_24h"`
+	Volume24h decimal.Decimal     `json:"volume_24h"`
 	// Change24h is the change in percent over a rolling 24 h window. It is null
 	// for a venue where that is not verified (ccxtutil.MapTicker) and until the
 	// venue has reported it.

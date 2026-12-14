@@ -408,6 +408,10 @@ and asks no venue.
   otherwise (`quote_quality`). `INVALID` is a quote that cannot be one, such as a
   bid that is not below the ask, with the reason. The command exits 0 either way:
   it showed what there is.
+- **A price has a size** where the API has one: `tickers EXCHANGE SYMBOL` shows
+  how much of the base asset rests at the bid and at the ask, and `-json` has it
+  as `bid_qty` and `ask_qty`. Venues that state contracts are converted. It is
+  null for HTX and Aster.
 - **A ticker is kept for 60 seconds**, so when the collector stops, tickers go
   stale and then disappear. Funding rates and markets are kept until they are
   replaced, so theirs only grow old.
@@ -464,6 +468,7 @@ gembo opportunities funding -recommended -min-net-apr 10 -max-age 10s -limit 5
 gembo opportunities spread -exchange okx -min-net-spread 0.1
 gembo opportunities funding -short                         # one line per row
 gembo opportunities funding -short -sort paid7d -max-against-7d 3
+gembo opportunities funding -short -min-top-usd 500
 ```
 
 The opportunities the arbitrage worker has computed (issue #132), as the API
@@ -498,6 +503,17 @@ here and apply to `-json` too.
 - **Net APR is not what a short hold earns.** It is the APR less one round trip
   of taker fees taken once for the whole year. A position held for a day pays all
   of those fees against one day of funding.
+- **`top $` is how much can be traded at the quoted prices** (issue #174), in
+  USD, on both legs at once: going in, the smaller of the long leg's ask and the
+  short leg's bid, each its size times its price; coming out, the smaller of the
+  long leg's bid and the short leg's ask. A row shows both, and `-short` the
+  value to go in. It is one level of the book, so more may rest behind it: a
+  small value does not say that a larger order cannot fill, only that it would
+  not all fill at these prices. `—` is a size the API does not know.
+  `-min-top-usd USD` hides a row whose value to go in is less or is not known.
+  It changes neither what the API ranks nor what it recommends. The size is as
+  old as the price it belongs to; Binance sends each symbol's book only about
+  every 5 s, so its size, like its price, can be that old (issue #166).
 - **Every quote has an age**, the API's time less the venue's own time of the
   quote, so the clock of this machine plays no part; the funding rate's age is
   how long ago it was fetched. `-max-age 10s` hides a row whose older quote is

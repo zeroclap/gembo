@@ -220,7 +220,7 @@ func TestMapBidAsk(t *testing.T) {
 		Ask:    ptrFloat(42001.00),
 	}
 
-	dt := mapBidAsk(tk, now)
+	dt := mapBidAsk(tk, now, decimal.NewFromInt(1))
 
 	if dt.ExchangeID != "gate" {
 		t.Errorf("ExchangeID = %q, want %q", dt.ExchangeID, "gate")

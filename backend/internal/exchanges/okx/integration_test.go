@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -200,12 +201,27 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 	recording.Add(t, "funding_rates.json", fixture)
 }
 
+// loadMarkets loads the markets as the adapter does before it watches: it reads
+// the contract size of each from them.
+func loadMarkets(t *testing.T, c *Client) {
+	t.Helper()
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		t.Fatalf("load markets: %v", err)
+	}
+}
+
+// mapRaw maps a raw ticker as the adapter does.
+func mapRaw(c *Client, raw ccxt.Ticker) domain.Ticker {
+	return mapTicker(raw, time.Now().UTC(), c.markets.ContractSize(ccxtutil.DerefString(raw.Symbol)))
+}
+
 // TestIntegrationWatchTickers asserts WatchTickers -> domain.Ticker for a
 // symbol at a time, as the adapter calls it: within a bounded window, at least
 // integrationMinUpdates updates per symbol, each with an exchange timestamp, a
 // positive last price and a positive, uncrossed quote.
 func TestIntegrationWatchTickers(t *testing.T) {
 	c := newIntegrationClient(t)
+	loadMarkets(t, c)
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
 	defer cancel()
 
@@ -217,7 +233,10 @@ func TestIntegrationWatchTickers(t *testing.T) {
 	}
 	obs := venuetest.Observe(ctx, venuetest.Symbols, integrationMinUpdates, watch,
 		func(raw ccxt.Ticker) (string, error) {
-			mapped := mapTicker(raw, time.Now().UTC())
+			mapped := mapRaw(c, raw)
+			if err := venuetest.CheckTopOfBookSizes(exchangeID, raw, mapped, c.markets.ContractSize(mapped.Symbol)); err != nil {
+				return mapped.Symbol, err
+			}
 			return mapped.Symbol, venuetest.ValidateTicker(raw, mapped)
 		})
 
@@ -228,7 +247,7 @@ func TestIntegrationWatchTickers(t *testing.T) {
 		t.Error(msg)
 	}
 	for _, raw := range obs.First {
-		if err := venuetest.CheckChange24h(exchangeID, raw, mapTicker(raw, time.Now().UTC())); err != nil {
+		if err := venuetest.CheckChange24h(exchangeID, raw, mapRaw(c, raw)); err != nil {
 			t.Error(err)
 		}
 	}
@@ -269,8 +288,15 @@ func TestIntegrationTickers(t *testing.T) {
 		t.Fatalf("Tickers: %v", err)
 	}
 	seen := make(map[string]bool, len(symbols))
+	sized := make(map[string]bool, len(venuetest.Symbols))
 	for tk := range ch {
 		seen[tk.Symbol] = true
+		if slices.Contains(venuetest.Symbols, tk.Symbol) && !sized[tk.Symbol] {
+			sized[tk.Symbol] = true
+			if err := venuetest.CheckTopOfBookValue(tk); err != nil {
+				t.Errorf("adapter ticker: %v", err)
+			}
+		}
 		if len(seen) == len(symbols) {
 			cancel()
 			break

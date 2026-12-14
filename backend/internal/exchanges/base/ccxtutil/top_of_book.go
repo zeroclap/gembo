@@ -1,0 +1,48 @@
+package ccxtutil
+
+import (
+	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/domain"
+)
+
+// topOfBookVenues are the venues whose sizes at the best bid and ask have been
+// verified (issue #174). All four state them in contracts, which CCXT passes on
+// as they are in BidVolume and AskVolume:
+//
+//   - binance: B and A of !bookTicker; a contract is one unit of the base asset
+//   - bybit:   bid1Size and ask1Size of tickers; the same
+//   - gate:    B and A of book_ticker; a BTC contract is 0.0001 BTC
+//   - okx:     bidSz and askSz of tickers; a BTC contract is 0.01 BTC
+//
+// Read as base units, OKX's BTC would be 100 times deeper than it is and Gate's
+// 10,000 times. A venue is added only once its unit is checked, and its tickers
+// integration test must call venuetest.CheckTopOfBookSizes. HTX and Aster, like
+// any other venue, have no sizes.
+var topOfBookVenues = map[string]bool{
+	"binance": true,
+	"bybit":   true,
+	"gate":    true,
+	"okx":     true,
+}
+
+// SetTopOfBook sets t's BidQty and AskQty, in base units, from the sizes at the
+// best bid and ask that raw states in contracts. contractSize is the base asset
+// one contract of the market holds. A size stays null when the venue sent none,
+// contractSize is not positive (the market is not known), or the venue is not
+// one whose unit is verified: a size is never assumed to be in base units.
+func SetTopOfBook(t *domain.Ticker, raw ccxt.Ticker, contractSize decimal.Decimal) {
+	if !topOfBookVenues[t.ExchangeID] || !contractSize.IsPositive() {
+		return
+	}
+	t.BidQty = baseQty(raw.BidVolume, contractSize)
+	t.AskQty = baseQty(raw.AskVolume, contractSize)
+}
+
+func baseQty(contracts *float64, contractSize decimal.Decimal) decimal.NullDecimal {
+	if contracts == nil || *contracts < 0 {
+		return decimal.NullDecimal{}
+	}
+	return decimal.NewNullDecimal(decimal.NewFromFloat(*contracts).Mul(contractSize))
+}

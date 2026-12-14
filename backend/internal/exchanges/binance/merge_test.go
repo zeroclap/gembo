@@ -30,6 +30,15 @@ func (f *fakeBooks) Load(symbol any) (any, bool) {
 	return v, ok
 }
 
+// setSized is set with the sizes at the bid and ask, in contracts.
+func (f *fakeBooks) setSized(symbol string, millis int64, bid, bidVolume, ask, askVolume float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.m[symbol] = map[string]any{
+		"symbol": symbol, "timestamp": millis, "bid": bid, "bidVolume": bidVolume, "ask": ask, "askVolume": askVolume,
+	}
+}
+
 // set stores a book as CCXT parses one: a new map per frame.
 func (f *fakeBooks) set(symbol string, millis int64, bid, ask float64) {
 	f.mu.Lock()
@@ -218,5 +227,40 @@ func TestMergeReturns(t *testing.T) {
 				t.Fatal("the merge did not stop")
 			}
 		})
+	})
+}
+
+// A book whose sizes alone changed is published again, and a price update keeps
+// them (issue #174).
+func TestMergePublishesTheSizesOfTheBook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		books := &fakeBooks{m: map[string]any{}}
+		c := &Client{books: books}
+		if err := c.markets.Load(func(...any) (map[string]ccxt.MarketInterface, error) {
+			return map[string]ccxt.MarketInterface{btc: {ContractSize: new(1.0)}}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r := mergeRun{books: books, tickers: make(chan ccxt.Tickers), done: make(chan struct{}), out: make(chan domain.Ticker, 16)}
+		go c.mergeTickerStreams(ctx, []string{btc}, r.tickers, r.done, r.out)
+
+		sizes := func(want ...string) {
+			t.Helper()
+			got := r.drain()
+			if len(got) != 1 || !got[0].BidQty.Valid || !got[0].AskQty.Valid ||
+				got[0].BidQty.Decimal.String() != want[0] || got[0].AskQty.Decimal.String() != want[1] {
+				t.Fatalf("published %+v, want one ticker with sizes %v", got, want)
+			}
+		}
+		books.setSized(btc, 1000, 100, 10.599, 101, 0.983)
+		sweep()
+		sizes("10.599", "0.983")
+		r.price(btc, 100.5, 1)
+		sizes("10.599", "0.983")
+		books.setSized(btc, 1000, 100, 2, 101, 0.983)
+		sweep()
+		sizes("2", "0.983")
 	})
 }

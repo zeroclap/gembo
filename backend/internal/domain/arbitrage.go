@@ -62,6 +62,15 @@ type FundingArbitrage struct {
 	// Spread.
 	OpenSpread decimal.Decimal `json:"open_spread"` // (short_bid - long_ask) / midpoint * 100
 
+	// What can be traded on both legs at the quoted prices, in USD (issue
+	// #174): the smaller of the two legs' values at the best price, going in
+	// (long at its ask, short at its bid) and coming out (long at its bid, short
+	// at its ask). Null when a size it needs is unknown. It is one level of the
+	// book, so more may rest behind it. Ranking and Recommended do not look at
+	// it.
+	EntryTopUSD decimal.NullDecimal `json:"entry_top_usd"`
+	ExitTopUSD  decimal.NullDecimal `json:"exit_top_usd"`
+
 	// Fees based on real per-market taker/maker rates from the exchange.
 	Fees ArbitrageFees `json:"fees"`
 

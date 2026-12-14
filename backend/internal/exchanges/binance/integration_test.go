@@ -271,19 +271,37 @@ func TestIntegrationWatchTickers(t *testing.T) {
 	recording.Add(t, "tickers.json", obs.First)
 }
 
+// loadMarkets loads the markets as the adapter does before it watches: it reads
+// the contract size of each from them.
+func loadMarkets(t *testing.T, c *Client) {
+	t.Helper()
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		t.Fatalf("load markets: %v", err)
+	}
+}
+
+// mapRawBook maps a raw book update as the adapter does.
+func mapRawBook(c *Client, raw ccxt.Ticker) domain.Ticker {
+	return mapBidAsk(raw, time.Now().UTC(), c.markets.ContractSize(ccxtutil.DerefString(raw.Symbol)))
+}
+
 // TestIntegrationWatchBidsAsks asserts the book stream: WatchBidsAsks ->
 // domain.Ticker (bid/ask only) over the whole market, as the adapter calls it
 // (!bookTicker). Every update must carry an exchange timestamp and a positive,
 // uncrossed bid/ask: the freshness of a Binance quote is this stream's.
 func TestIntegrationWatchBidsAsks(t *testing.T) {
 	c := newIntegrationClient(t)
+	loadMarkets(t, c)
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
 	defer cancel()
 
 	obs := venuetest.Observe(ctx, venuetest.Symbols, integrationMinUpdates,
 		func() (ccxt.Tickers, error) { return c.api.WatchBidsAsks() },
 		func(raw ccxt.Ticker) (string, error) {
-			mapped := mapBidAsk(raw, time.Now().UTC())
+			mapped := mapRawBook(c, raw)
+			if err := venuetest.CheckTopOfBookSizes(exchangeID, raw, mapped, c.markets.ContractSize(mapped.Symbol)); err != nil {
+				return mapped.Symbol, err
+			}
 			return mapped.Symbol, venuetest.ValidateBidAsk(raw, mapped)
 		})
 
@@ -314,7 +332,7 @@ func TestIntegrationBookCache(t *testing.T) {
 	obs := venuetest.Observe(ctx, venuetest.Symbols, 1,
 		session.Streams[0].Watch,
 		func(raw ccxt.Ticker) (string, error) {
-			mapped := mapBidAsk(raw, time.Now().UTC())
+			mapped := mapRawBook(c, raw)
 			return mapped.Symbol, venuetest.ValidateBidAsk(raw, mapped)
 		})
 
@@ -335,7 +353,7 @@ func TestIntegrationBookCache(t *testing.T) {
 			t.Errorf("book cache %s: entry is a %T, want map[string]any", symbol, cached)
 			continue
 		}
-		for _, key := range []string{"timestamp", "bid", "ask"} {
+		for _, key := range []string{"timestamp", "bid", "ask", "bidVolume", "askVolume"} {
 			switch entry[key].(type) {
 			case int64, float64:
 			default:
@@ -343,14 +361,17 @@ func TestIntegrationBookCache(t *testing.T) {
 			}
 		}
 		raw := ccxt.NewTicker(cached)
-		mapped := mapBidAsk(raw, time.Now().UTC())
+		mapped := mapRawBook(c, raw)
 		if err := venuetest.ValidateBidAsk(raw, mapped); err != nil {
+			t.Errorf("book cache %s: %v", symbol, err)
+		}
+		if err := venuetest.CheckTopOfBookSizes(exchangeID, raw, mapped, c.markets.ContractSize(symbol)); err != nil {
 			t.Errorf("book cache %s: %v", symbol, err)
 		}
 		if mapped.Symbol != symbol {
 			t.Errorf("book cache %s: entry is for %q", symbol, mapped.Symbol)
 		}
-		if first := mapBidAsk(returned, time.Now().UTC()).SourceTime; mapped.SourceTime.Before(first) {
+		if first := mapRawBook(c, returned).SourceTime; mapped.SourceTime.Before(first) {
 			t.Errorf("book cache %s: source time %s is older than the returned update %s", symbol, mapped.SourceTime, first)
 		}
 	}
@@ -370,6 +391,12 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 	obs := venuetest.ObserveMerged(ctx, ch, venuetest.Symbols, integrationMinUpdates)
 
+	for _, q := range obs.Quotes {
+		if err := venuetest.CheckTopOfBookValue(q); err != nil {
+			t.Errorf("adapter ticker: %v", err)
+			break
+		}
+	}
 	for _, err := range obs.Unquoted {
 		t.Errorf("merged ticker published without a quote: %v", err)
 	}

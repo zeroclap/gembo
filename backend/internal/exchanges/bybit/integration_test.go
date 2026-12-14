@@ -161,12 +161,27 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 	recording.Add(t, "funding_rates.json", fixture)
 }
 
+// loadMarkets loads the markets as the adapter does before it watches: it reads
+// the contract size of each from them.
+func loadMarkets(t *testing.T, c *Client) {
+	t.Helper()
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		t.Fatalf("load markets: %v", err)
+	}
+}
+
+// mapRaw maps a raw ticker as the adapter does.
+func mapRaw(c *Client, raw ccxt.Ticker) domain.Ticker {
+	return mapTicker(raw, time.Now().UTC(), c.markets.ContractSize(ccxtutil.DerefString(raw.Symbol)))
+}
+
 // TestIntegrationWatchTickers asserts WatchTickers -> domain.Ticker mapping:
 // within a bounded window, at least integrationMinTickerUpdates valid
 // updates per symbol with a positive, uncrossed quote and an exchange
 // timestamp.
 func TestIntegrationWatchTickers(t *testing.T) {
 	c := newIntegrationClient(t)
+	loadMarkets(t, c)
 
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
 	defer cancel()
@@ -176,7 +191,10 @@ func TestIntegrationWatchTickers(t *testing.T) {
 			return c.api.WatchTickers(ccxt.WithWatchTickersSymbols(integrationSymbols))
 		},
 		func(raw ccxt.Ticker) (string, error) {
-			mapped := mapTicker(raw, time.Now().UTC())
+			mapped := mapRaw(c, raw)
+			if err := venuetest.CheckTopOfBookSizes(exchangeID, raw, mapped, c.markets.ContractSize(mapped.Symbol)); err != nil {
+				return mapped.Symbol, err
+			}
 			return mapped.Symbol, validateTicker(raw, mapped)
 		})
 
@@ -187,7 +205,7 @@ func TestIntegrationWatchTickers(t *testing.T) {
 		t.Error(msg)
 	}
 	for _, raw := range obs.First {
-		if err := venuetest.CheckChange24h(exchangeID, raw, mapTicker(raw, time.Now().UTC())); err != nil {
+		if err := venuetest.CheckChange24h(exchangeID, raw, mapRaw(c, raw)); err != nil {
 			t.Error(err)
 		}
 	}
@@ -209,6 +227,12 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 	obs := venuetest.ObserveMerged(ctx, ch, integrationSymbols, integrationMinTickerUpdates)
 
+	for _, q := range obs.Quotes {
+		if err := venuetest.CheckTopOfBookValue(q); err != nil {
+			t.Errorf("adapter ticker: %v", err)
+			break
+		}
+	}
 	for _, err := range obs.Unquoted {
 		t.Errorf("ticker published without a quote: %v", err)
 	}

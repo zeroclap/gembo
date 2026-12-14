@@ -132,6 +132,24 @@ func CheckTicker(spec Spec, o TickerObs) []Violation {
 		vs = append(vs, violation(AreaTickers, o.Symbol, KindChangeBounds,
 			"change_24h %s exceeds the ±%d%% sanity bound", c.Decimal, change24hBound))
 	}
+	// The sizes come with the quote, so every reading has both.
+	for _, side := range []struct {
+		name  string
+		qty   decimal.NullDecimal
+		price decimal.Decimal
+	}{{"bid", t.BidQty, t.Bid}, {"ask", t.AskQty, t.Ask}} {
+		if !side.qty.Valid || !side.qty.Decimal.IsPositive() {
+			vs = append(vs, violation(AreaTickers, o.Symbol, KindSizeMissing,
+				"%s_qty is %v, want a size > 0", side.name, side.qty))
+			continue
+		}
+		value := side.qty.Decimal.Mul(side.price)
+		if value.LessThan(decimal.NewFromInt(minTopOfBookUSD)) || value.GreaterThan(decimal.NewFromInt(maxTopOfBookUSD)) {
+			vs = append(vs, violation(AreaTickers, o.Symbol, KindSizeBounds,
+				"%s_qty %s at %s is worth %s, outside %d to %d", side.name, side.qty.Decimal, side.price, value,
+				minTopOfBookUSD, maxTopOfBookUSD))
+		}
+	}
 	if o.View.Valid != structurallyValid {
 		vs = append(vs, violation(AreaTickers, o.Symbol, KindFlagMismatch,
 			"API says valid=%v (%q) but the quote is structurally valid=%v", o.View.Valid, o.View.InvalidReason, structurallyValid))

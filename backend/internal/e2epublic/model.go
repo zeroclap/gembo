@@ -38,6 +38,8 @@ const (
 	KindFlagMismatch   = "api_flag_mismatch"
 	KindChangeMissing  = "change_24h_missing"
 	KindChangeBounds   = "change_24h_out_of_bounds"
+	KindSizeMissing    = "top_of_book_size_missing"
+	KindSizeBounds     = "top_of_book_value_out_of_bounds"
 
 	KindFundingMissing  = "funding_missing"
 	KindIntervalUnknown = "interval_unknown"

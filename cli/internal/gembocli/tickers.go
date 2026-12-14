@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
 
 const tickersDescription = `Show prices as market-data-collector last stored them: bid, ask and last price,
@@ -71,6 +73,15 @@ func quoteState(t TickerView) string {
 		return "STALE"
 	}
 	return "ok"
+}
+
+// atPrice says how much rests at a price, in units of the base asset; nothing
+// where that is not known.
+func atPrice(qty decimal.NullDecimal) string {
+	if !qty.Valid {
+		return ""
+	}
+	return ", size " + qty.Decimal.String()
 }
 
 func change24h(t TickerView) string {
@@ -150,8 +161,8 @@ func (a *app) readTicker(ctx context.Context, exchange, symbol string) (reading,
 	}
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "Ticker %s on %s, from %s, as of %s\n", clean(t.Symbol), clean(t.ExchangeID), a.target, ts(now))
-	fmt.Fprintf(&out, "  bid         %s\n", dec(t.Bid))
-	fmt.Fprintf(&out, "  ask         %s\n", dec(t.Ask))
+	fmt.Fprintf(&out, "  bid         %s%s\n", dec(t.Bid), atPrice(t.BidQty))
+	fmt.Fprintf(&out, "  ask         %s%s\n", dec(t.Ask), atPrice(t.AskQty))
 	fmt.Fprintf(&out, "  last        %s\n", dec(t.Price))
 	fmt.Fprintf(&out, "  quote       %s\n", quote)
 	fmt.Fprintf(&out, "  venue time  %s, received %s\n", ts(t.SourceTime), ts(t.QuoteReceivedAt))

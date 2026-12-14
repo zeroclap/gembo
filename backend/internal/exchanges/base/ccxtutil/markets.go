@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
+	"github.com/shopspring/decimal"
 )
 
 // MarketLoader loads one CCXT instance's markets, once. Left to itself CCXT
@@ -19,6 +21,9 @@ import (
 type MarketLoader struct {
 	mu     sync.Mutex
 	loaded bool
+	// contractSizes is written once, by the load that succeeds, and read by the
+	// ticker streams without the lock.
+	contractSizes atomic.Pointer[map[string]decimal.Decimal]
 }
 
 // LoadMarketsFunc is a CCXT instance's LoadMarkets method.
@@ -41,8 +46,25 @@ func (l *MarketLoader) Load(load LoadMarketsFunc) error {
 	if len(markets) == 0 {
 		return errors.New("load markets: none returned")
 	}
+	sizes := make(map[string]decimal.Decimal, len(markets))
+	for symbol, m := range markets {
+		if size := BaseContractSize(m); size.IsPositive() {
+			sizes[symbol] = size
+		}
+	}
+	l.contractSizes.Store(&sizes)
 	l.loaded = true
 	return nil
+}
+
+// ContractSize is the BaseContractSize of symbol's market. It is also zero when
+// the markets are not loaded or symbol is not among them.
+func (l *MarketLoader) ContractSize(symbol string) decimal.Decimal {
+	sizes := l.contractSizes.Load()
+	if sizes == nil {
+		return decimal.Zero
+	}
+	return (*sizes)[symbol]
 }
 
 // Wait calls Load until it succeeds, backing off between attempts. It reports
@@ -67,6 +89,16 @@ func (l *MarketLoader) Wait(ctx context.Context, logger *slog.Logger, load LoadM
 		backoff = NextBackoff(backoff, MaxBackoff)
 	}
 	return false
+}
+
+// BaseContractSize is how much of the base asset one contract of m holds. It is
+// zero where the market states no contract size, and for an inverse contract,
+// which is an amount of the quote currency: OKX's BTC/USD:BTC is 100 USD.
+func BaseContractSize(m ccxt.MarketInterface) decimal.Decimal {
+	if DerefBool(m.Inverse) {
+		return decimal.Zero
+	}
+	return FloatToDecimal(m.ContractSize)
 }
 
 // MarketID is the venue's own ID of a contract, for a request that CCXT has no

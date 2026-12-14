@@ -215,7 +215,7 @@ func (c *Client) openSession(symbols []string, out chan<- domain.Ticker) wsfeed.
 	deliver := func(ctx context.Context, tickers ccxt.Tickers) {
 		now := time.Now().UTC()
 		for _, t := range tickers.Tickers {
-			dt := mapTicker(t, now)
+			dt := mapTicker(t, now, c.markets.ContractSize(ccxtutil.DerefString(t.Symbol)))
 			if dt.Symbol == "" {
 				continue
 			}
