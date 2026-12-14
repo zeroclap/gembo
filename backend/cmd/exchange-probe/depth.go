@@ -414,7 +414,7 @@ func writeDepthReport(w io.Writer, o depthOptions, reports []bookReport) {
 		p("\n")
 	}
 
-	p("\n**Reads** (age is from the venue's time on the book to its receipt; a book older than %s is refused)\n\n", o.quality.MaxTickerAge)
+	p("\n**Reads** (age is from the venue's time on the book to its receipt; a book older than %s is refused)\n\n", o.quality.MaxBookAge)
 	p("| venue | symbol | latency p50 | p95 | age p50 | age max | refused | failed |\n|---|---|---|---|---|---|---|---|\n")
 	var venues []string
 	perVenue := map[string][]time.Duration{}

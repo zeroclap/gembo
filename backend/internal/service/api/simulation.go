@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -20,14 +21,23 @@ type simulateRequest struct {
 	ShortExchangeID string `json:"short_exchange_id"`
 	PositionSize    string `json:"position_size"`
 	Quantity        string `json:"quantity"`
-	SizeType        string `json:"size_type"` // "price" (default) or "quantity"
-	SlippagePct     string `json:"slippage_pct"`
-	HoldHours       string `json:"hold_hours"` // hold period in hours (e.g. "30"), optional
+	SizeType        string `json:"size_type"`    // "price" (default) or "quantity"
+	SlippagePct     string `json:"slippage_pct"` // allowance beyond the books, optional
+	HoldHours       string `json:"hold_hours"`   // hold period in hours (e.g. "30"), optional
+}
+
+// allowanceOf reads a simulation's slippage_pct: what is charged on top of the
+// books, for movement between reading them and filling. None is zero.
+func allowanceOf(value string) (decimal.Decimal, error) {
+	if value == "" {
+		return decimal.Zero, nil
+	}
+	return decimal.NewFromString(value)
 }
 
 // handleSimulateFundingArbitrage runs a P&L simulation on a specific
-// funding arbitrage opportunity using the caller-provided position size
-// and slippage.
+// funding arbitrage opportunity using the caller-provided position size. The
+// cost of filling it comes from both venues' books (issue #176).
 func (h *Handler) handleSimulateFundingArbitrage(w http.ResponseWriter, r *http.Request) {
 	var req simulateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -49,7 +59,7 @@ func (h *Handler) handleSimulateFundingArbitrage(w http.ResponseWriter, r *http.
 		return
 	}
 
-	slippagePct, err := decimal.NewFromString(req.SlippagePct)
+	slippagePct, err := allowanceOf(req.SlippagePct)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "slippage_pct must be a valid number")
 		return
@@ -101,8 +111,16 @@ func (h *Handler) handleSimulateFundingArbitrage(w http.ResponseWriter, r *http.
 		return
 	}
 
+	depth, issues, err := h.simulationDepth(r.Context(), req.Symbol, req.LongExchangeID, req.ShortExchangeID,
+		arbitrage.SimulatedQuantity(*arb.Funding, simReq))
+	if err != nil {
+		writeDepthError(w, err)
+		return
+	}
+
 	now := time.Now().UTC()
-	result := arbitrage.Simulate(*arb.Funding, simReq, now)
+	result := arbitrage.Simulate(*arb.Funding, simReq, depth, now)
+	result.DepthIssues = issues
 	result.FundingRange24h, err = h.fundingRange24h(r.Context(), req.Symbol, *arb.Funding, now)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
@@ -110,6 +128,16 @@ func (h *Handler) handleSimulateFundingArbitrage(w http.ResponseWriter, r *http.
 	}
 
 	writeOK(w, result)
+}
+
+// writeDepthError answers a request whose books could not be read at all.
+func writeDepthError(w http.ResponseWriter, err error) {
+	var refused *depthRefused
+	if errors.As(err, &refused) {
+		writeDepthRefused(w, refused)
+		return
+	}
+	writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 }
 
 // FundingHistoryReader reads what market-data-collector stored of contracts'

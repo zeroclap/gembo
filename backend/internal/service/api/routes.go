@@ -5,6 +5,7 @@ import (
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -39,15 +40,22 @@ type Handler struct {
 	// reads as nothing stored.
 	paidHistory FundingHistoryReader
 	identity    arbitrage.IdentityRules // decides whether two venues' contracts are one instrument.
+	// depthReaders overrides the registry's adapters as the readers of order
+	// books; bookLimit is the budget those reads are under, and depthWarnImpact
+	// the impact above which a preflight warns (issue #176).
+	depthReaders    map[string]base.DepthReader
+	bookLimit       bookLimiter
+	depthWarnImpact decimal.Decimal
 }
 
 // NewHandler creates a Handler and registers all routes.
 func NewHandler(registry *base.Registry, st store.Store, opts ...HandlerOption) *Handler {
 	h := &Handler{
-		registry: registry,
-		store:    st,
-		quality:  domain.DefaultQualityPolicy(),
-		identity: arbitrage.DefaultIdentityRules(),
+		registry:        registry,
+		store:           st,
+		quality:         domain.DefaultQualityPolicy(),
+		identity:        arbitrage.DefaultIdentityRules(),
+		depthWarnImpact: domain.DefaultWarnImpactPct,
 	}
 	for _, o := range opts {
 		o(h)

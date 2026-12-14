@@ -30,8 +30,9 @@ type Client struct {
 
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
-	historyPage         int                                 // rows asked for per page of funding history; smaller in tests
-	history             ccxtutil.HistoryAPI[*ccxtpro.Bybit] // the instance funding history is read with
+	historyPage         int                                  // rows asked for per page of funding history; smaller in tests
+	history             ccxtutil.ContractAPI[*ccxtpro.Bybit] // the instance funding history is read with
+	depthAPI            ccxtutil.ContractAPI[*ccxtpro.Bybit] // and the one order books are read with
 
 	wsTiming wsfeed.Timing // zero: the defaults, except in tests
 	// positionStats counts the sessions of the position stream (issue #68).
@@ -56,6 +57,7 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	}
 	c.api = c.newAPI()
 	c.history.New = c.newAPI
+	c.depthAPI.New = c.newAPI
 
 	return c
 }

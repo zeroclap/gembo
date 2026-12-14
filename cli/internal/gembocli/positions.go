@@ -227,6 +227,36 @@ type preflightResult struct {
 	Errors          []ErrorDetail     `json:"errors"`
 	Warnings        []ErrorDetail     `json:"warnings"`
 	CanOpen         bool              `json:"can_open"`
+
+	Depth        *PairDepth   `json:"depth"`         // of the whole size
+	PortionDepth *PairDepth   `json:"portion_depth"` // of one portion, when stepped
+	DepthIssues  []DepthIssue `json:"depth_issues"`
+}
+
+// renderDepth says what the books say of the open: the impact from the middle of
+// each leg's book, going in and coming out, or why it is not known.
+func (r preflightResult) renderDepth(out *bytes.Buffer) {
+	label := "depth"
+	line := func(format string, args ...any) {
+		fmt.Fprintf(out, "  %-9s "+format+"\n", append([]any{label}, args...)...)
+		label = ""
+	}
+	if d := r.Depth; d != nil {
+		for _, leg := range []struct {
+			side string
+			leg  LegDepth
+		}{{"long", d.Long}, {"short", d.Short}} {
+			line("%s %s: in %s, out %s (book %s)", leg.side, clean(leg.leg.ExchangeID),
+				fillText(leg.leg.In), fillText(leg.leg.Out), bookAge(leg.leg))
+		}
+	}
+	if d := r.PortionDepth; d != nil {
+		line("one portion of %s: long in %s, out %s; short in %s, out %s", d.Quantity.Round(8),
+			fillText(d.Long.In), fillText(d.Long.Out), fillText(d.Short.In), fillText(d.Short.Out))
+	}
+	for _, i := range r.DepthIssues {
+		line("unknown: %s %s: %s", clean(i.ExchangeID), clean(i.Side), clean(i.Message))
+	}
 }
 
 func (r preflightResult) render(out *bytes.Buffer) {
@@ -247,6 +277,7 @@ func (r preflightResult) render(out *bytes.Buffer) {
 		fmt.Fprintf(out, "  %-9s %s: price %s, %s contracts, notional %s\n", leg.name,
 			clean(leg.leg.ExchangeID), leg.leg.Price, leg.leg.ContractsTotal, leg.leg.NotionalTotal)
 	}
+	r.renderDepth(out)
 	for _, w := range r.Warnings {
 		fmt.Fprintf(out, "  warning   %s\n", describeItem(w))
 	}
@@ -256,9 +287,17 @@ func (r preflightResult) render(out *bytes.Buffer) {
 	fmt.Fprintf(out, "  can open  %s\n", yesNo(r.CanOpen))
 }
 
+const preflightDescription = `Check an open against both venues' limits. It sends nothing and creates nothing.
+
+It also reads both venues' order books, 50 levels each, and prints how far from
+the middle of each the average fill of the size is, going in and coming out. A
+leg whose impact is above the API's warning threshold, or whose levels do not
+hold the size, is warned about; that never changes "can open".
+`
+
 func (a *app) preflight(ctx context.Context, args []string) error {
 	var o openFlags
-	fs := a.flags("positions preflight", "gembo positions preflight [flags]", "Check an open against both venues' limits. It sends nothing and creates nothing.\n")
+	fs := a.flags("positions preflight", "gembo positions preflight [flags]", preflightDescription)
 	o.register(fs, false)
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -377,6 +416,9 @@ func (a *app) guardSummary(ctx context.Context) (summary string, refusal error) 
 const openDescription = `Check an open, show the edge being bought, ask, then create a position.
 position-manager opens it: this command only creates the request, and the order
 guard decides whether anything is sent.
+
+The check is the preflight, with what both venues' order books say of the size:
+a thin book warns and does not stop the open.
 
 The edge is the opportunity for the pair as the API has it just before the
 question: for a funding position the net rate, APR, net APR after fees, open

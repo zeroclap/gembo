@@ -540,15 +540,35 @@ gembo opportunities simulate spread -symbol BTC/USDT:USDT -buy bybit -sell okx -
 The API's what-if for one opportunity (issue #135). Both routes are `POST`s that
 store nothing: no order is sent and nothing is created, so nothing is asked.
 
-- `funding` shows the size after it is floored to whole contracts, what getting
-  in and out costs, the funding per 8 hours and over the hold, when it breaks
-  even, each funding time in the hold with what each leg pays or receives, and
-  the expected net. `-size` and `-size-type` mean what they do in `positions
-  preflight`. `-slippage`, in percent, is applied on the way in and again on the
-  way out. `-hold` is a duration like `30h`; without it the API takes 24 hours.
+- `funding` shows the size after it is floored to whole contracts, what both
+  order books say of it, what getting in and out costs, the funding per 8 hours
+  and over the hold, when it breaks even, each funding time in the hold with
+  what each leg pays or receives, and the expected net. `-size` and `-size-type`
+  mean what they do in `positions preflight`. `-hold` is a duration like `30h`;
+  without it the API takes 24 hours.
 - `spread` takes the size of each side in money and the spread you expect to
-  close at, and shows the gross, the costs, the break-even spread and the
-  expected net.
+  close at, and shows the gross, the books, the costs, the break-even spread and
+  the expected net.
+- **What filling the size costs comes from the venues' books** (issue #176):
+  50 levels of each, read when you ask and never cached. The `books` lines give,
+  per leg, the average fill going in and coming out, its impact (how far from
+  the middle of the book it is), and how old the book was; and the spread of the
+  pair at that size, in and out, a gain being positive.
+  - The costs add only what they do not count already. Going in, the open
+    spread is at the best prices, so what a fill loses beyond them is added. On
+    the way out, `funding` adds the whole impact, and `spread` only what lies
+    beyond the best prices, as its target is at the closing prices. The books
+    are today's: the one you close into is not known.
+  - `-slippage`, in percent, is an allowance on top, for the book moving between
+    reading it and filling, on the way in and again on the way out. The default
+    is 0.
+  - **A book that cannot be used gives no number.** When a book cannot be read,
+    is older than the API allows (`quote_quality.max_book_age`, 60 s), or its
+    levels do not hold the size, the costs that need it, the break-even and the
+    net print `unknown`, the leg and the reason are named, and the command exits
+    1, also with `-json`.
+  - The API limits how often it reads each venue's books. A script that loops
+    over many pairs gets `depth_rate_limited` (429) and must slow down.
 - **A pair is named in its direction**, as `opportunities` shows it. With no
   opportunity for it, the command says so, names the pair and exits 1. A swapped
   pair is a different trade and has none: `gembo` reads the list first, so that
@@ -585,6 +605,12 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002 -m
   stderr, with the API it will go to. Only `y` or `yes` goes ahead: an empty
   answer or a closed stdin does not. `-yes` skips the question.
 - A preflight that refuses creates nothing.
+- The preflight shows what both books say of the size, and of one `-portion` of
+  it: the average fill and impact of each leg, in and out, or why it is not
+  known. It warns (`thin_depth`) of a leg whose impact is above
+  `depth.warn_impact_pct` (0.5 %), and (`depth_exhausted`) of one the 50 levels
+  cannot fill. **A warning never changes `can open`, and `-yes` does not stop at
+  one.**
 - **It shows the edge you are buying** (issue #136), from the opportunity of the
   pair as read just before the question: for a funding position the net APR after
   fees, the APR, the net rate, the open spread and the next payment; for a spread
@@ -867,5 +893,5 @@ result per position, with `closing_for_seconds` for one that was already
 | | |
 |---|---|
 | 0 | Done, or a `-watch` was interrupted. |
-| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions open` found the edge below `-min-net-apr` or `-min-net-spread`, or none to hold against it; or `opportunities simulate` found no opportunity for the pair; or the API does not have what `markets`, `tickers` or `funding-rates` was asked for, or refused a read of a `-watch`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` without `-watch` printed a reading older than `-stale-after`; or `health` got no answer; or `positions increase`, `reduce` or `add-margin` found the order guard will refuse, or with `-wait` did not see the change made. |
+| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions open` found the edge below `-min-net-apr` or `-min-net-spread`, or none to hold against it; or `opportunities simulate` found no opportunity for the pair, or printed a result whose costs the books could not give; or the API does not have what `markets`, `tickers` or `funding-rates` was asked for, or refused a read of a `-watch`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` without `-watch` printed a reading older than `-stale-after`; or `health` got no answer; or `positions increase`, `reduce` or `add-margin` found the order guard will refuse, or with `-wait` did not see the change made. |
 | 2 | The command line is wrong. Nothing was sent. |

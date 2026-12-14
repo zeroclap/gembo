@@ -96,6 +96,23 @@ func TestExchangesEnvFiltersYAML(t *testing.T) {
 	})
 }
 
+func TestDepthWarnImpactConfig(t *testing.T) {
+	for name, tc := range map[string]struct{ env, want string }{
+		"default":            {"", "0.5"},
+		"env override":       {"1.25", "1.25"},
+		"not a number stays": {"a lot", "0.5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DEPTH_WARN_IMPACT_PCT", tc.env)
+			cfg := defaults()
+			applyEnv(&cfg)
+			if got := cfg.Depth.WarnImpactPct.String(); got != tc.want {
+				t.Errorf("warn_impact_pct = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestQuoteQualityConfig(t *testing.T) {
 	t.Run("defaults", func(t *testing.T) {
 		cfg := defaults()
@@ -109,12 +126,16 @@ func TestQuoteQualityConfig(t *testing.T) {
 			"QUOTE_MAX_TICKER_AGE":  "3s",
 			"QUOTE_MAX_FUNDING_AGE": "90s",
 			"QUOTE_MAX_FUTURE_SKEW": "bogus", // ignored
+			"QUOTE_MAX_BOOK_AGE":    "2m",
 		})
 		cfg := defaults()
 		applyEnv(&cfg)
 		got := cfg.QuoteQuality.ToDomain()
 		if got.MaxTickerAge != 3*time.Second || got.MaxFundingAge != 90*time.Second {
 			t.Errorf("policy = %+v", got)
+		}
+		if got.MaxBookAge != 2*time.Minute {
+			t.Errorf("MaxBookAge = %v, want 2m", got.MaxBookAge)
 		}
 		if got.MaxFutureSkew != domain.DefaultMaxFutureSkew {
 			t.Errorf("MaxFutureSkew = %v, want default", got.MaxFutureSkew)

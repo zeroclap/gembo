@@ -37,18 +37,18 @@ func (a *loadedAPI) LoadMarkets(...any) (map[string]ccxt.MarketInterface, error)
 	return markets, nil
 }
 
-func historyAPI(v *venueMarkets) *HistoryAPI[*loadedAPI] {
+func contractAPI(v *venueMarkets) *ContractAPI[*loadedAPI] {
 	built := 0
-	return &HistoryAPI[*loadedAPI]{New: func() *loadedAPI {
+	return &ContractAPI[*loadedAPI]{New: func() *loadedAPI {
 		built++
 		return &loadedAPI{venue: v, id: built}
 	}}
 }
 
-func TestANewListingReplacesTheHistoryInstance(t *testing.T) {
+func TestANewListingReplacesTheInstance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		venue := &venueMarkets{listed: []string{"BTC"}}
-		h := historyAPI(venue)
+		h := contractAPI(venue)
 
 		first, err := h.For("BTC")
 		if err != nil || first.id != 1 {
@@ -83,7 +83,7 @@ func TestAFailedLoadIsNotRepeatedAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		down := errors.New("venue down")
 		venue := &venueMarkets{listed: []string{"BTC"}, err: down}
-		h := historyAPI(venue)
+		h := contractAPI(venue)
 
 		for range 100 {
 			if _, err := h.For("BTC"); !errors.Is(err, down) {

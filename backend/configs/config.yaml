@@ -119,3 +119,10 @@ quote_quality:
   max_ticker_age: 10s    # QUOTE_MAX_TICKER_AGE  (exchange time -> now)
   max_funding_age: 150s  # QUOTE_MAX_FUNDING_AGE (local fetch time -> now)
   max_future_skew: 2s    # QUOTE_MAX_FUTURE_SKEW (tolerated exchange clock lead)
+  max_book_age: 60s      # QUOTE_MAX_BOOK_AGE    (exchange time on an order book -> now)
+
+# Order books, read by the API for one pair's simulation and open preflight.
+depth:
+  # An open preflight warns of a leg whose impact, from the middle of its book,
+  # is above this many percent. It never refuses an open.
+  warn_impact_pct: "0.5"  # DEPTH_WARN_IMPACT_PCT

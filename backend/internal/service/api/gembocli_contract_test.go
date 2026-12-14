@@ -472,6 +472,24 @@ func TestGemboCLIWithATokenTheAPIRefuses(t *testing.T) {
 	}
 }
 
+// The preflight's account of both books, as the built gembo prints it.
+func TestGemboCLIPreflightShowsTheBooks(t *testing.T) {
+	bybit, okx := walkedBooks()
+	h := depthHandler(bybit, okx)
+	WithDepthWarnImpact(dec("0.2"))(h)
+	cli := gembo(t, h)
+	args := []string{"positions", "preflight", "-symbol", sizedBTC, "-long", "bybit", "-short", "okx", "-size", "2"}
+
+	cli(append(args, "-portion", "0.5")...).want(t, 0,
+		"depth     long bybit: in 0.15% at 100.15, out 0.15% at 99.85 (book 0.0s old)",
+		"short okx: in 0.3% at 99.7, out 0.3% at 100.3",
+		"one portion of 0.5: long in 0.1% at 100.1",
+		"warning   [thin_depth] okx short leg: at the whole size of 2 the impact is 0.3% going in", "can open  yes")
+
+	okx.age = 2 * time.Minute
+	cli(args...).want(t, 0, "depth     unknown: okx short: the book cannot be used: quote is stale", "can open  yes")
+}
+
 // The preflight and the create route size an open alike, so the route refuses
 // only what changed between the two. What it then says reaches the operator.
 func TestGemboCLIShowsWhyTheCreateRouteRejectsASize(t *testing.T) {
@@ -544,7 +562,8 @@ func TestGemboCLIJSONOfEveryCommand(t *testing.T) {
 		return oneJSON[any](t, r)
 	}
 	position := []string{"id", "status", "symbol", "long_exchange_id", "short_exchange_id", "long_filled_base_qty", "short_filled_base_qty"}
-	preflight := []string{"symbol", "can_open", "errors", "warnings", "long", "short", "order_base_qtys"}
+	preflight := []string{"symbol", "can_open", "errors", "warnings", "long", "short", "order_base_qtys",
+		"depth", "portion_depth", "depth_issues"}
 
 	hasKeys(t, "preflight", run(0, append([]string{"positions", "preflight"}, openHalfBTC[3:]...)...), preflight...)
 

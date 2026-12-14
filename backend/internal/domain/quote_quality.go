@@ -29,6 +29,12 @@ const (
 	DefaultMaxTickerAge  = 10 * time.Second
 	DefaultMaxFundingAge = 150 * time.Second // 2.5x the 60 s funding poll SLA
 	DefaultMaxFutureSkew = 2 * time.Second
+	// DefaultMaxBookAge is for order books (issue #176), which need a longer
+	// limit than quotes: Binance's and Bybit's time on a book is that of its
+	// last change, not of the reply. Of Binance's 100 least-traded USDT
+	// perpetuals, 9 had not changed for 10 s on a fresh read, the oldest for
+	// 43 s (measured on #162, 2026-12-13).
+	DefaultMaxBookAge = 60 * time.Second
 )
 
 // Reasons a ticker is invalid or, for ErrStaleQuote, valid but too old to use.
@@ -46,6 +52,7 @@ type QualityPolicy struct {
 	MaxTickerAge  time.Duration // max source→now age before a ticker is stale
 	MaxFundingAge time.Duration // max fetch→now age before a funding rate is stale
 	MaxFutureSkew time.Duration // tolerated source-clock lead over local clock
+	MaxBookAge    time.Duration // max source→now age of an order book before it is refused
 }
 
 // DefaultQualityPolicy returns the default thresholds.
@@ -54,6 +61,7 @@ func DefaultQualityPolicy() QualityPolicy {
 		MaxTickerAge:  DefaultMaxTickerAge,
 		MaxFundingAge: DefaultMaxFundingAge,
 		MaxFutureSkew: DefaultMaxFutureSkew,
+		MaxBookAge:    DefaultMaxBookAge,
 	}
 }
 

@@ -68,7 +68,8 @@ func TestOrderBookValidate(t *testing.T) {
 
 func TestOrderBookCheckUsable(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-	policy := domain.QualityPolicy{MaxTickerAge: 10 * time.Second, MaxFutureSkew: 2 * time.Second}
+	// A book has its own age limit, longer than a quote's.
+	policy := domain.QualityPolicy{MaxTickerAge: time.Second, MaxBookAge: 10 * time.Second, MaxFutureSkew: 2 * time.Second}
 	at := func(source time.Time) OrderBook {
 		b := goodBook()
 		b.SourceTime = source

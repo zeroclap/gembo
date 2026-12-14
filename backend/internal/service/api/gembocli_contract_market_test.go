@@ -199,8 +199,17 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 		leg.Price, leg.ContractSize = dec("61000"), dec("0.001")
 	}
 	spread := contractSpreadOpp(sizedBTC, "bybit", "okx", "0.31", "0.1", time.Second)
-	st := &marketDataStore{mockStore: &mockStore{arbitrages: []domain.Arbitrage{funding, spread}}}
-	cli := gembo(t, marketDataHandler(st))
+	// Both venues' books hold 1 BTC at their best prices and 100 behind.
+	mockMarkets := newSizedStore(sizedBTC, "61000", bybitLimits.market("bybit", sizedBTC), okxLimits.market("okx", sizedBTC))
+	mockMarkets.arbitrages = []domain.Arbitrage{funding, spread}
+	st := &marketDataStore{mockStore: mockMarkets}
+	books := map[string]base.DepthReader{
+		"bybit": &fakeBook{bids: [][2]string{{"60999", "1"}, {"60900", "100"}}, asks: [][2]string{{"61001", "1"}, {"61100", "100"}}},
+		"okx":   &fakeBook{bids: [][2]string{{"60999", "100"}, {"60900", "10000"}}, asks: [][2]string{{"61001", "100"}, {"61100", "10000"}}},
+	}
+	handler := marketDataHandler(st)
+	WithDepthReaders(books)(handler)
+	cli := gembo(t, handler)
 	fundingArgs := []string{"opportunities", "simulate", "funding", "-symbol", sizedBTC, "-long", "bybit", "-short", "okx"}
 	spreadArgs := []string{"opportunities", "simulate", "spread", "-symbol", sizedBTC, "-buy", "bybit", "-sell", "okx", "-size", "1000", "-target-spread", "0.05"}
 	with := func(args []string, more ...string) []string { return append(slices.Clone(args), more...) }
@@ -209,6 +218,9 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 		// 1000 buys 16 whole contracts of 61 each.
 		cli(with(fundingArgs, "-size", "1000", "-size-type", "price", "-hold", "30h")...).want(t, 0,
 			"A what-if: nothing was sent or created.", "size         976: 0.016 base, 16 contracts",
+			"books        0.016 base walked in each leg's book", "bybit long   in 0.0016% at 61001, out 0.0016% at 60999",
+			"spread       at this size in -0.0033%, out -0.0033%",
+			"of it      the books add 0 to go in and 0.032 to come out",
 			"Held for 30h", "funding: bybit (long)", "okx (short)", "Expected net over the hold:")
 	})
 
@@ -216,11 +228,25 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 		cli(with(fundingArgs, "-size", "0.5")...).want(t, 0, "size         30500: 0.5 base, 500 contracts", "Held for 24h")
 	})
 
+	t.Run("a size the levels do not hold has no cost", func(t *testing.T) {
+		cli(with(fundingArgs, "-size", "500")...).want(t, 1,
+			"the levels run out", "bybit long: going in, the 50 levels read hold less than 500",
+			"costs        entry unknown, exit unknown, total unknown",
+			"Expected net over the hold: unknown: the costs are not complete",
+			"the simulation is incomplete")
+		cli(with(spreadArgs, "-size", "100000000")...).want(t, 1,
+			"Expected net at the target: unknown: the costs are not complete", "the simulation is incomplete")
+	})
+
 	t.Run("funding as json is the API's result", func(t *testing.T) {
 		got := oneJSON[map[string]any](t, cli(with([]string{"-json"}, with(fundingArgs, "-size", "0.5", "-slippage", "0.1")...)...))
 		hasKeys(t, "simulation", got, "actual_position_size", "quantity", "contracts", "entry_cost", "exit_cost", "total_cost",
+			"entry_depth_cost", "exit_depth_cost", "allowance_cost", "depth", "depth_issues",
 			"funding_8h", "funding_hold", "hold_hours", "breakeven_hours", "next_pnl", "open_spread_pct", "clean_loop", "hold_simulation",
 			"funding_range_24h")
+		legs := hasKeys(t, "depth", got["depth"], "quantity", "long", "short", "entry_spread_pct", "exit_spread_pct")
+		leg := hasKeys(t, "leg", legs["long"], "exchange_id", "in", "out", "book_time", "age_ms")
+		hasKeys(t, "fill", leg["in"], "avg_price", "worst_price", "impact_pct", "beyond_best_pct", "exhausted", "impact_over_pct")
 		// There is no price history, so no range of the spread is served.
 		if v, ok := got["spread_range_24h"]; ok {
 			t.Errorf("the reply has spread_range_24h = %v", v)
@@ -254,7 +280,10 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 		next := time.Now().UTC().Truncate(8 * time.Hour).Add(8 * time.Hour)
 		body.Long.NextFundingAt, body.Short.NextFundingAt = next, next
 		past.Funding = &body
-		h := marketDataHandler(&marketDataStore{mockStore: &mockStore{arbitrages: []domain.Arbitrage{past}}})
+		paidMarkets := newSizedStore(sizedBTC, "61000", bybitLimits.market("bybit", sizedBTC), okxLimits.market("okx", sizedBTC))
+		paidMarkets.arbitrages = []domain.Arbitrage{past}
+		h := marketDataHandler(&marketDataStore{mockStore: paidMarkets})
+		WithDepthReaders(books)(h)
 		WithFundingHistory(storedPairs{stored: map[string]domain.ContractFundingHistory{
 			"bybit": paidEvery8h("0.0001"), "okx": paidEvery8h("0.00012"),
 		}})(h)
@@ -270,7 +299,8 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 			"target 0.05%", "Expected net at the target:")
 		got := oneJSON[map[string]any](t, cli(with([]string{"-json"}, spreadArgs...)...))
 		hasKeys(t, "simulation", got, "position_size", "entry_spread_pct", "target_spread_pct", "spread_capture_pct",
-			"entry_cost", "exit_cost", "total_cost", "gross_pnl", "net_pnl", "net_pnl_pct", "breakeven_spread_pct")
+			"entry_cost", "exit_cost", "total_cost", "entry_depth_cost", "exit_depth_cost", "allowance_cost", "depth", "depth_issues",
+			"gross_pnl", "net_pnl", "net_pnl_pct", "breakeven_spread_pct")
 	})
 
 	t.Run("the other way round is refused, saying which way round there is one", func(t *testing.T) {

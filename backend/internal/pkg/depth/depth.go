@@ -70,10 +70,14 @@ type Result struct {
 
 	// AvgPrice is the average fill price, WorstPrice the price of the deepest
 	// level touched and ImpactPct how far AvgPrice is from the mid, in percent
-	// of the mid. All three are null when the levels are exhausted.
-	AvgPrice   decimal.NullDecimal
-	WorstPrice decimal.NullDecimal
-	ImpactPct  decimal.NullDecimal
+	// of the mid. BeyondBestPct is how far AvgPrice is from the best price, in
+	// the same percent: the impact less half the bid-ask width, for a caller
+	// whose prices are already the best ones. All four are null when the levels
+	// are exhausted.
+	AvgPrice      decimal.NullDecimal
+	WorstPrice    decimal.NullDecimal
+	ImpactPct     decimal.NullDecimal
+	BeyondBestPct decimal.NullDecimal
 
 	// ImpactOverPct is set only when the levels are exhausted: the impact of
 	// the size is more than this. Null when there were no levels at all.
@@ -113,6 +117,7 @@ func Fill(levels []Level, mid, contractSize, qty decimal.Decimal) (Result, error
 		res.AvgPrice = decimal.NewNullDecimal(avg)
 		res.WorstPrice = decimal.NewNullDecimal(last)
 		res.ImpactPct = impact(avg)
+		res.BeyondBestPct = decimal.NewNullDecimal(avg.Sub(levels[0].Price).Abs().Div(mid).Mul(hundred))
 		return res, nil
 	}
 	if len(levels) > 0 {

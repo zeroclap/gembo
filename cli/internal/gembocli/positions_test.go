@@ -78,6 +78,34 @@ func openAPI(t *testing.T, mode string, canOpen bool) *fakeAPI {
 	return f
 }
 
+// The preflight prints what both books say of the size, and of a portion of it,
+// and the warnings about thin ones; they do not change its answer.
+func TestPreflightShowsTheBooks(t *testing.T) {
+	f := openAPI(t, "live", true)
+	data := preflightData(true)
+	data["depth"] = fixtureDepth()
+	portion := fixtureDepth()
+	portion.Quantity = decimalOf("0.001")
+	data["portion_depth"] = portion
+	data["warnings"] = []any{map[string]any{"code": WarningThinDepth, "message": "okx is thin", "exchange": "okx", "field": "depth"}}
+	f.onData("POST /v1/positions/preflight-open", http.StatusOK, data)
+
+	r := f.run("", "positions", "preflight", "-symbol", "BTC/USDT:USDT", "-long", "bybit", "-short", "okx", "-size", "0.002")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout,
+		"  depth     long bybit: in 0.012% at 61000.6, out 0.013% at 60999.4 (book 0.3s old)",
+		"            short okx: in 0.02% at 61019.5, out 0.03% at 61021 (book 0.1s old)",
+		"            one portion of 0.001: long in 0.012% at 61000.6, out 0.013% at 60999.4; short in 0.02%",
+		"warning   [thin_depth] okx is thin", "can open  yes")
+
+	data["depth"], data["portion_depth"] = nil, nil
+	data["depth_issues"] = []DepthIssue{{ExchangeID: "okx", Side: "short", Message: "the book could not be read"}}
+	f.onData("POST /v1/positions/preflight-open", http.StatusOK, data)
+	r = f.run("", "positions", "preflight", "-symbol", "BTC/USDT:USDT", "-long", "bybit", "-short", "okx", "-size", "0.002")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "  depth     unknown: okx short: the book could not be read")
+}
+
 func TestPreflightSendsTheRequestAndShowsTheAnswer(t *testing.T) {
 	f := openAPI(t, "live", true)
 	r := f.run("", "positions", "preflight", "-symbol", "BTC/USDT:USDT", "-long", " Bybit ", "-short", "OKX",

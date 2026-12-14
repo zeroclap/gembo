@@ -18,18 +18,19 @@ const (
 	marketsLoadRetry = 30 * time.Second
 )
 
-// marketsAPI is the part of a CCXT instance that HistoryAPI loads.
+// marketsAPI is the part of a CCXT instance that ContractAPI loads.
 type marketsAPI interface {
 	LoadMarkets(params ...any) (map[string]ccxt.MarketInterface, error)
 }
 
-// HistoryAPI holds the CCXT instance that one adapter reads funding history
-// with. CCXT loads an instance's markets once, so a contract listed later is
-// unknown to it and its history cannot be asked for. Loading them again in
-// place would race with the calls that use them, so the instance is replaced:
-// when it is asked for a contract it does not know, a new one is built and
-// loaded, at most once in marketsReloadAfter.
-type HistoryAPI[T marketsAPI] struct {
+// ContractAPI holds a CCXT instance that one adapter asks about single
+// contracts with: their funding history, or their order books. CCXT loads an
+// instance's markets once, so a contract listed later is unknown to it and
+// nothing about it can be asked. Loading them again in place would race with the
+// calls that use them, so the instance is replaced: when it is asked for a
+// contract it does not know, a new one is built and loaded, at most once in
+// marketsReloadAfter.
+type ContractAPI[T marketsAPI] struct {
 	// New builds an instance. It is required.
 	New func() T
 
@@ -45,7 +46,7 @@ type HistoryAPI[T marketsAPI] struct {
 // about to be read, or "" for a call that names none. A contract the venue does
 // not have either is returned an instance that does not know it, whose call
 // then says so.
-func (h *HistoryAPI[T]) For(symbol string) (T, error) {
+func (h *ContractAPI[T]) For(symbol string) (T, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -68,7 +69,7 @@ func (h *HistoryAPI[T]) For(symbol string) (T, error) {
 	return none, err
 }
 
-func (h *HistoryAPI[T]) load() error {
+func (h *ContractAPI[T]) load() error {
 	api := h.New()
 	markets, err := api.LoadMarkets()
 	// CCXT marks a load that returned nothing as done: force another.

@@ -55,7 +55,8 @@ func main() {
 
 	st := redistore.New(rc)
 
-	// Exchange registry — only used for validation/routing in the API.
+	// Exchange registry — used for validation and routing, and to read the order
+	// books of one pair (issue #176).
 	reg := exchanges.BuildPublicRegistry(cfg, log)
 
 	var handlerOpts []serviceapi.HandlerOption
@@ -102,7 +103,10 @@ func main() {
 	}
 
 	handlerOpts = append(handlerOpts, serviceapi.WithQualityPolicy(cfg.QuoteQuality.ToDomain()))
+	handlerOpts = append(handlerOpts, serviceapi.WithDepthWarnImpact(cfg.Depth.WarnImpactPct))
 	handler := serviceapi.NewHandler(reg, st, handlerOpts...)
+	// The first book read of a venue must not wait for its market list.
+	handler.WarmDepth()
 
 	srv := &http.Server{
 		Addr:         cfg.Server.Addr(),

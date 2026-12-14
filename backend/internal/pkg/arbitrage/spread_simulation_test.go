@@ -25,7 +25,7 @@ func TestSimulateSpread_BasicProfitable(t *testing.T) {
 		SlippagePct:     d("0.05"),
 	}
 
-	result := SimulateSpread(arb, req)
+	result := SimulateSpread(arb, req, flatBooks())
 
 	// Spread capture: 2.0 - 0.5 = 1.5%
 	assertDecimalEqual(t, "SpreadCapturePct", d("1.5"), result.SpreadCapturePct)
@@ -72,15 +72,15 @@ func TestSimulateSpread_ZeroSpreadCapture(t *testing.T) {
 		SlippagePct:     d("0"),
 	}
 
-	result := SimulateSpread(arb, req)
+	result := SimulateSpread(arb, req, flatBooks())
 
 	assertDecimalEqual(t, "SpreadCapturePct", d("0"), result.SpreadCapturePct)
 	assertDecimalEqual(t, "SpreadCaptureUsd", d("0"), result.SpreadCaptureUsd)
 	assertDecimalEqual(t, "GrossPnl", d("0"), result.GrossPnl)
 
 	// Net P&L should be negative (paying fees only).
-	if !result.NetPnl.IsNegative() {
-		t.Errorf("expected negative NetPnl, got %s", result.NetPnl)
+	if net := known(t, "NetPnl", result.NetPnl); !net.IsNegative() {
+		t.Errorf("expected negative NetPnl, got %s", net)
 	}
 }
 
@@ -101,7 +101,7 @@ func TestSimulateSpread_NegativeTarget(t *testing.T) {
 		SlippagePct:     d("0"),
 	}
 
-	result := SimulateSpread(arb, req)
+	result := SimulateSpread(arb, req, flatBooks())
 
 	assertDecimalEqual(t, "SpreadCapturePct", d("2.5"), result.SpreadCapturePct)
 	assertDecimalEqual(t, "SpreadCaptureUsd", d("125"), result.SpreadCaptureUsd)
@@ -122,7 +122,7 @@ func TestSimulateSpread_NoSlippage(t *testing.T) {
 		SlippagePct:     d("0"),
 	}
 
-	result := SimulateSpread(arb, req)
+	result := SimulateSpread(arb, req, flatBooks())
 
 	// Entry cost = fees only: 0.10% * 1000 = 1.0
 	assertDecimalEqual(t, "EntryCost", d("1"), result.EntryCost)
@@ -146,7 +146,7 @@ func TestSimulateSpread_ZeroPositionSize(t *testing.T) {
 		SlippagePct:     d("0.05"),
 	}
 
-	result := SimulateSpread(arb, req)
+	result := SimulateSpread(arb, req, flatBooks())
 
 	assertDecimalEqual(t, "NetPnl", d("0"), result.NetPnl)
 	assertDecimalEqual(t, "NetPnlPct", d("0"), result.NetPnlPct)
@@ -169,7 +169,7 @@ func TestSimulateSpread_BreakevenSpread(t *testing.T) {
 		SlippagePct:     d("0.05"),
 	}
 
-	result := SimulateSpread(arb, req)
+	result := SimulateSpread(arb, req, flatBooks())
 
 	// Total cost = entry + exit
 	// entry = 0.10% * 10000 + 0.05% * 10000 = 10 + 5 = 15
@@ -183,10 +183,10 @@ func TestSimulateSpread_BreakevenSpread(t *testing.T) {
 	// Verify: if we simulate with target=breakeven, net PnL should be ~0.
 	req2 := domain.SpreadSimulationRequest{
 		PositionSize:    d("10000"),
-		TargetSpreadPct: result.BreakevenSpreadPct,
+		TargetSpreadPct: known(t, "BreakevenSpreadPct", result.BreakevenSpreadPct),
 		SlippagePct:     d("0.05"),
 	}
-	result2 := SimulateSpread(arb, req2)
+	result2 := SimulateSpread(arb, req2, flatBooks())
 	assertDecimalClose(t, "NetPnl@breakeven", d("0"), result2.NetPnl, d("0.01"))
 }
 
@@ -206,13 +206,13 @@ func TestSimulateSpread_LargeSpread(t *testing.T) {
 		SlippagePct:     d("0.1"),
 	}
 
-	result := SimulateSpread(arb, req)
+	result := SimulateSpread(arb, req, flatBooks())
 
 	// Spread capture = 10% * 100000 = 10000
 	assertDecimalEqual(t, "SpreadCaptureUsd", d("10000"), result.SpreadCaptureUsd)
 
 	// Should be nicely profitable.
-	if !result.NetPnl.IsPositive() {
-		t.Errorf("expected positive NetPnl for large spread, got %s", result.NetPnl)
+	if net := known(t, "NetPnl", result.NetPnl); !net.IsPositive() {
+		t.Errorf("expected positive NetPnl for large spread, got %s", net)
 	}
 }

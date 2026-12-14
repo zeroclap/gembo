@@ -89,6 +89,34 @@ func TestFill(t *testing.T) {
 	}
 }
 
+// What lies beyond the best price is the impact less half the bid-ask width:
+// here the best prices are 99 and 101 and the mid 100, so half the width is 1 %.
+func TestFillBeyondTheBestPrice(t *testing.T) {
+	asks := levels("101", "100", "102", "200")
+	bids := levels("99", "100", "98", "200")
+	for name, tc := range map[string]struct {
+		levels []Level
+		qty    string
+		want   string
+	}{
+		"inside the best level":   {asks, "0.5", "0"},
+		"a buy into the second":   {asks, "2", "0.5"},
+		"a sell into the second":  {bids, "2", "0.5"},
+		"more than the book has":  {asks, "4", ""},
+		"a sell the book has not": {bids, "4", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Fill(tc.levels, dec("100"), okxBTC, dec(tc.qty))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !same(got.BeyondBestPct, tc.want) {
+				t.Errorf("beyond the best price %s, want %q", show(got.BeyondBestPct), tc.want)
+			}
+		})
+	}
+}
+
 // A size that fills exactly the levels there are is filled, not exhausted.
 func TestFillOfExactlyWhatRestsIsNotExhausted(t *testing.T) {
 	got, err := Fill(levels("101", "1", "102", "1"), dec("100"), gateBTC, dec("0.0002"))

@@ -5,7 +5,22 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/shopspring/decimal"
 )
+
+// fixtureDepth is what the books say of the simulated size.
+func fixtureDepth() *PairDepth {
+	fill := func(impact, avg string) DepthFill {
+		return DepthFill{AvgPrice: nullDecimalOf(avg), ImpactPct: nullDecimalOf(impact)}
+	}
+	return &PairDepth{
+		Quantity:       decimalOf("0.016"),
+		Long:           LegDepth{ExchangeID: "bybit", In: fill("0.012", "61000.6"), Out: fill("0.013", "60999.4"), AgeMs: 320},
+		Short:          LegDepth{ExchangeID: "okx", In: fill("0.02", "61019.5"), Out: fill("0.03", "61021"), AgeMs: 100},
+		EntrySpreadPct: nullDecimalOf("0.031"), ExitSpreadPct: nullDecimalOf("-0.05"),
+	}
+}
 
 func fundingSimulation() SimulationResult {
 	at := apiNow.Add(2 * time.Hour)
@@ -20,20 +35,24 @@ func fundingSimulation() SimulationResult {
 	}
 	return SimulationResult{
 		ActualPositionSize: decimalOf("976"), Quantity: decimalOf("0.016"), Contracts: decimalOf("16"),
-		EntryCost: decimalOf("1.05"), ExitCost: decimalOf("1.05"), TotalCost: decimalOf("2.1"),
+		EntryCost: nullDecimalOf("1.05"), ExitCost: nullDecimalOf("1.05"), TotalCost: nullDecimalOf("2.1"),
+		EntryDepthCost: nullDecimalOf("0.2"), ExitDepthCost: nullDecimalOf("0.4"),
+		Depth: fixtureDepth(), DepthIssues: []DepthIssue{},
 		Funding8h: decimalOf("0.2928"), FundingHold: decimalOf("1.098"), HoldHours: decimalOf("30"),
-		BreakevenHours: decimalOf("57.3770491803"), NextPnL: decimalOf("0.3"), OpenSpreadPct: decimalOf("0.0311"),
+		BreakevenHours: nullDecimalOf("57.3770491803"), NextPnL: decimalOf("0.3"), OpenSpreadPct: decimalOf("0.0311"),
 		// The API's net_pnl_pct of a funding simulation is a fraction.
-		HoldSimulation: LoopSimulation{DurationHours: decimalOf("30"), Rows: rows, NetPnlUsd: decimalOf("-1.8"), NetPnlPct: decimalOf("-0.0018442623")},
-		CleanLoop:      LoopSimulation{DurationHours: decimalOf("8"), NetPnlUsd: decimalOf("-1.5"), NetPnlPct: decimalOf("-0.0015368852")},
+		HoldSimulation: LoopSimulation{DurationHours: decimalOf("30"), Rows: rows, NetPnlUsd: nullDecimalOf("-1.8"), NetPnlPct: nullDecimalOf("-0.0018442623")},
+		CleanLoop:      LoopSimulation{DurationHours: decimalOf("8"), NetPnlUsd: nullDecimalOf("-1.5"), NetPnlPct: nullDecimalOf("-0.0015368852")},
 	}
 }
 
 func spreadSimulation() SpreadSimulationResult {
 	return SpreadSimulationResult{
 		PositionSize: decimalOf("1000"), EntrySpreadPct: decimalOf("0.31"), TargetSpreadPct: decimalOf("0.05"),
-		SpreadCapturePct: decimalOf("0.26"), EntryCost: decimalOf("1.1"), ExitCost: decimalOf("1.1"), TotalCost: decimalOf("2.2"),
-		GrossPnl: decimalOf("2.6"), NetPnl: decimalOf("0.4"), NetPnlPct: decimalOf("0.04"), BreakevenSpreadPct: decimalOf("0.09"),
+		SpreadCapturePct: decimalOf("0.26"), EntryCost: nullDecimalOf("1.1"), ExitCost: nullDecimalOf("1.1"), TotalCost: nullDecimalOf("2.2"),
+		EntryDepthCost: nullDecimalOf("0.1"), ExitDepthCost: nullDecimalOf("0.1"),
+		Depth: fixtureDepth(), DepthIssues: []DepthIssue{},
+		GrossPnl: decimalOf("2.6"), NetPnl: nullDecimalOf("0.4"), NetPnlPct: nullDecimalOf("0.04"), BreakevenSpreadPct: nullDecimalOf("0.09"),
 	}
 }
 
@@ -97,6 +116,11 @@ func TestSimulateFundingSendsTheTradeAndShowsTheResult(t *testing.T) {
 		"A what-if: nothing was sent or created.",
 		"size         976: 0.016 base, 16 contracts", "open spread  0.0311%",
 		"costs        entry 1.05, exit 1.05, total 2.1", "0.05% slippage each way",
+		"of it      the books add 0.2 to go in and 0.4 to come out",
+		"books        0.016 base walked in each leg's book",
+		"bybit long   in 0.012% at 61000.6, out 0.013% at 60999.4; book 0.3s old",
+		"okx short  in 0.02% at 61019.5, out 0.03% at 61021; book 0.1s old",
+		"spread       at this size in +0.031%, out -0.05% (a gain is positive)",
 		"funding      +0.2928 per 8h", "+1.098 over 30h", "next payment +0.3",
 		"break even   after 57.4h of funding",
 		"Held for 30h", "TIME", "WHAT", "P&L", "TOTAL", "entry costs",
@@ -127,7 +151,7 @@ func TestSimulateFundingDefaultsAreTheAPIsHoldAndNoSlippage(t *testing.T) {
 func TestSimulateFundingSaysWhenItNeverBreaksEvenOrBuysNothing(t *testing.T) {
 	f := simulateAPI(t)
 	res := fundingSimulation()
-	res.BreakevenHours, res.ActualPositionSize = decimalOf("-1"), decimalOf("0")
+	res.BreakevenHours, res.ActualPositionSize = nullDecimalOf("-1"), decimalOf("0")
 	f.onData("POST /v1/arbitrage/funding/simulate", http.StatusOK, res)
 	r := f.run("", simulateFundingArgs...)
 	wantCode(t, r, 0)
@@ -154,6 +178,63 @@ func TestSimulateSpreadSendsTheTradeAndShowsTheResult(t *testing.T) {
 	if len(createCalls(f)) != 0 {
 		t.Error("a simulation created a position")
 	}
+}
+
+// A simulation the books cannot cost gives no cost, names the leg and fails, so
+// that a script does not take it for a result.
+func TestSimulateWithoutTheBooksIsIncompleteAndFails(t *testing.T) {
+	f := simulateAPI(t)
+	funding := fundingSimulation()
+	exhausted := fixtureDepth()
+	exhausted.Long.Out = DepthFill{Exhausted: true, ImpactOverPct: nullDecimalOf("2.5")}
+	exhausted.ExitSpreadPct = decimal.NullDecimal{}
+	funding.Depth = exhausted
+	funding.DepthIssues = []DepthIssue{{ExchangeID: "bybit", Side: "long", Message: "coming out, the levels hold less"}}
+	funding.ExitCost, funding.TotalCost, funding.BreakevenHours = decimal.NullDecimal{}, decimal.NullDecimal{}, decimal.NullDecimal{}
+	funding.ExitDepthCost = decimal.NullDecimal{}
+	funding.HoldSimulation = LoopSimulation{DurationHours: decimalOf("30"), Rows: []SimulationRow{}}
+	funding.CleanLoop = LoopSimulation{DurationHours: decimalOf("8"), Rows: []SimulationRow{}}
+	f.onData("POST /v1/arbitrage/funding/simulate", http.StatusOK, funding)
+
+	r := f.run("", simulateFundingArgs...)
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout,
+		"out over 2.5% (the levels run out)", "out unknown (a gain is positive)",
+		"bybit long: coming out, the levels hold less",
+		"costs        entry 1.05, exit unknown, total unknown",
+		"the books add 0.2 to go in and unknown to come out",
+		"break even   unknown: the costs are not complete",
+		"Expected net over the hold: unknown: the costs are not complete",
+		// What the funding pays needs no book.
+		"funding      +0.2928 per 8h")
+	mustNotContain(t, "stdout", r.stdout, "TIME", "One whole funding cycle")
+	mustContain(t, "stderr", r.stderr, "the simulation is incomplete (1 issue(s))")
+
+	// -json prints the reply as it came and fails the same way.
+	r = f.run("", append([]string{"-json"}, simulateFundingArgs...)...)
+	wantCode(t, r, 1)
+	var got map[string]any
+	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil || got["total_cost"] != nil {
+		t.Errorf("json = %s (%v), want the reply with no total cost", r.stdout, err)
+	}
+	mustContain(t, "stderr", r.stderr, "the simulation is incomplete")
+
+	// With no usable book at all.
+	spread := spreadSimulation()
+	spread.Depth = nil
+	spread.DepthIssues = []DepthIssue{{ExchangeID: "okx", Side: "short", Message: "the book cannot be used: quote is stale"}}
+	spread.EntryCost, spread.ExitCost, spread.TotalCost = decimal.NullDecimal{}, decimal.NullDecimal{}, decimal.NullDecimal{}
+	spread.EntryDepthCost, spread.ExitDepthCost = decimal.NullDecimal{}, decimal.NullDecimal{}
+	spread.NetPnl, spread.NetPnlPct, spread.BreakevenSpreadPct = decimal.NullDecimal{}, decimal.NullDecimal{}, decimal.NullDecimal{}
+	f.onData("POST /v1/arbitrage/spread/simulate", http.StatusOK, spread)
+	r = f.run("", simulateSpreadArgs...)
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout,
+		"books        cannot say what the size fills at", "okx short: the book cannot be used: quote is stale",
+		"costs        entry unknown, exit unknown, total unknown",
+		"gross P&L    +2.6",
+		"break even   unknown: the costs are not complete",
+		"Expected net at the target: unknown: the costs are not complete")
 }
 
 func TestSimulateWithNoOpportunityNamesThePairAndAsksForNothing(t *testing.T) {

@@ -229,7 +229,7 @@ func TestMeasureBooksTimesTheReadsAndCountsWhatIsRefused(t *testing.T) {
 		markets: []domain.Market{market(btcUSDT, "0.01")},
 		// The first read is the warm-up, then a fresh book, a stale one and a
 		// failure.
-		books: []func() (base.OrderBook, error){bookAged(0), bookAged(time.Second), bookAged(time.Minute), failedRead},
+		books: []func() (base.OrderBook, error){bookAged(0), bookAged(time.Second), bookAged(2 * time.Minute), failedRead},
 	}
 	got := measureWith(t, venue, btcUSDT)[0]
 

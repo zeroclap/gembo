@@ -30,6 +30,7 @@ type Config struct {
 	PositionManager PositionManagerConfig `yaml:"trader"`
 	Log             LogConfig             `yaml:"log"`
 	QuoteQuality    QuoteQualityConfig    `yaml:"quote_quality"`
+	Depth           DepthConfig           `yaml:"depth"`
 	OrderGuard      OrderGuardConfig      `yaml:"order_guard"`
 }
 
@@ -66,12 +67,20 @@ type OrderCaps struct {
 }
 
 // QuoteQualityConfig holds the thresholds used to validate and flag stale
-// tickers and funding rates. It is shared by the arbitrage worker and the API
-// so both judge quotes by the same policy.
+// tickers, funding rates and order books. It is shared by the arbitrage worker
+// and the API so both judge quotes by the same policy.
 type QuoteQualityConfig struct {
 	MaxTickerAge  time.Duration `yaml:"max_ticker_age"`
 	MaxFundingAge time.Duration `yaml:"max_funding_age"`
 	MaxFutureSkew time.Duration `yaml:"max_future_skew"`
+	MaxBookAge    time.Duration `yaml:"max_book_age"`
+}
+
+// DepthConfig is what the API does with order books (issue #176).
+type DepthConfig struct {
+	// WarnImpactPct is the impact, in percent from the middle of the book, above
+	// which an open preflight warns that a leg is thin. It never refuses an open.
+	WarnImpactPct decimal.Decimal `yaml:"warn_impact_pct"`
 }
 
 // ToDomain converts the config into a domain.QualityPolicy. Non-positive
@@ -86,6 +95,9 @@ func (c QuoteQualityConfig) ToDomain() domain.QualityPolicy {
 	}
 	if c.MaxFutureSkew > 0 {
 		p.MaxFutureSkew = c.MaxFutureSkew
+	}
+	if c.MaxBookAge > 0 {
+		p.MaxBookAge = c.MaxBookAge
 	}
 	return p
 }
@@ -223,7 +235,9 @@ func defaults() Config {
 			MaxTickerAge:  domain.DefaultMaxTickerAge,
 			MaxFundingAge: domain.DefaultMaxFundingAge,
 			MaxFutureSkew: domain.DefaultMaxFutureSkew,
+			MaxBookAge:    domain.DefaultMaxBookAge,
 		},
+		Depth: DepthConfig{WarnImpactPct: domain.DefaultWarnImpactPct},
 	}
 }
 
@@ -356,11 +370,18 @@ func applyEnv(cfg *Config) {
 		"QUOTE_MAX_TICKER_AGE":  &cfg.QuoteQuality.MaxTickerAge,
 		"QUOTE_MAX_FUNDING_AGE": &cfg.QuoteQuality.MaxFundingAge,
 		"QUOTE_MAX_FUTURE_SKEW": &cfg.QuoteQuality.MaxFutureSkew,
+		"QUOTE_MAX_BOOK_AGE":    &cfg.QuoteQuality.MaxBookAge,
 	} {
 		if v := os.Getenv(env); v != "" {
 			if d, err := time.ParseDuration(v); err == nil {
 				*dst = d
 			}
+		}
+	}
+
+	if v := os.Getenv("DEPTH_WARN_IMPACT_PCT"); v != "" {
+		if d, err := decimal.NewFromString(v); err == nil {
+			cfg.Depth.WarnImpactPct = d
 		}
 	}
 
