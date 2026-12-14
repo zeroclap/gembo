@@ -17,6 +17,13 @@ import (
 // ordersFixture is a store with a user and a position to hang orders on.
 func ordersFixture(t *testing.T) (*pgstore.Store, *domain.Position) {
 	t.Helper()
+	ps, p, _ := ordersFixtureAt(t)
+	return ps, p
+}
+
+// ordersFixtureAt is ordersFixture, with the database it is in.
+func ordersFixtureAt(t *testing.T) (*pgstore.Store, *domain.Position, string) {
+	t.Helper()
 	ctx := context.Background()
 	db := startuptest.Database(t)
 	startuptest.SeedCredential(t, db, false)
@@ -56,7 +63,7 @@ func ordersFixture(t *testing.T) (*pgstore.Store, *domain.Position) {
 	if err := ps.CreatePosition(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	return ps, p
+	return ps, p, db
 }
 
 func newOrder(p *domain.Position, clientID string, step int, status string) *domain.ExchangeOrder {
@@ -257,5 +264,61 @@ func TestUpdateOrderStoresWhatTheVenueSaid(t *testing.T) {
 		if !v[0].Equal(v[1]) {
 			t.Errorf("%s = %s, want %s", name, v[0], v[1])
 		}
+	}
+}
+
+// The max impact of an open and what the books said of it (issue #177): the
+// limit and the exit impact on the position, the quoted and predicted prices on
+// the order. What no book was read for stays null, not zero.
+func TestMaxImpactAndPredictionAreKept(t *testing.T) {
+	ctx := context.Background()
+	ps, p := ordersFixture(t)
+
+	got, err := ps.GetPosition(ctx, p.UserID, p.ID)
+	if err != nil || !got.MaxImpactPct.IsZero() || got.LongExitImpactPct.Valid || got.ShortExitImpactPct.Valid {
+		t.Fatalf("a position with no limit: %+v, %v", got, err)
+	}
+	got.LongExitImpactPct = decimal.NewNullDecimal(decimal.RequireFromString("0.012"))
+	if err := ps.UpdatePosition(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	got, err = ps.GetPosition(ctx, p.UserID, p.ID)
+	if err != nil || !got.LongExitImpactPct.Valid || !got.LongExitImpactPct.Decimal.Equal(decimal.RequireFromString("0.012")) ||
+		got.ShortExitImpactPct.Valid {
+		t.Errorf("exit impact %+v and %+v, %v", got.LongExitImpactPct, got.ShortExitImpactPct, err)
+	}
+
+	limited := *p
+	limited.MaxImpactPct = decimal.RequireFromString("0.5")
+	if err := ps.CreatePosition(ctx, &limited); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ps.GetPosition(ctx, p.UserID, limited.ID); err != nil || !got.MaxImpactPct.Equal(limited.MaxImpactPct) {
+		t.Errorf("max impact %s, %v", got.MaxImpactPct, err)
+	}
+
+	o := newOrder(p, "gpredicted", 1, "pending")
+	o.QuotedPrice = decimal.NewNullDecimal(decimal.RequireFromString("95000.5"))
+	o.PredictedPrice = decimal.NewNullDecimal(decimal.RequireFromString("95001.25"))
+	if err := ps.CreateOrder(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	o.Status = "closed"
+	if err := ps.UpdateOrder(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.CreateOrder(ctx, newOrder(p, "gplain", 2, "pending")); err != nil {
+		t.Fatal(err)
+	}
+	orders, err := ps.ListOrdersByPosition(ctx, p.UserID, p.ID)
+	if err != nil || len(orders) != 2 {
+		t.Fatalf("list: %v, %v", orders, err)
+	}
+	if !orders[0].QuotedPrice.Valid || !orders[0].QuotedPrice.Decimal.Equal(o.QuotedPrice.Decimal) ||
+		!orders[0].PredictedPrice.Valid || !orders[0].PredictedPrice.Decimal.Equal(o.PredictedPrice.Decimal) {
+		t.Errorf("prediction %+v, %+v", orders[0].QuotedPrice, orders[0].PredictedPrice)
+	}
+	if orders[1].QuotedPrice.Valid || orders[1].PredictedPrice.Valid {
+		t.Errorf("an order with no book has %+v, %+v", orders[1].QuotedPrice, orders[1].PredictedPrice)
 	}
 }

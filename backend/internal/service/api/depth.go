@@ -1,8 +1,10 @@
 package api
 
-// Depth at size for one pair (issue #176): both legs' order books are read when
-// a simulation or an open preflight asks, walked with internal/pkg/depth, and
-// thrown away. Nothing here sends an order or uses a credential.
+// Depth at size for one pair (issues #176 and #177): both legs' order books are
+// read when a simulation, an open preflight or an open with a max impact asks,
+// walked with internal/pkg/depth, and thrown away. Nothing here sends an order or
+// uses a credential. internal/pkg/pairbooks reads them, and position-manager
+// reads them the same way before each order.
 
 import (
 	"context"
@@ -12,7 +14,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -20,21 +21,35 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
-	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
-	"github.com/zeroclap/gembo/internal/pkg/depth"
+	"github.com/zeroclap/gembo/internal/pkg/pairbooks"
 )
 
+// The codes of an open refused for its max impact.
 const (
-	// depthLevels is how many levels a side are read: Binance's cheapest tier,
-	// and enough up to $1,000 on the pairs measured on #162.
-	depthLevels = 50
-	// depthTimeout bounds one book read; a venue's first also loads its markets.
-	// It is under the server's default write timeout, so that the reply says
-	// which book was slow.
-	depthTimeout = 8 * time.Second
-	// depthErrorLimit bounds how much of a venue's error a reply repeats.
-	depthErrorLimit = 200
+	codeDepthLimit       = "depth_limit"       // a leg is over the limit, or cannot be filled
+	codeDepthUnavailable = "depth_unavailable" // the limit cannot be checked
 )
+
+// parseMaxImpact reads the max impact of an open from max_impact_pct, or from
+// slippage_pct, the older name for it. Zero is no limit, which is what neither
+// field gives: one that is given must be a positive number.
+func parseMaxImpact(maxImpact, slippage string) (decimal.Decimal, error) {
+	name, value := "max_impact_pct", maxImpact
+	if slippage != "" {
+		if maxImpact != "" {
+			return decimal.Zero, errors.New("give max_impact_pct or slippage_pct, not both: they are one limit")
+		}
+		name, value = "slippage_pct", slippage
+	}
+	if value == "" {
+		return decimal.Zero, nil
+	}
+	limit, err := decimal.NewFromString(value)
+	if err != nil || !limit.IsPositive() {
+		return decimal.Zero, fmt.Errorf("%s must be a positive number; leave it out for no limit", name)
+	}
+	return limit, nil
+}
 
 // bookBudget is how often the API reads one venue's books: so many a second,
 // with a burst of so many.
@@ -173,153 +188,21 @@ func (h *Handler) WarmDepth() {
 	}
 }
 
-// legBook is one leg's book, read and checked.
-type legBook struct {
-	exchangeID   string
-	side         domain.PositionSide
-	contractSize decimal.Decimal
-	book         base.OrderBook
-}
-
-func (b legBook) issue(reason, message string) domain.DepthIssue {
-	return domain.DepthIssue{ExchangeID: b.exchangeID, Side: b.side, Reason: reason, Message: message}
-}
-
-// pairBooks are the books of both legs, each read once and usable.
-type pairBooks struct{ long, short legBook }
-
-// readPairBooks reads both legs' books, in parallel. It returns them only when
-// both can be used, and otherwise says why not: nothing is worked out from one
-// book, or from a book that is old or is none. The error is a *depthRefused when
-// the API's budget refuses the read, and otherwise the store's.
-func (h *Handler) readPairBooks(ctx context.Context, symbol, longID, shortID string) (*pairBooks, []domain.DepthIssue, error) {
-	pair := &pairBooks{
-		long:  legBook{exchangeID: longID, side: domain.PositionSideLong},
-		short: legBook{exchangeID: shortID, side: domain.PositionSideShort},
-	}
-	legs := []*legBook{&pair.long, &pair.short}
-
-	// What can be told without asking a venue comes first, so that a pair that
-	// cannot be walked spends nothing.
-	issues := []domain.DepthIssue{}
-	readers := make([]base.DepthReader, len(legs))
-	for i, leg := range legs {
-		reader, ok := h.depthReader(leg.exchangeID)
-		if !ok {
-			issues = append(issues, leg.issue(domain.DepthNoReader, "no order book is read for this exchange"))
-			continue
-		}
-		readers[i] = reader
-		m, err := h.store.GetMarket(ctx, leg.exchangeID, symbol)
-		if err != nil {
-			return nil, nil, fmt.Errorf("load market %s/%s: %w", leg.exchangeID, symbol, err)
-		}
-		switch {
-		case m == nil:
-			issues = append(issues, leg.issue(domain.DepthNoMarket, "the market is not known"))
-		case m.SettleAsset != m.QuoteAsset:
-			issues = append(issues, leg.issue(domain.DepthNoMarket, "not a linear contract: its sizes are not in the base asset"))
-		case !m.ContractSize.IsPositive():
-			// Never taken as 1: see internal/pkg/depth.
-			issues = append(issues, leg.issue(domain.DepthNoMarket, "the market states no contract size"))
-		default:
-			leg.contractSize = m.ContractSize
-		}
-	}
-	if len(issues) > 0 {
-		return nil, issues, nil
-	}
-
-	if venue, wait := h.bookLimit.take(longID, shortID); venue != "" {
-		return nil, nil, &depthRefused{venue: venue, wait: wait}
-	}
-
-	failed := make([]*domain.DepthIssue, len(legs))
-	var wg sync.WaitGroup
-	for i, leg := range legs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			requestCtx, cancel := context.WithTimeout(ctx, depthTimeout)
-			defer cancel()
-			// CCXT cannot be cancelled: a call that outlives the request is left
-			// to end on its own.
-			book, err := ccxtutil.WatchWithContext(requestCtx, func() (base.OrderBook, error) {
-				return readers[i].FetchOrderBook(requestCtx, symbol, depthLevels)
-			})
-			if err != nil {
-				slog.Warn("read order book", "exchange", leg.exchangeID, "symbol", symbol, "error", err)
-				issue := leg.issue(domain.DepthReadFailed, "the book could not be read: "+shortError(err))
-				failed[i] = &issue
-				return
+// readPairBooks reads both legs' books for a request, against the API's own
+// budget. The error is a *depthRefused when the budget refuses the read, and
+// otherwise the store's.
+func (h *Handler) readPairBooks(ctx context.Context, symbol, longID, shortID string) (*pairbooks.Books, []domain.DepthIssue, error) {
+	return pairbooks.Source{
+		Markets: h.store,
+		Reader:  h.depthReader,
+		Quality: h.quality,
+		Allow: func(longID, shortID string) error {
+			if venue, wait := h.bookLimit.take(longID, shortID); venue != "" {
+				return &depthRefused{venue: venue, wait: wait}
 			}
-			if err := book.CheckUsable(time.Now(), h.quality); err != nil {
-				issue := leg.issue(domain.DepthUnusableBook, "the book cannot be used: "+err.Error())
-				failed[i] = &issue
-				return
-			}
-			leg.book = book
-		}()
-	}
-	wg.Wait()
-
-	for _, f := range failed {
-		if f != nil {
-			issues = append(issues, *f)
-		}
-	}
-	if len(issues) > 0 {
-		return nil, issues, nil
-	}
-	return pair, issues, nil
-}
-
-// shortError is a venue's error on one line and no longer than a reply should
-// repeat. CCXT can put a whole page in one.
-func shortError(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Sprintf("no answer in %s", depthTimeout)
-	}
-	text := []rune(strings.Join(strings.Fields(err.Error()), " "))
-	if len(text) > depthErrorLimit {
-		return string(text[:depthErrorLimit]) + "..."
-	}
-	return string(text)
-}
-
-// walk walks qty base units in and out of both books.
-func (p *pairBooks) walk(qty decimal.Decimal) (*domain.PairDepth, error) {
-	w, err := depth.WalkPair(p.long.book.Depth(p.long.contractSize), p.short.book.Depth(p.short.contractSize), qty)
-	if err != nil {
-		return nil, fmt.Errorf("walk the order books: %w", err)
-	}
-	return &domain.PairDepth{
-		Quantity:       qty,
-		Long:           p.long.depth(w.LongIn, w.LongOut),
-		Short:          p.short.depth(w.ShortIn, w.ShortOut),
-		EntrySpreadPct: w.EntrySpreadPct,
-		ExitSpreadPct:  w.ExitSpreadPct,
-	}, nil
-}
-
-func (b legBook) depth(in, out depth.Result) domain.LegDepth {
-	fill := func(r depth.Result) domain.DepthFill {
-		return domain.DepthFill{
-			AvgPrice:      r.AvgPrice,
-			WorstPrice:    r.WorstPrice,
-			ImpactPct:     r.ImpactPct,
-			BeyondBestPct: r.BeyondBestPct,
-			Exhausted:     r.Exhausted,
-			ImpactOverPct: r.ImpactOverPct,
-		}
-	}
-	return domain.LegDepth{
-		ExchangeID: b.exchangeID,
-		In:         fill(in),
-		Out:        fill(out),
-		BookTime:   b.book.SourceTime,
-		AgeMs:      max(0, b.book.ReceivedAt.Sub(b.book.SourceTime).Milliseconds()),
-	}
+			return nil
+		},
+	}.Read(ctx, symbol, longID, shortID)
 }
 
 // simulationDepth is the depth of one simulated size. A size of zero buys
@@ -336,14 +219,14 @@ func (h *Handler) simulationDepth(
 	if err != nil || books == nil {
 		return nil, issues, err
 	}
-	d, err := books.walk(qty)
+	d, err := books.Walk(qty)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, leg := range []struct {
-		book  legBook
+		side  domain.PositionSide
 		depth domain.LegDepth
-	}{{books.long, d.Long}, {books.short, d.Short}} {
+	}{{domain.PositionSideLong, d.Long}, {domain.PositionSideShort, d.Short}} {
 		for _, way := range []struct {
 			name string
 			fill domain.DepthFill
@@ -351,28 +234,21 @@ func (h *Handler) simulationDepth(
 			if !way.fill.Exhausted {
 				continue
 			}
-			issues = append(issues, leg.book.issue(domain.DepthNotEnoughDepth, fmt.Sprintf(
-				"%s, the %d levels read hold less than %s: the impact is %s",
-				way.name, depthLevels, qty.Round(8), impactText(way.fill))))
+			issues = append(issues, domain.DepthIssue{
+				ExchangeID: leg.depth.ExchangeID, Side: leg.side, Reason: domain.DepthNotEnoughDepth,
+				Message: fmt.Sprintf("%s, the %d levels read hold less than %s: the impact is %s",
+					way.name, pairbooks.Levels, qty.Round(8), pairbooks.ImpactText(way.fill)),
+			})
 		}
 	}
 	return d, issues, nil
 }
 
-// impactText is a fill's impact as a message states it.
-func impactText(f domain.DepthFill) string {
-	switch {
-	case !f.Exhausted:
-		return f.ImpactPct.Decimal.Round(4).String() + "%"
-	case f.ImpactOverPct.Valid:
-		return "over " + f.ImpactOverPct.Decimal.Round(4).String() + "%"
-	}
-	return "unknown, with no levels"
-}
-
 // preflightDepth is what the books say of an open: of the whole size and, when
-// it goes in several orders, of one portion of it.
+// it goes in several orders, of one portion of it. books are what they were read
+// from, nil when they could not be used.
 type preflightDepth struct {
+	books          *pairbooks.Books
 	whole, portion *domain.PairDepth
 	issues         []domain.DepthIssue
 }
@@ -386,11 +262,12 @@ func (h *Handler) openDepth(ctx context.Context, symbol, longID, shortID string,
 	if err != nil || books == nil {
 		return out, err
 	}
-	if out.whole, err = books.walk(whole); err != nil {
+	out.books = books
+	if out.whole, err = books.Walk(whole); err != nil {
 		return out, err
 	}
 	if portion.IsPositive() {
-		if out.portion, err = books.walk(portion); err != nil {
+		if out.portion, err = books.Walk(portion); err != nil {
 			return out, err
 		}
 	}
@@ -423,15 +300,50 @@ func (d preflightDepth) warnings(limit decimal.Decimal) []openPreflightItem {
 
 		code, what := domain.WarningThinDepth, fmt.Sprintf("above %s%%", limit)
 		if exhausted {
-			code, what = domain.WarningDepthExhausted, fmt.Sprintf("the %d levels read cannot fill it", depthLevels)
+			code, what = domain.WarningDepthExhausted, fmt.Sprintf("the %d levels read cannot fill it", pairbooks.Levels)
 		}
 		message := fmt.Sprintf("%s %s leg: at the whole size of %s the impact is %s going in and %s coming out, %s",
-			leg.whole.ExchangeID, leg.name, d.whole.Quantity.Round(8), impactText(in), impactText(out), what)
+			leg.whole.ExchangeID, leg.name, d.whole.Quantity.Round(8), pairbooks.ImpactText(in), pairbooks.ImpactText(out), what)
 		if d.portion != nil {
 			message += fmt.Sprintf("; at one portion of %s it is %s and %s",
-				d.portion.Quantity.Round(8), impactText(leg.portion.In), impactText(leg.portion.Out))
+				d.portion.Quantity.Round(8), pairbooks.ImpactText(leg.portion.In), pairbooks.ImpactText(leg.portion.Out))
 		}
 		warns = append(warns, openPreflightItem{Code: code, Exchange: leg.whole.ExchangeID, Field: "depth", Message: message})
 	}
 	return warns
+}
+
+// limitRefusals is why an open with a max impact of limit percent, sent in
+// orders of these base quantities, is refused (issue #177): the books could not
+// be used, or one leg's fill of the largest order is over the limit going in.
+// The preflight reports them and position creation enforces them, and
+// position-manager checks the same again before each order.
+func (d preflightDepth) limitRefusals(limit decimal.Decimal, orders []decimal.Decimal) ([]openPreflightItem, error) {
+	item := func(code string, issue domain.DepthIssue) openPreflightItem {
+		return openPreflightItem{Code: code, Exchange: issue.ExchangeID, Field: "depth",
+			Message: fmt.Sprintf("%s %s leg: %s", issue.ExchangeID, issue.Side, issue.Message)}
+	}
+	var out []openPreflightItem
+	if d.books == nil {
+		for _, issue := range d.issues {
+			out = append(out, item(codeDepthUnavailable, issue))
+		}
+		return out, nil
+	}
+	largest := decimal.Zero
+	for _, q := range orders {
+		largest = decimal.Max(largest, q)
+	}
+	// An order floored to nothing has no size to walk; the size limits refuse it.
+	if !largest.IsPositive() {
+		return nil, nil
+	}
+	walked, err := d.books.Walk(largest)
+	if err != nil {
+		return nil, err
+	}
+	for _, issue := range pairbooks.OverLimit(walked, limit) {
+		out = append(out, item(codeDepthLimit, issue))
+	}
+	return out, nil
 }

@@ -2,7 +2,7 @@ package positionmanager
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -23,12 +23,13 @@ func isStepped(p *domain.Position) bool {
 // executeSteppedOpen handles the full open flow for a stepped position:
 //  1. Validate and transition to "opening"
 //  2. Optionally check margin capital availability
-//  3. Size and check every portion, ask the order guard for the whole plan,
-//     then configure leverage on both exchanges
+//  3. Size and check every portion, check the first against the max impact, ask
+//     the order guard for the whole plan, then configure leverage on both
+//     exchanges
 //  4. Loop over each step:
 //     a. Check the portion against both venues' order limits (issue #48)
 //     b. Check price range against live tickers
-//     c. Check slippage tolerance
+//     c. With a max impact, read both books and check the portion (issue #177)
 //     d. Ask the order guard again: the kill switch or a price may have changed
 //     e. Place one portion on both legs concurrently
 //     f. Accumulate fill data (VWAP entry price, total qty, cost, fees)
@@ -87,6 +88,16 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		return t.failPosition(ctx, p, err)
 	}
 
+	// With a max impact, the first portion is checked before anything at all is
+	// sent, the margin settings included, as a single open is (issue #177). Each
+	// portion, the first too, is checked again right before it is sent.
+	if len(plan) > 0 {
+		if _, err := t.checkMaxImpact(ctx, p, plan[0], decimal.Zero, decimal.Zero); err != nil {
+			p.StopReason = domain.StopReasonDepth
+			return t.failPosition(ctx, p, fmt.Errorf("step 1: %w", err))
+		}
+	}
+
 	// The guard decides the whole plan, and the margin settings, before anything
 	// is sent to either venue.
 	approved, err := t.approveOpen(ctx, p, true, plan...)
@@ -122,7 +133,8 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		shortTotalFees    decimal.Decimal
 
 		// Why the open stopped, when it stopped on an order that was not sent.
-		limitErr, guardErr error
+		// stopErr is the order guard's refusal, the price range or the max impact.
+		limitErr, stopErr error
 		// Set when a step's order may exist and the venue could not be asked
 		// (issue #67): nothing is rolled back or finalized on it.
 		unknownErr error
@@ -167,6 +179,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 
 		// Check price range from live tickers.
 		if ok, reason := t.checkPriceRange(ctx, p); !ok {
+			stopErr = fmt.Errorf("step %d not sent: %s", stepNum, reason)
 			p.StopReason = domain.StopReasonPriceExceeded
 			t.logger.Warn("stepped execution stopped: price out of range",
 				"position_id", p.ID,
@@ -176,13 +189,16 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 			break
 		}
 
-		// Check slippage tolerance.
-		if ok, reason := t.checkSlippage(ctx, p); !ok {
-			p.StopReason = domain.StopReasonSlippage
-			t.logger.Warn("stepped execution stopped: slippage exceeded",
+		// With a max impact, both books are read for the size of this portion
+		// right before it is sent (issue #177).
+		books, err := t.checkMaxImpact(ctx, p, stepBaseQty, longTotalBaseQty, shortTotalBaseQty)
+		if err != nil {
+			stopErr = fmt.Errorf("step %d: %w", stepNum, err)
+			p.StopReason = domain.StopReasonDepth
+			t.logger.Warn("stepped execution stopped by the max impact",
 				"position_id", p.ID,
 				"step", stepNum,
-				"reason", reason,
+				"error", err,
 			)
 			break
 		}
@@ -190,7 +206,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		// Both legs of the portion are approved or neither is.
 		stepCtx, err := t.approveOpen(ctx, p, false, stepBaseQty)
 		if err != nil {
-			guardErr = fmt.Errorf("step %d not sent: %w", stepNum, err)
+			stopErr = fmt.Errorf("step %d not sent: %w", stepNum, err)
 			p.StopReason = domain.StopReasonOrderGuard
 			t.logger.Warn("stepped execution stopped by the order guard",
 				"position_id", p.ID,
@@ -203,6 +219,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		// Create order records for this step.
 		longOrder := orderIntent(p, "long", "open", longStepContracts)
 		shortOrder := orderIntent(p, "short", "open", shortStepContracts)
+		books.predict(&longOrder, &shortOrder)
 
 		if err := t.storeOrder(ctx, &longOrder); err != nil {
 			p.StopReason = domain.StopReasonStepFailed
@@ -293,6 +310,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		shortTotalFees = shortTotalFees.Add(shortFilled.FeeCost)
 
 		p.StepsCompleted = stepNum
+		books.recordExit(p)
 
 		// Update position with running totals after each step for durability.
 		p.LongFilledQty = longTotalQty
@@ -336,16 +354,16 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		if limitErr != nil {
 			return t.failPosition(ctx, p, limitErr)
 		}
-		if guardErr != nil {
-			return t.failPosition(ctx, p, guardErr)
+		if stopErr != nil {
+			return t.failPosition(ctx, p, stopErr)
 		}
 		return t.failPosition(ctx, p, fmt.Errorf("stepped execution: no steps completed, stop_reason=%s", p.StopReason))
 	}
 
 	now := time.Now().UTC()
 	p.OpenedAt = &now
-	if guardErr != nil {
-		p.ErrorMessage = guardErr.Error()
+	if stopErr != nil {
+		p.ErrorMessage = stopErr.Error()
 	}
 
 	if p.StepsCompleted == p.StepsTotal {
@@ -415,13 +433,13 @@ func (t *Trader) referencePrice(
 		return shortPos.MarkPrice, nil
 	}
 
-	// Fall back to ticker data from Redis.
+	// Fall back to the stored tickers.
 	ticker, err := t.fetchTicker(ctx, longExch.ID(), symbol)
-	if err == nil && ticker != nil && !ticker.Price.IsZero() {
+	if err == nil && !ticker.Price.IsZero() {
 		return ticker.Price, nil
 	}
 	ticker, err = t.fetchTicker(ctx, shortExch.ID(), symbol)
-	if err == nil && ticker != nil && !ticker.Price.IsZero() {
+	if err == nil && !ticker.Price.IsZero() {
 		return ticker.Price, nil
 	}
 
@@ -429,7 +447,9 @@ func (t *Trader) referencePrice(
 }
 
 // checkPriceRange verifies the current bid/ask prices are within the position's
-// configured min/max range. Returns (ok, reason).
+// configured min/max range. A quote that is not usable, above all one older than
+// quote_quality.max_ticker_age, stops the open: it says nothing about the price
+// now (issue #177). Returns (ok, reason).
 func (t *Trader) checkPriceRange(ctx context.Context, p *domain.Position) (bool, string) {
 	// No price limits configured — always pass.
 	if p.PriceMin.IsZero() && p.PriceMax.IsZero() {
@@ -438,27 +458,26 @@ func (t *Trader) checkPriceRange(ctx context.Context, p *domain.Position) (bool,
 
 	// Fetch tickers for both exchanges.
 	longTicker, err := t.fetchTicker(ctx, p.LongExchangeID, p.Symbol)
-	if err != nil || longTicker == nil {
+	if err != nil {
 		// If we can't fetch ticker data, fail safe by stopping.
 		return false, fmt.Sprintf("failed to fetch long ticker: %v", err)
 	}
 	shortTicker, err := t.fetchTicker(ctx, p.ShortExchangeID, p.Symbol)
-	if err != nil || shortTicker == nil {
+	if err != nil {
 		return false, fmt.Sprintf("failed to fetch short ticker: %v", err)
+	}
+	now := time.Now()
+	if err := longTicker.CheckUsable(now, t.quality); err != nil {
+		return false, fmt.Sprintf("the %s quote cannot be used: %v", p.LongExchangeID, err)
+	}
+	if err := shortTicker.CheckUsable(now, t.quality); err != nil {
+		return false, fmt.Sprintf("the %s quote cannot be used: %v", p.ShortExchangeID, err)
 	}
 
 	// For the long leg (buying), the relevant price is the ask.
 	// For the short leg (selling), the relevant price is the bid.
 	longAsk := longTicker.Ask
 	shortBid := shortTicker.Bid
-
-	// Use last price as fallback if bid/ask are zero.
-	if longAsk.IsZero() {
-		longAsk = longTicker.Price
-	}
-	if shortBid.IsZero() {
-		shortBid = shortTicker.Price
-	}
 
 	// Check the long leg (buying): ask must be within [min, max].
 	if !p.PriceMin.IsZero() && longAsk.LessThan(p.PriceMin) {
@@ -479,79 +498,20 @@ func (t *Trader) checkPriceRange(ctx context.Context, p *domain.Position) (bool,
 	return true, ""
 }
 
-// checkSlippage verifies that the current spread on both exchanges is within
-// the position's slippage tolerance. Returns (ok, reason).
-func (t *Trader) checkSlippage(ctx context.Context, p *domain.Position) (bool, string) {
-	if p.SlippagePct.IsZero() {
-		return true, ""
-	}
-
-	longTicker, err := t.fetchTicker(ctx, p.LongExchangeID, p.Symbol)
-	if err != nil || longTicker == nil {
-		return false, fmt.Sprintf("failed to fetch long ticker: %v", err)
-	}
-	shortTicker, err := t.fetchTicker(ctx, p.ShortExchangeID, p.Symbol)
-	if err != nil || shortTicker == nil {
-		return false, fmt.Sprintf("failed to fetch short ticker: %v", err)
-	}
-
-	// Check long leg slippage: (ask - mid) / mid * 100.
-	if err := t.checkLegSlippage(longTicker, p.SlippagePct, "long"); err != nil {
-		return false, err.Error()
-	}
-
-	// Check short leg slippage: (mid - bid) / mid * 100.
-	if err := t.checkLegSlippage(shortTicker, p.SlippagePct, "short"); err != nil {
-		return false, err.Error()
-	}
-
-	return true, ""
-}
-
-// checkLegSlippage computes the slippage for a single leg and returns an error if it exceeds tolerance.
-func (t *Trader) checkLegSlippage(ticker *domain.Ticker, maxSlippage decimal.Decimal, leg string) error {
-	bid := ticker.Bid
-	ask := ticker.Ask
-
-	// Need both bid and ask to compute slippage.
-	if bid.IsZero() || ask.IsZero() {
-		return nil // can't check, allow the trade
-	}
-
-	two := decimal.NewFromInt(2)
-	hundred := decimal.NewFromInt(100)
-	mid := bid.Add(ask).Div(two)
-	if mid.IsZero() {
-		return nil
-	}
-
-	var slippage decimal.Decimal
-	if leg == "long" {
-		// Buying at ask: slippage = (ask - mid) / mid * 100
-		slippage = ask.Sub(mid).Div(mid).Mul(hundred)
-	} else {
-		// Selling at bid: slippage = (mid - bid) / mid * 100
-		slippage = mid.Sub(bid).Div(mid).Mul(hundred)
-	}
-
-	if slippage.GreaterThan(maxSlippage) {
-		return fmt.Errorf("%s leg slippage %.4f%% exceeds max %.4f%%", leg, slippage.InexactFloat64(), maxSlippage.InexactFloat64())
-	}
-
-	return nil
-}
-
-// fetchTicker reads a ticker from Redis for the given exchange and symbol.
+// fetchTicker reads a ticker for the given exchange and symbol from the market
+// store.
 func (t *Trader) fetchTicker(ctx context.Context, exchangeID, symbol string) (*domain.Ticker, error) {
-	data, err := t.redis.Get(ctx, rediskey.Ticker(exchangeID, symbol)).Bytes()
+	if t.marketStore == nil {
+		return nil, errors.New("no market data store")
+	}
+	ticker, err := t.marketStore.GetTicker(ctx, exchangeID, symbol)
 	if err != nil {
 		return nil, fmt.Errorf("read ticker %s/%s: %w", exchangeID, symbol, err)
 	}
-	var ticker domain.Ticker
-	if err := json.Unmarshal(data, &ticker); err != nil {
-		return nil, fmt.Errorf("unmarshal ticker %s/%s: %w", exchangeID, symbol, err)
+	if ticker == nil {
+		return nil, fmt.Errorf("no ticker %s/%s", exchangeID, symbol)
 	}
-	return &ticker, nil
+	return ticker, nil
 }
 
 // checkMarginCapital verifies that sufficient collateral is available on both

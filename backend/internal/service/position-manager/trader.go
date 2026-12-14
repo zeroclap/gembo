@@ -36,8 +36,12 @@ type Trader struct {
 	logger        *slog.Logger
 	cfg           config.PositionManagerConfig
 	spreadMonitor *SpreadMonitor
-	// quality says which quotes the spread monitor may act on (issue #60).
+	// quality says which quotes and books may be acted on: the spread monitor's
+	// (issue #60), a stepped open's price range and an open's max impact.
 	quality domain.QualityPolicy
+	// depthReaders reads each venue's public order book, for an open with a max
+	// impact (issue #177). Without one, such an order is not sent.
+	depthReaders map[string]base.DepthReader
 	// guard decides every order and margin call (issue #66). Nil sends nothing.
 	guard *orderguard.Guard
 	// feeds holds the automatic orders that act on a position feed that is not
@@ -68,8 +72,8 @@ func WithMarketStore(st store.Store) Option {
 	return func(t *Trader) { t.marketStore = st }
 }
 
-// WithQualityPolicy sets the thresholds a quote must meet for the spread monitor
-// to act on it. The default is domain.DefaultQualityPolicy.
+// WithQualityPolicy sets the thresholds a quote or a book must meet for an order
+// to be decided on it. The default is domain.DefaultQualityPolicy.
 func WithQualityPolicy(p domain.QualityPolicy) Option {
 	return func(t *Trader) { t.quality = p }
 }

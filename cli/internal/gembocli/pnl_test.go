@@ -87,6 +87,31 @@ func TestPnLShowPrintsTheReport(t *testing.T) {
 	}
 }
 
+// A position opened with a max impact also shows what the books predicted right
+// before each open order, beside what was filled (issue #177).
+func TestPnLShowPrintsThePredictedPrices(t *testing.T) {
+	f := newFakeAPI(t)
+	data := pnlReportData()
+	data["predicted"] = map[string]any{
+		"long": map[string]any{"base_qty": "0.002", "quoted_price": "98000", "predicted_price": "98000.4", "filled_price": "98000.5"},
+	}
+	f.onData("GET /v1/positions/{id}/pnl", http.StatusOK, data)
+
+	r := f.run("", "pnl", "show", "pos-1")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout,
+		"Books at each open order, against what it filled:",
+		"long  quoted 98000, predicted 98000.4, filled 98000.5 (of 0.002 base)",
+		"short no order with both a book and a fill",
+	)
+
+	delete(data, "predicted")
+	f.onData("GET /v1/positions/{id}/pnl", http.StatusOK, data)
+	r = f.run("", "pnl", "show", "pos-1")
+	wantCode(t, r, 0)
+	mustNotContain(t, "stdout", r.stdout, "Books at each open order")
+}
+
 func TestPnLShowListsTheFillsWhenAsked(t *testing.T) {
 	f := newFakeAPI(t)
 	f.onData("GET /v1/positions/{id}/pnl", http.StatusOK, pnlReportData())

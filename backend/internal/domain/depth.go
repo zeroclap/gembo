@@ -62,6 +62,7 @@ const (
 	DepthUnusableBook   = "unusable_book"   // the book is old, has no time, or is not a book
 	DepthNoPrice        = "no_price"        // no price to turn a size in money into a quantity
 	DepthNotEnoughDepth = "depth_exhausted" // the levels read hold less than the size
+	DepthOverLimit      = "depth_limit"     // the impact going in is above the open's max impact
 )
 
 // The warnings an open preflight gives for thin books. They never change

@@ -31,6 +31,14 @@ const (
 	farMargin = "1"
 	// capMultiple makes an order that no cap of the ci profile allows.
 	capMultiple = 3
+	// generousImpact is a max impact, in percent, far above what an order of this
+	// size costs in a market that passed the depth rule: a position opened with
+	// it has both books read before its orders, so that the run can set what they
+	// predicted beside what filled (issue #177).
+	generousImpact = "1"
+	// tinyImpact is below half the bid-ask width of any market, so no open is
+	// within it.
+	tinyImpact = "0.0000001"
 	// feeSanityPct bounds the fees of a leg, in percent of its order's value: far
 	// above any venue's taker fee for an open and a close, so that only a wrong
 	// unit or a wrong sign is caught.
@@ -122,8 +130,12 @@ func (r *runner) suiteOpenClose(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		// The funding position is opened with a max impact and the spread one
+		// without, so that both ways of opening are run.
+		funding := r.newPlan(pair, domain.ArbitrageTypeFunding)
+		funding.req.MaxImpact = decimal.RequireFromString(generousImpact)
 		r.step(SuiteOpenClose, pair.String(), "preflight agrees", func() (string, error) {
-			pf, err := r.env.Gembo.Preflight(ctx, r.newPlan(pair, domain.ArbitrageTypeFunding).req)
+			pf, err := r.env.Gembo.Preflight(ctx, funding.req)
 			if err != nil {
 				return "", fmt.Errorf("preflight failed: %w", err)
 			}
@@ -132,7 +144,7 @@ func (r *runner) suiteOpenClose(ctx context.Context) {
 			}
 			return "", nil
 		})
-		r.openCloseCycle(ctx, SuiteOpenClose, r.newPlan(pair, domain.ArbitrageTypeFunding), "funding")
+		r.openCloseCycle(ctx, SuiteOpenClose, funding, "funding")
 
 		// Thresholds a full point from the spread: the monitor must leave it alone
 		// for the seconds it is held, so the run's close is the one that ends it.
@@ -512,11 +524,12 @@ func (r *runner) openUntilStored(ctx context.Context, p *plan) (domain.Position,
 // ---- negative ----------------------------------------------------------------
 
 // suiteNegative tests what must be refused, each with nothing left at the venues:
-// an order over a cap, an open while the kill switch is on (by gembo, and by
-// position-manager when gembo is not in front of it), any order in dry_run, and
-// that a close is let through under the kill switch.
+// an order over a cap, an open over its max impact, an open while the kill switch
+// is on (by gembo, and by position-manager when gembo is not in front of it), any
+// order in dry_run, and that a close is let through under the kill switch.
 func (r *runner) suiteNegative(ctx context.Context) {
 	pair := r.pairs[0]
+	r.overImpact(ctx, pair)
 	r.overCap(ctx, pair)
 	r.killSwitch(ctx, pair)
 	r.dryRun(ctx, pair)
@@ -526,6 +539,14 @@ func (r *runner) overCap(ctx context.Context, pair Pair) {
 	p := r.newPlan(pair, domain.ArbitrageTypeFunding)
 	p.req.Quantity = p.cand.BaseQty.Mul(decimal.NewFromInt(capMultiple))
 	r.refused(ctx, SuiteNegative, p, "an order over the cap", orderguard.RuleOrderNotional, r.create)
+}
+
+// overImpact asks for an open with a max impact that no book can meet: the API
+// refuses it before anything is stored, and so nothing reaches a venue.
+func (r *runner) overImpact(ctx context.Context, pair Pair) {
+	p := r.newPlan(pair, domain.ArbitrageTypeFunding)
+	p.req.MaxImpact = decimal.RequireFromString(tinyImpact)
+	r.notStored(ctx, SuiteNegative, p, "an open over the max impact is refused", "depth_limit")
 }
 
 func (r *runner) killSwitch(ctx context.Context, pair Pair) {
@@ -575,7 +596,14 @@ func (r *runner) killSwitch(ctx context.Context, pair Pair) {
 // gemboWillNotOpen checks that gembo does not ask for an open while the kill
 // switch is on: it fails and says why, and no position is created.
 func (r *runner) gemboWillNotOpen(ctx context.Context, suite string, p plan) {
-	r.step(suite, p.pair.String(), "gembo will not open under the kill switch", func() (string, error) {
+	r.notStored(ctx, suite, p, "gembo will not open under the kill switch", "kill switch is ON")
+}
+
+// notStored asks gembo for an open that must be refused before it is stored, and
+// checks that it was, saying why, with no position created and the accounts
+// holding what they held.
+func (r *runner) notStored(ctx context.Context, suite string, p plan, name, why string) {
+	r.step(suite, p.pair.String(), name, func() (string, error) {
 		listed, err := r.env.Gembo.List(ctx)
 		if err != nil {
 			return "", err
@@ -588,8 +616,8 @@ func (r *runner) gemboWillNotOpen(ctx context.Context, suite string, p plan) {
 		switch {
 		case err == nil:
 			return "", fmt.Errorf("it created position %s", pos.ID)
-		case !strings.Contains(err.Error(), "kill switch is ON"):
-			return "", fmt.Errorf("the open failed, but not because of the kill switch: %w", err)
+		case !strings.Contains(err.Error(), why):
+			return "", fmt.Errorf("the open failed, but not for %q: %w", why, err)
 		}
 		now, err := r.env.Gembo.List(ctx)
 		if err != nil {
@@ -750,6 +778,7 @@ func (r *runner) suiteFunding(ctx context.Context) {
 	}
 
 	p := r.newPlan(bestPair, domain.ArbitrageTypeFunding)
+	p.req.MaxImpact = decimal.RequireFromString(generousImpact)
 	pos, ok := r.opened(ctx, suite, &p, "funding")
 	if !ok {
 		return
@@ -856,7 +885,7 @@ func (r *runner) readPnL(ctx context.Context, s *settleState) {
 	default:
 		s.pnlDone = true
 		r.step(it.suite, it.pair, it.label+" P&L", func() (string, error) {
-			return "", r.checkPnL(ctx, it, pnl)
+			return predictionNote(pnl), r.checkPnL(ctx, it, pnl)
 		})
 	}
 }
@@ -887,6 +916,16 @@ func (r *runner) checkPnL(ctx context.Context, it settleItem, pnl domain.Positio
 			problems = append(problems, fmt.Sprintf("%s leg net %s is not price %s + funding %s - fees %s", l.Leg, l.Net, l.PricePnL, l.Funding, l.Fees))
 		}
 	}
+	// With a max impact both books were read before the orders, and what they
+	// predicted is set beside the fills. Without one no book was.
+	switch p := pnl.Predicted; {
+	case it.plan.req.MaxImpact.IsZero():
+		if p != nil {
+			problems = append(problems, "a predicted fill for a position opened with no max impact")
+		}
+	case p == nil || p.Long == nil || p.Short == nil:
+		problems = append(problems, "no predicted fill on both legs, although the position was opened with a max impact")
+	}
 	if !near(pnl.Net, pnl.Long.Net.Add(pnl.Short.Net)) {
 		problems = append(problems, fmt.Sprintf("net %s is not the legs' %s + %s", pnl.Net, pnl.Long.Net, pnl.Short.Net))
 	}
@@ -911,6 +950,25 @@ func (r *runner) checkPnL(ctx context.Context, it settleItem, pnl domain.Positio
 		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// predictionNote is what the books predicted and what filled, for the report of a
+// run. Prices are public market data.
+func predictionNote(pnl domain.PositionPnL) string {
+	if pnl.Predicted == nil {
+		return ""
+	}
+	var parts []string
+	for _, leg := range []struct {
+		name string
+		p    *domain.LegPrediction
+	}{{"long", pnl.Predicted.Long}, {"short", pnl.Predicted.Short}} {
+		if leg.p != nil {
+			parts = append(parts, fmt.Sprintf("%s quoted %s predicted %s filled %s", leg.name,
+				leg.p.QuotedPrice, leg.p.PredictedPrice.Round(8), leg.p.FilledPrice.Round(8)))
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // readReconciliation reads a position's ledger verdict once and records the step

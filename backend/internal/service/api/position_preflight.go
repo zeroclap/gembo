@@ -26,6 +26,11 @@ type preflightOpenRequest struct {
 	Leverage        int    `json:"leverage"`
 	MarginCapital   string `json:"margin_capital"`
 	MarginMode      string `json:"margin_mode"` // "cross" or "isolated"
+
+	// The max impact the open would be created with, under either name; see
+	// parseMaxImpact. With one, a leg over it is an error and not a warning.
+	MaxImpactPct string `json:"max_impact_pct"`
+	SlippagePct  string `json:"slippage_pct"`
 }
 
 type openPreflightResponse struct {
@@ -54,7 +59,9 @@ type openPreflightResponse struct {
 	// What both venues' books say of the open (issue #176): of the whole size,
 	// base_qty_total, and of one portion, base_qty_step, when it goes in several
 	// orders. Null when the books could not be used, which depth_issues says.
-	// A thin book warns and never changes can_open.
+	// A thin book warns and changes can_open only when the request names a max
+	// impact that the largest order is over, or that cannot be checked (issue
+	// #177).
 	Depth        *domain.PairDepth   `json:"depth"`
 	PortionDepth *domain.PairDepth   `json:"portion_depth"`
 	DepthIssues  []domain.DepthIssue `json:"depth_issues"`
@@ -135,6 +142,11 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 		return nil, fmt.Errorf("symbol, long_exchange_id, and short_exchange_id are required")
 	}
 
+	maxImpact, err := parseMaxImpact(req.MaxImpactPct, req.SlippagePct)
+	if err != nil {
+		return nil, err
+	}
+
 	steps := 1
 	if portionSize.GreaterThan(decimal.Zero) {
 		steps = openSteps(requestedSize, portionSize)
@@ -160,6 +172,13 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 		return nil, err
 	}
 	warns = append(warns, books.warnings(h.depthWarnImpact)...)
+	if !maxImpact.IsZero() {
+		refusals, err := books.limitRefusals(maxImpact, sizing.Orders)
+		if err != nil {
+			return nil, err
+		}
+		errs = append(errs, refusals...)
+	}
 
 	res := &openPreflightResponse{
 		Symbol:          req.Symbol,

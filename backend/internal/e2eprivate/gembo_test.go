@@ -40,6 +40,7 @@ func TestGemboCommandLines(t *testing.T) {
 	const size = "-symbol SOL/USDT:USDT -long bybit -short okx -size-type quantity -size 3 -leverage 2"
 	withThresholds := req
 	withThresholds.Target, withThresholds.StopLoss, withThresholds.MaxHold = dec("-0.05"), dec("0.2"), 45*time.Second
+	withThresholds.MaxImpact = dec("0.5")
 
 	// What the commands print does not matter here, only how they are asked.
 	g, lines := answering(0, `{}`, "")
@@ -62,7 +63,7 @@ func TestGemboCommandLines(t *testing.T) {
 		"positions preflight " + size,
 		"positions open " + size + " -yes",
 		// A negative threshold is one argument with its flag, not a flag of its own.
-		"positions open " + size + " -yes -target-spread=-0.05 -stop-loss-spread=0.2 -max-hold=45s",
+		"positions open " + size + " -max-impact 0.5 -yes -target-spread=-0.05 -stop-loss-spread=0.2 -max-hold=45s",
 		"positions show p1",
 		"positions close p1",
 		"positions wait -for closed -timeout 1m30s p1",

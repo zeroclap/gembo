@@ -61,13 +61,13 @@ const (
 	SizeTypeQuantity SizeType = "quantity"
 )
 
-// StopReason indicates why stepped execution stopped before completing all steps.
+// StopReason indicates why an open stopped before all of it was sent.
 type StopReason string
 
 const (
 	StopReasonNone          StopReason = ""               // completed all steps
 	StopReasonPriceExceeded StopReason = "price_exceeded" // bid/ask outside min/max range
-	StopReasonSlippage      StopReason = "slippage"       // spread exceeded slippage tolerance
+	StopReasonDepth         StopReason = "depth"          // a book was over the max impact, or could not be used; not sent
 	StopReasonStepFailed    StopReason = "step_failed"    // a portion order failed on one or both legs
 	StopReasonOrderLimits   StopReason = "order_limits"   // a portion was below a venue minimum or off its amount step; not sent
 	StopReasonOrderGuard    StopReason = "order_guard"    // the order guard refused a portion (mode, kill switch or a cap); not sent
@@ -102,10 +102,14 @@ type Position struct {
 	MaxHoldDuration   int64           `json:"max_hold_duration"`    // max hold time in seconds; 0 = no limit
 
 	// Stepped execution parameters (set at creation, immutable).
-	PortionSize   decimal.Decimal `json:"portion_size"`   // size per step (same unit as SizeType); 0 = single-shot
-	PriceMin      decimal.Decimal `json:"price_min"`      // min acceptable price; 0 = no lower bound
-	PriceMax      decimal.Decimal `json:"price_max"`      // max acceptable price; 0 = no upper bound
-	SlippagePct   decimal.Decimal `json:"slippage_pct"`   // max slippage % per portion (e.g. 0.1 = 0.1%)
+	PortionSize decimal.Decimal `json:"portion_size"` // size per step (same unit as SizeType); 0 = single-shot
+	PriceMin    decimal.Decimal `json:"price_min"`    // min acceptable price; 0 = no lower bound
+	PriceMax    decimal.Decimal `json:"price_max"`    // max acceptable price; 0 = no upper bound
+	// MaxImpactPct is the most, in percent, that the average fill of an order may
+	// be from the middle of its book, on either leg going in (issue #177). It is
+	// checked against fresh books at create and before each open order; a close
+	// is never held back by it. 0 = not checked.
+	MaxImpactPct  decimal.Decimal `json:"max_impact_pct"`
 	Leverage      int             `json:"leverage"`       // per-position leverage (1, 2, 3, etc.)
 	MarginCapital decimal.Decimal `json:"margin_capital"` // declared available collateral in USD; 0 = unchecked
 
@@ -133,6 +137,13 @@ type Position struct {
 	ShortFilledBaseQty decimal.Decimal `json:"short_filled_base_qty"`
 	ShortEntryCost     decimal.Decimal `json:"short_entry_cost"`
 	ShortEntryFees     decimal.Decimal `json:"short_entry_fees"`
+
+	// The impact of closing each leg that the books showed when its last open
+	// order was sent: of all the leg would then hold, in percent. For display
+	// only, and only with a max impact. Null when no book was read for it, or
+	// the levels read could not fill it.
+	LongExitImpactPct  decimal.NullDecimal `json:"long_exit_impact_pct"`
+	ShortExitImpactPct decimal.NullDecimal `json:"short_exit_impact_pct"`
 
 	// Close details (populated when position is closed).
 	LongExitPrice  decimal.Decimal `json:"long_exit_price"`
@@ -219,6 +230,12 @@ type ExchangeOrder struct {
 	AveragePrice     decimal.Decimal `json:"average_price"`
 	Cost             decimal.Decimal `json:"cost"`
 	FeeCost          decimal.Decimal `json:"fee_cost"`
+	// QuotedPrice is the best price of the side an open order takes, and
+	// PredictedPrice the average fill its size had in the book read right before
+	// it was sent (issue #177). Null when no book was read: the position has no
+	// max impact, or the order opens nothing.
+	QuotedPrice    decimal.NullDecimal `json:"quoted_price"`
+	PredictedPrice decimal.NullDecimal `json:"predicted_price"`
 	// Status is "pending" (stored, not yet sent), "submitted", "unknown" (sent,
 	// and the call failed with no answer to whether the venue has it), the venue's
 	// own status once it has answered ("open", "closed" for filled, "canceled"...),

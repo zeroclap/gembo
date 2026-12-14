@@ -55,6 +55,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 	symbol, long, short := str("symbol"), str("long"), str("short")
 	size, sizeType := str("size"), str("size-type")
 	target, stop := str("target-spread"), str("stop-loss-spread")
+	maxImpact := str("max-impact")
 	status, reason, want := str("status"), str("reason"), str("for")
 	_, _ = str("from"), str("to")
 	leverage := fs.Int("leverage", 0, "")
@@ -78,10 +79,22 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		}
 		return OpenRequest{
 			Symbol: *symbol, Long: *long, Short: *short, Quantity: number(*size), Leverage: *leverage,
-			Target: number(*target), StopLoss: number(*stop), MaxHold: *maxHold,
+			Target: number(*target), StopLoss: number(*stop), MaxHold: *maxHold, MaxImpact: number(*maxImpact),
 		}
 	}
 	preflight := map[string]any{"can_open": true, "errors": []any{}}
+	// preflightOf is the preflight of a request, and whether it refuses.
+	preflightOf := func(req OpenRequest) (map[string]any, bool) {
+		over := w.overLimit(req)
+		if len(over) == 0 {
+			return preflight, false
+		}
+		var errs []any
+		for _, message := range over {
+			errs = append(errs, map[string]any{"code": "depth_limit", "message": message})
+		}
+		return map[string]any{"can_open": false, "errors": errs}, true
+	}
 
 	switch name {
 	case "markets", "tickers", "funding-rates":
@@ -94,7 +107,9 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		return gemboSays(0, w.payments(id), ""), nil
 
 	case "positions preflight":
-		request()
+		if pf, refused := preflightOf(request()); refused {
+			return gemboSays(1, pf, ""), nil
+		}
 		return gemboSays(0, preflight, ""), nil
 
 	case "positions open":
@@ -104,6 +119,10 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		if w.halted && !w.f.gemboIgnoresKillSwitch {
 			return gemboSays(1, map[string]any{"preflight": preflight, "position": nil},
 				"gembo: order guard: kill switch is ON, so position-manager will not open this"), nil
+		}
+		if pf, refused := preflightOf(request()); refused {
+			return gemboSays(1, map[string]any{"preflight": pf, "position": nil},
+				"gembo: the preflight refuses this open, so nothing was created"), nil
 		}
 		p, err := w.create(request())
 		if err != nil {

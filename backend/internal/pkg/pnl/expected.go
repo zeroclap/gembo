@@ -147,3 +147,62 @@ func scheduled(leg domain.ArbitrageLeg, start, end time.Time, notional decimal.D
 	}
 	return leg.FundingRate.Mul(notional).Mul(decimal.NewFromInt(int64(n))), n, true
 }
+
+// prediction sets what the books said right before the open orders beside what
+// those orders filled (issue #177), each weighted by what the order filled. An
+// order without a prediction, which is every order of a position with no max
+// impact, or without a stored fill is left out. Nil when that leaves none.
+func prediction(orders []domain.ExchangeOrder, fills []domain.Fill) *domain.FillPrediction {
+	type sum struct{ qty, quoted, predicted, filled decimal.Decimal }
+	sums := map[string]*sum{}
+	for _, o := range orders {
+		if o.ID == "" || o.Action != "open" || !o.QuotedPrice.Valid || !o.PredictedPrice.Valid {
+			continue
+		}
+		var qty, value decimal.Decimal
+		for _, f := range fills {
+			if f.OrderID != o.ID {
+				continue
+			}
+			contractSize := f.ContractSize
+			if !contractSize.IsPositive() {
+				contractSize = o.ContractSize
+			}
+			if !contractSize.IsPositive() {
+				contractSize = decimal.NewFromInt(1)
+			}
+			q := f.Qty.Mul(contractSize)
+			qty = qty.Add(q)
+			value = value.Add(f.Price.Mul(q))
+		}
+		if !qty.IsPositive() {
+			continue
+		}
+		s := sums[o.Leg]
+		if s == nil {
+			s = &sum{}
+			sums[o.Leg] = s
+		}
+		s.qty = s.qty.Add(qty)
+		s.quoted = s.quoted.Add(o.QuotedPrice.Decimal.Mul(qty))
+		s.predicted = s.predicted.Add(o.PredictedPrice.Decimal.Mul(qty))
+		s.filled = s.filled.Add(value)
+	}
+	leg := func(name string) *domain.LegPrediction {
+		s := sums[name]
+		if s == nil {
+			return nil
+		}
+		return &domain.LegPrediction{
+			BaseQty:        s.qty,
+			QuotedPrice:    s.quoted.Div(s.qty),
+			PredictedPrice: s.predicted.Div(s.qty),
+			FilledPrice:    s.filled.Div(s.qty),
+		}
+	}
+	out := &domain.FillPrediction{Long: leg("long"), Short: leg("short")}
+	if out.Long == nil && out.Short == nil {
+		return nil
+	}
+	return out
+}

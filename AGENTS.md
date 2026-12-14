@@ -98,7 +98,7 @@ No test framework is configured in the frontend.
 ### Project layout
 
 - `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `private-integration/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
-- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`)
+- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`, `pkg/pairbooks/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo` (the backend's, whatever its directory). The CLI's is `github.com/zeroclap/gembo/cli`, a module of its own in `cli/`: `cmd/gembo/` and `internal/gembocli/`, with its own `go.mod`.
 
@@ -150,9 +150,20 @@ A venue's book is read by `FetchOrderBook` (`base.DepthReader`, one public REST 
 - A size the levels do not hold has no price, only a bound. Nothing is extrapolated.
 - `OrderBook.Validate` checks the levels. Anything that sizes an order from a book uses `CheckUsable`, which also refuses one with no venue time or one older than `quote_quality.max_book_age`. That limit is longer than the quote's because a venue's time can be that of the book's last change (Binance, Bybit), so a quiet market's fresh book looks old.
 - A book is read for the request that needs it and never cached or stored.
-- The API reads books for one pair only (`simulate`, `preflight`; issue #176), at 50 levels, both legs in parallel, under a per-venue budget of about a tenth of the venue's IP limit (`depthBudgets` in `internal/service/api/depth.go`): over it the request is refused with 429, so that a script looping over pairs does not spend the collectors' budget. A venue with a new `FetchOrderBook` needs its budget there. A book that cannot be used gives `depth: null` with the reason, and the costs that need it are null, never computed without it. Thin books only warn in a preflight (`depth.warn_impact_pct`); they never change `can_open`.
+- Both books of a pair are read through `internal/pkg/pairbooks`, and whether an open is over its max impact is decided by `pairbooks.OverLimit` (issue #177), so that the API and `position-manager` answer the same way.
+- The API reads books for one pair only (`simulate`, `preflight`, and a create with a max impact; issues #176, #177), at 50 levels, both legs in parallel, under a per-venue budget of about a tenth of the venue's IP limit (`depthBudgets` in `internal/service/api/depth.go`): over it the request is refused with 429, so that a script looping over pairs does not spend the collectors' budget. A venue with a new `FetchOrderBook` needs its budget there. A book that cannot be used gives `depth: null` with the reason, and the costs that need it are null, never computed without it. Thin books only warn in a preflight (`depth.warn_impact_pct`); they change `can_open` only against a max impact the request names.
 - `simulate` charges on top of what its spreads already count: going in, what a fill loses beyond the best price (`beyond_best_pct`); coming out, the whole impact in the funding simulation, which counts no spread on the way out, and again only beyond the best price in the spread simulation, whose target is already at the closing prices. Do not add the full impact where a spread is counted: it charges the half widths twice.
 - `exchange-probe -depth` prints depth, impact and latency per venue (`backend/cmd/exchange-probe/README.md`).
+
+### Max impact of an open
+
+An open may carry `max_impact_pct` (`slippage_pct` is the older name of the same limit; issue #177): the most, in percent, that the average fill of each order may be from the middle of its book, going in. Without it nothing is refused for depth and `position-manager` reads no book.
+
+- The API refuses the create when the largest order it would send is over the limit (`depth_limit`) or cannot be checked (`depth_unavailable`), and stores nothing. The preflight gives the same answer as `can_open`.
+- `position-manager` reads both books again right before each order that opens (the pair of a single open, each portion of a stepped one), before the order guard is asked and before anything is written (`checkMaxImpact`, `internal/service/position-manager/max_impact.go`). A limit that cannot be checked refuses, as a missing cap does. It changes nothing the guard decides.
+- **No close reads a book.** Not an operator's, the reactor's, the spread monitor's, a rollback or reconciliation: none is held back for depth. (The executor takes one request at a time, so a close asked for during an open waits for it, book reads included.) The exit impact kept on a position is what the books showed at the open, for display only. A size increase takes no limit.
+- A new path that opens a position calls the check, and gets `depthChecked: true` in `orderPaths` (`order_guard_test.go`), which runs every path with a thin book.
+- Each open order keeps the quoted price and the predicted average fill of the book read before it; `internal/pkg/pnl` sets them beside the fills.
 
 ### Order guard
 

@@ -15,6 +15,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/zeroclap/gembo/internal/config"
+	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -91,6 +92,23 @@ func main() {
 	// Registry is intentionally empty in DB-only credential mode.
 	reg := base.NewPrivateExchangeRegistry()
 
+	// Public order books, which an open with a max impact reads before each of
+	// its orders (issue #177). No credential and no order goes through these.
+	depthReaders := map[string]base.DepthReader{}
+	for _, ex := range exchanges.BuildPublicRegistry(cfg, log).All() {
+		if reader, ok := ex.(base.DepthReader); ok {
+			depthReaders[ex.ID()] = reader
+		}
+		// The first read of a venue must not wait for its market list.
+		if warmer, ok := ex.(base.DepthWarmer); ok {
+			go func() {
+				if err := warmer.WarmDepth(); err != nil {
+					log.Warn("warm order books", "exchange", ex.ID(), "error", err)
+				}
+			}()
+		}
+	}
+
 	marketStore := redistore.New(rc)
 
 	// Published so that the api shows what is enforced here, not what the api's
@@ -124,6 +142,7 @@ func main() {
 		positionmanager.WithUserStore(ps),
 		positionmanager.WithGuard(guard),
 		positionmanager.WithQualityPolicy(quality),
+		positionmanager.WithDepthReaders(depthReaders),
 		positionmanager.WithPnLStore(ps),
 		positionmanager.WithLedgerStore(ps),
 	)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -166,6 +167,13 @@ func (d *DriverAPI) Change(id string, change func(*domain.Position)) {
 	d.ps.mu.Lock()
 	defer d.ps.mu.Unlock()
 	change(d.ps.positions[id])
+}
+
+// ImpactBooks sets order books around 61000 in which 0.5 BTC fills at the best
+// prices, 0.0016 % from the middle.
+func (d *DriverAPI) ImpactBooks() {
+	bybit, okx := impactBooks()
+	WithDepthReaders(map[string]base.DepthReader{"bybit": bybit, "okx": okx})(d.h)
 }
 
 // SpreadBooks puts quotes in the store at which the exit spread is 0.50%.

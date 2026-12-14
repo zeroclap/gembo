@@ -128,6 +128,7 @@ func (r positionPnL) render(out *bytes.Buffer, withFills bool) {
 	}
 
 	r.renderExpected(out)
+	r.renderPredicted(out)
 
 	switch {
 	case withFills:
@@ -169,6 +170,27 @@ func (r positionPnL) renderExpected(out *bytes.Buffer) {
 			*e.Funding, e.FundingSettlements, e.FundingRecorded)
 	}
 	fmt.Fprintf(out, "  fees            expected %s (the snapshot's taker rates on what was filled)\n", e.Fees)
+}
+
+// renderPredicted writes what the books said right before the open orders beside
+// what they filled. A position opened with no max impact has none.
+func (r positionPnL) renderPredicted(out *bytes.Buffer) {
+	p := r.Predicted
+	if p == nil {
+		return
+	}
+	fmt.Fprintln(out, "Books at each open order, against what it filled:")
+	for _, leg := range []struct {
+		name string
+		p    *LegPrediction
+	}{{"long", p.Long}, {"short", p.Short}} {
+		if leg.p == nil {
+			fmt.Fprintf(out, "  %-5s no order with both a book and a fill\n", leg.name)
+			continue
+		}
+		fmt.Fprintf(out, "  %-5s quoted %s, predicted %s, filled %s (of %s base)\n",
+			leg.name, leg.p.QuotedPrice, leg.p.PredictedPrice, leg.p.FilledPrice, leg.p.BaseQty)
+	}
 }
 
 func (r positionPnL) renderFills(out *bytes.Buffer) {

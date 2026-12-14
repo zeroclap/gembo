@@ -269,7 +269,10 @@ positions that are still incomplete.
 
 `pnl show` also prints, beside what was filled, what the snapshot taken at open
 promised: the entry spread, slippage per leg (positive is worse than the quote),
-funding and fees. A position with no snapshot says so.
+funding and fees. A position with no snapshot says so. For a position opened with
+[`-max-impact`](#max-impact) it also prints, per leg, the best price in the book
+right before each order, the average fill that book predicted for its size, and
+what filled, each weighted by what the orders filled.
 
 `pnl recompute` stores a new report per position from what is stored. It reads
 no venue and sends no order, so it asks nothing first. Fills themselves are
@@ -610,7 +613,9 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002 -m
   known. It warns (`thin_depth`) of a leg whose impact is above
   `depth.warn_impact_pct` (0.5 %), and (`depth_exhausted`) of one the 50 levels
   cannot fill. **A warning never changes `can open`, and `-yes` does not stop at
-  one.**
+  one.** `-max-impact` does.
+- **`-max-impact P` sets a limit, in percent** ([Max impact](#max-impact)).
+  Without it nothing is refused for depth.
 - **It shows the edge you are buying** (issue #136), from the opportunity of the
   pair as read just before the question: for a funding position the net APR after
   fees, the APR, the net rate, the open spread and the next payment; for a spread
@@ -633,6 +638,37 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002 -m
   `off`, or a cap is not set) it creates nothing and exits 1. In `dry_run`, and when the guard cannot be
   read or `position-manager` has not published its settings, the position is
   created and `position-manager` decides.
+
+### Max impact
+
+```
+gembo positions preflight -symbol BTC/USDT:USDT -long bybit -short okx -size 0.02 -max-impact 0.2
+gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.02 -portion 0.005 -max-impact 0.2
+```
+
+`-max-impact P` is the most, in percent, that the average fill of an order may be
+from the middle of its book, going in, on either leg. It is judged on the size of
+each order: the whole of a single open, one `-portion` of a stepped one.
+`-slippage` is the older name of the same limit; give one of the two. Zero is
+refused: leave the flag out for no limit.
+
+- **At create**, the preflight says `can open  no` with `depth_limit` when a leg
+  is over it or the 50 levels cannot fill it, and `depth_unavailable` when a book
+  cannot be read or used. The API checks the same when it is asked to create the
+  position, and stores nothing when it refuses. The error names the leg, the
+  impact and the book's age.
+- **Before each order**, `position-manager` reads both books again. An order over
+  the limit, or one that cannot be checked, is not sent: the open stops with
+  `stopped depth` and the reason as the position's error. A single open, or the
+  first portion, leaves the position `failed` with nothing sent; a later portion
+  leaves it open with what was already filled, which you close as usual.
+- **No close is held back by it**: not yours, not an automatic one. A close
+  asked for while an open is under way waits for that open, as before.
+- `positions show` prints the limit and what closing would have cost in the books
+  at the open, and `pnl show` sets the quoted and predicted prices of each leg
+  beside what filled. A book is a snapshot: a market order still pays what is in
+  the book when it arrives.
+- It does not apply to `positions increase`.
 
 ### What a dry run shows
 
