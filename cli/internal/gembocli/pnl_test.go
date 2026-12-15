@@ -403,7 +403,7 @@ func TestPnLSummaryByVenueShowsTheEntryFigures(t *testing.T) {
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout,
 		"Total:\n", "By venue:\n", "bybit", "okx",
-		"Entry slippage by venue, the offer's quote against the average fill, in basis points weighted by base quantity",
+		"Entry slippage by venue, the offer's quote against the average fill, in basis points weighted by what the quotes were worth",
 		"(positive is worse than the quote; a position is placed in the day it opened):",
 		"SLIPPAGE (BP)",
 		"Entry spread, what the offer showed against what the fills gave, in percent, the mean over the positions of a strategy:",

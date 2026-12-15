@@ -18,6 +18,14 @@ import (
 func closedFunding(t *testing.T, id string, at time.Time, hold time.Duration, reason domain.CloseReason,
 	venues [2]string, spread, qty, longFill, shortFill string) (domain.PositionPnL, domain.Position) {
 	t.Helper()
+	return closedFundingQuoted(t, "10000", id, at, hold, reason, venues, spread, qty, longFill, shortFill)
+}
+
+// closedFundingQuoted is closedFunding for an offer that quoted `quote` on both
+// sides, and a close at that price.
+func closedFundingQuoted(t *testing.T, quote, id string, at time.Time, hold time.Duration, reason domain.CloseReason,
+	venues [2]string, spread, qty, longFill, shortFill string) (domain.PositionPnL, domain.Position) {
+	t.Helper()
 	l := newLedger()
 	opened := at.Add(30 * time.Second)
 	closed := opened.Add(hold)
@@ -27,14 +35,14 @@ func closedFunding(t *testing.T, id string, at time.Time, hold time.Duration, re
 	p.LongExchangeID, p.ShortExchangeID = venues[0], venues[1]
 	p.LongContractSize, p.ShortContractSize = dec("1"), dec("1")
 	p.Snapshot = snapshot(t, domain.Arbitrage{Type: domain.ArbitrageTypeFunding, Funding: &domain.FundingArbitrage{
-		Long:       domain.ArbitrageLeg{ExchangeID: venues[0], Ask: dec("10000")},
-		Short:      domain.ArbitrageLeg{ExchangeID: venues[1], Bid: dec("10000")},
+		Long:       domain.ArbitrageLeg{ExchangeID: venues[0], Ask: dec(quote)},
+		Short:      domain.ArbitrageLeg{ExchangeID: venues[1], Bid: dec(quote)},
 		OpenSpread: dec(spread),
 	}})
 	l.order("long", "open", at, qty+"@"+longFill+"/0")
 	l.order("short", "open", at, qty+"@"+shortFill+"/0")
-	l.order("long", "close", closed, qty+"@10000/0")
-	l.order("short", "close", closed, qty+"@10000/0")
+	l.order("long", "close", closed, qty+"@"+quote+"/0")
+	l.order("short", "close", closed, qty+"@"+quote+"/0")
 	report := l.compute()
 	if !report.Complete || report.Expected == nil {
 		t.Fatalf("%s: complete %v, issues %v, note %q", id, report.Complete, report.Issues, report.ExpectedNote)
@@ -63,7 +71,8 @@ var (
 )
 
 // threeClosed holds three closed funding positions. Slippage is in basis points,
-// positive worse than the quote of 10000; each leg weighs what it opened with.
+// positive worse than the quote of 10000; each leg weighs what its quote was worth,
+// which at one price is the base quantity it opened with.
 //
 //	pos-1  1 base  held 1 h   target_reached  long bybit +2, short okx +3    opened 10 March
 //	pos-2  3 base  held 3 h   normal          long bybit +1, short okx  0    opened 10 March
@@ -139,7 +148,8 @@ func TestSummarizeByCloseReason(t *testing.T) {
 func TestSummarizeEntrySlippagePerVenue(t *testing.T) {
 	got := threeClosed(t).summarize("", "")
 
-	// bybit: (2*1 + 1*3 - 1*2) / 6 over three legs; okx: (3*1 + 0*3 - 1*2) / 6.
+	// bybit: (2*1 + 1*3 - 1*2) / 6 over three legs; okx: (3*1 + 0*3 - 1*2) / 6. All
+	// are quoted at 10000, so a leg weighs its base quantity.
 	if want := map[string]string{"bybit": "0.5", "okx": "0.1667"}; len(got.EntrySlippage) != 2 || slippageOf(got)["bybit"] != want["bybit"] || slippageOf(got)["okx"] != want["okx"] {
 		t.Errorf("slippage = %v, want %v", slippageOf(got), want)
 	}
@@ -158,6 +168,56 @@ func TestSummarizeEntrySlippagePerVenue(t *testing.T) {
 	empty := threeClosed(t).summarize("2026-03-12", "")
 	if len(empty.EntrySlippage) != 0 || len(empty.EntrySpread) != 0 || len(empty.EntryLeftOut) != 0 {
 		t.Errorf("nothing opened from 12 March: %+v", empty)
+	}
+}
+
+// Across symbols a leg weighs what its quote was worth, not the base units it
+// opened with: 1000 units of a symbol quoted at 1 are worth a tenth of 1 unit of
+// one quoted at 10000, whatever their base quantities say.
+func TestSummarizeEntrySlippageIsWeightedByWhatTheQuotesWereWorth(t *testing.T) {
+	b := &book{}
+	venues := [2]string{"bybit", "okx"}
+	// Cheap: 1000 units quoted at 1, long filled 0.001 over (10 bp), short filled
+	// 0.001 under (10 bp). Dear: 1 unit quoted at 10000, long 2 over (2 bp), short
+	// 3 under (3 bp).
+	b.add(closedFundingQuoted(t, "1", "cheap", day10, time.Hour, domain.CloseReasonNormal, venues, "0", "1000", "1.001", "0.999"))
+	b.add(closedFundingQuoted(t, "10000", "dear", day10, time.Hour, domain.CloseReasonNormal, venues, "0", "1", "10002", "9997"))
+
+	got := b.summarize("", "")
+
+	// bybit: (1 + 2) / (1000 + 10000) = 2.7273 bp; by base units it would be 9.99.
+	// okx: (1 + 3) / 11000 = 3.6364 bp; by base units, 10.
+	if want := map[string]string{"bybit": "2.7273", "okx": "3.6364"}; slippageOf(got)["bybit"] != want["bybit"] || slippageOf(got)["okx"] != want["okx"] {
+		t.Errorf("slippage = %v, want %v", slippageOf(got), want)
+	}
+
+	// It is the cost of the fills against the quotes over what the quotes were
+	// worth, whichever way it is added up: the same figure as the sum of each leg's
+	// slippage cost.
+	var cost, quoted string
+	for _, r := range b.reports {
+		cost += r.Expected.Long.SlippageCost.String() + " "
+		quoted += r.Expected.Long.ExpectedPrice.Mul(r.Expected.Long.BaseQty).String() + " "
+	}
+	if cost != "1 2 " || quoted != "1000 10000 " {
+		t.Errorf("long legs cost %q against quotes worth %q", cost, quoted)
+	}
+}
+
+// A stored report with no quote to weigh by is named, not divided by.
+func TestSummarizeLeavesOutAReportWithNoQuote(t *testing.T) {
+	b := threeClosed(t)
+	r, p := closedFunding(t, "no-quote", day10, time.Hour, domain.CloseReasonNormal, [2]string{"bybit", "okx"}, "0", "1", "10000", "10000")
+	r.Expected.Short.ExpectedPrice = dec("0")
+	b.add(r, p)
+
+	got := b.summarize("", "")
+
+	if have := leftOutOf(got.EntryLeftOut); len(have) != 1 || have["no-quote"] != leftNoQuote {
+		t.Errorf("left out = %v", have)
+	}
+	if got.EntrySlippage[0].Legs != 3 || slippageOf(got)["bybit"] != "0.5" {
+		t.Errorf("slippage = %+v, want the three positions alone", got.EntrySlippage)
 	}
 }
 

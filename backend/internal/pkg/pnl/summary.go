@@ -21,10 +21,16 @@ import (
 //   - A position is placed in a day by when it opened, for the entry figures, and
 //     by when it closed, for the hold time. One that cannot be placed is always
 //     named.
-//   - Slippage is the mean of each leg's, weighted by the base quantity the leg
-//     opened with, so that a leg that opened 10 weighs 10 times one that opened 1.
-//     Base units are not comparable between symbols: across symbols of very
-//     different prices this weights the cheaper symbol more.
+//   - Slippage is the mean of each leg's, weighted by what the offer's quote of
+//     the leg was worth: the base quantity the leg opened with times the quoted
+//     price. That is the cost of the fills against the quotes over the value of
+//     the quotes. Base quantities alone are not comparable between symbols, and
+//     would weigh a cheap symbol by its price rather than by what was traded.
+//     The weights are in each position's settle currency, which for what Gembo
+//     trades is a dollar stablecoin.
+
+// basisPoints is how many of them make 1: a ratio times this is in basis points.
+var basisPoints = decimal.NewFromInt(10000)
 
 // Why a position is left out of a statistic.
 const (
@@ -34,6 +40,7 @@ const (
 	leftBackwards   = "the position closed before it opened, so its hold time is not known"
 	leftIncomplete  = "its P&L is incomplete (gembo pnl show says what)"
 	leftNoBaseQty   = "its stored P&L is from before base quantities were kept (gembo pnl recompute stores it again)"
+	leftNoQuote     = "its stored P&L holds no quote to weigh the slippage by"
 	leftNoOffer     = "nothing to compare the fills with: "
 )
 
@@ -68,6 +75,8 @@ func entryComparable(r domain.PositionPnL) string {
 		return leftNoOffer + note
 	case !r.Expected.Long.BaseQty.IsPositive() || !r.Expected.Short.BaseQty.IsPositive():
 		return leftNoBaseQty
+	case !r.Expected.Long.ExpectedPrice.IsPositive() || !r.Expected.Short.ExpectedPrice.IsPositive():
+		return leftNoQuote
 	}
 	return ""
 }
@@ -77,8 +86,8 @@ func entryComparable(r domain.PositionPnL) string {
 // strategy.
 func entryFigures(reports []domain.PositionPnL, positions map[string]*domain.Position, from, to string) ([]domain.VenueSlippage, []domain.EntrySpread, []domain.PnLLeftOut) {
 	type slippage struct {
-		legs          int
-		qty, weighted decimal.Decimal
+		legs         int
+		cost, quoted decimal.Decimal // what the fills cost against the quotes, and what the quotes were worth
 	}
 	type spread struct {
 		n                int
@@ -112,8 +121,8 @@ func entryFigures(reports []domain.PositionPnL, positions map[string]*domain.Pos
 				byVenue[leg.venue] = v
 			}
 			v.legs++
-			v.qty = v.qty.Add(leg.s.BaseQty)
-			v.weighted = v.weighted.Add(leg.s.SlippagePct.Mul(hundred).Mul(leg.s.BaseQty)) // percent to basis points
+			v.cost = v.cost.Add(leg.s.SlippageCost)
+			v.quoted = v.quoted.Add(leg.s.ExpectedPrice.Mul(leg.s.BaseQty))
 		}
 		s := byStrategy[r.Strategy]
 		if s == nil {
@@ -127,7 +136,9 @@ func entryFigures(reports []domain.PositionPnL, positions map[string]*domain.Pos
 
 	slippages := make([]domain.VenueSlippage, 0, len(byVenue))
 	for venue, v := range byVenue {
-		slippages = append(slippages, domain.VenueSlippage{Venue: venue, Legs: v.legs, SlippageBp: v.weighted.Div(v.qty)})
+		slippages = append(slippages, domain.VenueSlippage{
+			Venue: venue, Legs: v.legs, SlippageBp: v.cost.Div(v.quoted).Mul(basisPoints),
+		})
 	}
 	sort.Slice(slippages, func(i, j int) bool { return slippages[i].Venue < slippages[j].Venue })
 

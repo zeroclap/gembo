@@ -296,11 +296,13 @@ of them. Nothing is estimated and nothing is stored for it.
 - `-by venue`: the P&L by venue; the **entry slippage** of each venue, how the
   average fill of the opening orders compared with the quote of the offer that
   opened the position, in basis points, positive worse than the quote, each leg
-  weighted by the base quantity it opened with; and the **entry spread**, the
-  spread the offer showed beside the spread the fills gave, in percent, the mean
-  over the positions of each strategy. A position is placed in the day it
-  **opened**. Base quantities are not comparable between symbols, so across
-  symbols of very different prices the cheaper one weighs more.
+  weighted by what its quote was worth (the base quantity it opened with times
+  the quoted price), so that the figure is the cost of the fills against the
+  quotes over the value of the quotes; and the **entry spread**, the spread the
+  offer showed beside the spread the fills gave, in percent, the mean over the
+  positions of each strategy. A position is placed in the day it **opened**.
+  Weighting by base quantity alone would count a symbol by how cheap it is, so
+  it is not used.
 
 A position that cannot be compared is not counted, and the command names it with
 the reason (`Left out of the entry figures` and `Left out of the hold time`),

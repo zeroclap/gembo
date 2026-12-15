@@ -81,9 +81,10 @@ type LegPnL struct {
 type LegSlippage struct {
 	ExpectedPrice decimal.Decimal `json:"expected_price"` // ask for the long leg, bid for the short one
 	FilledPrice   decimal.Decimal `json:"filled_price"`
-	// BaseQty is what those opening fills hold, in base units: the weight of this
-	// slippage in a summary (issue #208). Zero in a report stored before it was
-	// kept, which a summary then leaves out and names until it is computed again.
+	// BaseQty is what those opening fills hold, in base units. With the expected
+	// price it is the weight of this slippage in a summary (issue #208). Zero in a
+	// report stored before it was kept, which a summary then leaves out and names
+	// until it is computed again.
 	BaseQty      decimal.Decimal `json:"base_qty"`
 	SlippagePct  decimal.Decimal `json:"slippage_pct"`
 	SlippageCost decimal.Decimal `json:"slippage_cost"` // settle currency
@@ -161,9 +162,11 @@ type PnLTotal struct {
 }
 
 // VenueSlippage is how the opening fills of the legs on one venue compare with
-// the quotes of the offers that opened them (issue #208), in basis points, the
-// mean of each leg's slippage weighted by the base quantity it opened with.
-// Positive means worse than the quote. A position's two legs are on two venues.
+// the quotes of the offers that opened them (issue #208), in basis points: the
+// cost of the fills against the quotes over what the quotes were worth, which is
+// the mean of each leg's slippage weighted by its quoted notional (base quantity
+// times the quoted price). Positive means worse than the quote. A position's two
+// legs are on two venues.
 type VenueSlippage struct {
 	Venue      string          `json:"venue"`
 	Legs       int             `json:"legs"` // legs counted

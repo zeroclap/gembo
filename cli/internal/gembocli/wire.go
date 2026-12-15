@@ -285,8 +285,8 @@ type PnLTotal struct {
 }
 
 // VenueSlippage is how the opening fills of the legs on one venue compare with
-// the quotes of the offers that opened them, in basis points, weighted by base
-// quantity. Positive means worse than the quote.
+// the quotes of the offers that opened them, in basis points, weighted by what
+// the quotes were worth. Positive means worse than the quote.
 type VenueSlippage struct {
 	Venue      string          `json:"venue"`
 	Legs       int             `json:"legs"`

@@ -226,9 +226,10 @@ holds one that misses something, says so, and the command exits 1.
 positions were held, from opening to closing; a position is placed in the day it
 closed. -by venue shows the P&L by venue, and, per venue, how the opening fills
 compare with the quotes of the offers that opened the positions (basis points,
-weighted by base quantity, positive is worse than the quote), and the spread the
-offers showed beside the spread the fills gave; a position is placed in the day it
-opened. These are read from what is stored and nothing is estimated: a position
+weighted by what the quotes were worth, which is the cost of the fills against
+the quotes over their value; positive is worse than the quote), and the spread
+the offers showed beside the spread the fills gave; a position is placed in the
+day it opened. These are read from what is stored and nothing is estimated: a position
 whose P&L is incomplete, or that has no offer to compare with, is named with the
 reason and is in none of the figures. -json prints all of it, whatever -by says.
 `)
@@ -371,7 +372,7 @@ func renderEntryFigures(out *bytes.Buffer, s PnLSummary) {
 		fmt.Fprintln(out, "Entry: no position opened in these days could be compared with its offer")
 	}
 	if len(s.EntrySlippage) > 0 {
-		fmt.Fprintln(out, "Entry slippage by venue, the offer's quote against the average fill, in basis points weighted by base quantity")
+		fmt.Fprintln(out, "Entry slippage by venue, the offer's quote against the average fill, in basis points weighted by what the quotes were worth")
 		fmt.Fprintln(out, "(positive is worse than the quote; a position is placed in the day it opened):")
 		tw := newTable(out)
 		tw.row("  VENUE\tLEGS\tSLIPPAGE (BP)")
