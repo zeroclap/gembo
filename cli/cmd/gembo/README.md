@@ -213,7 +213,7 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in USDT, to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
 | `pnl show ID [-fills]` | One position's realized net P&L (`GET /v1/positions/{id}/pnl`): price P&L, funding and fees, per leg, beside what the opportunity snapshot expected. `-fills` lists the venue fills it was computed from. Exits 1 when the report is incomplete. |
-| `pnl summary [-from DAY] [-to DAY]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. Exits 1 when it leaves a position out or holds one that is incomplete. |
+| `pnl summary [-from DAY] [-to DAY] [-by close-reason\|venue]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. `-by close-reason` shows it by why each position closed and how long positions were held; `-by venue` shows it by venue, with how the opening fills compared with the offers' quotes and spreads. Exits 1 when it leaves a position out or holds one that is incomplete. |
 | `pnl recompute` | Computes every stored P&L again from the stored fills and funding payments (`POST /v1/pnl/recompute`). Asks no venue. |
 | `pnl reconcile ID [-entries]` | One position's P&L against what each venue's own ledger says (`GET /v1/positions/{id}/reconciliation`): price P&L, funding and fees per leg, and the net, each with the tolerance. `-entries` lists the ledger rows matched to it. Exits 1 unless the ledgers agree and could be judged. |
 | `pnl equity [-from DAY] [-to DAY] [-entries]` | Each account's equity change over a period against the net P&L of Gembo's positions on it, with what no position owns taken out (`GET /v1/pnl/reconciliation`); and the positions closed in the period that do not match their ledger. With no days, the last 7. Exits 1 unless everything agrees and could be judged. |
@@ -251,6 +251,8 @@ not serve yet.
 ```
 gembo pnl show POSITION_ID -fills
 gembo pnl summary -from 2026-12-01 -to 2026-12-09
+gembo pnl summary -by close-reason
+gembo pnl summary -by venue -from 2026-12-01
 gembo pnl recompute
 gembo pnl reconcile POSITION_ID -entries
 gembo pnl equity -from 2026-12-03 -to 2026-12-09
@@ -277,6 +279,38 @@ what filled, each weighted by what the orders filled.
 `pnl recompute` stores a new report per position from what is stored. It reads
 no venue and sends no order, so it asks nothing first. Fills themselves are
 collected by `position-manager`.
+
+#### By close reason and by venue
+
+`pnl summary` adds up, besides the P&L, what the same stored reports and positions
+say (issue #208). The default output is the P&L by day, venue and strategy; a `-by`
+shows one breakdown with the figures that go with it, and `-json` always has all
+of them. Nothing is estimated and nothing is stored for it.
+
+- `-by close-reason`: the P&L by why each position closed (`normal`, `auto_close`,
+  `liquidated`, `target_reached`, `stop_loss`, `timeout`, `close_failed`; `(none)`
+  for one that has no reason, such as one still held), and how long the closed
+  positions were held, from opening to closing: the mean, median, shortest and
+  longest, for all of them and for each close reason. A position is placed in the
+  day it **closed**.
+- `-by venue`: the P&L by venue; the **entry slippage** of each venue, how the
+  average fill of the opening orders compared with the quote of the offer that
+  opened the position, in basis points, positive worse than the quote, each leg
+  weighted by the base quantity it opened with; and the **entry spread**, the
+  spread the offer showed beside the spread the fills gave, in percent, the mean
+  over the positions of each strategy. A position is placed in the day it
+  **opened**. Base quantities are not comparable between symbols, so across
+  symbols of very different prices the cheaper one weighs more.
+
+A position that cannot be compared is not counted, and the command names it with
+the reason (`Left out of the entry figures` and `Left out of the hold time`),
+because nothing is estimated in its place: a position whose P&L is incomplete (it
+is in `pnl show`), one with no offer to compare with (made before the offer was
+kept, or the offer was gone), one that never finished opening, and a report stored
+before base quantities were kept, which `pnl recompute` stores again. That is not
+a failure of the summary, whose sums still count the position, so the command
+exits 0; a position the summary counts that is incomplete, or a closed one with
+no stored P&L, still makes it exit 1.
 
 #### Against the venues' ledgers
 

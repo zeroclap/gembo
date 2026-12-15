@@ -284,16 +284,61 @@ type PnLTotal struct {
 	Net      decimal.Decimal `json:"net"`
 }
 
-// PnLSummary adds up a user's positions by UTC day, venue and strategy.
+// VenueSlippage is how the opening fills of the legs on one venue compare with
+// the quotes of the offers that opened them, in basis points, weighted by base
+// quantity. Positive means worse than the quote.
+type VenueSlippage struct {
+	Venue      string          `json:"venue"`
+	Legs       int             `json:"legs"`
+	SlippageBp decimal.Decimal `json:"slippage_bp"`
+}
+
+// EntrySpread sets the spread an offer showed at entry beside the spread its
+// fills gave: each the mean, in percent, over the positions of one strategy.
+type EntrySpread struct {
+	Strategy    ArbitrageType   `json:"strategy"`
+	Positions   int             `json:"positions"`
+	ExpectedPct decimal.Decimal `json:"expected_pct"`
+	FilledPct   decimal.Decimal `json:"filled_pct"`
+}
+
+// HoldTime is how long closed positions were held, from opening to closing, in
+// whole seconds. CloseReason is empty for the figure over all of them.
+type HoldTime struct {
+	CloseReason string `json:"close_reason,omitempty"`
+	Positions   int    `json:"positions"`
+	MeanSecs    int64  `json:"mean_secs"`
+	MedianSecs  int64  `json:"median_secs"`
+	MinSecs     int64  `json:"min_secs"`
+	MaxSecs     int64  `json:"max_secs"`
+}
+
+// PnLLeftOut names a position that one of a summary's statistics does not count,
+// and why.
+type PnLLeftOut struct {
+	PositionID string `json:"position_id"`
+	Reason     string `json:"reason"`
+}
+
+// PnLSummary adds up a user's positions by UTC day, venue, strategy and close
+// reason.
 type PnLSummary struct {
-	From        string     `json:"from,omitempty"`
-	To          string     `json:"to,omitempty"`
-	Total       []PnLTotal `json:"total"`
-	ByDay       []PnLTotal `json:"by_day"`
-	ByVenue     []PnLTotal `json:"by_venue"`
-	ByStrategy  []PnLTotal `json:"by_strategy"`
-	Incomplete  []string   `json:"incomplete,omitempty"`
-	NotComputed []string   `json:"not_computed,omitempty"`
+	From          string     `json:"from,omitempty"`
+	To            string     `json:"to,omitempty"`
+	Total         []PnLTotal `json:"total"`
+	ByDay         []PnLTotal `json:"by_day"`
+	ByVenue       []PnLTotal `json:"by_venue"`
+	ByStrategy    []PnLTotal `json:"by_strategy"`
+	ByCloseReason []PnLTotal `json:"by_close_reason"`
+	Incomplete    []string   `json:"incomplete,omitempty"`
+	NotComputed   []string   `json:"not_computed,omitempty"`
+
+	EntrySlippage     []VenueSlippage `json:"entry_slippage"`
+	EntrySpread       []EntrySpread   `json:"entry_spread"`
+	EntryLeftOut      []PnLLeftOut    `json:"entry_left_out,omitempty"`
+	HoldTime          *HoldTime       `json:"hold_time,omitempty"`
+	HoldByCloseReason []HoldTime      `json:"hold_by_close_reason"`
+	HoldLeftOut       []PnLLeftOut    `json:"hold_left_out,omitempty"`
 }
 
 // ReconcileStatus is the verdict of a comparison with a venue's ledger.

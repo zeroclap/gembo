@@ -81,8 +81,12 @@ type LegPnL struct {
 type LegSlippage struct {
 	ExpectedPrice decimal.Decimal `json:"expected_price"` // ask for the long leg, bid for the short one
 	FilledPrice   decimal.Decimal `json:"filled_price"`
-	SlippagePct   decimal.Decimal `json:"slippage_pct"`
-	SlippageCost  decimal.Decimal `json:"slippage_cost"` // settle currency
+	// BaseQty is what those opening fills hold, in base units: the weight of this
+	// slippage in a summary (issue #208). Zero in a report stored before it was
+	// kept, which a summary then leaves out and names until it is computed again.
+	BaseQty      decimal.Decimal `json:"base_qty"`
+	SlippagePct  decimal.Decimal `json:"slippage_pct"`
+	SlippageCost decimal.Decimal `json:"slippage_cost"` // settle currency
 }
 
 // ExpectedPnL is what the opportunity snapshot taken at open promised, beside
@@ -156,7 +160,49 @@ type PnLTotal struct {
 	Net      decimal.Decimal `json:"net"`
 }
 
-// PnLSummary adds up a user's positions by UTC day, venue and strategy.
+// VenueSlippage is how the opening fills of the legs on one venue compare with
+// the quotes of the offers that opened them (issue #208), in basis points, the
+// mean of each leg's slippage weighted by the base quantity it opened with.
+// Positive means worse than the quote. A position's two legs are on two venues.
+type VenueSlippage struct {
+	Venue      string          `json:"venue"`
+	Legs       int             `json:"legs"` // legs counted
+	SlippageBp decimal.Decimal `json:"slippage_bp"`
+}
+
+// EntrySpread sets the spread an offer showed at entry beside the spread its
+// fills gave (issue #208): each is the mean, in percent, over the positions of
+// one strategy, each position counting once.
+type EntrySpread struct {
+	Strategy    ArbitrageType   `json:"strategy"`
+	Positions   int             `json:"positions"` // positions counted
+	ExpectedPct decimal.Decimal `json:"expected_pct"`
+	FilledPct   decimal.Decimal `json:"filled_pct"`
+}
+
+// HoldTime is how long closed positions were held, from opening to closing
+// (issue #208), in whole seconds.
+type HoldTime struct {
+	// CloseReason is what the positions have in common. It is empty in the figure
+	// over all of them (HoldTime), and in the row of the positions that have no
+	// close reason (HoldByCloseReason).
+	CloseReason CloseReason `json:"close_reason,omitempty"`
+	Positions   int         `json:"positions"` // positions counted
+	MeanSecs    int64       `json:"mean_secs"`
+	MedianSecs  int64       `json:"median_secs"`
+	MinSecs     int64       `json:"min_secs"`
+	MaxSecs     int64       `json:"max_secs"`
+}
+
+// PnLLeftOut names a position that one of a summary's statistics does not count,
+// and why (issue #208). Nothing is estimated in its place.
+type PnLLeftOut struct {
+	PositionID string `json:"position_id"`
+	Reason     string `json:"reason"`
+}
+
+// PnLSummary adds up a user's positions by UTC day, venue, strategy and close
+// reason.
 type PnLSummary struct {
 	From       string     `json:"from,omitempty"` // first UTC day, inclusive
 	To         string     `json:"to,omitempty"`   // last UTC day, inclusive
@@ -164,11 +210,26 @@ type PnLSummary struct {
 	ByDay      []PnLTotal `json:"by_day"`
 	ByVenue    []PnLTotal `json:"by_venue"`
 	ByStrategy []PnLTotal `json:"by_strategy"`
+	// ByCloseReason is keyed by the position's close reason; the key is empty for
+	// a position that has none, one that is still held.
+	ByCloseReason []PnLTotal `json:"by_close_reason"`
 	// Incomplete lists positions counted above whose P&L misses something.
 	Incomplete []string `json:"incomplete,omitempty"`
 	// NotComputed lists closed positions that have no stored P&L, so are not
 	// counted at all.
 	NotComputed []string `json:"not_computed,omitempty"`
+
+	// The statistics below count a position only when its P&L is complete and what
+	// they compare is stored; the others are named in EntryLeftOut and HoldLeftOut.
+	// A position is placed in a day by its opening for the entry figures and by
+	// its closing for the hold time.
+	EntrySlippage []VenueSlippage `json:"entry_slippage"`
+	EntrySpread   []EntrySpread   `json:"entry_spread"`
+	EntryLeftOut  []PnLLeftOut    `json:"entry_left_out,omitempty"`
+	// HoldTime covers every position counted; null when there is none.
+	HoldTime          *HoldTime    `json:"hold_time,omitempty"`
+	HoldByCloseReason []HoldTime   `json:"hold_by_close_reason"`
+	HoldLeftOut       []PnLLeftOut `json:"hold_left_out,omitempty"`
 }
 
 // PositionRef names a position of a user.
