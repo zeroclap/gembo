@@ -260,6 +260,23 @@ func pnlSummaryData() map[string]any {
 		"by_day":      []any{pnlTotal("2026-12-07", "0.2", "0", "0.07", "0.13"), pnlTotal("2026-12-08", "0.1", "0.1", "0.05", "0.15")},
 		"by_venue":    []any{pnlTotal("bybit", "0.25", "0.06", "0.06", "0.25"), pnlTotal("okx", "0.05", "0.04", "0.06", "0.03")},
 		"by_strategy": []any{pnlTotal("funding", "0.3", "0.1", "0.12", "0.28")},
+		"by_close_reason": []any{
+			pnlTotal("", "0", "0", "0.02", "-0.02"),
+			pnlTotal("normal", "0.1", "0.04", "0.04", "0.1"),
+			pnlTotal("target_reached", "0.2", "0.06", "0.06", "0.2"),
+		},
+		"entry_slippage": []any{
+			map[string]any{"venue": "bybit", "legs": 3, "slippage_bp": "0.5"},
+			map[string]any{"venue": "okx", "legs": 3, "slippage_bp": "-0.1666666666666667"},
+		},
+		"entry_spread": []any{
+			map[string]any{"strategy": "funding", "positions": 3, "expected_pct": "0.02", "filled_pct": "-0.0133340000500017"},
+		},
+		"hold_time": map[string]any{"positions": 3, "mean_secs": 16800, "median_secs": 10800, "min_secs": 3600, "max_secs": 36000},
+		"hold_by_close_reason": []any{
+			map[string]any{"close_reason": "normal", "positions": 1, "mean_secs": 10800, "median_secs": 10800, "min_secs": 10800, "max_secs": 10800},
+			map[string]any{"close_reason": "target_reached", "positions": 2, "mean_secs": 19800, "median_secs": 19800, "min_secs": 3600, "max_secs": 36000},
+		},
 	}
 }
 
@@ -276,6 +293,8 @@ func TestPnLSummaryPrintsTheTotalsAndAsksForTheDays(t *testing.T) {
 		"2026-12-07", "bybit", "okx", "funding",
 	)
 	mustNotContain(t, "stdout", r.stdout, "Incomplete", "Not computed")
+	// The figures of a -by are not in the default output, which is what it was.
+	mustNotContain(t, "stdout", r.stdout, "By close reason", "Hold time", "Entry slippage", "Entry spread", "Left out")
 	if r.stderr != "" {
 		t.Errorf("stderr = %q, want nothing", r.stderr)
 	}
@@ -336,6 +355,174 @@ func TestPnLSummaryNamesWhatItLeavesOutAndExitsOne(t *testing.T) {
 	if !json.Valid([]byte(r.stdout)) {
 		t.Errorf("stdout is not JSON:\n%s", r.stdout)
 	}
+}
+
+// -by close-reason shows the P&L by why each position closed, and how long they
+// were held, and nothing of the other breakdowns (issue #208).
+func TestPnLSummaryByCloseReasonShowsTheHoldTimes(t *testing.T) {
+	f := newFakeAPI(t)
+	f.onData("GET /v1/pnl/summary", http.StatusOK, pnlSummaryData())
+
+	r := f.run("", "pnl", "summary", "-by", "close-reason", "-from", "2026-12-01")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout,
+		"Total:\n", "By close reason:\n", "CLOSE REASON", "target_reached", "(none)",
+		"(none) is a position that has no close reason, such as one still held",
+		"Hold time of closed positions, from opening to closing (a position is placed in the day it closed):",
+		"MEAN", "MEDIAN", "SHORTEST", "LONGEST",
+	)
+	mustNotContain(t, "stdout", r.stdout, "By day", "By strategy", "By venue", "Entry slippage", "Left out")
+	// 16800 s is 4 h 40 m, and the three closed in all; the two that hit the target
+	// were held 3600 s to 36000 s.
+	var all, target []string
+	for _, line := range strings.Split(r.stdout, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == "all" {
+			all = fields
+		} else if len(fields) > 0 && fields[0] == "target_reached" && len(fields) > 6 {
+			target = fields
+		}
+	}
+	if strings.Join(all, " ") != "all 3 4h 40m 3h 0m 1h 0m 10h 0m" {
+		t.Errorf("the row of all = %q:\n%s", all, r.stdout)
+	}
+	if strings.Join(target, " ") != "target_reached 2 5h 30m 5h 30m 1h 0m 10h 0m" {
+		t.Errorf("the row of target_reached = %q:\n%s", target, r.stdout)
+	}
+	// The flag is only for the eyes: the same request goes out as without it.
+	got := f.askedFor(http.MethodGet, "/v1/pnl/summary")
+	if len(got) != 1 || got[0].Path != "/v1/pnl/summary?from=2026-12-01" {
+		t.Fatalf("requests = %+v, want the days and nothing of -by", got)
+	}
+}
+
+func TestPnLSummaryByVenueShowsTheEntryFigures(t *testing.T) {
+	f := newFakeAPI(t)
+	f.onData("GET /v1/pnl/summary", http.StatusOK, pnlSummaryData())
+
+	r := f.run("", "pnl", "summary", "-by", "venue")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout,
+		"Total:\n", "By venue:\n", "bybit", "okx",
+		"Entry slippage by venue, the offer's quote against the average fill, in basis points weighted by what the quotes were worth",
+		"(positive is worse than the quote; a position is placed in the day it opened):",
+		"SLIPPAGE (BP)",
+		"Entry spread, what the offer showed against what the fills gave, in percent, the mean over the positions of a strategy:",
+		"FILLED - OFFERED",
+	)
+	mustNotContain(t, "stdout", r.stdout, "By day", "By strategy", "By close reason", "Hold time", "Left out")
+	rows := map[string]string{}
+	for _, line := range strings.Split(r.stdout, "\n") {
+		if fields := strings.Fields(line); len(fields) == 3 && (fields[0] == "bybit" || fields[0] == "okx") && fields[1] == "3" {
+			rows[fields[0]] = fields[2]
+		}
+	}
+	// Rounded to hundredths of a basis point; a negative stays one.
+	if rows["bybit"] != "0.50" || rows["okx"] != "-0.17" {
+		t.Errorf("slippage rows = %v:\n%s", rows, r.stdout)
+	}
+	var spread string
+	for _, line := range strings.Split(r.stdout, "\n") {
+		if fields := strings.Fields(line); len(fields) == 5 && fields[0] == "funding" {
+			spread = strings.Join(fields, " ")
+		}
+	}
+	if spread != "funding 3 0.0200 -0.0133 -0.0333" {
+		t.Errorf("spread row = %q:\n%s", spread, r.stdout)
+	}
+}
+
+// A position that cannot be compared is named with why, in the figures it is left
+// out of. That does not make the summary one that misses something: the sums
+// still count it, and the command exits 0.
+func TestPnLSummaryNamesWhatTheFiguresLeaveOut(t *testing.T) {
+	data := pnlSummaryData()
+	data["entry_left_out"] = []any{map[string]any{"position_id": "pos-7", "reason": "nothing to compare the fills with: no opportunity snapshot was taken at open"}}
+	data["hold_left_out"] = []any{map[string]any{"position_id": "pos-8", "reason": "its P&L is incomplete (gembo pnl show says what)"}}
+	f := newFakeAPI(t)
+	f.onData("GET /v1/pnl/summary", http.StatusOK, data)
+
+	r := f.run("", "pnl", "summary", "-by", "venue")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout,
+		"Left out of the entry figures, each named with why (nothing is estimated in its place):",
+		"pos-7  nothing to compare the fills with: no opportunity snapshot was taken at open")
+	mustNotContain(t, "stdout", r.stdout, "pos-8")
+	if r.stderr != "" {
+		t.Errorf("stderr = %q, want nothing", r.stderr)
+	}
+
+	r = f.run("", "pnl", "summary", "-by", "close-reason")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout,
+		"Left out of the hold time, each named with why (nothing is estimated in its place):",
+		"pos-8  its P&L is incomplete (gembo pnl show says what)")
+	mustNotContain(t, "stdout", r.stdout, "pos-7")
+
+	// An incomplete position still fails the command, with or without a -by.
+	data["incomplete"] = []string{"pos-3"}
+	f.onData("GET /v1/pnl/summary", http.StatusOK, data)
+	r = f.run("", "pnl", "summary", "-by", "venue")
+	wantCode(t, r, 1)
+	mustContain(t, "stdout", r.stdout, "Incomplete, counted above but each misses something", "pos-3")
+}
+
+// With nothing to compare or measure the figures say so, and do not print empty
+// tables.
+func TestPnLSummaryByWithNothingToShow(t *testing.T) {
+	f := newFakeAPI(t)
+	f.onData("GET /v1/pnl/summary", http.StatusOK, map[string]any{
+		"total": []any{}, "by_day": []any{}, "by_venue": []any{}, "by_strategy": []any{}, "by_close_reason": []any{},
+		"entry_slippage": []any{}, "entry_spread": []any{}, "hold_by_close_reason": []any{},
+	})
+
+	r := f.run("", "pnl", "summary", "-by", "venue")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Entry: no position opened in these days could be compared with its offer")
+	mustNotContain(t, "stdout", r.stdout, "VENUE", "SLIPPAGE")
+
+	r = f.run("", "pnl", "summary", "-by", "close-reason")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Hold time: no closed position to measure in these days")
+	mustNotContain(t, "stdout", r.stdout, "MEDIAN", "(none)")
+
+	// An API that predates the figures answers with none of them.
+	f.onData("GET /v1/pnl/summary", http.StatusOK, map[string]any{"total": []any{}})
+	r = f.run("", "pnl", "summary", "-by", "close-reason")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Hold time: no closed position to measure in these days")
+}
+
+// -json is the whole reply, whatever -by says, and a close reason that is not
+// one of those the CLI knows is printed as it came.
+func TestPnLSummaryJSONIsWholeWhateverByIs(t *testing.T) {
+	data := pnlSummaryData()
+	data["hold_by_close_reason"] = []any{map[string]any{"close_reason": "some_new\x1b[31mreason", "positions": 1, "mean_secs": 60, "median_secs": 60, "min_secs": 60, "max_secs": 60}}
+	f := newFakeAPI(t)
+	f.onData("GET /v1/pnl/summary", http.StatusOK, data)
+
+	for _, by := range []string{"", "venue", "close-reason"} {
+		args := []string{"-json", "pnl", "summary"}
+		if by != "" {
+			args = append(args, "-by", by)
+		}
+		r := f.run("", args...)
+		wantCode(t, r, 0)
+		var got map[string]any
+		if err := json.Unmarshal([]byte(r.stdout), &got); err != nil {
+			t.Fatalf("-by %q: stdout is not JSON: %v\n%s", by, err, r.stdout)
+		}
+		for _, key := range []string{"by_day", "by_venue", "by_strategy", "by_close_reason", "entry_slippage", "entry_spread", "hold_time", "hold_by_close_reason"} {
+			if _, ok := got[key]; !ok {
+				t.Errorf("-by %q: the JSON has no %q:\n%s", by, key, r.stdout)
+			}
+		}
+	}
+
+	// On a terminal an escape sequence of the API's is made harmless.
+	r := f.run("", "pnl", "summary", "-by", "close-reason")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "some_new?[31mreason")
+	mustNotContain(t, "stdout", r.stdout, "\x1b")
 }
 
 func TestPnLSummaryOfNothingSaysSo(t *testing.T) {

@@ -15,7 +15,7 @@ import (
 
 const pnlUsage = `Usage:
   gembo pnl show ID [-fills]           one position's net P&L: price, funding and fees, per leg, beside what was expected
-  gembo pnl summary [-from D] [-to D]  net P&L by UTC day, venue and strategy
+  gembo pnl summary [-from D] [-to D] [-by close-reason|venue]  net P&L by UTC day, venue and strategy; -by adds hold time or entry slippage
   gembo pnl recompute                  compute the stored P&L again from the stored fills; asks no venue
   gembo pnl reconcile ID [-entries]    one position's P&L against what each venue's own ledger says
   gembo pnl equity [-from D] [-to D]   each account's equity change against the P&L of its positions
@@ -209,11 +209,33 @@ func (r positionPnL) renderFills(out *bytes.Buffer) {
 	tw.flush()
 }
 
+// What -by of pnl summary names: a breakdown with the figures that belong to it.
+const (
+	byCloseReason = "close-reason"
+	byVenue       = "venue"
+)
+
 func (a *app) pnlSummary(ctx context.Context, args []string) error {
-	var from, to string
-	fs := a.flags("pnl summary", "gembo pnl summary [-from DAY] [-to DAY]", "Add up the stored P&L of every position by UTC day, venue and strategy. A day\nis like 2026-12-01 and both ends are included. Amounts are in each position's\nsettle currency and are realized only. A summary that leaves out a position, or\nholds one that misses something, says so, and the command exits 1.\n")
+	var from, to, by string
+	fs := a.flags("pnl summary", "gembo pnl summary [-from DAY] [-to DAY] [-by close-reason|venue]", `Add up the stored P&L of every position by UTC day, venue and strategy. A day
+is like 2026-12-01 and both ends are included. Amounts are in each position's
+settle currency and are realized only. A summary that leaves out a position, or
+holds one that misses something, says so, and the command exits 1.
+
+-by close-reason shows the P&L by why each position closed, and how long
+positions were held, from opening to closing; a position is placed in the day it
+closed. -by venue shows the P&L by venue, and, per venue, how the opening fills
+compare with the quotes of the offers that opened the positions (basis points,
+weighted by what the quotes were worth, which is the cost of the fills against
+the quotes over their value; positive is worse than the quote), and the spread
+the offers showed beside the spread the fills gave; a position is placed in the
+day it opened. These are read from what is stored and nothing is estimated: a position
+whose P&L is incomplete, or that has no offer to compare with, is named with the
+reason and is in none of the figures. -json prints all of it, whatever -by says.
+`)
 	fs.StringVar(&from, "from", "", "the first UTC day, like 2026-12-01")
 	fs.StringVar(&to, "to", "", "the last UTC day, like 2026-12-31")
+	fs.StringVar(&by, "by", "", "show one breakdown with its figures: close-reason (and hold time) or venue (and entry slippage and spread)")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -221,7 +243,7 @@ func (a *app) pnlSummary(ctx context.Context, args []string) error {
 	if len(rest) > 0 {
 		return usagef("pnl summary takes flags only, not %q", rest[0])
 	}
-	from, to = strings.TrimSpace(from), strings.TrimSpace(to)
+	from, to, by = strings.TrimSpace(from), strings.TrimSpace(to), strings.TrimSpace(by)
 	for _, d := range []struct{ flag, day string }{{"from", from}, {"to", to}} {
 		if _, err := time.Parse(time.DateOnly, d.day); d.day != "" && err != nil {
 			return usagef("-%s %q is not a day like 2026-12-01", d.flag, d.day)
@@ -229,6 +251,9 @@ func (a *app) pnlSummary(ctx context.Context, args []string) error {
 	}
 	if from != "" && to != "" && from > to {
 		return usagef("-from %s is after -to %s", from, to)
+	}
+	if by != "" && by != byCloseReason && by != byVenue {
+		return usagef("-by %q is not %s or %s", by, byCloseReason, byVenue)
 	}
 	query := url.Values{}
 	if from != "" {
@@ -251,7 +276,7 @@ func (a *app) pnlSummary(ctx context.Context, args []string) error {
 		}
 	} else {
 		var out bytes.Buffer
-		renderPnLSummary(&out, s)
+		renderPnLSummary(&out, s, by)
 		a.write(out.Bytes())
 	}
 	if len(s.Incomplete) > 0 || len(s.NotComputed) > 0 {
@@ -261,7 +286,9 @@ func (a *app) pnlSummary(ctx context.Context, args []string) error {
 	return nil
 }
 
-func renderPnLSummary(out *bytes.Buffer, s PnLSummary) {
+// renderPnLSummary writes the totals and then the breakdowns: by day, venue and
+// strategy, or, for a -by, the one breakdown and the figures that go with it.
+func renderPnLSummary(out *bytes.Buffer, s PnLSummary, by string) {
 	period := "all days"
 	switch {
 	case s.From != "" && s.To != "":
@@ -276,14 +303,105 @@ func renderPnLSummary(out *bytes.Buffer, s PnLSummary) {
 		fmt.Fprintln(out, "no P&L recorded")
 	}
 	renderPnLTotals(out, "Total", "", s.Total)
-	renderPnLTotals(out, "By day", "DAY", s.ByDay)
-	renderPnLTotals(out, "By venue", "VENUE", s.ByVenue)
-	renderPnLTotals(out, "By strategy", "STRATEGY", s.ByStrategy)
+	switch by {
+	case byCloseReason:
+		renderCloseReasons(out, s)
+	case byVenue:
+		renderPnLTotals(out, "By venue", "VENUE", s.ByVenue)
+		renderEntryFigures(out, s)
+	default:
+		renderPnLTotals(out, "By day", "DAY", s.ByDay)
+		renderPnLTotals(out, "By venue", "VENUE", s.ByVenue)
+		renderPnLTotals(out, "By strategy", "STRATEGY", s.ByStrategy)
+	}
 	if len(s.Incomplete) > 0 {
 		fmt.Fprintf(out, "Incomplete, counted above but each misses something (gembo pnl show ID says what): %s\n", cleanList(s.Incomplete))
 	}
 	if len(s.NotComputed) > 0 {
 		fmt.Fprintf(out, "Not computed, closed with no stored P&L so counted nowhere (gembo pnl recompute works them out from the stored fills): %s\n", cleanList(s.NotComputed))
+	}
+}
+
+// noCloseReason is how the table names a position that has none.
+const noCloseReason = "(none)"
+
+// renderCloseReasons writes the P&L by why each position closed, and how long
+// the closed ones were held.
+func renderCloseReasons(out *bytes.Buffer, s PnLSummary) {
+	rows := slices.Clone(s.ByCloseReason)
+	var none bool
+	for i := range rows {
+		if rows[i].Key == "" {
+			rows[i].Key, none = noCloseReason, true
+		}
+	}
+	renderPnLTotals(out, "By close reason", "CLOSE REASON", rows)
+	if none {
+		fmt.Fprintf(out, "  %s is a position that has no close reason, such as one still held\n", noCloseReason)
+	}
+
+	if s.HoldTime == nil {
+		fmt.Fprintln(out, "Hold time: no closed position to measure in these days")
+	} else {
+		fmt.Fprintln(out, "Hold time of closed positions, from opening to closing (a position is placed in the day it closed):")
+		tw := newTable(out)
+		tw.row("  CLOSE REASON\tPOSITIONS\tMEAN\tMEDIAN\tSHORTEST\tLONGEST")
+		row := func(label string, h HoldTime) {
+			tw.row("  %s\t%d\t%s\t%s\t%s\t%s", label, h.Positions, holdText(h.MeanSecs), holdText(h.MedianSecs), holdText(h.MinSecs), holdText(h.MaxSecs))
+		}
+		row("all", *s.HoldTime)
+		for _, h := range s.HoldByCloseReason {
+			label := noCloseReason
+			if h.CloseReason != "" {
+				label = clean(h.CloseReason)
+			}
+			row(label, h)
+		}
+		tw.flush()
+	}
+	renderLeftOut(out, "Left out of the hold time", s.HoldLeftOut)
+}
+
+// holdText is a hold time given in seconds.
+func holdText(secs int64) string { return spanText(time.Duration(secs) * time.Second) }
+
+// renderEntryFigures writes how the opening fills compared with the offers'
+// quotes: per venue, and the spread of each strategy.
+func renderEntryFigures(out *bytes.Buffer, s PnLSummary) {
+	if len(s.EntrySlippage) == 0 && len(s.EntrySpread) == 0 {
+		fmt.Fprintln(out, "Entry: no position opened in these days could be compared with its offer")
+	}
+	if len(s.EntrySlippage) > 0 {
+		fmt.Fprintln(out, "Entry slippage by venue, the offer's quote against the average fill, in basis points weighted by what the quotes were worth")
+		fmt.Fprintln(out, "(positive is worse than the quote; a position is placed in the day it opened):")
+		tw := newTable(out)
+		tw.row("  VENUE\tLEGS\tSLIPPAGE (BP)")
+		for _, v := range s.EntrySlippage {
+			tw.row("  %s\t%d\t%s", orDash(v.Venue), v.Legs, v.SlippageBp.StringFixed(2))
+		}
+		tw.flush()
+	}
+	if len(s.EntrySpread) > 0 {
+		fmt.Fprintln(out, "Entry spread, what the offer showed against what the fills gave, in percent, the mean over the positions of a strategy:")
+		tw := newTable(out)
+		tw.row("  STRATEGY\tPOSITIONS\tOFFERED\tFILLED\tFILLED - OFFERED")
+		for _, e := range s.EntrySpread {
+			tw.row("  %s\t%d\t%s\t%s\t%s", orDash(string(e.Strategy)), e.Positions,
+				e.ExpectedPct.StringFixed(4), e.FilledPct.StringFixed(4), e.FilledPct.Sub(e.ExpectedPct).StringFixed(4))
+		}
+		tw.flush()
+	}
+	renderLeftOut(out, "Left out of the entry figures", s.EntryLeftOut)
+}
+
+// renderLeftOut names the positions a figure does not count, each with why.
+func renderLeftOut(out *bytes.Buffer, title string, left []PnLLeftOut) {
+	if len(left) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "%s, each named with why (nothing is estimated in its place):\n", title)
+	for _, l := range left {
+		fmt.Fprintf(out, "  %s  %s\n", clean(l.PositionID), clean(l.Reason))
 	}
 }
 

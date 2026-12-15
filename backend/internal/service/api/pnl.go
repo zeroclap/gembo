@@ -81,8 +81,10 @@ func (h *Handler) handleGetPositionPnL(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, positionPnLResponse{PositionPnL: report, Fills: fills})
 }
 
-// handlePnLSummary adds up the stored P&L by UTC day, venue and strategy. from
-// and to are optional days (2006-01-02), both inclusive.
+// handlePnLSummary adds up the stored P&L by UTC day, venue, strategy and close
+// reason, with what each offer showed at entry beside what was filled and how
+// long positions were held (issue #208). It reads what is stored and computes
+// nothing new. from and to are optional days (2006-01-02), both inclusive.
 func (h *Handler) handlePnLSummary(w http.ResponseWriter, r *http.Request) {
 	if !h.requirePnLStore(w) {
 		return
@@ -109,21 +111,19 @@ func (h *Handler) handlePnLSummary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	closed, err := h.positionStore.ListPositions(r.Context(), domain.PositionFilter{
-		UserID: au.ID, Status: []domain.PositionStatus{domain.PositionStatusClosed},
-	})
+	positions, err := h.positionStore.ListPositions(r.Context(), domain.PositionFilter{UserID: au.ID})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
 
-	summary := pnl.Summarize(reports, from, to)
+	summary := pnl.Summarize(reports, positions, from, to)
 	stored := make(map[string]bool, len(reports))
 	for _, report := range reports {
 		stored[report.PositionID] = true
 	}
-	for _, p := range closed {
-		if !stored[p.ID] {
+	for _, p := range positions {
+		if p.Status == domain.PositionStatusClosed && !stored[p.ID] {
 			summary.NotComputed = append(summary.NotComputed, p.ID)
 		}
 	}

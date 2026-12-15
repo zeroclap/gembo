@@ -113,6 +113,7 @@ func expected(in Input, fills []domain.Fill, legs map[string]*legState) (*domain
 		return domain.LegSlippage{
 			ExpectedPrice: expected,
 			FilledPrice:   filled,
+			BaseQty:       qty,
 			SlippagePct:   worse.Div(expected).Mul(hundred),
 			SlippageCost:  worse.Mul(qty),
 		}

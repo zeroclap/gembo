@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,6 +158,129 @@ func TestRecomputeThenSummarize(t *testing.T) {
 		if code := call(t, h, http.MethodGet, "/v1/pnl/summary?"+query, nil); code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", query, code)
 		}
+	}
+}
+
+// openedFromAnOffer gives pos-1 the offer it was opened from and the times of its
+// life: it opened at 11:00 on 10 March and closed three hours later, as the spread
+// monitor decided. The offer quoted 99 to buy and 103 to sell, a spread of 3.96 %.
+func openedFromAnOffer(t *testing.T, ps *mockPositionStore) {
+	t.Helper()
+	offer, err := json.Marshal(domain.Arbitrage{Type: domain.ArbitrageTypeSpread, Spread: &domain.SpreadArbitrage{
+		BuyExchangeID: "bybit", SellExchangeID: "okx", BuyAsk: decimal.NewFromInt(99), SellBid: decimal.NewFromInt(103),
+		SpreadPct: decimal.RequireFromString("3.96"),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := time.Date(2026, 3, 10, 11, 0, 0, 0, time.UTC)
+	closed := opened.Add(3 * time.Hour)
+	p := ps.positions["pos-1"]
+	p.Snapshot, p.OpenedAt, p.ClosedAt, p.CloseReason = offer, &opened, &closed, domain.CloseReasonTargetReached
+}
+
+// The summary sets the offer's quotes beside what was filled, and says how long the
+// position was held, from what is stored (issue #208).
+func TestPnLSummaryHasTheEntryAndHoldFigures(t *testing.T) {
+	h, ps, pnls := pnlHandler(t)
+	openedFromAnOffer(t, ps)
+	if code := call(t, h, http.MethodPost, "/v1/pnl/recompute", nil); code != http.StatusOK {
+		t.Fatalf("recompute: status %d", code)
+	}
+
+	var got domain.PnLSummary
+	if code := call(t, h, http.MethodGet, "/v1/pnl/summary", &got); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+
+	if len(got.ByCloseReason) != 1 || got.ByCloseReason[0].Key != "target_reached" || got.ByCloseReason[0].Net.String() != "4.6" {
+		t.Errorf("by close reason = %+v", got.ByCloseReason)
+	}
+	// Long filled at 100 against an ask of 99, short at 102 against a bid of 103: a
+	// unit of base on each, worse than the quote by 1 each.
+	if len(got.EntrySlippage) != 2 || got.EntrySlippage[0].Venue != "bybit" || got.EntrySlippage[1].Venue != "okx" ||
+		got.EntrySlippage[0].SlippageBp.Round(2).String() != "101.01" || got.EntrySlippage[1].SlippageBp.Round(2).String() != "97.09" ||
+		got.EntrySlippage[0].Legs != 1 {
+		t.Errorf("entry slippage = %+v", got.EntrySlippage)
+	}
+	if len(got.EntrySpread) != 1 || got.EntrySpread[0].Strategy != domain.ArbitrageTypeSpread || got.EntrySpread[0].Positions != 1 ||
+		got.EntrySpread[0].ExpectedPct.String() != "3.96" || got.EntrySpread[0].FilledPct.Round(4).String() != "1.9802" { // 2 / 101
+		t.Errorf("entry spread = %+v", got.EntrySpread)
+	}
+	if got.HoldTime == nil || got.HoldTime.Positions != 1 || got.HoldTime.MeanSecs != 3*3600 ||
+		len(got.HoldByCloseReason) != 1 || got.HoldByCloseReason[0].CloseReason != domain.CloseReasonTargetReached {
+		t.Errorf("hold time = %+v, by close reason %+v", got.HoldTime, got.HoldByCloseReason)
+	}
+	if len(got.EntryLeftOut) != 0 || len(got.HoldLeftOut) != 0 {
+		t.Errorf("left out: %v, %v", got.EntryLeftOut, got.HoldLeftOut)
+	}
+
+	// The days place an entry by its opening and a hold time by its closing.
+	for _, tc := range []struct {
+		query         string
+		entries, held int
+	}{
+		{"from=2026-03-10&to=2026-03-10", 1, 1},
+		{"from=2026-03-11", 0, 0},
+		{"to=2026-03-09", 0, 0},
+	} {
+		var day domain.PnLSummary
+		if code := call(t, h, http.MethodGet, "/v1/pnl/summary?"+tc.query, &day); code != http.StatusOK {
+			t.Fatalf("%s: status %d", tc.query, code)
+		}
+		held := 0
+		if day.HoldTime != nil {
+			held = day.HoldTime.Positions
+		}
+		if len(day.EntrySpread) != tc.entries || held != tc.held {
+			t.Errorf("%s: %d entries, %d held; want %d, %d", tc.query, len(day.EntrySpread), held, tc.entries, tc.held)
+		}
+	}
+
+	// A report stored before base quantities were kept cannot be weighted: it is
+	// named, with the way to mend it, and no figure takes it in. Its hold time does
+	// not depend on it.
+	old := pnls.reports["pos-1"]
+	old.Expected.Long.BaseQty = decimal.Zero
+	pnls.reports["pos-1"] = old
+	var after domain.PnLSummary
+	if code := call(t, h, http.MethodGet, "/v1/pnl/summary", &after); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if len(after.EntrySlippage) != 0 || len(after.EntrySpread) != 0 || len(after.EntryLeftOut) != 1 ||
+		after.EntryLeftOut[0].PositionID != "pos-1" || !strings.Contains(after.EntryLeftOut[0].Reason, "gembo pnl recompute") {
+		t.Errorf("a report with no base quantity: slippage %+v, spread %+v, left out %+v", after.EntrySlippage, after.EntrySpread, after.EntryLeftOut)
+	}
+	if after.HoldTime == nil || after.HoldTime.Positions != 1 {
+		t.Errorf("hold time of it = %+v", after.HoldTime)
+	}
+	if code := call(t, h, http.MethodPost, "/v1/pnl/recompute", nil); code != http.StatusOK {
+		t.Fatalf("recompute: status %d", code)
+	}
+	var mended domain.PnLSummary
+	call(t, h, http.MethodGet, "/v1/pnl/summary", &mended)
+	if len(mended.EntrySlippage) != 2 || len(mended.EntryLeftOut) != 0 {
+		t.Errorf("after a recompute: slippage %+v, left out %+v", mended.EntrySlippage, mended.EntryLeftOut)
+	}
+}
+
+// A position made before the offer was kept has nothing to compare with: it is
+// named in the entry figures and still counted in the sums.
+func TestPnLSummaryNamesAPositionThatHasNoOffer(t *testing.T) {
+	h, ps, _ := pnlHandler(t)
+	openedFromAnOffer(t, ps)
+	ps.positions["pos-1"].Snapshot = json.RawMessage(`{}`)
+	call(t, h, http.MethodPost, "/v1/pnl/recompute", nil)
+
+	var got domain.PnLSummary
+	if code := call(t, h, http.MethodGet, "/v1/pnl/summary", &got); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if len(got.EntrySlippage) != 0 || len(got.EntryLeftOut) != 1 || !strings.Contains(got.EntryLeftOut[0].Reason, "no opportunity snapshot was taken at open") {
+		t.Errorf("slippage %+v, left out %+v", got.EntrySlippage, got.EntryLeftOut)
+	}
+	if len(got.Total) != 1 || got.Total[0].Net.String() != "4.6" || got.HoldTime == nil {
+		t.Errorf("the sums and the hold time still count it: %+v", got)
 	}
 }
 

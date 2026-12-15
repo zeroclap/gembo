@@ -57,7 +57,7 @@ Commands:
                         ask for isolated margin, in USDT, to be added to a leg (-wait)
   positions delete ID   remove a pending position, one that never opened; sends no order
   pnl show ID           one position's net P&L: price, funding and fees, per leg (-fills)
-  pnl summary           net P&L by UTC day, venue and strategy (-from, -to)
+  pnl summary           net P&L by UTC day, venue and strategy (-from, -to); -by close-reason adds hold time, -by venue entry slippage
   pnl recompute         compute the stored P&L again from the stored fills; asks no venue
   pnl reconcile ID      one position's P&L against what each venue's own ledger says (-entries)
   pnl equity            each account's equity change against the P&L of its positions (-from, -to)

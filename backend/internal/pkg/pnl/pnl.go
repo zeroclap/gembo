@@ -9,6 +9,12 @@
 // a missing fill or a fee with no recorded price makes the report incomplete and
 // is named in its issues.
 //
+// A summary (issue #208) adds up entries by day, venue, strategy and close
+// reason, and sets each offer's quotes and spread beside the fills and measures
+// how long positions were held. Those last statistics count a position only when
+// its P&L is complete and what they compare is stored, and name the others with
+// the reason; see summary.go.
+//
 // What it cannot see:
 //   - a venue holds one net position per symbol, so two Gembo positions on the
 //     same venue and symbol share its funding payments;
@@ -355,17 +361,28 @@ func Compute(in Input) domain.PositionPnL {
 	return r
 }
 
-// Summarize adds up the entries of these reports by UTC day, venue and strategy.
+// Summarize adds up the entries of these reports by UTC day, venue, strategy and
+// close reason, and sets what each offer showed at entry beside what was filled,
+// and how long positions were held (issue #208). The close reason and the times
+// come from the positions; a report whose position is not among them has none.
 // from and to are days (2006-01-02), both inclusive; empty means unbounded.
-func Summarize(reports []domain.PositionPnL, from, to string) domain.PnLSummary {
+func Summarize(reports []domain.PositionPnL, positions []domain.Position, from, to string) domain.PnLSummary {
+	byID := make(map[string]*domain.Position, len(positions))
+	for i := range positions {
+		byID[positions[i].ID] = &positions[i]
+	}
 	total, byDay := totals{}, totals{}
-	byVenue, byStrategy := totals{}, totals{}
+	byVenue, byStrategy, byCloseReason := totals{}, totals{}, totals{}
 	out := domain.PnLSummary{From: from, To: to}
 	for _, r := range reports {
+		closeReason := ""
+		if p := byID[r.PositionID]; p != nil {
+			closeReason = string(p.CloseReason)
+		}
 		counted := false
 		for _, e := range r.Entries {
-			day := e.At.UTC().Format(dayLayout)
-			if (from != "" && day < from) || (to != "" && day > to) {
+			day := utcDay(e.At)
+			if !inDays(day, from, to) {
 				continue
 			}
 			counted = true
@@ -373,6 +390,7 @@ func Summarize(reports []domain.PositionPnL, from, to string) domain.PnLSummary 
 			byDay.add(day, r.Currency, e)
 			byVenue.add(e.ExchangeID, r.Currency, e)
 			byStrategy.add(string(r.Strategy), r.Currency, e)
+			byCloseReason.add(closeReason, r.Currency, e)
 		}
 		// With no entry there is nothing to date it by, so it is always named.
 		if !r.Complete && (counted || len(r.Entries) == 0) {
@@ -381,7 +399,9 @@ func Summarize(reports []domain.PositionPnL, from, to string) domain.PnLSummary 
 	}
 	sort.Strings(out.Incomplete)
 	out.Total, out.ByDay = total.list(), byDay.list()
-	out.ByVenue, out.ByStrategy = byVenue.list(), byStrategy.list()
+	out.ByVenue, out.ByStrategy, out.ByCloseReason = byVenue.list(), byStrategy.list(), byCloseReason.list()
+	out.EntrySlippage, out.EntrySpread, out.EntryLeftOut = entryFigures(reports, byID, from, to)
+	out.HoldTime, out.HoldByCloseReason, out.HoldLeftOut = holdFigures(reports, byID, from, to)
 	return out
 }
 

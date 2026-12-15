@@ -357,6 +357,8 @@ func TestExpectedAgainstFilled(t *testing.T) {
 	equal(t, "long filled", e.Long.FilledPrice, "50010")
 	equal(t, "long slippage", e.Long.SlippagePct, "0.02")
 	equal(t, "long slippage cost", e.Long.SlippageCost, "1")
+	equal(t, "long base quantity", e.Long.BaseQty, "0.1") // not the later 0.1
+	equal(t, "short base quantity", e.Short.BaseQty, "0.1")
 	equal(t, "short filled", e.Short.FilledPrice, "50190")
 	equal(t, "short slippage cost", e.Short.SlippageCost, "1")
 	if !e.Short.SlippagePct.IsPositive() {
@@ -449,7 +451,7 @@ func TestSummarize(t *testing.T) {
 		spread.compute(),
 	}
 
-	all := Summarize(reports, "", "")
+	all := Summarize(reports, nil, "", "")
 	line := func(list []domain.PnLTotal) string {
 		var out []string
 		for _, s := range list {
@@ -475,7 +477,7 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("incomplete = %v", all.Incomplete)
 	}
 
-	first := Summarize(reports, "2026-03-10", "2026-03-10")
+	first := Summarize(reports, nil, "2026-03-10", "2026-03-10")
 	if got, want := line(first.Total), " USDT price=0 funding=0 fees=1 net=-1"; got != want {
 		t.Errorf("one day = %q, want %q", got, want)
 	}
