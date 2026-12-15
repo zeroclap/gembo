@@ -606,6 +606,14 @@ type SpreadArbitrage struct {
 	NetSpreadPct   decimal.Decimal     `json:"net_spread_pct"`
 }
 
+// The codes the API refuses an open with for its offer. It stores nothing then.
+const (
+	CodeOfferGone        = "offer_gone"
+	CodeOfferUnavailable = "offer_unavailable"
+	CodeOfferStale       = "offer_stale"
+	CodeEdgeBelowMinimum = "edge_below_minimum"
+)
+
 // Arbitrage is one opportunity, from GET /v1/arbitrage/funding or /spread. One
 // of Funding and Spread is set, by the route.
 type Arbitrage struct {
@@ -614,6 +622,10 @@ type Arbitrage struct {
 	Funding   *FundingArbitrage `json:"funding,omitempty"`
 	Spread    *SpreadArbitrage  `json:"spread,omitempty"`
 	UpdatedAt time.Time         `json:"updated_at"`
+	// The opportunity's identity, the same across recomputes, and a hash of its
+	// terms as they are here. An open sends both back.
+	Key     string `json:"key"`
+	Version string `json:"version"`
 }
 
 // TradingStatus says whether a contract is an ordinary, trading one, as its

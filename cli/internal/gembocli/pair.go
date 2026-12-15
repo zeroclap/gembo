@@ -39,23 +39,13 @@ type pairOpportunity struct {
 // direction that pays, so the direction is part of what is looked for.
 func (a *app) readPairOpportunity(ctx context.Context, pair pairRef) (pairOpportunity, error) {
 	out := pairOpportunity{pair: pair}
-	raw, at, err := a.callAt(ctx, http.MethodGet, "/v1/arbitrage/"+pair.kind, nil, nil)
+	rows, at, err := a.readRows(ctx, pair.kind)
 	if err != nil {
 		return out, err
 	}
 	out.at = at
-	var rows []json.RawMessage
-	if err := json.Unmarshal(raw, &rows); err != nil {
-		return out, fmt.Errorf("read %s opportunities: %w", pair.kind, err)
-	}
-	for _, rr := range rows {
-		row := opportunityRow{raw: rr}
-		if err := json.Unmarshal(rr, &row.arb); err != nil {
-			return out, fmt.Errorf("read %s opportunities: %w", pair.kind, err)
-		}
-		// A row without the body of its kind says nothing about the trade.
-		if row.arb.Symbol != pair.symbol ||
-			(pair.kind == kindFunding && row.arb.Funding == nil) || (pair.kind == kindSpread && row.arb.Spread == nil) {
+	for _, row := range rows {
+		if row.arb.Symbol != pair.symbol {
 			continue
 		}
 		switch long, short := row.legs(); {
@@ -66,6 +56,32 @@ func (a *app) readPairOpportunity(ctx context.Context, pair pairRef) (pairOpport
 		}
 	}
 	return out, nil
+}
+
+// readRows reads the opportunities of one strategy, and the API's time of the
+// reading. A row without the body of its kind says nothing about a trade, and is
+// left out.
+func (a *app) readRows(ctx context.Context, kind string) ([]opportunityRow, time.Time, error) {
+	raw, at, err := a.callAt(ctx, http.MethodGet, "/v1/arbitrage/"+kind, nil, nil)
+	if err != nil {
+		return nil, at, err
+	}
+	var raws []json.RawMessage
+	if err := json.Unmarshal(raw, &raws); err != nil {
+		return nil, at, fmt.Errorf("read %s opportunities: %w", kind, err)
+	}
+	var rows []opportunityRow
+	for _, rr := range raws {
+		row := opportunityRow{raw: rr}
+		if err := json.Unmarshal(rr, &row.arb); err != nil {
+			return nil, at, fmt.Errorf("read %s opportunities: %w", kind, err)
+		}
+		if (kind == kindFunding && row.arb.Funding == nil) || (kind == kindSpread && row.arb.Spread == nil) {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	return rows, at, nil
 }
 
 // missing says that there is no opportunity for the trade.

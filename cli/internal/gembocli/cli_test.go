@@ -185,7 +185,7 @@ func TestHelpExitsZero(t *testing.T) {
 	}{
 		{[]string{"-h"}, []string{"Usage:", "gembo [-api NAME|URL]", "-api", "-json", "-timeout", "pnl reconcile ID", "pnl equity",
 			"exchanges", "markets EXCHANGE", "tickers", "funding-rates EXCHANGE", "opportunities simulate funding|spread", "-min-net-spread"}},
-		{[]string{"positions", "open", "-h"}, []string{"Usage: gembo positions open [flags]", "-long-credential", "-yes", "-min-net-apr", "-min-net-spread", "The check\nis this command's and not the API's"}},
+		{[]string{"positions", "open", "-h"}, []string{"Usage: gembo positions open [REF] [flags]", "-long-credential", "-yes", "-min-net-apr", "-min-net-spread", "the API\nis sent the minimum too"}},
 		{[]string{"exchanges", "-h"}, []string{"Usage: gembo exchanges"}},
 		{[]string{"markets", "-h"}, []string{"Usage: gembo markets", "-symbol", "-limit", "contract size"}},
 		{[]string{"tickers", "-h"}, []string{"Usage: gembo tickers", "-watch", "-interval", "STALE"}},

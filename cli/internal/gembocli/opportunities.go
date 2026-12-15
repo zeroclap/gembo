@@ -88,6 +88,9 @@ the time; -json says why. Such a row is not taken as 0: it fails
 not earned: price moves and fees are not in it, and it is no forecast.
 
 A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
+
+REF names a row for positions open: 6 characters of a hash of the strategy, the
+symbol and the two legs, the same for as long as the row is listed.
 ` + watchDescription + `-short keeps a watched list to one screen.
 `
 
@@ -107,6 +110,9 @@ one without is a funding position.
   net spread   spread less fees
 ` + topDescription + `
 A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
+
+REF names a row for positions open, which also needs -target-spread or
+-stop-loss-spread to open a spread position.
 ` + watchDescription + `-short keeps a watched list to one screen.
 `
 
@@ -534,7 +540,7 @@ func (a *app) renderFundingBlock(out *bytes.Buffer, n int, r opportunityRow, now
 	if f.Recommended {
 		rec = "  RECOMMENDED"
 	}
-	fmt.Fprintf(out, "\n%d. %s   long %s, short %s%s\n", n, clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID), rec)
+	fmt.Fprintf(out, "\n%d. %s   long %s, short %s%s   REF %s\n", n, clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID), rec, r.ref())
 	fmt.Fprintf(out, "   APR %s, net APR after fees %s (round trip %s); net rate %s per 8h; open spread %s\n",
 		pct(f.APR), pct(f.Fees.NetAPRAfterFees), pct(f.Fees.RoundTripFeesPct), fractionPct(f.NetRate8h), pct(f.OpenSpread))
 	day, week := paidAPRs(f.History)
@@ -558,7 +564,7 @@ func (a *app) renderFundingBlock(out *bytes.Buffer, n int, r opportunityRow, now
 
 func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now time.Time) {
 	s := r.arb.Spread
-	fmt.Fprintf(out, "\n%d. %s   buy (long) %s, sell (short) %s\n", n, clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID))
+	fmt.Fprintf(out, "\n%d. %s   buy (long) %s, sell (short) %s   REF %s\n", n, clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID), r.ref())
 	fmt.Fprintf(out, "   spread %s, round-trip fees %s, net spread %s\n", pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct))
 	out.WriteString(r.topLine())
 	tw := newTable(out)
@@ -572,7 +578,7 @@ func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now 
 
 func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
 	tw := newTable(out)
-	tw.row("SYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tTOP $\tNEXT PAYMENT\tQUOTE AGE\tREC")
+	tw.row("REF\tSYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tTOP $\tNEXT PAYMENT\tQUOTE AGE\tREC")
 	for _, r := range rows {
 		f := r.arb.Funding
 		age, ok := r.oldestQuoteAge(now)
@@ -581,7 +587,7 @@ func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time)
 			next = ts(f.NextPayment.At)
 		}
 		_, week := paidAPRs(f.History)
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ref(), clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
 			pct(f.APR), paidText(week), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), topText(f.EntryTopUSD), next, ageText(age, ok), yesNo(f.Recommended))
 	}
 	tw.flush()
@@ -589,11 +595,11 @@ func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time)
 
 func renderSpreadShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
 	tw := newTable(out)
-	tw.row("SYMBOL\tBUY (LONG)\tSELL (SHORT)\tBUY ASK\tSELL BID\tSPREAD\tFEES\tNET SPREAD\tTOP $\tQUOTE AGE")
+	tw.row("REF\tSYMBOL\tBUY (LONG)\tSELL (SHORT)\tBUY ASK\tSELL BID\tSPREAD\tFEES\tNET SPREAD\tTOP $\tQUOTE AGE")
 	for _, r := range rows {
 		s := r.arb.Spread
 		age, ok := r.oldestQuoteAge(now)
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID),
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ref(), clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID),
 			dec(s.BuyAsk), dec(s.SellBid), pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct), topText(s.EntryTopUSD), ageText(age, ok))
 	}
 	tw.flush()

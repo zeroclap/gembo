@@ -43,7 +43,8 @@ Commands:
   opportunities simulate funding|spread
                         what a trade of a size would make; sends nothing
   positions preflight   check an open against both venues' limits; sends nothing
-  positions open        preflight, show the edge, ask, then create a position (-min-net-apr, -min-net-spread)
+  positions open [REF]  preflight, show the edge, ask, then create a position (-min-net-apr, -min-net-spread,
+                        -max-offer-age)
   positions list        list positions (-status, -symbol, -watch)
   positions show ID     one position and its orders (-watch)
   positions funding ID  each funding payment of a position, with the sums

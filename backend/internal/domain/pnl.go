@@ -141,7 +141,9 @@ type PositionPnL struct {
 	// says what.
 	Complete bool     `json:"complete"`
 	Issues   []string `json:"issues,omitempty"`
-	// Expected is nil when there is nothing to compare with; ExpectedNote says why.
+	// Expected is nil when there is nothing to compare with, and ExpectedNote says
+	// why. Beside an Expected, a note says that what it compares with is untyped:
+	// a snapshot from before offers were typed (issue #209).
 	Expected     *ExpectedPnL `json:"expected,omitempty"`
 	ExpectedNote string       `json:"expected_note,omitempty"`
 	// Predicted is what the books said right before the open orders, beside what

@@ -102,9 +102,9 @@ func TestOpportunitiesFundingShortShowsOnlyWhatWasPaidOver7Days(t *testing.T) {
 		"PEPE/USDT:USDT": {"40%", "—"},
 		"DOGE/USDT:USDT": {"5%", "—"},
 	} {
-		// SYMBOL LONG SHORT APR PAID-7D
+		// REF SYMBOL LONG SHORT APR PAID-7D
 		cells := strings.Fields(lineWith(t, r.stdout, symbol))
-		if len(cells) < 5 || cells[3] != want[0] || cells[4] != want[1] {
+		if len(cells) < 6 || cells[4] != want[0] || cells[5] != want[1] {
 			t.Errorf("%s: cells = %q, want APR %s and paid 7d %s", symbol, cells, want[0], want[1])
 		}
 	}

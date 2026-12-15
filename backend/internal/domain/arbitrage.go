@@ -20,6 +20,11 @@ type Arbitrage struct {
 	Spread  *SpreadArbitrage  `json:"spread,omitempty"`
 
 	UpdatedAt time.Time `json:"updated_at"` // when the recompute that built it started
+
+	// OfferKey and Version identify the opportunity (issue #209): its Key and
+	// its ContentVersion, which Identify sets before it is written.
+	OfferKey string `json:"key,omitempty"`
+	Version  string `json:"version,omitempty"`
 }
 
 // Direction returns the exchange the trade goes long on (for a spread, buys on)

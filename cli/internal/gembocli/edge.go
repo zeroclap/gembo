@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 )
@@ -21,6 +22,19 @@ func decimalFlag(into **decimal.Decimal) func(string) error {
 		d, err := decimal.NewFromString(strings.TrimSpace(value))
 		if err != nil {
 			return errors.New("not a number")
+		}
+		*into = &d
+		return nil
+	}
+}
+
+// ageFlag reads a flag that is nil unless it was given: a positive duration in
+// whole milliseconds, which is what the API counts.
+func ageFlag(into **time.Duration) func(string) error {
+	return func(value string) error {
+		d, err := time.ParseDuration(strings.TrimSpace(value))
+		if err != nil || d <= 0 || d%time.Millisecond != 0 {
+			return errors.New("not a positive duration in whole milliseconds, like 5s")
 		}
 		*into = &d
 		return nil
@@ -62,6 +76,28 @@ func (e edge) raw() json.RawMessage {
 		return nil
 	}
 	return e.row.raw
+}
+
+// offer is what was shown of the opportunity, to send with the create; nil when
+// there was none to show, or the API gave it no identity.
+func (e edge) offer() *createOffer {
+	if e.row == nil || e.row.arb.Key == "" || e.row.arb.Version == "" {
+		return nil
+	}
+	return &createOffer{Key: e.row.arb.Key, Version: e.row.arb.Version, Shown: e.row.raw}
+}
+
+// nothingCreated says so of a refusal the API gives for the offer, which stores
+// nothing.
+func nothingCreated(err error) error {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		switch ae.Code {
+		case CodeOfferGone, CodeOfferUnavailable, CodeOfferStale, CodeEdgeBelowMinimum:
+			return fmt.Errorf("nothing was created: %w", err)
+		}
+	}
+	return err
 }
 
 // render writes the edge for the confirmation. compared is that a minimum was

@@ -92,6 +92,9 @@ type openPreflightItem struct {
 	Message  string `json:"message"`
 	Exchange string `json:"exchange,omitempty"`
 	Field    string `json:"field,omitempty"`
+	// What was read and what the request requires of it, for a refused offer.
+	Have string `json:"have,omitempty"`
+	Want string `json:"want,omitempty"`
 }
 
 func (h *Handler) handlePreflightOpenPosition(w http.ResponseWriter, r *http.Request) {

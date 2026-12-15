@@ -118,6 +118,10 @@ var wireConstants = map[string]string{
 	"RowKindFunding":              string(domain.RowKindFunding),
 	"WarningThinDepth":            domain.WarningThinDepth,
 	"WarningDepthExhausted":       domain.WarningDepthExhausted,
+	"CodeOfferGone":               domain.CodeOfferGone,
+	"CodeOfferUnavailable":        domain.CodeOfferUnavailable,
+	"CodeOfferStale":              domain.CodeOfferStale,
+	"CodeEdgeBelowMinimum":        domain.CodeEdgeBelowMinimum,
 
 	"FundingNoHistory":              string(domain.FundingNoHistory),
 	"FundingListedAfterWindowStart": string(domain.FundingListedAfterWindowStart),

@@ -19,6 +19,7 @@ func fundingOpp(symbol, longEx, shortEx, apr, netAPR string, recommended bool, q
 	}
 	return Arbitrage{
 		Type: ArbitrageTypeFunding, Symbol: symbol, UpdatedAt: apiNow.Add(-3 * time.Second),
+		Key: "funding|" + symbol + "|" + longEx + "|" + shortEx, Version: "v1:" + netAPR,
 		Funding: &FundingArbitrage{
 			Long: ArbitrageLeg{
 				ExchangeID: longEx, FundingRate: decimalOf("0.00005"), IntervalHours: 8, NextFundingAt: apiNow.Add(2 * time.Hour),
@@ -42,6 +43,7 @@ func spreadOpp(symbol, buyEx, sellEx, spread, fees, net string, quoteAge time.Du
 	quote := QuoteTimes{SourceTime: apiNow.Add(-quoteAge), ReceivedAt: apiNow.Add(-quoteAge)}
 	return Arbitrage{
 		Type: ArbitrageTypeSpread, Symbol: symbol, UpdatedAt: apiNow.Add(-3 * time.Second),
+		Key: "spread|" + symbol + "|" + buyEx + "|" + sellEx, Version: "v1:" + net,
 		Spread: &SpreadArbitrage{
 			BuyExchangeID: buyEx, SellExchangeID: sellEx, BuyAsk: decimalOf("61000.5"), SellBid: decimalOf("61190"),
 			BuyQuote: quote, SellQuote: quote,

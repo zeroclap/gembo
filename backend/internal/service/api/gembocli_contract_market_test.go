@@ -322,6 +322,7 @@ func TestGemboCLIOpenChecksTheEdgeAgainstTheRealRoutes(t *testing.T) {
 		// The spread to close at is 0.50% with these books.
 		spreadBooks(st, 0)
 		st.arbitrages = arbs
+		h.store = &marketDataStore{mockStore: st} // the API reads by key, as Redis does
 		cli := gembo(t, h)
 		return func(more ...string) cliRun { return cli(append(slices.Clone(openHalfBTC), more...)...) }, ps
 	}

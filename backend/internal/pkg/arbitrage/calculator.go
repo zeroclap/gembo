@@ -124,6 +124,10 @@ func (c *Calculator) Recompute(ctx context.Context, exchangeIDs []string) error 
 				if arb == nil {
 					continue
 				}
+				if err := arb.Identify(); err != nil {
+					c.logger.Warn("identify arbitrage", "symbol", sym, "error", err)
+					continue
+				}
 				if err := c.store.SetArbitrage(ctx, *arb); err != nil {
 					c.logger.Warn("store arbitrage", "symbol", sym, "error", err)
 				}

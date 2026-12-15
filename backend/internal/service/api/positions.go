@@ -52,6 +52,16 @@ type createPositionRequest struct {
 	TargetSpreadPct   string `json:"target_spread_pct"`    // target convergence spread %
 	StopLossSpreadPct string `json:"stop_loss_spread_pct"` // stop-loss spread %
 	MaxHoldDuration   int64  `json:"max_hold_duration"`    // max hold time in seconds; 0 = no limit
+
+	// The offer the operator acted on, and the least they accept of it, all
+	// optional (issue #209). The bounds are held against the API's own read of
+	// the offer, never against the echo; see offerSnapshot. min_net_apr is for a
+	// funding position and min_net_spread for a spread one, in percent, and
+	// max_offer_age_ms is of the older quote behind the API's read.
+	Offer         *offerEcho `json:"offer"`
+	MinNetAPR     *string    `json:"min_net_apr"`
+	MinNetSpread  *string    `json:"min_net_spread"`
+	MaxOfferAgeMs *int64     `json:"max_offer_age_ms"`
 }
 
 // handleCreatePosition creates a new position and signals the trader.
@@ -179,6 +189,20 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A position is a spread one when it names a spread threshold.
+	strategy := domain.ArbitrageTypeFunding
+	if req.TargetSpreadPct != "" || req.StopLossSpreadPct != "" {
+		strategy = domain.ArbitrageTypeSpread
+	}
+	bounds, refused := parseOfferBounds(req, strategy)
+	if refused == nil {
+		refused = checkOfferEcho(req.Offer, domain.OpportunityKey(strategy, req.Symbol, req.LongExchangeID, req.ShortExchangeID))
+	}
+	if refused != nil {
+		refused.write(w)
+		return
+	}
+
 	// Compute steps total: ceil(requested_size / portion_size), the same figure
 	// the preflight reports.
 	var stepsTotal int
@@ -211,7 +235,7 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		Status:            domain.PositionStatusPending,
 		SizeType:          domain.SizeType(req.SizeType),
 		RequestedSize:     size,
-		ArbitrageType:     domain.ArbitrageTypeFunding,
+		ArbitrageType:     strategy,
 		PortionSize:       portionSize,
 		PriceMin:          priceMin,
 		PriceMax:          priceMax,
@@ -225,10 +249,7 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		ShortCredentialID: req.ShortCredentialID,
 	}
 
-	// Handle spread arbitrage type — inferred when target_spread_pct or stop_loss_spread_pct is set.
-	if req.TargetSpreadPct != "" || req.StopLossSpreadPct != "" {
-		p.ArbitrageType = domain.ArbitrageTypeSpread
-
+	if strategy == domain.ArbitrageTypeSpread {
 		if req.TargetSpreadPct != "" {
 			targetSpread, terr := decimal.NewFromString(req.TargetSpreadPct)
 			if terr != nil {
@@ -254,9 +275,13 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Keep the opportunity this position is opened on, now that its strategy is
-	// known and no check is left that could refuse the request.
-	p.Snapshot = h.offerSnapshot(r.Context(), p)
+	// Keep the opportunity this position is opened on, read last so that what is
+	// held against the operator's bounds is as fresh as it can be.
+	p.Snapshot, refused = h.offerSnapshot(r.Context(), p, req.Offer, bounds)
+	if refused != nil {
+		refused.write(w)
+		return
+	}
 
 	if err := h.positionStore.CreatePosition(r.Context(), p); err != nil {
 		writeErr(w, http.StatusInternalServerError, "create_failed", err.Error())
@@ -819,36 +844,4 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 		Leg:        req.Leg,
 		Amount:     amount,
 	}, p)
-}
-
-// offerSnapshot reads the opportunity a new position is opened on, with one keyed
-// read (issue #207): the one of the position's own strategy, in its own
-// direction. The strategy comes from the request, so a spread position never
-// reads a funding opportunity, whatever the read does.
-//
-// It always answers with something to store, and never with `{}`. An
-// opportunity that is not there is `{"absent": "gone"}`; one that could not be
-// read is `{"absent": "lookup_failed"}`, and the create goes on without it, as it
-// does for a pair nobody lists, so that a Redis error does not decide whether an
-// operator can open a position.
-func (h *Handler) offerSnapshot(ctx context.Context, p *domain.Position) json.RawMessage {
-	arb, err := h.arbitrageFor(ctx, p.ArbitrageType, p.Symbol, p.LongExchangeID, p.ShortExchangeID)
-	if err != nil {
-		return h.offerLookupFailed(p, err)
-	}
-	if arb == nil {
-		return domain.AbsentOffer(domain.OfferGone)
-	}
-	b, err := json.Marshal(arb)
-	if err != nil {
-		return h.offerLookupFailed(p, err)
-	}
-	return b
-}
-
-func (h *Handler) offerLookupFailed(p *domain.Position, err error) json.RawMessage {
-	slog.Warn("read the opportunity of a new position, it is stored as lookup_failed",
-		"strategy", p.ArbitrageType, "symbol", p.Symbol,
-		"long_exchange", p.LongExchangeID, "short_exchange", p.ShortExchangeID, "error", err)
-	return domain.AbsentOffer(domain.OfferLookupFailed)
 }

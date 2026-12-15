@@ -97,6 +97,10 @@ func (c *SpreadCalculator) Recompute(ctx context.Context, exchangeIDs []string) 
 				if arb == nil {
 					continue
 				}
+				if err := arb.Identify(); err != nil {
+					c.logger.Warn("spread: identify arbitrage", "symbol", sym, "error", err)
+					continue
+				}
 				if err := c.store.SetArbitrage(ctx, *arb); err != nil {
 					c.logger.Warn("spread: store arbitrage",
 						"symbol", sym, "error", err)
