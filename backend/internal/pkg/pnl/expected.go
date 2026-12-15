@@ -14,11 +14,13 @@ import (
 type quote struct{ price, takerPct decimal.Decimal }
 
 // snapshotQuotes reads the opportunity stored at open, as long as it is of the
-// position's own direction.
+// position's own direction. A snapshot is an opportunity, `{"absent": "<why>"}`
+// (issue #207) or, on a position created before that, `{}`; the last two hold
+// nothing to compare with.
 func snapshotQuotes(p *domain.Position) (long, short quote, spreadPct decimal.Decimal, funding *domain.FundingArbitrage, note string) {
 	var a domain.Arbitrage
 	if len(p.Snapshot) == 0 || json.Unmarshal(p.Snapshot, &a) != nil || (a.Funding == nil && a.Spread == nil) {
-		return long, short, spreadPct, nil, "no opportunity snapshot was taken at open"
+		return long, short, spreadPct, nil, noSnapshotNote(p.Snapshot)
 	}
 	const reversed = "the snapshot is of the opposite direction"
 	if f := a.Funding; f != nil {
@@ -41,6 +43,17 @@ func snapshotQuotes(p *domain.Position) (long, short quote, spreadPct decimal.De
 		return long, short, spreadPct, nil, "the snapshot holds no quote"
 	}
 	return long, short, spreadPct, funding, ""
+}
+
+// noSnapshotNote says why a snapshot holds no opportunity, as far as it knows.
+func noSnapshotNote(snapshot json.RawMessage) string {
+	switch domain.OfferAbsenceOf(snapshot) {
+	case domain.OfferGone:
+		return "no opportunity was listed for the pair when the position was created"
+	case domain.OfferLookupFailed:
+		return "the opportunity could not be read when the position was created"
+	}
+	return "no opportunity snapshot was taken at open"
 }
 
 // opening is what the orders that opened the position filled, before any later

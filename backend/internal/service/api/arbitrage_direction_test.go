@@ -90,8 +90,8 @@ func TestSpreadPositionSnapshotsOnlyItsOwnDirection(t *testing.T) {
 			}
 			for _, p := range ps.positions {
 				if !tc.kept {
-					if string(p.Snapshot) != "{}" {
-						t.Errorf("snapshot = %s, want {}", p.Snapshot)
+					if string(p.Snapshot) != `{"absent":"gone"}` {
+						t.Errorf("snapshot = %s, want the opportunity to be marked gone", p.Snapshot)
 					}
 					continue
 				}

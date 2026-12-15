@@ -407,6 +407,30 @@ func TestExpectedFromASpreadSnapshotAndWhenThereIsNone(t *testing.T) {
 	}
 }
 
+// A snapshot holds an opportunity, or says why it holds none (issue #207). The
+// `{}` that positions made before then hold reads as it always did.
+func TestExpectedSaysWhyThereIsNoSnapshot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		snapshot json.RawMessage
+		note     string
+	}{
+		"nothing stored":     {nil, "no opportunity snapshot was taken at open"},
+		"an empty object":    {json.RawMessage(`{}`), "no opportunity snapshot was taken at open"},
+		"gone":               {domain.AbsentOffer(domain.OfferGone), "no opportunity was listed for the pair when the position was created"},
+		"the lookup failed":  {domain.AbsentOffer(domain.OfferLookupFailed), "the opportunity could not be read when the position was created"},
+		"a reason not known": {json.RawMessage(`{"absent":"later_reason"}`), "no opportunity snapshot was taken at open"},
+		"not an object":      {json.RawMessage(`"gone"`), "no opportunity snapshot was taken at open"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLedger()
+			l.position.Snapshot = tc.snapshot
+			if got := l.compute(); got.Expected != nil || got.ExpectedNote != tc.note {
+				t.Errorf("expected = %+v, note %q; want none and %q", got.Expected, got.ExpectedNote, tc.note)
+			}
+		})
+	}
+}
+
 func TestSummarize(t *testing.T) {
 	// Opened on 10 March at 23:00 UTC, closed on 11 March.
 	funding := newLedger()
