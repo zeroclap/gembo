@@ -205,13 +205,6 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Snapshot the current arbitrage opportunity for this symbol pair.
-	snapshot, err := h.snapshotArbitrage(r, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "snapshot_failed", err.Error())
-		return
-	}
-
 	p := &domain.Position{
 		UserID:            au.ID,
 		Symbol:            req.Symbol,
@@ -230,7 +223,6 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		LongCredentialID:  req.LongCredentialID,
 		ShortExchangeID:   req.ShortExchangeID,
 		ShortCredentialID: req.ShortCredentialID,
-		Snapshot:          snapshot,
 	}
 
 	// Handle spread arbitrage type — inferred when target_spread_pct or stop_loss_spread_pct is set.
@@ -260,13 +252,11 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		if !h.checkSpreadThresholds(w, r, p) {
 			return
 		}
-
-		// Snapshot the current spread opportunity instead of funding.
-		spreadSnap, serr := h.snapshotSpreadArbitrage(r, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
-		if serr == nil {
-			p.Snapshot = spreadSnap
-		}
 	}
+
+	// Keep the opportunity this position is opened on, now that its strategy is
+	// known and no check is left that could refuse the request.
+	p.Snapshot = h.offerSnapshot(r.Context(), p)
 
 	if err := h.positionStore.CreatePosition(r.Context(), p); err != nil {
 		writeErr(w, http.StatusInternalServerError, "create_failed", err.Error())
@@ -831,45 +821,34 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 	}, p)
 }
 
-// snapshotArbitrage looks up the current FundingArbitrage opportunity for the given
-// symbol and exchange pair. Returns the snapshot as JSON.
-func (h *Handler) snapshotArbitrage(r *http.Request, symbol, longExch, shortExch string) (json.RawMessage, error) {
-	arbs, err := h.store.ListArbitrage(r.Context())
+// offerSnapshot reads the opportunity a new position is opened on, with one keyed
+// read (issue #207): the one of the position's own strategy, in its own
+// direction. The strategy comes from the request, so a spread position never
+// reads a funding opportunity, whatever the read does.
+//
+// It always answers with something to store, and never with `{}`. An
+// opportunity that is not there is `{"absent": "gone"}`; one that could not be
+// read is `{"absent": "lookup_failed"}`, and the create goes on without it, as it
+// does for a pair nobody lists, so that a Redis error does not decide whether an
+// operator can open a position.
+func (h *Handler) offerSnapshot(ctx context.Context, p *domain.Position) json.RawMessage {
+	arb, err := h.arbitrageFor(ctx, p.ArbitrageType, p.Symbol, p.LongExchangeID, p.ShortExchangeID)
 	if err != nil {
-		return nil, err
-	}
-
-	for _, a := range arbs {
-		if a.Type != domain.ArbitrageTypeFunding || a.Funding == nil {
-			continue
-		}
-		if a.Symbol == symbol && a.Funding.Long.ExchangeID == longExch && a.Funding.Short.ExchangeID == shortExch {
-			b, err := json.Marshal(a)
-			if err != nil {
-				return nil, err
-			}
-			return json.RawMessage(b), nil
-		}
-	}
-
-	// No matching arbitrage found — store an empty snapshot.
-	return json.RawMessage("{}"), nil
-}
-
-// snapshotSpreadArbitrage looks up the current SpreadArbitrage opportunity to
-// buy on one exchange and sell on the other. Returns the snapshot as JSON.
-func (h *Handler) snapshotSpreadArbitrage(r *http.Request, symbol, buyExch, sellExch string) (json.RawMessage, error) {
-	arb, err := h.arbitrageFor(r.Context(), domain.ArbitrageTypeSpread, symbol, buyExch, sellExch)
-	if err != nil {
-		return nil, err
+		return h.offerLookupFailed(p, err)
 	}
 	if arb == nil {
-		return json.RawMessage("{}"), nil
+		return domain.AbsentOffer(domain.OfferGone)
 	}
-
 	b, err := json.Marshal(arb)
 	if err != nil {
-		return nil, err
+		return h.offerLookupFailed(p, err)
 	}
-	return json.RawMessage(b), nil
+	return b
+}
+
+func (h *Handler) offerLookupFailed(p *domain.Position, err error) json.RawMessage {
+	slog.Warn("read the opportunity of a new position, it is stored as lookup_failed",
+		"strategy", p.ArbitrageType, "symbol", p.Symbol,
+		"long_exchange", p.LongExchangeID, "short_exchange", p.ShortExchangeID, "error", err)
+	return domain.AbsentOffer(domain.OfferLookupFailed)
 }
