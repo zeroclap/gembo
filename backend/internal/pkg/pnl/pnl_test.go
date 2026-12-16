@@ -19,6 +19,7 @@ func dec(v string) decimal.Decimal { return decimal.RequireFromString(v) }
 // ledger builds the orders and fills of one position.
 type ledger struct {
 	position *domain.Position
+	offer    *domain.Offer // what the position's deal holds
 	orders   []domain.ExchangeOrder
 	fills    []domain.Fill
 }
@@ -64,7 +65,7 @@ func (l *ledger) order(leg, action string, at time.Time, parts ...string) *domai
 
 func (l *ledger) compute(funding ...domain.FundingPayment) domain.PositionPnL {
 	return Compute(Input{
-		Position: l.position, Orders: l.orders, Fills: l.fills, Funding: funding,
+		Position: l.position, Offer: l.offer, Orders: l.orders, Fills: l.fills, Funding: funding,
 		Now: t0.Add(9 * time.Hour),
 	})
 }
@@ -308,27 +309,24 @@ func TestSettleCurrency(t *testing.T) {
 	}
 }
 
-func snapshot(t *testing.T, a domain.Arbitrage) json.RawMessage {
+// typed is the offer of a position made since offers were typed (issue #209).
+func typed(a domain.Arbitrage) *domain.Offer {
+	return &domain.Offer{Schema: domain.OfferSchemaV1, Arbitrage: &a}
+}
+
+// untyped is the offer of a position made before then, as its deal holds it: the
+// opportunity as it was served.
+func untyped(t *testing.T, a domain.Arbitrage) *domain.Offer {
 	t.Helper()
 	b, err := json.Marshal(a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	return &domain.Offer{Schema: domain.OfferSchemaLegacy, Legacy: b}
 }
 
-// typed is the snapshot of a position made since offers were typed (issue #209).
-func typed(t *testing.T, o domain.Offer) json.RawMessage {
-	t.Helper()
-	b, err := json.Marshal(domain.OfferRecord{Offer: o})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
-}
-
-func fundingSnapshot(t *testing.T) json.RawMessage {
-	return snapshot(t, domain.Arbitrage{
+func fundingOffer() domain.Arbitrage {
+	return domain.Arbitrage{
 		Type: domain.ArbitrageTypeFunding,
 		Funding: &domain.FundingArbitrage{
 			Long: domain.ArbitrageLeg{
@@ -341,18 +339,18 @@ func fundingSnapshot(t *testing.T) json.RawMessage {
 			},
 			OpenSpread: dec("0.399"),
 		},
-	})
+	}
 }
 
 func TestExpectedAgainstFilled(t *testing.T) {
 	l := newLedger()
 	opened := t0.Add(time.Second * 30)
 	l.position.Status, l.position.OpenedAt, l.position.ClosedAt = domain.PositionStatusOpen, &opened, nil
-	l.position.Snapshot = fundingSnapshot(t)
+	l.offer = untyped(t, fundingOffer())
 	l.position.LongFilledQty, l.position.ShortFilledQty = dec("0.2"), dec("20")
 	l.order("long", "open", t0, "0.1@50010/0")
 	l.order("short", "open", t0, "10@50190/0")
-	// A later size increase is not part of the entry the snapshot is about.
+	// A later size increase is not part of the entry the offer is about.
 	l.order("long", "open", t0.Add(time.Hour), "0.1@60000/0")
 	l.order("short", "open", t0.Add(time.Hour), "10@60000/0")
 
@@ -362,11 +360,11 @@ func TestExpectedAgainstFilled(t *testing.T) {
 	if e == nil {
 		t.Fatalf("no expected P&L: %s", got.ExpectedNote)
 	}
-	// The snapshot here is from before offers were typed, and is said to be.
+	// The offer here is from before offers were typed, and is said to be.
 	if got.ExpectedNote != untypedNote {
 		t.Errorf("note = %q, want %q", got.ExpectedNote, untypedNote)
 	}
-	equal(t, "snapshot spread", e.EntrySpreadPct, "0.399")
+	equal(t, "offered spread", e.EntrySpreadPct, "0.399")
 	equal(t, "filled spread", e.FilledEntrySpreadPct.Round(4), "0.3593") // 180 / 50100
 	equal(t, "long filled", e.Long.FilledPrice, "50010")
 	equal(t, "long slippage", e.Long.SlippagePct, "0.02")
@@ -388,7 +386,7 @@ func TestExpectedAgainstFilled(t *testing.T) {
 	equal(t, "expected fees", e.Fees, "11.56005")
 }
 
-func TestExpectedFromASpreadSnapshotAndWhenThereIsNone(t *testing.T) {
+func TestExpectedFromASpreadOfferAndWhenThereIsNone(t *testing.T) {
 	l := newLedger()
 	l.position.ArbitrageType = domain.ArbitrageTypeSpread
 	l.order("long", "open", t0.Add(-time.Second), "1@100/0")
@@ -399,16 +397,14 @@ func TestExpectedFromASpreadSnapshotAndWhenThereIsNone(t *testing.T) {
 		SpreadPct: dec("0.995"),
 		Fees:      domain.SpreadArbitrageFees{BuyTakerFeePct: dec("0.1"), SellTakerFeePct: dec("0.2")},
 	}}
-	wrapped := snapshot(t, spread)
 	for name, tc := range map[string]struct {
-		snapshot json.RawMessage
-		note     string
+		offer *domain.Offer
+		note  string
 	}{
-		"untyped":          {snapshot(t, spread), untypedNote},
-		"a typed offer":    {typed(t, domain.Offer{Schema: domain.OfferSchemaV1, Arbitrage: &spread}), ""},
-		"untyped, wrapped": {typed(t, domain.Offer{Schema: domain.OfferSchemaLegacy, Legacy: wrapped}), untypedNote},
+		"a typed offer": {typed(spread), ""},
+		"untyped":       {untyped(t, spread), untypedNote},
 	} {
-		l.position.Snapshot = tc.snapshot
+		l.offer = tc.offer
 		got := l.compute()
 		if got.Expected == nil || got.Expected.Funding != nil || got.ExpectedNote != tc.note {
 			t.Fatalf("%s: expected = %+v note %q, want note %q", name, got.Expected, got.ExpectedNote, tc.note)
@@ -417,43 +413,42 @@ func TestExpectedFromASpreadSnapshotAndWhenThereIsNone(t *testing.T) {
 		equal(t, "expected fees", got.Expected.Fees, "0.302")
 	}
 
-	for note, snap := range map[string]json.RawMessage{
+	for note, offer := range map[string]*domain.Offer{
 		"no opportunity snapshot was taken at open": nil,
-		"the snapshot is of the opposite direction": snapshot(t, domain.Arbitrage{Spread: &domain.SpreadArbitrage{
+		"the snapshot is of the opposite direction": typed(domain.Arbitrage{Spread: &domain.SpreadArbitrage{
 			BuyExchangeID: "okx", SellExchangeID: "bybit",
 		}}),
-		"the snapshot holds no quote": snapshot(t, domain.Arbitrage{Spread: &domain.SpreadArbitrage{
+		"the snapshot holds no quote": typed(domain.Arbitrage{Spread: &domain.SpreadArbitrage{
 			BuyExchangeID: "bybit", SellExchangeID: "okx",
 		}}),
-		"the snapshot is of offer schema 2, which this version does not read": typed(t, domain.Offer{Schema: 2, Arbitrage: &spread}),
+		"the snapshot is of offer schema 2, which this version does not read": {Schema: 2, Arbitrage: &spread},
 	} {
-		l.position.Snapshot = snap
+		l.offer = offer
 		if got := l.compute(); got.Expected != nil || got.ExpectedNote != note {
 			t.Errorf("note = %q, want %q", got.ExpectedNote, note)
 		}
 	}
 }
 
-// A snapshot holds an opportunity, or says why it holds none (issue #207). The
-// `{}` that positions made before then hold reads as it always did.
-func TestExpectedSaysWhyThereIsNoSnapshot(t *testing.T) {
+// An offer holds an opportunity, or says why it holds none (issue #207).
+func TestExpectedSaysWhyThereIsNoOffer(t *testing.T) {
+	const none = "no opportunity snapshot was taken at open"
 	for name, tc := range map[string]struct {
-		snapshot json.RawMessage
-		note     string
+		offer *domain.Offer
+		note  string
 	}{
-		"nothing stored":  {nil, "no opportunity snapshot was taken at open"},
-		"an empty object": {json.RawMessage(`{}`), "no opportunity snapshot was taken at open"},
-		"gone": {typed(t, domain.Offer{Schema: domain.OfferSchemaV1, Absent: domain.OfferGone}),
-			"no opportunity was listed for the pair when the position was created"},
-		"the lookup failed": {typed(t, domain.Offer{Schema: domain.OfferSchemaV1, Absent: domain.OfferLookupFailed}),
-			"the opportunity could not be read when the position was created"},
-		"gone, from before":  {json.RawMessage(`{"absent":"gone"}`), "no opportunity was listed for the pair when the position was created"},
-		"a reason not known": {json.RawMessage(`{"absent":"later_reason"}`), "no opportunity snapshot was taken at open"},
-		"not an object":      {json.RawMessage(`"gone"`), "no opportunity snapshot was taken at open"},
+		"no deal":                {nil, none},
+		"nothing, from before":   {&domain.Offer{Absent: domain.OfferLegacyEmpty}, none},
+		"gone":                   {&domain.Offer{Schema: domain.OfferSchemaV1, Absent: domain.OfferGone}, "no opportunity was listed for the pair when the position was created"},
+		"the lookup failed":      {&domain.Offer{Schema: domain.OfferSchemaV1, Absent: domain.OfferLookupFailed}, "the opportunity could not be read when the position was created"},
+		"gone, from before":      {&domain.Offer{Absent: domain.OfferGone}, "no opportunity was listed for the pair when the position was created"},
+		"a reason not known":     {&domain.Offer{Absent: "later_reason"}, none},
+		"untyped, not an object": {&domain.Offer{Legacy: json.RawMessage(`"gone"`)}, none},
+		"typed, with no body":    {&domain.Offer{Schema: domain.OfferSchemaV1}, none},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newLedger()
-			l.position.Snapshot = tc.snapshot
+			l.offer = tc.offer
 			if got := l.compute(); got.Expected != nil || got.ExpectedNote != tc.note {
 				t.Errorf("expected = %+v, note %q; want none and %q", got.Expected, got.ExpectedNote, tc.note)
 			}

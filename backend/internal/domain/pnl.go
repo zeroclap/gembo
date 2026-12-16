@@ -90,19 +90,19 @@ type LegSlippage struct {
 	SlippageCost decimal.Decimal `json:"slippage_cost"` // settle currency
 }
 
-// ExpectedPnL is what the opportunity snapshot taken at open promised, beside
-// what was filled.
+// ExpectedPnL is what the offer the position was opened on promised, beside what
+// was filled.
 type ExpectedPnL struct {
 	EntrySpreadPct       decimal.Decimal `json:"entry_spread_pct"`
 	FilledEntrySpreadPct decimal.Decimal `json:"filled_entry_spread_pct"`
 	Long                 LegSlippage     `json:"long"`
 	Short                LegSlippage     `json:"short"`
-	// Funding is what the snapshot's rates would have paid at the settlements
-	// the position was held over. Nil when the snapshot holds no funding rates.
+	// Funding is what the offered rates would have paid at the settlements the
+	// position was held over. Nil when the offer holds no funding rates.
 	Funding            *decimal.Decimal `json:"funding,omitempty"`
 	FundingSettlements int              `json:"funding_settlements"` // expected, both legs
 	FundingRecorded    int              `json:"funding_recorded"`    // payments stored
-	// Fees are the snapshot's taker rates applied to what was filled.
+	// Fees are the offered taker rates applied to what was filled.
 	Fees decimal.Decimal `json:"fees"`
 }
 
@@ -143,7 +143,7 @@ type PositionPnL struct {
 	Issues   []string `json:"issues,omitempty"`
 	// Expected is nil when there is nothing to compare with, and ExpectedNote says
 	// why. Beside an Expected, a note says that what it compares with is untyped:
-	// a snapshot from before offers were typed (issue #209).
+	// an offer from before offers were typed (issue #209).
 	Expected     *ExpectedPnL `json:"expected,omitempty"`
 	ExpectedNote string       `json:"expected_note,omitempty"`
 	// Predicted is what the books said right before the open orders, beside what

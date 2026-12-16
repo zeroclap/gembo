@@ -207,7 +207,6 @@ func TestLedgerAndEquity(t *testing.T) {
 			ArbitrageType:  domain.ArbitrageTypeFunding,
 			LongExchangeID: "bybit", LongCredentialID: bybit,
 			ShortExchangeID: "okx", ShortCredentialID: okx,
-			Snapshot: json.RawMessage(`{}`),
 		}
 		must(createPosition(ctx, ps, p))
 

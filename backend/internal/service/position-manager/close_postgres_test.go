@@ -2,7 +2,6 @@ package positionmanager
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -44,7 +43,7 @@ func postgresPosition(t *testing.T, status domain.PositionStatus, edit func(*dom
 	p := heldPosition(status)
 	p.ID, p.UserID = "", user.ID
 	p.SizeType, p.RequestedSize = domain.SizeTypeQuantity, dec("0.1")
-	p.ArbitrageType, p.Snapshot = domain.ArbitrageTypeFunding, json.RawMessage(`{}`)
+	p.ArbitrageType = domain.ArbitrageTypeFunding
 	p.LongCredentialID, p.ShortCredentialID = credential("bybit"), credential("okx")
 	if edit != nil {
 		edit(p)

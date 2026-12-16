@@ -58,7 +58,6 @@ func ordersFixtureAt(t *testing.T) (*pgstore.Store, *domain.Position, string) {
 		Leverage: 1, StepsTotal: 1,
 		LongExchangeID: "gate", LongCredentialID: creds[0].ID,
 		ShortExchangeID: "okx", ShortCredentialID: short.ID,
-		Snapshot: json.RawMessage(`{}`),
 	}
 	if err := createPosition(ctx, ps, p); err != nil {
 		t.Fatal(err)
@@ -224,7 +223,6 @@ func TestUpdateOrderStoresWhatTheVenueSaid(t *testing.T) {
 		ArbitrageType:  domain.ArbitrageTypeFunding,
 		LongExchangeID: "bybit", LongCredentialID: credential("bybit"),
 		ShortExchangeID: "okx", ShortCredentialID: credential("okx"),
-		Snapshot: json.RawMessage(`{}`),
 	}
 	must(createPosition(ctx, ps, p))
 	o := &domain.ExchangeOrder{

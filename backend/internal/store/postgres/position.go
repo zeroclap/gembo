@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -13,13 +12,7 @@ import (
 
 // positionColumns is the shared SELECT column list for positions.
 // Every Get/List query must use this exact list and scan order.
-const positionColumns = positionColumnsToSnapshot + `snapshot` + positionColumnsAfterSnapshot
-
-// dealPositionColumns is positionColumns without the snapshot, which a read of
-// deals does not need: the deal holds the offer.
-const dealPositionColumns = positionColumnsToSnapshot + `'{}'::jsonb` + positionColumnsAfterSnapshot
-
-const positionColumnsToSnapshot = `
+const positionColumns = `
 	id, user_id, COALESCE(deal_id::text, ''), symbol, status, size_type, requested_size,
 	COALESCE(requested_base_qty, 0),
 	COALESCE(arbitrage_type, 'funding'),
@@ -37,9 +30,6 @@ const positionColumnsToSnapshot = `
 	long_exit_impact_pct, short_exit_impact_pct,
 	COALESCE(long_exit_price, 0), COALESCE(long_close_fees, 0),
 	COALESCE(short_exit_price, 0), COALESCE(short_close_fees, 0),
-	`
-
-const positionColumnsAfterSnapshot = `,
 	COALESCE(long_mark_price, 0), COALESCE(short_mark_price, 0),
 	COALESCE(long_unrealized_pnl, 0), COALESCE(short_unrealized_pnl, 0),
 	COALESCE(total_funding_pnl, 0),
@@ -59,7 +49,6 @@ const positionColumnsAfterSnapshot = `,
 // scanPosition scans a row into a domain.Position using the positionColumns order.
 func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, error) {
 	var p domain.Position
-	var snapshot []byte
 	err := scanner.Scan(
 		&p.ID, &p.UserID, &p.DealID, &p.Symbol, &p.Status, &p.SizeType, &p.RequestedSize,
 		&p.RequestedBaseQty,
@@ -78,7 +67,6 @@ func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, er
 		&p.LongExitImpactPct, &p.ShortExitImpactPct,
 		&p.LongExitPrice, &p.LongCloseFees,
 		&p.ShortExitPrice, &p.ShortCloseFees,
-		&snapshot,
 		&p.LongMarkPrice, &p.ShortMarkPrice,
 		&p.LongUnrealizedPnL, &p.ShortUnrealizedPnL,
 		&p.TotalFundingPnL,
@@ -96,7 +84,6 @@ func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, er
 	if err != nil {
 		return nil, err
 	}
-	p.Snapshot = json.RawMessage(snapshot)
 	return &p, nil
 }
 
@@ -111,8 +98,8 @@ func insertPosition(ctx context.Context, q pgx.Tx, p *domain.Position) error {
 			leverage, margin_capital, steps_total,
 			long_exchange_id, long_credential_id, short_exchange_id, short_credential_id,
 			long_contract_size, short_contract_size,
-			snapshot, deal_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+			deal_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
 		RETURNING id, created_at, updated_at`,
 		p.UserID, p.Symbol, p.Status, p.SizeType, p.RequestedSize, decimalToNullable(p.RequestedBaseQty),
 		p.ArbitrageType, decimalToNullable(p.EntrySpreadPct),
@@ -123,7 +110,7 @@ func insertPosition(ctx context.Context, q pgx.Tx, p *domain.Position) error {
 		p.Leverage, decimalToNullable(p.MarginCapital), p.StepsTotal,
 		p.LongExchangeID, p.LongCredentialID, p.ShortExchangeID, p.ShortCredentialID,
 		decimalToNullable(p.LongContractSize), decimalToNullable(p.ShortContractSize),
-		p.Snapshot, p.DealID,
+		p.DealID,
 	)
 	if err := row.Scan(&p.ID, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return fmt.Errorf("postgres create position: %w", err)

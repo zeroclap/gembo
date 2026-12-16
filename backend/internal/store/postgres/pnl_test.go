@@ -52,7 +52,6 @@ func TestFillsAndPnL(t *testing.T) {
 		ArbitrageType:  domain.ArbitrageTypeFunding,
 		LongExchangeID: "bybit", LongCredentialID: credential("bybit"),
 		ShortExchangeID: "okx", ShortCredentialID: credential("okx"),
-		Snapshot: json.RawMessage(`{}`),
 	}
 	must(createPosition(ctx, ps, p))
 

@@ -165,30 +165,3 @@ func TestOldestQuoteAgeIsOfTheOlderQuote(t *testing.T) {
 		}
 	}
 }
-
-func TestOfferAbsenceOfReadsAnOfferRecordAndTheOlderForm(t *testing.T) {
-	record, err := json.Marshal(OfferRecord{Offer: Offer{Schema: OfferSchemaV1, Absent: OfferGone}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, raw := range []json.RawMessage{record, json.RawMessage(`{"absent":"gone"}`)} {
-		if got := OfferAbsenceOf(raw); got != OfferGone {
-			t.Errorf("OfferAbsenceOf(%s) = %q, want gone", raw, got)
-		}
-	}
-	opportunity, err := json.Marshal(pinnedOpportunity())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, raw := range map[string]json.RawMessage{
-		"nothing":       nil,
-		"empty":         json.RawMessage(`{}`),
-		"an offer":      opportunity,
-		"not an object": json.RawMessage(`"gone"`),
-		"not JSON":      json.RawMessage(`gone`),
-	} {
-		if got := OfferAbsenceOf(raw); got != "" {
-			t.Errorf("%s: OfferAbsenceOf(%s) = %q, want none", name, raw, got)
-		}
-	}
-}

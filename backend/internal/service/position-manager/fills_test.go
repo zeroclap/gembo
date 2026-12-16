@@ -26,6 +26,7 @@ type fakePnLStore struct {
 	positions *mockPositionStore // whose order IDs are claimed
 	fills     []domain.Fill
 	reports   map[string]domain.PositionPnL
+	offers    map[string]*domain.Offer // of each position's deal
 }
 
 var _ store.PnLStore = (*fakePnLStore)(nil)
@@ -56,6 +57,12 @@ func (s *fakePnLStore) ListFills(_ context.Context, userID, positionID string) (
 		}
 	}
 	return out, nil
+}
+
+func (s *fakePnLStore) PositionOffer(_ context.Context, _, positionID string) (*domain.Offer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.offers[positionID], nil
 }
 
 func (s *fakePnLStore) ClaimedTrades(_ context.Context, userID, exchangeID, symbol string) (map[string]bool, map[string]bool, error) {
@@ -487,5 +494,30 @@ func TestReconcileRecordsTheOrderThatReopensTheShort(t *testing.T) {
 	o := reopened[0]
 	if o.ExchangeOrderID == "" || o.Side != domain.OrderSideSell || !o.RequestedQty.Equal(dec("0.1")) || o.Status != "closed" {
 		t.Errorf("reopen record = %+v", o)
+	}
+}
+
+// The comparison of a stored P&L is with the offer the position's deal holds
+// (issue #213).
+func TestSyncPnLComparesWithTheDealsOffer(t *testing.T) {
+	f := newFillFixture(t)
+	f.closeBoth()
+	// An order counts as the open's when it was sent before the position opened.
+	opened := f.at.Add(time.Minute)
+	f.position.OpenedAt = &opened
+	f.pnl.offers = map[string]*domain.Offer{f.position.ID: {
+		Schema: domain.OfferSchemaV1,
+		Arbitrage: &domain.Arbitrage{Type: domain.ArbitrageTypeFunding, Funding: &domain.FundingArbitrage{
+			Long:  domain.ArbitrageLeg{ExchangeID: "bybit", Ask: dec("99")},
+			Short: domain.ArbitrageLeg{ExchangeID: "okx", Bid: dec("103")},
+		}},
+	}}
+
+	got := f.sync(t)
+
+	// Long filled at 100 against an ask of 99, short at 102 against a bid of 103.
+	e := got.Expected
+	if e == nil || !e.Long.ExpectedPrice.Equal(dec("99")) || !e.Short.ExpectedPrice.Equal(dec("103")) {
+		t.Fatalf("expected = %+v, note %q", e, got.ExpectedNote)
 	}
 }

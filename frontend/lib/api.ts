@@ -462,8 +462,6 @@ export interface Position {
   short_exit_price: string;
   short_close_fees: string;
 
-  snapshot: FundingArbitrage | SpreadArbitrage | Record<string, never>;
-
   long_mark_price: string;
   short_mark_price: string;
   long_unrealized_pnl: string;

@@ -319,9 +319,9 @@ for a position it counts that is incomplete, and for a closed position that has
 no stored P&L, which it counts nowhere. `pnl recompute` exits 0 and lists the
 positions that are still incomplete.
 
-`pnl show` also prints, beside what was filled, what the snapshot taken at open
+`pnl show` also prints, beside what was filled, what the offer taken at open
 promised: the entry spread, slippage per leg (positive is worse than the quote),
-funding and fees. A position with no snapshot says so. For a position opened with
+funding and fees. A position with no offer says so. For a position opened with
 [`-max-impact`](#max-impact) it also prints, per leg, the best price in the book
 right before each order, the average fill that book predicted for its size, and
 what filled, each weighted by what the orders filled.
@@ -735,11 +735,11 @@ gembo positions open EHS69J -size 0.002 -min-net-apr 15 -max-offer-age 5s
   API's read (`offer_stale`). With none of the three flags the API refuses
   nothing for the opportunity. The edge can still change before
   `position-manager`'s orders fill.
-- **What was accepted is kept on the position** (`snapshot` in `-json positions
-  show`): the opportunity as the API read it, with its `version`, or why there
-  was none. The command sends what it showed you, and when that was another
-  version by the time the API read it, both are kept, with how far apart they
-  are (`offer_shown`, `offer_drift`).
+- **What was accepted is kept on the position's deal** (`deal.offer_at_create`
+  in `-json deals show POSITION_ID`): the opportunity as the API read it, with its
+  `version`, or why there was none. The command sends what it showed you, and
+  when that was another version by the time the API read it, both are kept, with
+  how far apart they are (`deal.offer_shown`, `deal.offer_drift`).
 - It says when nothing will be sent. When the open would be refused outright
   (`position-manager` is not listening, the kill switch is on, the mode is
   `off`, or a cap is not set) it creates nothing and exits 1. In `dry_run`, and when the guard cannot be

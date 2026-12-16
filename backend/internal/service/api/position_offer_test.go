@@ -19,7 +19,8 @@ type offerCreate struct {
 	body   string
 	errors *errorPayload
 	offers *offerStore
-	stored *domain.Position // nil when nothing was stored
+	stored *domain.Position   // nil when nothing was stored
+	offer  domain.OfferRecord // what its deal keeps, when something was stored
 }
 
 // createAgainst posts the create of createWithOffers, with more added to its
@@ -64,6 +65,9 @@ func createAgainst(t *testing.T, spread bool, more map[string]any, failing []dom
 	for _, p := range ps.positions {
 		out.stored = p
 	}
+	if out.stored != nil {
+		out.offer = storedOffer(t, ps, out.stored)
+	}
 	return out
 }
 
@@ -91,9 +95,9 @@ func TestCreateStoresWhatWasShownOnlyWhenItsVersionDiffers(t *testing.T) {
 		if got.code != http.StatusCreated {
 			t.Fatalf("status %d: %s", got.code, got.body)
 		}
-		offer := storedOffer(t, got.stored)
+		offer := got.offer
 		if offer.Version != read.Version || offer.Arbitrage == nil || offer.Shown != nil || offer.Drift != nil {
-			t.Errorf("snapshot = %s, want the read offer alone", got.stored.Snapshot)
+			t.Errorf("offer = %+v, want the read offer alone", offer)
 		}
 	})
 
@@ -102,13 +106,13 @@ func TestCreateStoresWhatWasShownOnlyWhenItsVersionDiffers(t *testing.T) {
 		if got.code != http.StatusCreated {
 			t.Fatalf("status %d: %s", got.code, got.body)
 		}
-		offer := storedOffer(t, got.stored)
+		offer := got.offer
 		if offer.Version != read.Version || offer.Arbitrage == nil || !offer.Arbitrage.Funding.Fees.NetAPRAfterFees.Equal(dec("10.14")) {
-			t.Errorf("snapshot = %s, want the offer the API read at the top", got.stored.Snapshot)
+			t.Errorf("offer = %+v, want the offer the API read at the top", offer)
 		}
 		if offer.Shown == nil || offer.Shown.Version != shown.Version || offer.Shown.Key != read.OfferKey ||
 			!offer.Shown.Arbitrage.Funding.Fees.NetAPRAfterFees.Equal(dec("10.94")) {
-			t.Fatalf("snapshot = %s, want what the client showed beside it", got.stored.Snapshot)
+			t.Fatalf("offer = %+v, want what the client showed beside it", offer)
 		}
 		d := offer.Drift
 		if d == nil || !d.NetAPRDelta.Valid || !d.NetAPRDelta.Decimal.Equal(dec("-0.8")) || d.NetSpreadDelta.Valid {
@@ -126,16 +130,16 @@ func TestCreateStoresWhatWasShownOnlyWhenItsVersionDiffers(t *testing.T) {
 		if got.code != http.StatusCreated {
 			t.Fatalf("status %d: %s", got.code, got.body)
 		}
-		d := storedOffer(t, got.stored).Drift
+		d := got.offer.Drift
 		if d == nil || d.NetAPRDelta.Valid || !d.NetSpreadDelta.Valid || !d.NetSpreadDelta.Decimal.Equal(dec("-0.05")) {
-			t.Errorf("snapshot = %s, want net spread drift -0.05", got.stored.Snapshot)
+			t.Errorf("drift = %+v, want net spread drift -0.05", d)
 		}
 	})
 
 	t.Run("a version with nothing shown", func(t *testing.T) {
 		got := createAgainst(t, false, map[string]any{"offer": map[string]any{"key": read.OfferKey, "version": "v1:other"}}, nil, read)
-		if offer := storedOffer(t, got.stored); offer.Shown != nil || offer.Drift != nil || offer.Version != read.Version {
-			t.Errorf("snapshot = %s, want the read offer alone", got.stored.Snapshot)
+		if offer := got.offer; offer.Shown != nil || offer.Drift != nil || offer.Version != read.Version {
+			t.Errorf("offer = %+v, want the read offer alone", offer)
 		}
 	})
 
@@ -152,12 +156,12 @@ func TestCreateStoresWhatWasShownOnlyWhenItsVersionDiffers(t *testing.T) {
 			if got.code != http.StatusCreated {
 				t.Fatalf("status %d: %s", got.code, got.body)
 			}
-			offer := storedOffer(t, got.stored)
+			offer := got.offer
 			if offer.Absent != tc.absent || offer.Arbitrage != nil || offer.Version != "" {
-				t.Errorf("snapshot = %s, want absent %s", got.stored.Snapshot, tc.absent)
+				t.Errorf("offer = %+v, want absent %s", offer, tc.absent)
 			}
 			if offer.Shown == nil || offer.Drift == nil || offer.Drift.ShownAgeMs == nil || offer.Drift.ReadAgeMs != nil || offer.Drift.NetAPRDelta.Valid {
-				t.Errorf("snapshot = %s, want what was shown, with its age alone", got.stored.Snapshot)
+				t.Errorf("offer = %+v, want what was shown, with its age alone", offer)
 			}
 		})
 	}

@@ -1,8 +1,8 @@
 // Package pnl computes what a position earned from what is stored about it: the
-// venue's fills and funding payments, beside the opportunity snapshot taken at
-// open (issue #69): the typed offer of issue #209, or the untyped one of before
-// it, which a report says. It reads nothing itself, so the same stored data always
-// gives the same answer.
+// venue's fills and funding payments, beside the offer it was opened on (issue
+// #69), which its deal holds: the typed one of issue #209, or the untyped one of
+// before it, which a report says. It reads nothing itself, so the same stored
+// data always gives the same answer.
 //
 // Per leg, price P&L is realized against the average price of what the leg holds
 // when it is reduced, as the venues do for a one-way position. Per position,
@@ -50,10 +50,12 @@ var (
 // Input is everything stored about one position.
 type Input struct {
 	Position *domain.Position
-	Orders   []domain.ExchangeOrder
-	Fills    []domain.Fill
-	Funding  []domain.FundingPayment
-	Now      time.Time
+	// Offer is the one its deal holds, nil for a position with no deal.
+	Offer   *domain.Offer
+	Orders  []domain.ExchangeOrder
+	Fills   []domain.Fill
+	Funding []domain.FundingPayment
+	Now     time.Time
 }
 
 // SettleCurrency is the currency a symbol settles in: "BTC/USDT:USDT" settles in

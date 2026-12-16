@@ -43,7 +43,11 @@ func (h *Handler) computePnL(ctx context.Context, p *domain.Position, orders []d
 	if err != nil {
 		return domain.PositionPnL{}, nil, fmt.Errorf("list funding payments: %w", err)
 	}
-	return pnl.Compute(pnl.Input{Position: p, Orders: orders, Fills: fills, Funding: funding, Now: time.Now()}), fills, nil
+	offer, err := h.pnlStore.PositionOffer(ctx, p.UserID, p.ID)
+	if err != nil {
+		return domain.PositionPnL{}, nil, fmt.Errorf("read offer: %w", err)
+	}
+	return pnl.Compute(pnl.Input{Position: p, Offer: offer, Orders: orders, Fills: fills, Funding: funding, Now: time.Now()}), fills, nil
 }
 
 // handleGetPositionPnL returns one position's P&L, computed now.

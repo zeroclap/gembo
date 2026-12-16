@@ -139,7 +139,7 @@ func fillRecords(ctx context.Context, q querier, userID string, records []domain
 		byID[ids[i]] = &records[i]
 	}
 
-	rows, err := q.Query(ctx, `SELECT `+dealPositionColumns+` FROM positions WHERE user_id = $1 AND deal_id = ANY($2::uuid[])`,
+	rows, err := q.Query(ctx, `SELECT `+positionColumns+` FROM positions WHERE user_id = $1 AND deal_id = ANY($2::uuid[])`,
 		userID, ids)
 	if err != nil {
 		return fmt.Errorf("list positions of deals: %w", err)
@@ -237,8 +237,8 @@ func (s *Store) ReadDeal(ctx context.Context, userID, id string) (*domain.DealRe
 	return record, nil
 }
 
-// ReadDeals returns the user's deals that match f, newest first. Their positions
-// come without the snapshot and their P&L without its entries.
+// ReadDeals returns the user's deals that match f, newest first. Their P&L
+// comes without its entries.
 func (s *Store) ReadDeals(ctx context.Context, userID string, f domain.DealFilter) ([]domain.DealRecord, error) {
 	query := dealSelect + ` WHERE d.user_id = $1`
 	args := []any{userID}

@@ -19,6 +19,7 @@ import (
 type mockPnLStore struct {
 	fills   []domain.Fill
 	reports map[string]domain.PositionPnL // keyed by position ID
+	offers  map[string]*domain.Offer      // of each position's deal, keyed the same
 }
 
 var _ store.PnLStore = (*mockPnLStore)(nil)
@@ -32,6 +33,9 @@ func (m *mockPnLStore) ListFills(_ context.Context, userID, positionID string) (
 		}
 	}
 	return out, nil
+}
+func (m *mockPnLStore) PositionOffer(_ context.Context, _, positionID string) (*domain.Offer, error) {
+	return m.offers[positionID], nil
 }
 func (m *mockPnLStore) ClaimedTrades(context.Context, string, string, string) (map[string]bool, map[string]bool, error) {
 	return nil, nil, nil
@@ -63,7 +67,7 @@ func pnlHandler(t *testing.T) (*Handler, *mockPositionStore, *mockPnLStore) {
 		LongExchangeID: "bybit", ShortExchangeID: "okx",
 		LongContractSize: decimal.NewFromInt(1), ShortContractSize: decimal.NewFromInt(1),
 	}
-	pnls := &mockPnLStore{reports: map[string]domain.PositionPnL{}}
+	pnls := &mockPnLStore{reports: map[string]domain.PositionPnL{}, offers: map[string]*domain.Offer{}}
 	add := func(id, venue, leg, action, price string) {
 		ps.orders["pos-1"] = append(ps.orders["pos-1"], domain.ExchangeOrder{
 			ID: id, UserID: "test-user-id", PositionID: "pos-1", ExchangeID: venue, ExchangeOrderID: "v-" + id,
@@ -164,26 +168,24 @@ func TestRecomputeThenSummarize(t *testing.T) {
 // openedFromAnOffer gives pos-1 the offer it was opened from and the times of its
 // life: it opened at 11:00 on 10 March and closed three hours later, as the spread
 // monitor decided. The offer quoted 99 to buy and 103 to sell, a spread of 3.96 %.
-func openedFromAnOffer(t *testing.T, ps *mockPositionStore) {
-	t.Helper()
-	offer, err := json.Marshal(domain.Arbitrage{Type: domain.ArbitrageTypeSpread, Spread: &domain.SpreadArbitrage{
-		BuyExchangeID: "bybit", SellExchangeID: "okx", BuyAsk: decimal.NewFromInt(99), SellBid: decimal.NewFromInt(103),
-		SpreadPct: decimal.RequireFromString("3.96"),
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+func openedFromAnOffer(ps *mockPositionStore, pnls *mockPnLStore) {
+	pnls.offers["pos-1"] = &domain.Offer{Schema: domain.OfferSchemaV1, Arbitrage: &domain.Arbitrage{
+		Type: domain.ArbitrageTypeSpread, Spread: &domain.SpreadArbitrage{
+			BuyExchangeID: "bybit", SellExchangeID: "okx", BuyAsk: decimal.NewFromInt(99), SellBid: decimal.NewFromInt(103),
+			SpreadPct: decimal.RequireFromString("3.96"),
+		},
+	}}
 	opened := time.Date(2026, 3, 10, 11, 0, 0, 0, time.UTC)
 	closed := opened.Add(3 * time.Hour)
 	p := ps.positions["pos-1"]
-	p.Snapshot, p.OpenedAt, p.ClosedAt, p.CloseReason = offer, &opened, &closed, domain.CloseReasonTargetReached
+	p.OpenedAt, p.ClosedAt, p.CloseReason = &opened, &closed, domain.CloseReasonTargetReached
 }
 
 // The summary sets the offer's quotes beside what was filled, and says how long the
 // position was held, from what is stored (issue #208).
 func TestPnLSummaryHasTheEntryAndHoldFigures(t *testing.T) {
 	h, ps, pnls := pnlHandler(t)
-	openedFromAnOffer(t, ps)
+	openedFromAnOffer(ps, pnls)
 	if code := call(t, h, http.MethodPost, "/v1/pnl/recompute", nil); code != http.StatusOK {
 		t.Fatalf("recompute: status %d", code)
 	}
@@ -267,9 +269,9 @@ func TestPnLSummaryHasTheEntryAndHoldFigures(t *testing.T) {
 // A position made before the offer was kept has nothing to compare with: it is
 // named in the entry figures and still counted in the sums.
 func TestPnLSummaryNamesAPositionThatHasNoOffer(t *testing.T) {
-	h, ps, _ := pnlHandler(t)
-	openedFromAnOffer(t, ps)
-	ps.positions["pos-1"].Snapshot = json.RawMessage(`{}`)
+	h, ps, pnls := pnlHandler(t)
+	openedFromAnOffer(ps, pnls)
+	pnls.offers["pos-1"] = &domain.Offer{Absent: domain.OfferLegacyEmpty}
 	call(t, h, http.MethodPost, "/v1/pnl/recompute", nil)
 
 	var got domain.PnLSummary

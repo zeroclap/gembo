@@ -14,8 +14,8 @@ import (
 )
 
 func TestGemboCLIPnLSummaryByCloseReasonAndVenue(t *testing.T) {
-	h, ps, _ := pnlHandler(t)
-	openedFromAnOffer(t, ps)
+	h, ps, pnls := pnlHandler(t)
+	openedFromAnOffer(ps, pnls)
 	cli := gembo(t, h)
 	cli("pnl", "recompute").want(t, 0, "Computed the P&L of 1 position(s)")
 
@@ -47,7 +47,7 @@ func TestGemboCLIPnLSummaryByCloseReasonAndVenue(t *testing.T) {
 // -json is what the route serves, whole, and it reads into the domain's own type.
 func TestGemboCLIPnLSummaryJSONHoldsTheFigures(t *testing.T) {
 	h, ps, pnls := pnlHandler(t)
-	openedFromAnOffer(t, ps)
+	openedFromAnOffer(ps, pnls)
 	cli := gembo(t, h)
 	cli("pnl", "recompute").want(t, 0)
 
