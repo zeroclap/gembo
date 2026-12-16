@@ -45,6 +45,8 @@ var coveredRoutes = map[string]string{
 	"GET /v1/positions/{id}/funding":    "positions funding ID",
 	"DELETE /v1/positions/{id}":         "positions delete ID",
 
+	"GET /v1/deals/{id}": "deals show ID|POSITION_ID",
+
 	"GET /v1/positions/{id}/pnl":            "pnl show ID",
 	"GET /v1/positions/{id}/reconciliation": "pnl reconcile ID",
 	"GET /v1/pnl/summary":                   "pnl summary",

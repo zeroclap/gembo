@@ -40,18 +40,18 @@ type breakableStore struct {
 	broken bool
 }
 
-func (s *breakableStore) UpdatePosition(ctx context.Context, p *domain.Position) error {
+func (s *breakableStore) UpdatePosition(ctx context.Context, p *domain.Position, events ...domain.DealEvent) error {
 	if s.broken {
 		return errors.New("database down")
 	}
-	return s.mockPositionStore.UpdatePosition(ctx, p)
+	return s.mockPositionStore.UpdatePosition(ctx, p, events...)
 }
 
-func (s *breakableStore) DeletePosition(ctx context.Context, userID, id string) error {
+func (s *breakableStore) DeletePosition(ctx context.Context, userID, id string, events ...domain.DealEvent) error {
 	if s.broken {
 		return errors.New("database down")
 	}
-	return s.mockPositionStore.DeletePosition(ctx, userID, id)
+	return s.mockPositionStore.DeletePosition(ctx, userID, id, events...)
 }
 
 func TestCreatePositionAsksPositionManager(t *testing.T) {

@@ -461,7 +461,7 @@ func TestTheSpreadMonitorStartsNoCloseFromAFeedThatIsNotCurrent(t *testing.T) {
 	reasons := map[string]func(*spreadFixture){
 		"a target reached": func(f *spreadFixture) { f.evaluate() },
 		"a stop-loss or a maximum hold": func(f *spreadFixture) {
-			f.monitor.triggerClose(context.Background(), f.position, domain.CloseReasonTimeout)
+			f.monitor.triggerClose(context.Background(), f.position, domain.CloseReasonTimeout, domain.ExitSnapshot{})
 		},
 	}
 	for name, run := range reasons {

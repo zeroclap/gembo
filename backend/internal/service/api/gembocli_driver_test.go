@@ -137,6 +137,10 @@ func TestGemboCLIDriverOfTheE2EOnPositions(t *testing.T) {
 			t.Fatalf("open: %v", err)
 		}
 		id = p.ID
+		got, err := g.Deal(ctx, p.DealID)
+		if err != nil || got.Deal.PositionID != p.ID || len(got.Events) != 1 || got.Events[0].Kind != domain.EventCreated {
+			t.Errorf("deal of the open: %+v, %v", got, err)
+		}
 		if p.Status != domain.PositionStatusPending || p.LongExchangeID != "bybit" || p.ShortExchangeID != "okx" {
 			t.Errorf("opened %+v", p)
 		}

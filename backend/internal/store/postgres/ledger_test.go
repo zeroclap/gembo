@@ -209,7 +209,7 @@ func TestLedgerAndEquity(t *testing.T) {
 			ShortExchangeID: "okx", ShortCredentialID: okx,
 			Snapshot: json.RawMessage(`{}`),
 		}
-		must(ps.CreatePosition(ctx, p))
+		must(createPosition(ctx, ps, p))
 
 		accounts, err := ps.LedgerAccounts(ctx, time.Now().Add(time.Hour))
 		must(err)

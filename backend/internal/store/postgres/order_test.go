@@ -60,7 +60,7 @@ func ordersFixtureAt(t *testing.T) (*pgstore.Store, *domain.Position, string) {
 		ShortExchangeID: "okx", ShortCredentialID: short.ID,
 		Snapshot: json.RawMessage(`{}`),
 	}
-	if err := ps.CreatePosition(ctx, p); err != nil {
+	if err := createPosition(ctx, ps, p); err != nil {
 		t.Fatal(err)
 	}
 	return ps, p, db
@@ -226,7 +226,7 @@ func TestUpdateOrderStoresWhatTheVenueSaid(t *testing.T) {
 		ShortExchangeID: "okx", ShortCredentialID: credential("okx"),
 		Snapshot: json.RawMessage(`{}`),
 	}
-	must(ps.CreatePosition(ctx, p))
+	must(createPosition(ctx, ps, p))
 	o := &domain.ExchangeOrder{
 		UserID: user.ID, PositionID: p.ID, ExchangeID: "bybit", Symbol: p.Symbol,
 		Side: domain.OrderSideSell, Leg: "long", Action: "close", Status: "pending",
@@ -290,7 +290,7 @@ func TestMaxImpactAndPredictionAreKept(t *testing.T) {
 
 	limited := *p
 	limited.MaxImpactPct = decimal.RequireFromString("0.5")
-	if err := ps.CreatePosition(ctx, &limited); err != nil {
+	if err := createPosition(ctx, ps, &limited); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := ps.GetPosition(ctx, p.UserID, limited.ID); err != nil || !got.MaxImpactPct.Equal(limited.MaxImpactPct) {

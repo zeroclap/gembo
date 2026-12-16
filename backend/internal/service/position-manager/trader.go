@@ -58,6 +58,11 @@ type Trader struct {
 	reactMu sync.Mutex
 	held    sync.Map
 
+	// holds are the automatic orders that the feed gate last answered no to, so
+	// that each change is recorded once on the deal (trace.go).
+	holdsMu sync.Mutex
+	holds   map[feedHoldKey][]staleLeg
+
 	clientMu  sync.RWMutex
 	clients   map[string]cachedClient // send orders, through the guard
 	readers   map[string]cachedClient // only read, for the fill sync

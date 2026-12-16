@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zeroclap/gembo/internal/config"
@@ -48,6 +49,9 @@ type GemboCLI struct {
 	exec GemboExec
 	api  string
 	env  []string
+
+	mu   sync.Mutex
+	sent map[string]string // position ID -> the offer version that was sent
 }
 
 // GemboOption changes how a GemboCLI runs.
@@ -337,13 +341,23 @@ func (g *GemboCLI) Open(ctx context.Context, req OpenRequest) (domain.Position, 
 		return domain.Position{}, err
 	}
 	var out struct {
-		Preflight *preflightReply  `json:"preflight"`
-		Position  *domain.Position `json:"position"`
+		Preflight   *preflightReply   `json:"preflight"`
+		Opportunity *domain.Arbitrage `json:"opportunity"`
+		Position    *domain.Position  `json:"position"`
 	}
 	readErr := inv.read(&out)
 	var p domain.Position
 	if out.Position != nil {
 		p = *out.Position
+	}
+	// gembo sends the offer it showed, when it has an identity.
+	if p.ID != "" && out.Opportunity != nil && out.Opportunity.OfferKey != "" {
+		g.mu.Lock()
+		if g.sent == nil {
+			g.sent = map[string]string{}
+		}
+		g.sent[p.ID] = out.Opportunity.Version
+		g.mu.Unlock()
 	}
 	switch {
 	case inv.Code != 0 && out.Preflight != nil && !out.Preflight.CanOpen:
@@ -357,6 +371,20 @@ func (g *GemboCLI) Open(ctx context.Context, req OpenRequest) (domain.Position, 
 		return p, errors.New("gembo positions open exited 0 and printed no position")
 	}
 	return p, nil
+}
+
+// OfferSent is the version gembo sent with the open of this position.
+func (g *GemboCLI) OfferSent(positionID string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.sent[positionID]
+}
+
+// Deal is `gembo deals show`.
+func (g *GemboCLI) Deal(ctx context.Context, id string) (domain.DealDetail, error) {
+	var out domain.DealDetail
+	err := g.do(ctx, &out, "deals show", id)
+	return out, err
 }
 
 // List is `gembo positions list`: every position, or those with these statuses.

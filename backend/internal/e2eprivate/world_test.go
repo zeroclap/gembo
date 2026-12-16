@@ -2,6 +2,7 @@ package e2eprivate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -33,6 +34,7 @@ type world struct {
 	started time.Time
 
 	positions map[string]*domain.Position
+	deals     map[string]*domain.DealDetail // by deal ID
 	orders    map[string][]domain.ExchangeOrder
 	held      map[string][]base.ExchangePosition
 	free      map[string]decimal.Decimal
@@ -105,6 +107,10 @@ type faults struct {
 	gemboSaysClosed        bool   // a close does nothing and is reported as done
 	gemboListsNothing      bool
 	gemboIgnoresKillSwitch bool // an open is asked for with the kill switch on
+
+	// of the deals
+	dealLosesClose   bool // no close_requested event is recorded
+	dealHoldsAnother bool // the stored offer is not the one that was sent
 }
 
 const fakeSymbol = "SOL/USDT:USDT"
@@ -115,6 +121,7 @@ func newWorld() *world {
 		mode:      orderguard.ModeLive,
 		capUSD:    decimal.NewFromInt(10),
 		positions: map[string]*domain.Position{},
+		deals:     map[string]*domain.DealDetail{},
 		orders:    map[string][]domain.ExchangeOrder{},
 		held:      map[string][]base.ExchangePosition{},
 		free:      map[string]decimal.Decimal{},
@@ -338,6 +345,7 @@ func (w *world) watch(p *domain.Position) {
 		w.addOrder(p, leg, survivor, side, "close", p.RequestedSize)
 		p.Status, p.CloseReason = domain.PositionStatusClosed, domain.CloseReasonAutoClose
 		w.closedAt[p.ID] = w.now
+		w.record(p, domain.EventClosed, domain.ActorReactor, domain.ClosedEvent{CloseReason: p.CloseReason})
 		return
 	}
 	if p.ArbitrageType == domain.ArbitrageTypeSpread && p.MaxHoldDuration > 0 && !w.f.monitorOff && !w.f.autoPathsOff &&
@@ -364,6 +372,7 @@ func (w *world) finishClose(p *domain.Position, reason domain.CloseReason, sendO
 	}
 	p.Status, p.CloseReason = domain.PositionStatusClosed, reason
 	w.closedAt[p.ID] = w.now
+	w.record(p, domain.EventClosed, domain.ActorPositionManager, domain.ClosedEvent{CloseReason: reason})
 }
 
 // ---- API -----------------------------------------------------------------------
@@ -409,6 +418,15 @@ func (w *world) create(req OpenRequest) (domain.Position, error) {
 	if !req.Target.IsZero() || !req.StopLoss.IsZero() {
 		p.ArbitrageType = domain.ArbitrageTypeSpread
 	}
+	p.DealID = "deal-" + id
+	offer := domain.Offer{Schema: domain.OfferSchemaV1, Version: offeredVersion(req)}
+	if w.f.dealHoldsAnother {
+		offer.Version = "v1:another"
+	}
+	w.deals[p.DealID] = &domain.DealDetail{Deal: domain.Deal{
+		ID: p.DealID, PositionID: id, State: domain.DealStateEntering, OfferAtCreate: offer,
+	}}
+	w.record(p, domain.EventCreated, domain.ActorOperator, nil)
 	w.positions[id] = p
 	return *p, nil
 }
@@ -446,8 +464,31 @@ func (w *world) close(id string) error {
 	}
 	if p.Status == domain.PositionStatusOpen {
 		p.Status = domain.PositionStatusClosing
+		if !w.f.dealLosesClose {
+			w.record(p, domain.EventCloseRequested, domain.ActorOperator, domain.CloseRequestedEvent{Reason: domain.CloseReasonNormal})
+		}
 	}
 	return nil
+}
+
+// offeredVersion is the version of the opportunity the world lists for a
+// request: the same for the same trade.
+func offeredVersion(req OpenRequest) string {
+	return "v1:" + req.Long + "-" + req.Short + "-" + req.Symbol
+}
+
+// record puts an event on the deal of p, and the state the position now has.
+func (w *world) record(p *domain.Position, kind domain.DealEventKind, actor domain.ActorKind, payload any) {
+	d := w.deals[p.DealID]
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		panic(err)
+	}
+	d.Events = append(d.Events, domain.DealEvent{Kind: kind, Actor: domain.Actor{Kind: actor}, At: w.now, Payload: raw})
+	d.Deal.State = domain.DealStateOf(p.Status)
+	if p.Status == domain.PositionStatusClosed {
+		d.Deal.EndReason = string(p.CloseReason)
+	}
 }
 
 func (w *world) fundingAt() time.Time { return w.started.Add(w.settleIn) }

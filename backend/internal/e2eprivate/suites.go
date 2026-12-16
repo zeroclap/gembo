@@ -2,6 +2,7 @@ package e2eprivate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -168,6 +169,62 @@ func (r *runner) openCloseCycle(ctx context.Context, suite string, p plan, label
 		return "", r.closeAsAsked(ctx, pos.ID)
 	})
 	r.afterClose(ctx, suite, p, pos, label, 2, settleItem{})
+	// Read after the close: no order is sent for this (issue #210).
+	r.step(suite, p.pair.String(), label+" deal recorded", func() (string, error) {
+		return r.checkDeal(ctx, pos)
+	})
+}
+
+// checkDeal reads the deal of a position this run opened and closed, and checks
+// that it holds the offer gembo sent, the operator's close and the end the
+// position had.
+func (r *runner) checkDeal(ctx context.Context, pos domain.Position) (string, error) {
+	if pos.DealID == "" {
+		return "", errors.New("the position names no deal")
+	}
+	got, err := r.env.Gembo.Deal(ctx, pos.DealID)
+	if err != nil {
+		return "", err
+	}
+	deal := got.Deal
+	offer := deal.OfferAtCreate
+	if offer.Schema != domain.OfferSchemaV1 {
+		return "", fmt.Errorf("the offer is of schema %d, want the typed one", offer.Schema)
+	}
+	sent, shown := r.env.Gembo.OfferSent(pos.ID), offer.Version
+	if deal.OfferShown != nil {
+		shown = deal.OfferShown.Version
+	}
+	note := "no opportunity was listed: the offer is " + string(offer.Absent)
+	if sent != "" {
+		if shown != sent {
+			return "", fmt.Errorf("the deal holds offer version %q as shown, gembo sent %q", shown, sent)
+		}
+		note = "offer " + sent + " accepted"
+	}
+	if deal.State != domain.DealStateClosed || deal.EndReason != string(domain.CloseReasonNormal) {
+		return "", fmt.Errorf("the deal is %s, ended for %q; want closed for %q", deal.State, deal.EndReason, domain.CloseReasonNormal)
+	}
+	var requested, closed bool
+	for _, e := range got.Events {
+		switch e.Kind {
+		case domain.EventCloseRequested:
+			requested = requested || e.Actor.Kind == domain.ActorOperator
+		case domain.EventClosed:
+			var p domain.ClosedEvent
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return "", fmt.Errorf("read the closed event: %w", err)
+			}
+			if p.CloseReason != domain.CloseReasonNormal {
+				return "", fmt.Errorf("the closed event says %q, the venues were closed by the operator's request", p.CloseReason)
+			}
+			closed = true
+		}
+	}
+	if !requested || !closed {
+		return "", fmt.Errorf("the deal lacks the operator's close_requested (%v) or a closed event (%v)", requested, closed)
+	}
+	return note, nil
 }
 
 // closeAsAsked closes a position with gembo, waits until it is closed and checks

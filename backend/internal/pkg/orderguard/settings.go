@@ -52,6 +52,9 @@ func WithPath(ctx context.Context, p Path) context.Context {
 	return context.WithValue(ctx, pathsKey{}, append(slices.Clip(paths), p))
 }
 
+// Paths returns the paths ctx comes from, in the order they were added.
+func Paths(ctx context.Context) []Path { return slices.Clone(pathsFrom(ctx)) }
+
 func pathsFrom(ctx context.Context) []Path {
 	paths, _ := ctx.Value(pathsKey{}).([]Path)
 	return paths

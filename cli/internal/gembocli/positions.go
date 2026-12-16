@@ -809,6 +809,9 @@ func renderPosition(out *bytes.Buffer, p Position, orders []ExchangeOrder, now t
 		status = closingFor(p, now).describe(staleAfterDefault)
 	}
 	fmt.Fprintf(out, "  status      %s (%s arbitrage)\n", status, p.ArbitrageType)
+	if p.DealID != "" {
+		fmt.Fprintf(out, "  deal        %s\n", clean(p.DealID))
+	}
 	fmt.Fprintf(out, "  symbol      %s\n", clean(p.Symbol))
 	// Only a stepped open counts steps: one sent whole has none to report.
 	steps := ""

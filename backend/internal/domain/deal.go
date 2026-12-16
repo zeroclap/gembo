@@ -1,0 +1,369 @@
+package domain
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/shopspring/decimal"
+)
+
+// Deals and their timeline (issue #210, design in #205). A deal is a thin row
+// created with its position: the offer the operator accepted and the request
+// that accepted it. deal_events is append-only and records the decisions, and
+// what nothing else sees, each written in the same statement as the position
+// update it explains. Venue facts (orders, fills, funding, the ledger) stay
+// where they are and are referenced, never copied.
+
+// DealState is where a deal is. It is derived from the position's status in the
+// statement that changes it, and is never set on a path of its own.
+type DealState string
+
+const (
+	DealStateEntering  DealState = "entering"
+	DealStateHeld      DealState = "held"
+	DealStateExiting   DealState = "exiting"
+	DealStateClosed    DealState = "closed"
+	DealStateCancelled DealState = "cancelled" // deleted while pending: nothing was sent
+	DealStateFailed    DealState = "failed"
+)
+
+// DealStateOf is the state of the deal of a position with this status.
+func DealStateOf(s PositionStatus) DealState {
+	switch s {
+	case PositionStatusOpen, PositionStatusPartiallyOpen:
+		return DealStateHeld
+	case PositionStatusClosing:
+		return DealStateExiting
+	case PositionStatusClosed:
+		return DealStateClosed
+	case PositionStatusFailed:
+		return DealStateFailed
+	}
+	return DealStateEntering
+}
+
+// The origins of a deal.
+const (
+	DealOriginOperator = "operator"
+	// DealOriginLegacy is a deal made for a position from before deals: what it
+	// lacks is not guessed, and its events are derived.
+	DealOriginLegacy = "legacy"
+)
+
+// Deal is one trade, from the offer that was accepted to where it ended.
+type Deal struct {
+	ID             string        `json:"id"`
+	UserID         string        `json:"user_id"`
+	OpportunityKey string        `json:"opportunity_key"`
+	Strategy       ArbitrageType `json:"strategy"`
+	Origin         string        `json:"origin"`
+	State          DealState     `json:"state"`
+	// OfferAtCreate is the API's own read of the opportunity, or why there was
+	// none; OfferShown is what the client says it showed, kept only when that is
+	// another version, and OfferDrift how far apart they are (issue #209).
+	OfferAtCreate Offer       `json:"offer_at_create"`
+	OfferShown    *Offer      `json:"offer_shown"`
+	OfferDrift    *OfferDrift `json:"offer_drift"`
+	// Request is a DealRequest and Bounds a DealBounds, as JSON; a legacy deal
+	// has an empty Request and no Bounds.
+	Request   json.RawMessage `json:"request"`
+	Bounds    json.RawMessage `json:"bounds"`
+	CreatedBy Actor           `json:"created_by"`
+	CreatedAt time.Time       `json:"created_at"`
+	EndedAt   *time.Time      `json:"ended_at"`
+	EndReason string          `json:"end_reason,omitempty"` // the close reason, or "cancelled"
+	// PositionID is the position of the deal, empty once that was deleted.
+	PositionID string `json:"position_id,omitempty"`
+}
+
+// DealRequest is the create request as it was validated. It holds credential
+// IDs, never a key.
+type DealRequest struct {
+	Symbol            string          `json:"symbol"`
+	LongExchangeID    string          `json:"long_exchange_id"`
+	LongCredentialID  string          `json:"long_credential_id"`
+	ShortExchangeID   string          `json:"short_exchange_id"`
+	ShortCredentialID string          `json:"short_credential_id"`
+	SizeType          SizeType        `json:"size_type"`
+	RequestedSize     decimal.Decimal `json:"requested_size"`
+	PortionSize       decimal.Decimal `json:"portion_size"`
+	PriceMin          decimal.Decimal `json:"price_min"`
+	PriceMax          decimal.Decimal `json:"price_max"`
+	MaxImpactPct      decimal.Decimal `json:"max_impact_pct"`
+	Leverage          int             `json:"leverage"`
+	MarginCapital     decimal.Decimal `json:"margin_capital"`
+	TargetSpreadPct   decimal.Decimal `json:"target_spread_pct"`
+	StopLossSpreadPct decimal.Decimal `json:"stop_loss_spread_pct"`
+	MaxHoldDuration   int64           `json:"max_hold_duration"`
+}
+
+// DealBounds is what the operator required of the offer the API read.
+type DealBounds struct {
+	MinNetAPR     *decimal.Decimal `json:"min_net_apr,omitempty"`
+	MinNetSpread  *decimal.Decimal `json:"min_net_spread,omitempty"`
+	MaxOfferAgeMs int64            `json:"max_offer_age_ms,omitempty"`
+}
+
+// ActorKind is who made an event.
+type ActorKind string
+
+const (
+	ActorOperator        ActorKind = "operator"         // a request to the API
+	ActorPositionManager ActorKind = "position_manager" // carrying out a request
+	ActorReactor         ActorKind = "reactor"          // the position feed reactions
+	ActorSpreadMonitor   ActorKind = "spread_monitor"
+	ActorRollback        ActorKind = "rollback"  // undoing an open that did not complete
+	ActorReconcile       ActorKind = "reconcile" // position-manager's startup reconciliation
+	ActorUnknown         ActorKind = "unknown"   // of a backfilled event
+)
+
+// Actor says who did something. It never holds a token: TokenID is the token's
+// id ("jti"), which names the sign-in (issue #112).
+type Actor struct {
+	Kind    ActorKind `json:"kind"`
+	UserID  string    `json:"user_id,omitempty"`  // operator
+	TokenID string    `json:"token_id,omitempty"` // operator
+	Client  string    `json:"client,omitempty"`   // the User-Agent, cut short; gembo sends "gembo/<version>"
+	Path    string    `json:"path,omitempty"`     // the order guard path of an automatic actor
+}
+
+// MaxActorClientBytes is how much of a User-Agent an Actor keeps.
+const MaxActorClientBytes = 64
+
+// DealEvent is one entry of a deal's timeline. The store fills ID, DealID and
+// Derived; a writer names the position by PositionID and UserID.
+type DealEvent struct {
+	ID         int64           `json:"id"`
+	DealID     string          `json:"deal_id"`
+	UserID     string          `json:"user_id"`
+	PositionID string          `json:"position_id,omitempty"` // empty once the position was deleted
+	At         time.Time       `json:"at"`
+	Kind       DealEventKind   `json:"kind"`
+	Actor      Actor           `json:"actor"`
+	V          int             `json:"v"` // the schema of the payload of this kind
+	Payload    json.RawMessage `json:"payload"`
+	Derived    bool            `json:"derived"` // true only for backfilled events
+}
+
+// DealEventVersion is the payload schema every kind is written with today.
+const DealEventVersion = 1
+
+// DealEventKind names what happened. Its payload type is named beside it.
+type DealEventKind string
+
+const (
+	EventCreated        DealEventKind = "created"       // CreatedEvent
+	EventOpening        DealEventKind = "opening"       // OpeningEvent
+	EventStep           DealEventKind = "step"          // StepEvent
+	EventNotSent        DealEventKind = "not_sent"      // NotSentEvent: nothing was sent, so no order row says it
+	EventFeedHeld       DealEventKind = "feed_held"     // FeedEvent
+	EventFeedReleased   DealEventKind = "feed_released" // FeedEvent
+	EventOpened         DealEventKind = "opened"        // OpenedEvent
+	EventFailed         DealEventKind = "failed"        // ErrorEvent: the position failed, holding nothing
+	EventRollback       DealEventKind = "rollback"      // RollbackEvent
+	EventSizeRequested  DealEventKind = "size_change_requested"
+	EventSizeChanged    DealEventKind = "size_changed"       // SizeEvent
+	EventSizeFailed     DealEventKind = "size_change_failed" // SizeEvent
+	EventRebalanced     DealEventKind = "rebalanced"         // RebalancedEvent
+	EventMarginRequest  DealEventKind = "margin_transfer_requested"
+	EventMarginDone     DealEventKind = "margin_transferred"     // MarginEvent
+	EventMarginFailed   DealEventKind = "margin_transfer_failed" // MarginEvent
+	EventCloseRequested DealEventKind = "close_requested"        // CloseRequestedEvent
+	EventExitSnapshot   DealEventKind = "exit_snapshot"          // ExitSnapshot, of an operator's close
+	EventCloseNotSent   DealEventKind = "close_not_sent"         // ErrorEvent
+	EventCloseFailed    DealEventKind = "close_failed"           // ErrorEvent
+	EventOrderUnknown   DealEventKind = "order_unknown"          // OrderEvent
+	EventOrderResolved  DealEventKind = "order_resolved"         // OrderEvent
+	EventClosed         DealEventKind = "closed"                 // ClosedEvent
+	EventCancelled      DealEventKind = "cancelled"              // CancelledEvent
+)
+
+// CreatedEvent is the acceptance. The store adds position_id.
+type CreatedEvent struct {
+	OfferVersion string       `json:"offer_version,omitempty"`
+	Absent       OfferAbsence `json:"absent,omitempty"`
+}
+
+// OpeningEvent is position-manager taking the open. StepsTotal is 0 for an open
+// sent in one order per leg.
+type OpeningEvent struct {
+	StepsTotal int `json:"steps_total"`
+}
+
+// StepOutcome is what became of one portion of an open.
+type StepOutcome string
+
+const (
+	StepFilled  StepOutcome = "filled"  // both legs filled
+	StepPartial StepOutcome = "partial" // something filled and the portion did not complete
+	StepStopped StepOutcome = "stopped" // not sent, or nothing of it filled
+)
+
+// StepEvent is one portion of an open; a single-shot open is one step.
+type StepEvent struct {
+	N                  int          `json:"n"`
+	Outcome            StepOutcome  `json:"outcome"`
+	StopReason         StopReason   `json:"stop_reason,omitempty"`
+	LongClientOrderID  string       `json:"long_client_order_id,omitempty"`
+	ShortClientOrderID string       `json:"short_client_order_id,omitempty"`
+	FilledBaseQty      LegBaseQuant `json:"filled_base_qty"`
+}
+
+// LegBaseQuant is a base quantity on each leg.
+type LegBaseQuant struct {
+	Long  decimal.Decimal `json:"long"`
+	Short decimal.Decimal `json:"short"`
+}
+
+// NotSentRule says what kept an order from being sent.
+type NotSentRule string
+
+const (
+	RuleOrderGuard    NotSentRule = "order_guard"
+	RuleDepth         NotSentRule = "depth"          // the max impact
+	RuleOrderLimits   NotSentRule = "order_limits"   // a venue's minimum or step
+	RulePriceExceeded NotSentRule = "price_exceeded" // the price range of a stepped open
+)
+
+// NotSentEvent is something that was not sent, and why.
+type NotSentEvent struct {
+	What   string      `json:"what"`
+	Rule   NotSentRule `json:"rule"`
+	Detail string      `json:"detail"`
+}
+
+// FeedEvent is an automatic order held, or no longer held, for a position feed
+// that is not current (issue #68). AgeMs is null when nothing says how old the
+// feed is.
+type FeedEvent struct {
+	Path         string `json:"path"`
+	Venue        string `json:"venue"`
+	CredentialID string `json:"credential_id"`
+	AgeMs        *int64 `json:"age_ms"`
+}
+
+// OpenedEvent is a position that is now held.
+type OpenedEvent struct {
+	Status         PositionStatus `json:"status"`
+	StepsCompleted int            `json:"steps_completed"`
+}
+
+// ErrorEvent is why something did not happen.
+type ErrorEvent struct {
+	Error string `json:"error"`
+}
+
+// RollbackEvent is what undoing one leg of an open left: "closed", or "held"
+// when the venue may still hold some of it.
+type RollbackEvent struct {
+	Leg     string `json:"leg"`
+	Outcome string `json:"outcome"`
+	Error   string `json:"error,omitempty"`
+}
+
+// The outcomes of a rollback.
+const (
+	RollbackClosed = "closed"
+	RollbackHeld   = "held"
+)
+
+// SizeEvent is a size increase or reduction, of BaseQty on both legs.
+type SizeEvent struct {
+	Action  string          `json:"action"` // "increase" or "reduce"
+	BaseQty decimal.Decimal `json:"base_qty"`
+	Error   string          `json:"error,omitempty"`
+}
+
+// RebalancedEvent is the reactor reducing Leg to match a partial close of the
+// other.
+type RebalancedEvent struct {
+	Leg       string          `json:"leg"`
+	BaseQty   decimal.Decimal `json:"base_qty"`
+	Contracts decimal.Decimal `json:"contracts"`
+}
+
+// MarginEvent is a transfer of isolated margin on one leg.
+type MarginEvent struct {
+	Leg    string          `json:"leg"`
+	Amount decimal.Decimal `json:"amount"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// CloseRequestedEvent is who asked for a close and, when an automatic path
+// decided it, what the market showed. An operator's snapshot is taken after the
+// close was asked for and is an exit_snapshot of its own.
+type CloseRequestedEvent struct {
+	Reason CloseReason   `json:"reason"`
+	Exit   *ExitSnapshot `json:"exit,omitempty"`
+}
+
+// Where an ExitSnapshot was taken from.
+const (
+	ExitInHand           = "in_hand"            // what the deciding path already held
+	ExitRedisAfterSignal = "redis_after_signal" // read after position-manager was asked
+	ExitUnavailable      = "unavailable"
+)
+
+// ExitSnapshot is what was known of the market when a close was asked for. No
+// close reads a book, and none waits on a snapshot.
+type ExitSnapshot struct {
+	TakenAt       time.Time             `json:"taken_at"`
+	Source        string                `json:"source"`
+	Unavailable   string                `json:"unavailable,omitempty"` // why something is missing
+	ExitSpreadPct decimal.NullDecimal   `json:"exit_spread_pct"`       // what ExitSpreadPct measures
+	Trigger       *ExitTrigger          `json:"trigger,omitempty"`     // automatic closes only
+	Offer         *Offer                `json:"offer,omitempty"`       // the pair's current offer
+	Quotes        map[string]QuoteTimes `json:"quotes,omitempty"`      // per venue
+}
+
+// The rules of an ExitTrigger.
+const (
+	TriggerTargetReached = "target_reached"
+	TriggerStopLoss      = "stop_loss"
+	TriggerTimeout       = "timeout"
+	TriggerLegGone       = "leg_gone"
+)
+
+// ExitTrigger is the rule that fired and what it saw: a spread in percent, or
+// seconds held.
+type ExitTrigger struct {
+	Rule      string          `json:"rule"`
+	Observed  decimal.Decimal `json:"observed"`
+	Threshold decimal.Decimal `json:"threshold"`
+}
+
+// OrderEvent is an order whose result was unknown, and then what the venue said.
+// Outcome is "unknown", the venue's own status, or "not_found".
+type OrderEvent struct {
+	ClientOrderID string `json:"client_order_id"`
+	Outcome       string `json:"outcome"`
+	Error         string `json:"error,omitempty"`
+}
+
+// The outcomes of an OrderEvent that are not a venue's status.
+const (
+	OrderOutcomeUnknown  = "unknown"
+	OrderOutcomeNotFound = "not_found"
+)
+
+// ClosedEvent is the end of a position.
+type ClosedEvent struct {
+	CloseReason     CloseReason     `json:"close_reason"`
+	TotalFundingPnL decimal.Decimal `json:"total_funding_pnl"`
+}
+
+// CancelledEvent is a pending position that was removed: nothing was sent. The
+// store adds position_id. Reason is "not_delivered" when position-manager never
+// had the request, and empty for a delete.
+type CancelledEvent struct {
+	Reason string `json:"reason,omitempty"`
+}
+
+// CancelledNotDelivered is the Reason of a create that was taken back.
+const CancelledNotDelivered = "not_delivered"
+
+// DealDetail is one deal and its timeline, as GET /v1/deals/{id} serves it.
+type DealDetail struct {
+	Deal   Deal        `json:"deal"`
+	Events []DealEvent `json:"events"`
+}

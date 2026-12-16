@@ -38,6 +38,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/clientorder"
+	"github.com/zeroclap/gembo/internal/pkg/dealevent"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -222,16 +223,16 @@ func (t *Trader) lookUpOrder(ctx context.Context, exch base.PrivateExchange, rec
 
 // sendRecorded stores and sends an order that has no polling of its own, and
 // writes what the venue answered on its record. rec is what orderIntent made.
-func (t *Trader) sendRecorded(ctx context.Context, exch base.PrivateExchange, rec domain.ExchangeOrder, reduceOnly bool) (*domain.ExchangeOrder, error) {
-	if err := t.storeOrder(ctx, &rec); err != nil {
+func (t *Trader) sendRecorded(ctx context.Context, exch base.PrivateExchange, rec *domain.ExchangeOrder, reduceOnly bool) (*domain.ExchangeOrder, error) {
+	if err := t.storeOrder(ctx, rec); err != nil {
 		return nil, fmt.Errorf("store the order record: %w", err)
 	}
-	order, err := t.sendOrder(ctx, exch, &rec, rec.Symbol, rec.Side, rec.RequestedQty.InexactFloat64(), reduceOnly)
+	order, err := t.sendOrder(ctx, exch, rec, rec.Symbol, rec.Side, rec.RequestedQty.InexactFloat64(), reduceOnly)
 	if err != nil {
 		return nil, err
 	}
-	adoptOrder(&rec, order)
-	if err := t.store.UpdateOrder(ctx, &rec); err != nil {
+	adoptOrder(rec, order)
+	if err := t.store.UpdateOrder(ctx, rec); err != nil {
 		t.logger.Warn("update order record", "order_id", rec.ID, "error", err)
 	}
 	return order, nil
@@ -257,11 +258,12 @@ func adoptOrder(rec, venue *domain.ExchangeOrder) {
 // holdUnknown leaves a position as it is because an order's result is not
 // known: nothing is rolled back, retried or failed on it, and the position says
 // why. Its status stays "opening" or "closing", which the next start looks at.
-func (t *Trader) holdUnknown(ctx context.Context, p *domain.Position, what string, cause error) error {
+// events say which orders it is (unknownOrders).
+func (t *Trader) holdUnknown(ctx context.Context, p *domain.Position, what string, cause error, events ...domain.DealEvent) error {
 	p.ErrorMessage = fmt.Sprintf("%s: an order's result is unknown, so nothing was rolled back or sent again. "+
 		"Check the venue; the next start asks for the order by its client order ID: %v", what, cause)
 	t.logger.Error("order result unknown: position left as it is", "position_id", p.ID, "status", p.Status, "error", cause)
-	t.persistAndPublish(ctx, p)
+	t.persistAndPublish(ctx, p, events...)
 	return cause
 }
 
@@ -308,10 +310,20 @@ func (t *Trader) resolveOrder(ctx context.Context, rec *domain.ExchangeOrder) {
 		if uerr := t.store.UpdateOrder(ctx, rec); uerr != nil {
 			logger.Error("reconcile: update order record", "error", uerr)
 		}
+		t.recordResolved(ctx, p, rec.ClientOrderID, rec.Status)
 	case errors.Is(err, base.ErrOrderNotFound):
 		logger.Warn("reconcile: the venue has no such order: it never reached it")
 		t.markOrder(ctx, rec, orderFailed)
+		t.recordResolved(ctx, p, rec.ClientOrderID, domain.OrderOutcomeNotFound)
 	default:
 		logger.Warn("reconcile: could not ask for the order, left as it is", "error", err)
 	}
+}
+
+// recordResolved notes on the deal what the venue said of an order whose result
+// was left open.
+func (t *Trader) recordResolved(ctx context.Context, p *domain.Position, clientOrderID, outcome string) {
+	actor := domain.Actor{Kind: domain.ActorReconcile, Path: string(orderguard.PathReconcile)}
+	t.appendEvents(ctx, dealevent.New(p, domain.EventOrderResolved, actor,
+		domain.OrderEvent{ClientOrderID: clientOrderID, Outcome: outcome}))
 }

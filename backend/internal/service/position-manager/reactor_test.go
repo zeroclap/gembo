@@ -27,6 +27,11 @@ type mockPositionStore struct {
 	positions map[string]*domain.Position
 	orders    []domain.ExchangeOrder
 	funding   map[string][]domain.FundingPayment
+	// events is the deal timeline as it was written, and written the status of
+	// each position as the store last had it, so that a change of status with no
+	// event is noticed (see TestMain).
+	events  []domain.DealEvent
+	written map[string]domain.PositionStatus
 }
 
 func newMockPositionStore() *mockPositionStore {
@@ -34,16 +39,45 @@ func newMockPositionStore() *mockPositionStore {
 		positions: make(map[string]*domain.Position),
 		orders:    nil,
 		funding:   make(map[string][]domain.FundingPayment),
+		written:   make(map[string]domain.PositionStatus),
 	}
 }
 
-func (m *mockPositionStore) CreatePosition(_ context.Context, p *domain.Position) error {
+// see remembers the status a position was read with.
+func (m *mockPositionStore) see(p *domain.Position) {
+	if _, ok := m.written[p.ID]; !ok {
+		m.written[p.ID] = p.Status
+	}
+}
+
+func (m *mockPositionStore) record(events []domain.DealEvent) {
+	for i := range events {
+		events[i].ID = int64(len(m.events) + 1)
+		m.events = append(m.events, events[i])
+	}
+}
+
+// kinds is the event kinds the store holds, in the order they were written.
+func (m *mockPositionStore) kinds() []domain.DealEventKind {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.DealEventKind, len(m.events))
+	for i, e := range m.events {
+		out[i] = e.Kind
+	}
+	return out
+}
+
+func (m *mockPositionStore) CreatePositionWithDeal(_ context.Context, d *domain.Deal, p *domain.Position, created domain.DealEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p.UserID == "" {
 		p.UserID = "test-user-id"
 	}
+	d.ID, p.DealID = "deal-"+p.ID, "deal-"+p.ID
 	m.positions[p.ID] = p
+	m.written[p.ID] = p.Status
+	m.record([]domain.DealEvent{created})
 	return nil
 }
 
@@ -57,6 +91,7 @@ func (m *mockPositionStore) GetPosition(_ context.Context, userID, id string) (*
 	if p.UserID != "" && p.UserID != userID {
 		return nil, nil
 	}
+	m.see(p)
 	return p, nil
 }
 
@@ -83,19 +118,32 @@ func (m *mockPositionStore) ListPositions(_ context.Context, f domain.PositionFi
 				continue
 			}
 		}
+		m.see(p)
 		out = append(out, *p)
 	}
 	return out, nil
 }
 
-func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position) error {
+func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position, events ...domain.DealEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if before, ok := m.written[p.ID]; ok && before != p.Status && len(events) == 0 {
+		noteUntraced(fmt.Sprintf("%s: %s -> %s", p.ID, before, p.Status))
+	}
+	m.written[p.ID] = p.Status
 	m.positions[p.ID] = p
+	m.record(events)
 	return nil
 }
 
-func (m *mockPositionStore) DeletePosition(_ context.Context, userID, id string) error {
+func (m *mockPositionStore) AppendDealEvents(_ context.Context, events ...domain.DealEvent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.record(events)
+	return nil
+}
+
+func (m *mockPositionStore) DeletePosition(_ context.Context, userID, id string, events ...domain.DealEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.positions[id]
@@ -103,6 +151,7 @@ func (m *mockPositionStore) DeletePosition(_ context.Context, userID, id string)
 		return nil
 	}
 	delete(m.positions, id)
+	m.record(events)
 	return nil
 }
 

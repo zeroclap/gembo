@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/dealevent"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
@@ -277,13 +278,27 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 
 	// Keep the opportunity this position is opened on, read last so that what is
 	// held against the operator's bounds is as fresh as it can be.
-	p.Snapshot, refused = h.offerSnapshot(r.Context(), p, req.Offer, bounds)
+	record, refused := h.offerSnapshot(r.Context(), p, req.Offer, bounds)
 	if refused != nil {
 		refused.write(w)
 		return
 	}
+	if p.Snapshot, err = json.Marshal(record); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", "encode the offer: "+err.Error())
+		return
+	}
 
-	if err := h.positionStore.CreatePosition(r.Context(), p); err != nil {
+	// The deal is made with the position: what was accepted, and by whom.
+	actor := operatorActor(r, au)
+	deal, err := newDeal(p, record, bounds, actor)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	created := dealevent.New(p, domain.EventCreated, actor,
+		domain.CreatedEvent{OfferVersion: record.Version, Absent: record.Absent})
+
+	if err := h.positionStore.CreatePositionWithDeal(r.Context(), deal, p, created); err != nil {
 		writeErr(w, http.StatusInternalServerError, "create_failed", err.Error())
 		return
 	}
@@ -302,7 +317,7 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 	// anything: what was stored is either asked for or taken back.
 	ctx := context.WithoutCancel(r.Context())
 	if err := h.askPositionManager(ctx, rediskey.UserPositionPending(au.ID), []byte(p.ID)); err != nil {
-		writePositionManagerUnavailable(w, h.withdrawOpen(ctx, p, err))
+		writePositionManagerUnavailable(w, h.withdrawOpen(ctx, p, actor, err))
 		return
 	}
 
@@ -349,12 +364,14 @@ func (h *Handler) checkMaxImpact(w http.ResponseWriter, r *http.Request, req cre
 // returns what to tell the caller. It is removed only when the request certainly
 // reached nobody: removing one that position-manager has would leave its orders
 // without a position.
-func (h *Handler) withdrawOpen(ctx context.Context, p *domain.Position, cause error) string {
+func (h *Handler) withdrawOpen(ctx context.Context, p *domain.Position, actor domain.Actor, cause error) string {
 	var lost notDelivered
 	if !errors.As(cause, &lost) {
 		return fmt.Sprintf("%v; whether it arrived is unknown, so position %s is kept and may still be opened", cause, p.ID)
 	}
-	if err := h.positionStore.DeletePosition(ctx, p.UserID, p.ID); err != nil {
+	cancelled := dealevent.New(p, domain.EventCancelled, actor,
+		domain.CancelledEvent{Reason: domain.CancelledNotDelivered})
+	if err := h.positionStore.DeletePosition(ctx, p.UserID, p.ID, cancelled); err != nil {
 		slog.Error("remove a position that was not asked for", "position_id", p.ID, "error", err)
 		return fmt.Sprintf("%v; position %s could not be removed and is still pending", cause, p.ID)
 	}
@@ -465,15 +482,21 @@ func (h *Handler) handleClosePosition(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
 	before := p.Status
 	p.Status = domain.PositionStatusClosing
-	if err := h.positionStore.UpdatePosition(ctx, p); err != nil {
+	actor := operatorActor(r, au)
+	requested := dealevent.New(p, domain.EventCloseRequested, actor,
+		domain.CloseRequestedEvent{Reason: domain.CloseReasonNormal})
+	if err := h.positionStore.UpdatePosition(ctx, p, requested); err != nil {
 		writeErr(w, http.StatusInternalServerError, "update_failed", err.Error())
 		return
 	}
 
 	if err := h.askPositionManager(ctx, rediskey.UserPositionClosing(au.ID), []byte(p.ID)); err != nil {
-		writePositionManagerUnavailable(w, h.withdrawClose(ctx, au.ID, p.ID, before, err))
+		writePositionManagerUnavailable(w, h.withdrawClose(ctx, au.ID, p.ID, before, actor, err))
 		return
 	}
+
+	// Read after the close was asked for, so that nothing waits on it.
+	h.recordEvents(ctx, dealevent.New(p, domain.EventExitSnapshot, actor, h.exitSnapshot(ctx, p)))
 
 	writeOK(w, p)
 }
@@ -482,13 +505,15 @@ func (h *Handler) handleClosePosition(w http.ResponseWriter, r *http.Request) {
 // returns what to tell the caller. position-manager skips a close of a position
 // that is not closing, so this is safe even when whether the request arrived is
 // unknown.
-func (h *Handler) withdrawClose(ctx context.Context, userID, id string, before domain.PositionStatus, cause error) string {
+func (h *Handler) withdrawClose(ctx context.Context, userID, id string, before domain.PositionStatus,
+	actor domain.Actor, cause error) string {
 	// Read again: a position-manager that is starting up retries closing
 	// positions before it listens. One it has moved on is left alone.
 	p, err := h.positionStore.GetPosition(ctx, userID, id)
 	if err == nil && p != nil && p.Status == domain.PositionStatusClosing {
 		p.Status = before
-		err = h.positionStore.UpdatePosition(ctx, p)
+		err = h.positionStore.UpdatePosition(ctx, p, dealevent.New(p, domain.EventCloseNotSent, actor,
+			domain.ErrorEvent{Error: cause.Error()}))
 	}
 	if err != nil {
 		slog.Error("put back a position after a failed close request", "position_id", id, "error", err)
@@ -534,7 +559,8 @@ func (h *Handler) handleDeletePosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.positionStore.DeletePosition(r.Context(), au.ID, id); err != nil {
+	cancelled := dealevent.New(p, domain.EventCancelled, operatorActor(r, au), domain.CancelledEvent{})
+	if err := h.positionStore.DeletePosition(r.Context(), au.ID, id, cancelled); err != nil {
 		writeErr(w, http.StatusInternalServerError, "delete_failed", err.Error())
 		return
 	}
@@ -714,11 +740,13 @@ func (h *Handler) handleAdjustPositionSize(w http.ResponseWriter, r *http.Reques
 	}
 
 	// position-manager, the one process that sends orders, makes the change.
+	requested := dealevent.New(p, domain.EventSizeRequested, operatorActor(r, au),
+		domain.SizeEvent{Action: req.Action, BaseQty: deltaBaseQty})
 	h.signalPositionManager(w, r, rediskey.UserPositionResize(au.ID), domain.PositionSizeSignal{
 		PositionID:   p.ID,
 		Action:       req.Action,
 		DeltaBaseQty: deltaBaseQty,
-	}, p)
+	}, p, requested)
 }
 
 // writeOrderSizeRejected answers a size that a venue would not take, and says
@@ -839,9 +867,11 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	requested := dealevent.New(p, domain.EventMarginRequest, operatorActor(r, au),
+		domain.MarginEvent{Leg: req.Leg, Amount: amount})
 	h.signalPositionManager(w, r, rediskey.UserPositionMargin(au.ID), domain.PositionMarginSignal{
 		PositionID: p.ID,
 		Leg:        req.Leg,
 		Amount:     amount,
-	}, p)
+	}, p, requested)
 }

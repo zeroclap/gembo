@@ -307,7 +307,7 @@ func (t *Trader) recoverOpeningPosition(ctx context.Context, p *domain.Position)
 			if err != nil {
 				// The position is still completed below, with what the venues
 				// hold, so that it can be closed.
-				t.recordRefusal(ctx, p, "normalizing the unequal short leg", err,
+				t.recordRefusal(ctx, p, "normalizing the unequal short leg", err, nil,
 					orderIntent(p, "short", "close", shortPos.Contracts),
 					orderIntent(p, "short", "open", reopen.contracts))
 			} else {
@@ -393,7 +393,9 @@ func (t *Trader) completeStuckOpening(
 	p.ShortMarginMode = shortPos.MarginMode
 	p.ShortNotional = shortPos.Notional
 
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	opened := t.event(ctx, p, domain.EventOpened,
+		domain.OpenedEvent{Status: p.Status, StepsCompleted: p.StepsCompleted})
+	if err := t.store.UpdatePosition(ctx, p, opened); err != nil {
 		logger.Error("reconcile: update position to open", "error", err)
 		return
 	}
@@ -417,7 +419,7 @@ func (t *Trader) allowRollback(ctx context.Context, p *domain.Position, leg stri
 		return true
 	}
 	t.recordRefusal(ctx, p, fmt.Sprintf("rollback of the lone %s leg (close it at the venue, or restart once it is allowed)", leg),
-		err, orderIntent(p, leg, "close", contracts))
+		err, nil, orderIntent(p, leg, "close", contracts))
 	return false
 }
 
@@ -432,7 +434,8 @@ func (t *Trader) rollbackLoneLeg(
 ) {
 	left, err := t.unwind(ctx, p, leg, exch, pos.Contracts, pos.EntryPrice)
 	if err == nil {
-		_ = t.failPosition(ctx, p, fmt.Errorf("reconcile opening: only %s leg filled, rolled back", leg))
+		_ = t.failPosition(ctx, p, fmt.Errorf("reconcile opening: only %s leg filled, rolled back", leg),
+			t.rollbackEvent(ctx, p, leg, domain.RollbackClosed, nil))
 		return
 	}
 	t.logger.Error("reconcile: rollback order failed", "position_id", p.ID, "exchange", exch.ID(), "error", err)
@@ -440,7 +443,8 @@ func (t *Trader) rollbackLoneLeg(
 	emptyOut(p, "long")
 	emptyOut(p, "short")
 	_ = t.keepHeld(ctx, p, []legFill{heldFill(p, leg, left, pos.EntryPrice, decimal.Zero)},
-		fmt.Errorf("reconcile opening: only %s leg filled: %w", leg, err))
+		fmt.Errorf("reconcile opening: only %s leg filled: %w", leg, err),
+		t.rollbackEvent(ctx, p, leg, domain.RollbackHeld, err))
 }
 
 // shortReopenToBase sells the short leg again at the long leg's size. The order
@@ -459,8 +463,10 @@ func (t *Trader) shortReopenToBase(
 	if contracts.LessThanOrEqual(decimal.Zero) {
 		return
 	}
-	if _, err := t.sendRecorded(ctx, exch, orderIntent(p, "short", "open", contracts), false); err != nil {
+	rec := orderIntent(p, "short", "open", contracts)
+	if _, err := t.sendRecorded(ctx, exch, &rec, false); err != nil {
 		logger.Warn("reconcile: normalize reopen short failed", "exchange", exch.ID(), "error", err)
+		t.appendEvents(ctx, t.unknownOrders(ctx, p, sentOrder{&rec, err})...)
 	}
 }
 

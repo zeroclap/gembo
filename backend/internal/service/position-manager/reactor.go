@@ -139,7 +139,7 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 		// unless both legs' feeds are current (feed_gate.go). Events read by
 		// reconciliation come from the venue itself and are not held.
 		if action != reactorActionNone && event.Source != domain.PositionEventSourceReconcile &&
-			!t.feeds.ready(ctx, p, actionPath(action)) {
+			!t.feedReady(ctx, p, actionPath(action)) {
 			continue
 		}
 
@@ -310,26 +310,35 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 	}
 	remainLeg := otherLeg(closedLeg)
 	remainQty := legContracts(p, remainLeg)
+	// Recorded with whatever ends this, so that the close adds no write before
+	// its order. Its time is when it was decided.
+	requested := t.event(ctx, p, domain.EventCloseRequested, domain.CloseRequestedEvent{
+		Reason: domain.CloseReasonAutoClose,
+		Exit: &domain.ExitSnapshot{
+			TakenAt: time.Now().UTC(), Source: domain.ExitInHand,
+			Trigger: &domain.ExitTrigger{Rule: domain.TriggerLegGone},
+		},
+	})
 
 	if remainQty.IsZero() {
 		// Both legs are already closed — just update status.
-		t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger)
+		t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger, requested)
 		return
 	}
 
 	// Refused, the position stays open: the other leg is still at the venue.
 	if err := t.guard.AllowReduce(ctx); err != nil {
-		t.recordRefusal(ctx, p, fmt.Sprintf("auto-close of the %s leg", remainLeg), err,
+		t.recordRefusal(ctx, p, fmt.Sprintf("auto-close of the %s leg", remainLeg), err, nil,
 			orderIntent(p, remainLeg, "close", remainQty))
 		return
 	}
 	// From here the position is closed only if the remaining leg is. Otherwise it
 	// stays, holding that leg alone, for an operator to close.
-	keep := func(cause error) {
+	keep := func(cause error, events ...domain.DealEvent) {
 		emptyOut(p, closedLeg)
 		cause = fmt.Errorf("auto-close of the %s leg, after the %s leg was closed at the venue: %w", remainLeg, closedLeg, cause)
 		logger.Error("reactor: auto-close failed", "error", cause)
-		_ = t.keepOpen(ctx, p, cause)
+		_ = t.keepOpen(ctx, p, cause, append([]domain.DealEvent{requested}, events...)...)
 	}
 	exch, err := t.tradingExchangeForLeg(ctx, p, remainLeg)
 	if err != nil {
@@ -364,11 +373,11 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 		// closed on it: it keeps the remaining leg, and the closed leg is off it, so
 		// that the reactor does not close again. The next start asks the venue
 		// (issue #67).
-		keep(l.err)
+		keep(l.err, t.unknownOrders(ctx, p, sentOrder{&l.record, l.err})...)
 		return
 	}
 
-	t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger)
+	t.closePosition(ctx, p, domain.CloseReasonAutoClose, logger, requested)
 }
 
 // rebalanceOtherLeg reduces the other leg to match a partial close on one leg.
@@ -418,7 +427,8 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 			p.ShortFilledQty, p.ShortFilledBaseQty = remainingContracts, base
 		}
 		p.Status = domain.PositionStatusPartiallyOpen
-		t.persistAndPublish(ctx, p)
+		t.persistAndPublish(ctx, p, t.event(ctx, p, domain.EventRebalanced,
+			domain.RebalancedEvent{Leg: otherLeg(changedLeg)}))
 		return
 	}
 
@@ -453,7 +463,7 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 	// Refused, the recorded quantities stay as they are.
 	if err := t.guard.AllowReduce(ctx); err != nil {
 		reduced := otherLeg(changedLeg)
-		t.recordRefusal(ctx, p, fmt.Sprintf("rebalance of the %s leg by %s contracts", reduced, otherDeltaContracts), err,
+		t.recordRefusal(ctx, p, fmt.Sprintf("rebalance of the %s leg by %s contracts", reduced, otherDeltaContracts), err, nil,
 			orderIntent(p, reduced, "close", otherDeltaContracts))
 		return
 	}
@@ -468,14 +478,14 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 
 	rec := orderIntent(p, otherLeg(changedLeg), "close", otherDeltaContracts)
 	rec.RequestedBaseQty = baseDelta
-	order, err := t.sendRecorded(ctx, exch, rec, true)
+	order, err := t.sendRecorded(ctx, exch, &rec, true)
 	if err != nil {
 		// The order may exist and the venue could not be asked: the recorded
 		// quantities stay as they are, and the next position event looks again.
 		if isUnknown(err) {
 			logger.Error("reactor: rebalance order result unknown", "error", err)
 			p.ErrorMessage = fmt.Sprintf("rebalance of the %s leg: %v", otherLeg(changedLeg), err)
-			t.persistAndPublish(ctx, p)
+			t.persistAndPublish(ctx, p, t.unknownOrders(ctx, p, sentOrder{&rec, err})...)
 			return
 		}
 		// If the position is already closed on this exchange, the reduce-only
@@ -523,7 +533,10 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 
 	p.Status = domain.PositionStatusPartiallyOpen
 	clearGuardNote(p)
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	rebalanced := t.event(ctx, p, domain.EventRebalanced, domain.RebalancedEvent{
+		Leg: otherLeg(changedLeg), BaseQty: baseDelta, Contracts: otherDeltaContracts,
+	})
+	if err := t.store.UpdatePosition(ctx, p, rebalanced); err != nil {
 		logger.Error("reactor: update position after rebalance", "error", err)
 		return
 	}
@@ -538,8 +551,10 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
 }
 
-// closePosition marks a position as closed with the given reason and persists it.
-func (t *Trader) closePosition(ctx context.Context, p *domain.Position, reason domain.CloseReason, logger *slog.Logger) {
+// closePosition marks a position as closed with the given reason and persists
+// it, recording events before the close itself.
+func (t *Trader) closePosition(ctx context.Context, p *domain.Position, reason domain.CloseReason, logger *slog.Logger,
+	events ...domain.DealEvent) {
 	now := time.Now().UTC()
 	p.Status = domain.PositionStatusClosed
 	p.ClosedAt = &now
@@ -555,7 +570,7 @@ func (t *Trader) closePosition(ctx context.Context, p *domain.Position, reason d
 		p.TotalFundingPnL = fundingPnL
 	}
 
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	if err := t.store.UpdatePosition(ctx, p, append(events, t.closedEvent(ctx, p))...); err != nil {
 		logger.Error("reactor: update position to closed", "error", err)
 		return
 	}

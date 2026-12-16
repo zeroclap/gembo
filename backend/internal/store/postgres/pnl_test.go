@@ -54,7 +54,7 @@ func TestFillsAndPnL(t *testing.T) {
 		ShortExchangeID: "okx", ShortCredentialID: credential("okx"),
 		Snapshot: json.RawMessage(`{}`),
 	}
-	must(ps.CreatePosition(ctx, p))
+	must(createPosition(ctx, ps, p))
 
 	needing := func() []domain.PositionRef {
 		t.Helper()

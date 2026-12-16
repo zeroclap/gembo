@@ -49,6 +49,8 @@ const (
 	// OfferLookupFailed is stored when the opportunity could not be read at create:
 	// the store failed, or what it held could not be used.
 	OfferLookupFailed OfferAbsence = "lookup_failed"
+	// OfferLegacyEmpty is the backfill of a position that stored `{}`.
+	OfferLegacyEmpty OfferAbsence = "legacy_empty"
 )
 
 // Offer is one opportunity as somebody read it, or why there is none.

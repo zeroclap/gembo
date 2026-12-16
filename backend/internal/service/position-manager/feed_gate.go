@@ -104,46 +104,62 @@ func (g *feedGate) recent(event *domain.ExchangePositionEvent) bool {
 	return false
 }
 
-// ready reports whether every leg of p has a feed that is current, and warns,
-// for each credential whose feed is not, that the automatic order named by path
-// is held. A nil gate holds everything.
-func (g *feedGate) ready(ctx context.Context, p *domain.Position, path orderguard.Path) bool {
-	if g == nil {
-		return false
-	}
-	ready := true
-	for _, leg := range []struct{ exchangeID, credentialID string }{
-		{p.LongExchangeID, p.LongCredentialID},
-		{p.ShortExchangeID, p.ShortCredentialID},
-	} {
-		if reason, attrs := g.stale(ctx, p.UserID, leg.credentialID); reason != "" {
-			g.warn(leg.exchangeID, leg.credentialID, reason, append(attrs, "held", string(path))...)
-			ready = false
-		}
-	}
-	return ready
+// staleLeg is a leg whose feed is not current. ageMs is how old the feed's
+// positions are, null when nothing says.
+type staleLeg struct {
+	exchangeID, credentialID string
+	ageMs                    *int64
 }
 
-// stale says why a credential's feed is not current, and "" when it is.
-func (g *feedGate) stale(ctx context.Context, userID, credentialID string) (string, []any) {
+// ready reports whether every leg of p has a feed that is current.
+func (g *feedGate) ready(ctx context.Context, p *domain.Position, path orderguard.Path) bool {
+	return len(g.check(ctx, p, path)) == 0
+}
+
+// check returns the legs of p whose feed is not current, and warns for each
+// credential whose feed is not that the automatic order named by path is held.
+// A nil gate holds everything.
+func (g *feedGate) check(ctx context.Context, p *domain.Position, path orderguard.Path) []staleLeg {
+	legs := []staleLeg{
+		{exchangeID: p.LongExchangeID, credentialID: p.LongCredentialID},
+		{exchangeID: p.ShortExchangeID, credentialID: p.ShortCredentialID},
+	}
+	if g == nil {
+		return legs
+	}
+	var stale []staleLeg
+	for _, leg := range legs {
+		if reason, attrs, age := g.stale(ctx, p.UserID, leg.credentialID); reason != "" {
+			g.warn(leg.exchangeID, leg.credentialID, reason, append(attrs, "held", string(path))...)
+			leg.ageMs = age
+			stale = append(stale, leg)
+		}
+	}
+	return stale
+}
+
+// stale says why a credential's feed is not current, and "" when it is, with
+// how old its positions are when they are too old.
+func (g *feedGate) stale(ctx context.Context, userID, credentialID string) (string, []any, *int64) {
 	if credentialID == "" {
-		return "the position names no credential, so no feed can be checked", nil
+		return "the position names no credential, so no feed can be checked", nil, nil
 	}
 	h, ok, err := g.source.Heartbeat(ctx, userID, credentialID)
 	switch {
 	case err != nil:
-		return "the feed's heartbeat could not be read", []any{"error", err}
+		return "the feed's heartbeat could not be read", []any{"error", err}, nil
 	case !ok:
-		return "nothing is reporting the feed", nil
+		return "nothing is reporting the feed", nil, nil
 	}
 	age, read := h.Age(g.now())
 	switch {
 	case !read:
-		return "the feed has read no positions yet", nil
+		return "the feed has read no positions yet", nil, nil
 	case age > g.maxAge:
-		return "the feed's positions are older than " + g.maxAge.String(), []any{"feed_age", age.Round(time.Second)}
+		ms := age.Milliseconds()
+		return "the feed's positions are older than " + g.maxAge.String(), []any{"feed_age", age.Round(time.Second)}, &ms
 	}
-	return "", nil
+	return "", nil, nil
 }
 
 // warn says that an automatic order is held. It names the venue and the

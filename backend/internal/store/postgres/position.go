@@ -14,7 +14,7 @@ import (
 // positionColumns is the shared SELECT column list for positions.
 // Every Get/List query must use this exact list and scan order.
 const positionColumns = `
-	id, user_id, symbol, status, size_type, requested_size,
+	id, user_id, COALESCE(deal_id::text, ''), symbol, status, size_type, requested_size,
 	COALESCE(requested_base_qty, 0),
 	COALESCE(arbitrage_type, 'funding'),
 	COALESCE(entry_spread_pct, 0), COALESCE(target_spread_pct, 0),
@@ -53,7 +53,7 @@ func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, er
 	var p domain.Position
 	var snapshot []byte
 	err := scanner.Scan(
-		&p.ID, &p.UserID, &p.Symbol, &p.Status, &p.SizeType, &p.RequestedSize,
+		&p.ID, &p.UserID, &p.DealID, &p.Symbol, &p.Status, &p.SizeType, &p.RequestedSize,
 		&p.RequestedBaseQty,
 		&p.ArbitrageType,
 		&p.EntrySpreadPct, &p.TargetSpreadPct,
@@ -92,9 +92,9 @@ func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, er
 	return &p, nil
 }
 
-// CreatePosition inserts a new position and populates p.ID and p.CreatedAt.
-func (s *Store) CreatePosition(ctx context.Context, p *domain.Position) error {
-	row := s.pool.QueryRow(ctx, `
+// insertPosition inserts a position of a deal and populates p.ID and its times.
+func insertPosition(ctx context.Context, q pgx.Tx, p *domain.Position) error {
+	row := q.QueryRow(ctx, `
 		INSERT INTO positions (
 			user_id, symbol, status, size_type, requested_size, requested_base_qty,
 			arbitrage_type, entry_spread_pct, target_spread_pct,
@@ -103,8 +103,8 @@ func (s *Store) CreatePosition(ctx context.Context, p *domain.Position) error {
 			leverage, margin_capital, steps_total,
 			long_exchange_id, long_credential_id, short_exchange_id, short_credential_id,
 			long_contract_size, short_contract_size,
-			snapshot
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+			snapshot, deal_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 		RETURNING id, created_at, updated_at`,
 		p.UserID, p.Symbol, p.Status, p.SizeType, p.RequestedSize, decimalToNullable(p.RequestedBaseQty),
 		p.ArbitrageType, decimalToNullable(p.EntrySpreadPct),
@@ -115,7 +115,7 @@ func (s *Store) CreatePosition(ctx context.Context, p *domain.Position) error {
 		p.Leverage, decimalToNullable(p.MarginCapital), p.StepsTotal,
 		p.LongExchangeID, p.LongCredentialID, p.ShortExchangeID, p.ShortCredentialID,
 		decimalToNullable(p.LongContractSize), decimalToNullable(p.ShortContractSize),
-		p.Snapshot,
+		p.Snapshot, p.DealID,
 	)
 	if err := row.Scan(&p.ID, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return fmt.Errorf("postgres create position: %w", err)
@@ -184,9 +184,9 @@ func (s *Store) ListPositions(ctx context.Context, f domain.PositionFilter) ([]d
 	return positions, nil
 }
 
-// UpdatePosition updates a position's mutable fields.
-func (s *Store) UpdatePosition(ctx context.Context, p *domain.Position) error {
-	_, err := s.pool.Exec(ctx, `
+// updatePositionSQL writes a position's mutable fields; updatePositionArgs are
+// its parameters, $1 to $51.
+const updatePositionSQL = `
 		UPDATE positions SET
 			status = $3,
 			requested_base_qty = $4,
@@ -213,7 +213,29 @@ func (s *Store) UpdatePosition(ctx context.Context, p *domain.Position) error {
 			long_adl_quantile = $48, short_adl_quantile = $49,
 			long_exit_impact_pct = $50, short_exit_impact_pct = $51,
 			updated_at = NOW()
-		WHERE id = $1 AND user_id = $2`,
+		WHERE id = $1 AND user_id = $2`
+
+// updateWithEventsSQL is updatePositionSQL with the state of the deal and the
+// events of the change in the same statement, so that they are written together
+// or not at all, in one round trip. $52 is the deal's state, $53 the events.
+// The column a deal takes its end reason from is $42, the close reason, and its
+// end time $45, the closing time.
+const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, deal_id, user_id
+), d AS (
+	UPDATE deals SET
+		state = $52,
+		ended_at = CASE WHEN $52 IN ('closed', 'failed') THEN COALESCE(ended_at, $45, NOW()) END,
+		end_reason = CASE WHEN $52 = 'closed' THEN $42 END
+	WHERE id = (SELECT deal_id FROM u)
+)
+INSERT INTO deal_events (deal_id, user_id, position_id, at, kind, actor, v, payload)
+SELECT u.deal_id, u.user_id, u.id, ` + eventFields + `
+FROM u CROSS JOIN LATERAL jsonb_array_elements($53::jsonb) WITH ORDINALITY AS a(e, n)
+WHERE u.deal_id IS NOT NULL
+ORDER BY a.n`
+
+func updatePositionArgs(p *domain.Position) []any {
+	return []any{
 		p.ID, p.UserID,
 		p.Status,
 		decimalToNullable(p.RequestedBaseQty),
@@ -241,21 +263,46 @@ func (s *Store) UpdatePosition(ctx context.Context, p *domain.Position) error {
 		p.StepsCompleted, nullableString(string(p.StopReason)),
 		nullableInt(p.LongAdlQuantile), nullableInt(p.ShortAdlQuantile),
 		p.LongExitImpactPct, p.ShortExitImpactPct,
-	)
-	if err != nil {
+	}
+}
+
+// UpdatePosition updates a position's mutable fields, and records events of its
+// deal in the same statement. Without events the statement is the update alone.
+func (s *Store) UpdatePosition(ctx context.Context, p *domain.Position, events ...domain.DealEvent) error {
+	sql, args := updatePositionSQL, updatePositionArgs(p)
+	if len(events) > 0 {
+		encoded, err := encodeEvents(events)
+		if err != nil {
+			return fmt.Errorf("postgres update position: %w", err)
+		}
+		sql, args = updateWithEventsSQL, append(args, string(domain.DealStateOf(p.Status)), encoded)
+	}
+	if _, err := s.pool.Exec(ctx, sql, args...); err != nil {
 		return fmt.Errorf("postgres update position: %w", err)
 	}
 	return nil
 }
 
 // DeletePosition removes a position and its related orders and funding payments.
-func (s *Store) DeletePosition(ctx context.Context, userID, id string) error {
+// Its deal is cancelled in the same transaction, with the events given, and
+// stays: deal_events.position_id goes NULL.
+func (s *Store) DeletePosition(ctx context.Context, userID, id string, events ...domain.DealEvent) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("postgres delete position begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
+	if _, err := tx.Exec(ctx, `
+		UPDATE deals SET state = 'cancelled', ended_at = NOW(), end_reason = 'cancelled'
+		WHERE id = (SELECT deal_id FROM positions WHERE user_id = $1 AND id = $2)`, userID, id); err != nil {
+		return fmt.Errorf("postgres delete position cancel deal: %w", err)
+	}
+	if len(events) > 0 {
+		if err := appendDealEvents(ctx, tx, events); err != nil {
+			return fmt.Errorf("postgres delete position: %w", err)
+		}
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM funding_payments WHERE user_id = $1 AND position_id = $2`, userID, id); err != nil {
 		return fmt.Errorf("postgres delete position funding payments: %w", err)
 	}

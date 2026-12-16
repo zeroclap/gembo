@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS deal_events;
+ALTER TABLE positions DROP COLUMN IF EXISTS deal_id;
+DROP TABLE IF EXISTS deals;

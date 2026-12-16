@@ -75,6 +75,13 @@ func eventOn(exchangeID, contracts string) *domain.ExchangePositionEvent {
 	}
 }
 
+// traced is the events a path leaves: when what it does goes through, and when
+// the guard refuses it (mode off, dry_run, the kill switch, its switch). A stale
+// feed holds a streamFed path with one feed_held for each leg.
+type traced struct{ sent, refused []domain.DealEventKind }
+
+func kinds(k ...domain.DealEventKind) []domain.DealEventKind { return k }
+
 // orderPath is one way an order or a margin call comes to be sent.
 type orderPath struct {
 	name string
@@ -95,6 +102,8 @@ type orderPath struct {
 	records bool
 	// silent is that a refusal leaves nothing on the position.
 	silent bool
+	// traced is the events the path leaves on the deal, in order (issue #210).
+	traced traced
 	setup  func(v venues) *domain.Position
 	run    func(t *testing.T, tr *Trader, p *domain.Position)
 }
@@ -110,6 +119,7 @@ func resize(action string) func(*testing.T, *Trader, *domain.Position) {
 var orderPaths = []orderPath{
 	{
 		name: "open", increases: true, records: true, depthChecked: true,
+		traced: traced{sent: kinds(domain.EventOpening, domain.EventStep, domain.EventOpened), refused: kinds(domain.EventOpening, domain.EventNotSent, domain.EventFailed)},
 		setup: func(venues) *domain.Position {
 			return pendingPosition("open", domain.SizeTypeQuantity, "0.01", "", 0)
 		},
@@ -119,6 +129,7 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "stepped open", increases: true, records: true, depthChecked: true,
+		traced: traced{sent: kinds(domain.EventOpening, domain.EventStep, domain.EventStep, domain.EventOpened), refused: kinds(domain.EventOpening, domain.EventNotSent, domain.EventFailed)},
 		setup: func(venues) *domain.Position {
 			return pendingPosition("stepped", domain.SizeTypeQuantity, "0.02", "0.01", 2)
 		},
@@ -128,14 +139,16 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "close", records: true,
-		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusClosing) },
+		traced: traced{sent: kinds(domain.EventClosed), refused: kinds(domain.EventNotSent, domain.EventCloseNotSent)},
+		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusClosing) },
 		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
 			_ = tr.executeClose(context.Background(), p.UserID, p.ID)
 		},
 	},
 	{
 		name: "rollback of a half-filled open", silent: true,
-		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpening) },
+		traced: traced{sent: kinds(domain.EventRollback), refused: kinds(domain.EventRollback)},
+		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpening) },
 		run: func(t *testing.T, tr *Trader, p *domain.Position) {
 			ctx := operatorCtx()
 			long, err := tr.tradingExchangeForLeg(ctx, p, "long")
@@ -150,28 +163,34 @@ var orderPaths = []orderPath{
 			filled.Status, filled.FilledQty, filled.AveragePrice = "closed", dec("0.1"), dec("50000")
 			none := orderIntent(p, "short", "open", dec("0.1"))
 			none.Status = "failed"
-			_, _ = tr.attemptRollback(ctx, p, &openLeg{exch: long, order: &filled}, &openLeg{exch: short, order: &none})
+			// The events go to the write that ends the open, which is not part
+			// of this path.
+			_, events, _ := tr.attemptRollback(ctx, p, &openLeg{exch: long, order: &filled}, &openLeg{exch: short, order: &none})
+			tr.appendEvents(ctx, events...)
 		},
 	},
 	{
 		name: "auto-close", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathAutoClose},
-		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent)},
+		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
 			_ = tr.handlePositionEvent(context.Background(), eventOn("bybit", "0"))
 		},
 	},
 	{
 		name: "rebalance", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathRebalance},
-		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		traced: traced{sent: kinds(domain.EventRebalanced), refused: kinds(domain.EventNotSent)},
+		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
 			_ = tr.handlePositionEvent(context.Background(), eventOn("bybit", "0.05"))
 		},
 	},
 	{
 		name: "spread monitor", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathSpreadMonitor},
-		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent)},
+		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
-			newSpreadMonitor(tr, tr.marketStore).triggerClose(context.Background(), p, domain.CloseReasonStopLoss)
+			newSpreadMonitor(tr, tr.marketStore).triggerClose(context.Background(), p, domain.CloseReasonStopLoss, domain.ExitSnapshot{})
 			// What the executor does with the signal; it skips a position that
 			// the monitor did not mark closing.
 			_ = tr.executeClose(context.Background(), p.UserID, p.ID)
@@ -179,6 +198,7 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "reconcile auto-close", records: true,
+		traced:   traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent)},
 		switches: []orderguard.Path{orderguard.PathReconcile, orderguard.PathAutoClose},
 		setup: func(v venues) *domain.Position {
 			v.bybit.fetchedPosition, v.okx.fetchedPosition = venueHolds("0"), venueHolds("0.1")
@@ -190,6 +210,7 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "reconcile rollback of a lone leg", records: true,
+		traced:   traced{sent: kinds(domain.EventRollback, domain.EventFailed), refused: kinds(domain.EventNotSent)},
 		switches: []orderguard.Path{orderguard.PathReconcile},
 		setup: func(v venues) *domain.Position {
 			v.bybit.fetchedPosition = venueHolds("0.1")
@@ -201,6 +222,7 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "reconcile of unequal legs", increases: true, records: true,
+		traced:   traced{sent: kinds(domain.EventOpened), refused: kinds(domain.EventNotSent, domain.EventOpened)},
 		switches: []orderguard.Path{orderguard.PathReconcile},
 		setup: func(v venues) *domain.Position {
 			v.bybit.fetchedPosition, v.okx.fetchedPosition = venueHolds("0.1"), venueHolds("0.07")
@@ -212,6 +234,7 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "reconcile of a stuck close", records: true,
+		traced:   traced{sent: kinds(domain.EventClosed), refused: kinds(domain.EventNotSent, domain.EventCloseNotSent)},
 		switches: []orderguard.Path{orderguard.PathReconcile},
 		setup:    func(venues) *domain.Position { return heldPosition(domain.PositionStatusClosing) },
 		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
@@ -220,17 +243,20 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "size increase", increases: true, records: true,
-		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
-		run:   resize(domain.SizeActionIncrease),
+		traced: traced{sent: kinds(domain.EventSizeChanged), refused: kinds(domain.EventNotSent, domain.EventSizeFailed)},
+		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		run:    resize(domain.SizeActionIncrease),
 	},
 	{
 		name: "size reduce", records: true,
-		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
-		run:   resize(domain.SizeActionReduce),
+		traced: traced{sent: kinds(domain.EventSizeChanged), refused: kinds(domain.EventNotSent, domain.EventSizeFailed)},
+		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		run:    resize(domain.SizeActionReduce),
 	},
 	{
-		name:  "margin transfer",
-		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		name:   "margin transfer",
+		traced: traced{sent: kinds(domain.EventMarginDone), refused: kinds(domain.EventNotSent, domain.EventMarginFailed)},
+		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
 			_ = tr.executeMargin(context.Background(), p.UserID, domain.PositionMarginSignal{
 				PositionID: p.ID, Leg: "long", Amount: dec("5"),
@@ -243,6 +269,7 @@ type outcome struct {
 	received []string
 	position domain.Position
 	dryRuns  int
+	events   []domain.DealEvent
 }
 
 // runPath runs one order path under the guard settings. tweaks change the trader
@@ -263,7 +290,7 @@ func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted 
 
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	out := outcome{received: v.received(), position: *ps.positions[p.ID]}
+	out := outcome{received: v.received(), position: *ps.positions[p.ID], events: slices.Clone(ps.events)}
 	for _, o := range ps.orders {
 		if o.Status == dryRunStatus {
 			out.dryRuns++
@@ -558,7 +585,7 @@ func TestARepeatedRefusalIsRecordedOnce(t *testing.T) {
 	monitor := newSpreadMonitor(tr, tr.marketStore)
 
 	for range 3 {
-		monitor.triggerClose(context.Background(), p, domain.CloseReasonStopLoss)
+		monitor.triggerClose(context.Background(), p, domain.CloseReasonStopLoss, domain.ExitSnapshot{})
 	}
 
 	if len(ps.orders) != 2 {

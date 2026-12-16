@@ -2,11 +2,12 @@ package positionmanager
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -101,7 +102,12 @@ func (m *SpreadMonitor) checkPositions(ctx context.Context) {
 		}
 		if p.MaxHoldDuration > 0 && p.OpenedAt != nil &&
 			m.now().After(p.OpenedAt.Add(time.Duration(p.MaxHoldDuration)*time.Second)) {
-			m.triggerClose(ctx, p, domain.CloseReasonTimeout,
+			exit := m.exitSnapshot(domain.ExitTrigger{
+				Rule:      domain.TriggerTimeout,
+				Observed:  decimal.NewFromInt(int64(m.now().Sub(*p.OpenedAt) / time.Second)),
+				Threshold: decimal.NewFromInt(p.MaxHoldDuration),
+			})
+			m.triggerClose(ctx, p, domain.CloseReasonTimeout, exit,
 				"opened_at", p.OpenedAt, "max_hold_duration", p.MaxHoldDuration)
 			continue
 		}
@@ -133,9 +139,25 @@ func (m *SpreadMonitor) evaluateSpreadPosition(ctx context.Context, p *domain.Po
 		return
 	}
 	if reason, met := p.SpreadCloseReason(exitSpread); met {
-		m.triggerClose(ctx, p, reason, "exit_spread", exitSpread,
+		trigger := domain.ExitTrigger{Rule: domain.TriggerTargetReached, Observed: exitSpread, Threshold: p.TargetSpreadPct}
+		if reason == domain.CloseReasonStopLoss {
+			trigger.Rule, trigger.Threshold = domain.TriggerStopLoss, p.StopLossSpreadPct
+		}
+		exit := m.exitSnapshot(trigger)
+		exit.ExitSpreadPct = decimal.NewNullDecimal(exitSpread)
+		exit.Quotes = map[string]domain.QuoteTimes{
+			p.LongExchangeID:  domain.QuoteTimesOf(*longTicker),
+			p.ShortExchangeID: domain.QuoteTimesOf(*shortTicker),
+		}
+		m.triggerClose(ctx, p, reason, exit, "exit_spread", exitSpread,
 			"target_spread", p.TargetSpreadPct, "stop_loss_spread", p.StopLossSpreadPct)
 	}
+}
+
+// exitSnapshot is what the monitor held when a rule fired. It reads nothing
+// more: a close waits on no snapshot.
+func (m *SpreadMonitor) exitSnapshot(trigger domain.ExitTrigger) domain.ExitSnapshot {
+	return domain.ExitSnapshot{TakenAt: m.now().UTC(), Source: domain.ExitInHand, Trigger: &trigger}
 }
 
 // warnDue reports whether a position may be warned about again, at most once per
@@ -169,9 +191,11 @@ func (m *SpreadMonitor) warnUnevaluated(p *domain.Position, cause error) {
 	m.logger.Warn("spread monitor: target and stop-loss not evaluated", append(attrs, "error", cause)...)
 }
 
-// triggerClose marks a position closing and signals the executor. why is logged
-// with a close that goes ahead.
-func (m *SpreadMonitor) triggerClose(ctx context.Context, p *domain.Position, reason domain.CloseReason, why ...any) {
+// triggerClose marks a position closing and signals the executor. exit is what
+// the market showed, recorded with the mark; why is logged with a close that
+// goes ahead.
+func (m *SpreadMonitor) triggerClose(ctx context.Context, p *domain.Position, reason domain.CloseReason,
+	exit domain.ExitSnapshot, why ...any) {
 	// The reactor and size changes write positions too. Wait out the event the
 	// reactor is handling, leave a position whose size is changing to a later
 	// check, and write to the position as it is now, not as it was listed.
@@ -196,7 +220,7 @@ func (m *SpreadMonitor) triggerClose(ctx context.Context, p *domain.Position, re
 	// position on the belief that both its legs are held (feed_gate.go). This is
 	// asked first, so that a hold writes nothing to the position; the next check
 	// asks again. Closing it by hand is not held.
-	if !t.feeds.ready(ctx, p, orderguard.PathSpreadMonitor) {
+	if !t.feedReady(ctx, p, orderguard.PathSpreadMonitor) {
 		return
 	}
 
@@ -204,14 +228,16 @@ func (m *SpreadMonitor) triggerClose(ctx context.Context, p *domain.Position, re
 	// open rather than bouncing it on every check.
 	ctx = orderguard.WithPath(ctx, orderguard.PathSpreadMonitor)
 	if err := t.guard.AllowReduce(ctx); err != nil {
-		t.recordRefusal(ctx, p, fmt.Sprintf("spread monitor close (%s)", reason), err, closeIntents(p)...)
+		t.recordRefusal(ctx, p, fmt.Sprintf("spread monitor close (%s)", reason), err, nil, closeIntents(p)...)
 		return
 	}
 
 	p.Status = domain.PositionStatusClosing
 	p.CloseReason = reason
 
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	requested := t.event(ctx, p, domain.EventCloseRequested,
+		domain.CloseRequestedEvent{Reason: reason, Exit: &exit})
+	if err := t.store.UpdatePosition(ctx, p, requested); err != nil {
 		m.logger.Error("spread monitor: update position to closing",
 			"position_id", p.ID, "error", err)
 		return
@@ -219,14 +245,6 @@ func (m *SpreadMonitor) triggerClose(ctx context.Context, p *domain.Position, re
 
 	// Signal the executor to close the position.
 	t.redis.Publish(ctx, rediskey.UserPositionClosing(p.UserID), p.ID)
-
-	// Also publish a snapshot of the close trigger for debugging.
-	payload, _ := json.Marshal(map[string]interface{}{
-		"position_id":  p.ID,
-		"close_reason": reason,
-		"symbol":       p.Symbol,
-	})
-	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), string(payload))
 
 	level := slog.LevelWarn
 	if reason == domain.CloseReasonTargetReached {

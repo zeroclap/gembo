@@ -119,14 +119,16 @@ func (t *Trader) refuseOpen(ctx context.Context, p *domain.Position, refusal err
 	if orderguard.IsDryRun(refusal) {
 		t.recordDryRun(ctx, openIntents(p, baseQtys...))
 	}
-	return t.failPosition(ctx, p, fmt.Errorf("open not sent: %w", refusal))
+	return t.failPosition(ctx, p, fmt.Errorf("open not sent: %w", refusal),
+		t.notSent(ctx, p, "open", domain.RuleOrderGuard, refusal))
 }
 
 // recordRefusal notes on a position that something was not sent, and in dry_run
 // records the orders that would have been. It does nothing, and returns false,
 // when the position already says so: an automatic path asks again on every
-// event.
-func (t *Trader) recordRefusal(ctx context.Context, p *domain.Position, what string, refusal error, wouldSend ...domain.ExchangeOrder) bool {
+// event. The write that notes it records a not_sent event, then events.
+func (t *Trader) recordRefusal(ctx context.Context, p *domain.Position, what string, refusal error,
+	events []domain.DealEvent, wouldSend ...domain.ExchangeOrder) bool {
 	note := what + domain.ChangeNotSentNote + refusal.Error()
 	if p.ErrorMessage == note {
 		return false
@@ -136,12 +138,13 @@ func (t *Trader) recordRefusal(ctx context.Context, p *domain.Position, what str
 	if orderguard.IsDryRun(refusal) {
 		t.recordDryRun(ctx, wouldSend)
 	}
-	t.persistAndPublish(ctx, p)
+	events = append([]domain.DealEvent{t.notSent(ctx, p, what, domain.RuleOrderGuard, refusal)}, events...)
+	t.persistAndPublish(ctx, p, events...)
 	return true
 }
 
-func (t *Trader) persistAndPublish(ctx context.Context, p *domain.Position) {
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+func (t *Trader) persistAndPublish(ctx context.Context, p *domain.Position, events ...domain.DealEvent) {
+	if err := t.store.UpdatePosition(ctx, p, events...); err != nil {
 		t.logger.Error("update position", "position_id", p.ID, "error", err)
 	}
 	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
@@ -170,8 +173,9 @@ func (t *Trader) refuseClose(ctx context.Context, p *domain.Position, refusal er
 	if p.CloseReason != domain.CloseReasonFailed {
 		p.CloseReason = ""
 	}
-	if !t.recordRefusal(ctx, p, "close", refusal, closeIntents(p)...) {
-		t.persistAndPublish(ctx, p)
+	notSent := t.event(ctx, p, domain.EventCloseNotSent, domain.ErrorEvent{Error: refusal.Error()})
+	if !t.recordRefusal(ctx, p, "close", refusal, []domain.DealEvent{notSent}, closeIntents(p)...) {
+		t.persistAndPublish(ctx, p, notSent)
 	}
 	return fmt.Errorf("close not sent: %w", refusal)
 }

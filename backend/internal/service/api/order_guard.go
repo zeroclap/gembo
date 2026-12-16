@@ -58,8 +58,10 @@ func writePositionManagerUnavailable(w http.ResponseWriter, message string) {
 
 // signalPositionManager asks for a change and answers 202 with the position,
 // which is unchanged until position-manager has acted: the result, or the
-// refusal, is then on the position and its orders.
-func (h *Handler) signalPositionManager(w http.ResponseWriter, r *http.Request, channel string, signal any, p *domain.Position) {
+// refusal, is then on the position and its orders. requested is recorded on the
+// deal once the request is passed on; it carries the time it was made.
+func (h *Handler) signalPositionManager(w http.ResponseWriter, r *http.Request, channel string, signal any,
+	p *domain.Position, requested domain.DealEvent) {
 	payload, err := json.Marshal(signal)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
@@ -69,6 +71,7 @@ func (h *Handler) signalPositionManager(w http.ResponseWriter, r *http.Request, 
 		writePositionManagerUnavailable(w, err.Error())
 		return
 	}
+	h.recordEvents(r.Context(), requested)
 	writeAccepted(w, p)
 }
 

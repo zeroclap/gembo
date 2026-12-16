@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -50,6 +51,28 @@ func (e *APIError) Error() string {
 		b.WriteString(describeItem(d))
 	}
 	return b.String()
+}
+
+// userAgent names this program and its build to the API, which keeps it, cut
+// short, on the events of a deal.
+var userAgent = "gembo/" + buildVersion()
+
+// buildVersion is the version of this build: the module's, when it was built as
+// a dependency or from a tag, else the revision it was built from.
+func buildVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "dev"
+	}
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return v
+	}
+	for _, s := range info.Settings {
+		if s.Key == "vcs.revision" && len(s.Value) >= 12 {
+			return s.Value[:12]
+		}
+	}
+	return "dev"
 }
 
 // apiClient is a thin client of the REST API. It holds no state but the token,
@@ -145,6 +168,7 @@ func (c *apiClient) callAt(ctx context.Context, method, path string, query url.V
 		return nil, none, fmt.Errorf("build %s %s request: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", userAgent)
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

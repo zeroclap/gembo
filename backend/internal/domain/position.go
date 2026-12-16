@@ -77,8 +77,10 @@ const (
 // a long leg on one exchange and a short leg on another. Supports both funding
 // rate arbitrage and cross-exchange spread arbitrage.
 type Position struct {
-	ID            string          `json:"id"`
-	UserID        string          `json:"user_id"`
+	ID     string `json:"id"`
+	UserID string `json:"user_id"`
+	// DealID is the deal of the position (issue #210).
+	DealID        string          `json:"deal_id,omitempty"`
 	Symbol        string          `json:"symbol"`
 	Status        PositionStatus  `json:"status"`
 	SizeType      SizeType        `json:"size_type"`
