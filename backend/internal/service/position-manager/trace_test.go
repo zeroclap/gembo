@@ -12,6 +12,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/internal/store"
 )
 
 // These tests are for issue #210: what each path leaves on the deal.
@@ -240,5 +241,55 @@ func TestAStoppedStepIsRecorded(t *testing.T) {
 	}
 	if notSent.Rule != domain.RulePriceExceeded || notSent.What != "step 1" || notSent.Detail == "" {
 		t.Errorf("not sent %+v", notSent)
+	}
+}
+
+// failingWrites keeps the events of each write that leaves a position failed.
+type failingWrites struct {
+	store.PositionStore
+	writes *[][]domain.DealEventKind
+}
+
+func (s failingWrites) UpdatePosition(ctx context.Context, p *domain.Position, events ...domain.DealEvent) error {
+	if p.Status == domain.PositionStatusFailed {
+		*s.writes = append(*s.writes, eventKinds(events))
+	}
+	return s.PositionStore.UpdatePosition(ctx, p, events...)
+}
+
+// The store ends a deal as refused when the write that fails its position holds
+// a not_sent event and no rollback (issue #215), so an open the guard refuses
+// has to fail in one such write.
+func TestAnOpenTheGuardRefusesFailsWithItsNotSentEvent(t *testing.T) {
+	refusals := map[string]func(*orderguard.Settings) (halted bool){
+		"off":         func(s *orderguard.Settings) bool { s.Mode = orderguard.ModeOff; return false },
+		"dry run":     func(s *orderguard.Settings) bool { s.Mode = orderguard.ModeDryRun; return false },
+		"kill switch": func(*orderguard.Settings) bool { return true },
+	}
+	opens := 0
+	for _, path := range orderPaths {
+		if path.name != "open" && path.name != "stepped open" {
+			continue
+		}
+		opens++
+		for name, refuse := range refusals {
+			t.Run(path.name+"/"+name, func(t *testing.T) {
+				settings := openSettings()
+				halted := refuse(&settings)
+				var writes [][]domain.DealEventKind
+
+				runPath(t, path, settings, halted, func(tr *Trader) {
+					tr.store = failingWrites{PositionStore: tr.store, writes: &writes}
+				})
+
+				if len(writes) != 1 || !slices.Contains(writes[0], domain.EventNotSent) ||
+					slices.Contains(writes[0], domain.EventRollback) {
+					t.Errorf("writes of the failed position: %v", writes)
+				}
+			})
+		}
+	}
+	if opens != 2 {
+		t.Fatalf("%d opens in orderPaths, want 2", opens)
 	}
 }

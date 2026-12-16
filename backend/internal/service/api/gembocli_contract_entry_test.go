@@ -105,3 +105,27 @@ func TestGemboCLIDoesNotCancelADealWithAPosition(t *testing.T) {
 
 	wantKinds(t, ps, domain.EventCreated)
 }
+
+// An open the API refuses is a deal that the operator can read afterwards
+// (issue #215). The age of the quotes is a bound only the API checks.
+func TestGemboCLIShowsARefusedDeal(t *testing.T) {
+	h, ps := newGuardHandler(&fakeGuardStore{})
+	st := h.store.(*mockStore)
+	st.arbitrages = []domain.Arbitrage{contractFundingOpp(sizedBTC, "bybit", "okx", "10.95", "10.74", "0.0311", 2*time.Second)}
+	h.store = &offerStore{marketDataStore: &marketDataStore{mockStore: st}, failing: map[domain.ArbitrageType]bool{}}
+	cli := gembo(t, h)
+	open := append(append([]string{"deals", "enter"}, openHalfBTC[2:]...), "-max-offer-age", "1s")
+
+	cli(open...).want(t, 1, "nothing was created", "offer_stale", "no position was created")
+	cli(open...).want(t, 1, "offer_stale")
+
+	kept := keptDeals(ps)
+	if len(kept) != 1 || storedPositions(ps) != 0 {
+		t.Fatalf("%d deals and %d positions", len(kept), storedPositions(ps))
+	}
+	id := kept[0].ID
+	cli("deals", "list", "-state", "failed").want(t, 0, id, "failed (refused)", "refused")
+	cli("deals", "show", id).want(t, 0, "Deal "+id+" (failed, operator)", "position    none", "(refused)",
+		"not sent: open (offer: the older quote of the opportunity is", "the open was refused, so it never had a position")
+	cli("deals", "report", "-by", "close_reason").want(t, 0, "refused 1", id+"  refused: the older quote")
+}

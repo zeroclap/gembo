@@ -28,6 +28,10 @@ net P&L, the net the offer promised for what was filled, and how much of that
 was captured. A figure that what is stored does not give is "-" and WHY says
 what is missing; nothing is estimated. -from and -to are the UTC days deals were
 created in, both included. It reads what is stored and asks no venue.
+
+An open the API refused is listed too: failed, ended refused, with no position;
+so is one position-manager did not send. "deals show" says which check refused
+it. What gembo holds back before it asks the API is not recorded.
 `
 
 const dealShowDescription = `Show one deal by phase: the offer that was accepted, as the API read it when it
@@ -51,8 +55,9 @@ actor, apr_band or top_usd_band. Each group has the realized net and what the
 offers promised over the same deals, how much of that edge was captured, funding
 expected and paid, entry slippage per venue, hold time and why the deals ended.
 Every deal that is not in the edge figures is named with why; nothing is
-estimated. A deal is in both of its venues' groups, so those do not add up to
-the total. It reads what is stored and asks no venue.
+estimated. A refused open is counted and named, and is in no other figure. A
+deal is in both of its venues' groups, so those do not add up to the total. It
+reads what is stored and asks no venue.
 `
 
 // maxDealDetail is how much of an event's payload the table shows; -json has all.

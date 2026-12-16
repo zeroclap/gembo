@@ -41,7 +41,7 @@ type DealTrace struct {
 	Offer  TraceOffer  `json:"offer"`
 	Entry  TraceEntry  `json:"entry"`
 	Held   TraceHeld   `json:"held"`
-	// Funding is null for a spread deal.
+	// Funding is null for a spread deal and for a refused one.
 	Funding *TraceFunding `json:"funding"`
 	Exit    TraceExit     `json:"exit"`
 	Result  TraceResult   `json:"result"`
@@ -201,6 +201,7 @@ type TraceResult struct {
 
 // Why a deal has no edge captured, and so is left out of those figures.
 const (
+	NoEdgeRefused             = "refused" // a check stopped the open (issue #215)
 	NoEdgeNeverOpened         = "never_opened"
 	NoEdgeNotClosed           = "not_closed"
 	NoEdgePnLIncomplete       = "pnl_incomplete"

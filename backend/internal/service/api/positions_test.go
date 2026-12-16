@@ -36,6 +36,10 @@ type mockPositionStore struct {
 	// asked for.
 	pnls    map[string]domain.PositionPnL
 	filters []domain.DealFilter
+	// refusals are the keys of the refused deals, and refusedErr fails a write
+	// of one.
+	refusals   map[string]bool
+	refusedErr error
 }
 
 func newMockPositionStore() *mockPositionStore {
@@ -45,6 +49,7 @@ func newMockPositionStore() *mockPositionStore {
 		funding:   make(map[string][]domain.FundingPayment),
 		deals:     make(map[string]*domain.Deal),
 		pnls:      make(map[string]domain.PositionPnL),
+		refusals:  make(map[string]bool),
 	}
 }
 
@@ -93,6 +98,35 @@ func (m *mockPositionStore) AppendDealEvents(_ context.Context, events ...domain
 	defer m.mu.Unlock()
 	m.record(events)
 	return nil
+}
+
+// CreateRefusedDeal keeps a refused deal as the database would: one of each key,
+// and at most perDay of a UTC day.
+func (m *mockPositionStore) CreateRefusedDeal(_ context.Context, d *domain.Deal, refused domain.DealEvent, key string, perDay int) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.refusedErr != nil {
+		return false, m.refusedErr
+	}
+	day := refused.At.Format(time.DateOnly)
+	today := 0
+	for _, other := range m.deals {
+		if other.EndReason == domain.DealEndRefused && other.UserID == d.UserID && other.CreatedAt.Format(time.DateOnly) == day {
+			today++
+		}
+	}
+	if m.refusals[d.UserID+" "+key] || today >= perDay {
+		return false, nil
+	}
+	m.refusals[d.UserID+" "+key] = true
+	at := refused.At
+	d.ID = fmt.Sprintf("00000000-0000-4000-8000-%012d", len(m.deals)+1)
+	d.State, d.CreatedAt, d.EndedAt, d.EndReason = domain.DealStateFailed, at, &at, domain.DealEndRefused
+	copied := *d
+	m.deals[d.ID] = &copied
+	refused.ID, refused.DealID = int64(len(m.events)+1), d.ID
+	m.events = append(m.events, refused)
+	return true, nil
 }
 
 // CancelDeal ends a deal as the database would: only one that has not entered.

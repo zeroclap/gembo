@@ -28,6 +28,8 @@ func (h *Handler) requirePositionStore(w http.ResponseWriter) bool {
 	return true
 }
 
+const codeMarketDataUnavailable = "market_data_unavailable"
+
 // createPositionRequest is the JSON body for POST /v1/positions, and, with
 // "enter": "now", for POST /v1/deals.
 type createPositionRequest struct {
@@ -73,7 +75,7 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.createPosition(w, r, au, req)
+	h.createPosition(w, r, au, req, false)
 }
 
 // readOpen is what every route that opens a position does first: it needs its
@@ -100,8 +102,9 @@ func (h *Handler) readOpen(w http.ResponseWriter, r *http.Request, into any) (au
 
 // createPosition checks an open, stores the position with its deal and asks
 // position-manager to open it. It is the one path of both routes that open a
-// position, so that they cannot answer differently.
-func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au authUser, req createPositionRequest) {
+// position, so that they cannot answer differently. keepRefused is the one thing
+// they do not share: POST /v1/deals keeps a refused open (issue #215).
+func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au authUser, req createPositionRequest, keepRefused bool) {
 	// Validate required fields.
 	if req.Symbol == "" || req.LongExchangeID == "" || req.ShortExchangeID == "" || req.LongCredentialID == "" || req.ShortCredentialID == "" {
 		writeErr(w, http.StatusBadRequest, "missing_field", "symbol, long_exchange_id, short_exchange_id, long_credential_id, and short_credential_id are required")
@@ -228,25 +231,6 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 		stepsTotal = openSteps(size, portionSize)
 	}
 
-	// Refuse a size that either venue would not take, before anything is stored
-	// or any order is sent (issue #48). The preflight reports the same answer.
-	sizing, err := h.sizeOpen(r.Context(), req.Symbol, req.LongExchangeID, req.ShortExchangeID,
-		domain.SizeType(req.SizeType), size, portionSize, max(stepsTotal, 1))
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "market_data_unavailable", "order size cannot be checked: "+err.Error())
-		return
-	}
-	if len(sizing.Violations) > 0 {
-		writeOrderSizeRejected(w, sizing.Violations)
-		return
-	}
-
-	// With a max impact, refuse an order either book would fill beyond it, or one
-	// that cannot be checked, before anything is stored (issue #177).
-	if !maxImpact.IsZero() && !h.checkMaxImpact(w, r, req, maxImpact, sizing.Orders) {
-		return
-	}
-
 	p := &domain.Position{
 		UserID:            au.ID,
 		Symbol:            req.Symbol,
@@ -287,8 +271,45 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 			p.StopLossSpreadPct = slSpread
 		}
 		p.MaxHoldDuration = req.MaxHoldDuration
+	}
 
-		if !h.checkSpreadThresholds(w, r, p) {
+	// refuse answers an open that is refused for what the market or the venues
+	// showed. record is what was read of the offer, nil before it was read.
+	refuse := func(refused *openRefusal, record *domain.OfferRecord) {
+		if keepRefused {
+			h.keepRefusal(r, au, p, req.Offer, bounds, refused, record)
+		}
+		refused.write(w)
+	}
+
+	// Refuse a size that either venue would not take, before a position is made
+	// or any order is sent (issue #48). The preflight reports the same answer.
+	sizing, err := h.sizeOpen(r.Context(), req.Symbol, req.LongExchangeID, req.ShortExchangeID,
+		domain.SizeType(req.SizeType), size, portionSize, max(stepsTotal, 1))
+	if err != nil {
+		refuse(&openRefusal{status: http.StatusBadRequest, code: codeMarketDataUnavailable, rule: domain.RuleOrderLimits,
+			message: "order size cannot be checked: " + err.Error()}, nil)
+		return
+	}
+	if len(sizing.Violations) > 0 {
+		refused := orderSizeRefusal(sizing.Violations)
+		refused.rule = domain.RuleOrderLimits
+		refuse(refused, nil)
+		return
+	}
+
+	// With a max impact, refuse an order either book would fill beyond it, or one
+	// that cannot be checked, before a position is made (issue #177).
+	if !maxImpact.IsZero() {
+		if refused := h.checkMaxImpact(r.Context(), req, maxImpact, sizing.Orders); refused != nil {
+			refuse(refused, nil)
+			return
+		}
+	}
+
+	if strategy == domain.ArbitrageTypeSpread {
+		if refused := h.checkSpreadThresholds(r.Context(), p); refused != nil {
+			refuse(refused, nil)
 			return
 		}
 	}
@@ -297,7 +318,7 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 	// held against the operator's bounds is as fresh as it can be.
 	record, refused := h.offerSnapshot(r.Context(), p, req.Offer, bounds)
 	if refused != nil {
-		refused.write(w)
+		refuse(refused, &record)
 		return
 	}
 
@@ -341,25 +362,23 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 	})
 }
 
-// checkMaxImpact reads both books and answers the request when an open with
-// this max impact must not be created. It reports whether it may be.
-func (h *Handler) checkMaxImpact(w http.ResponseWriter, r *http.Request, req createPositionRequest, limit decimal.Decimal, orders []decimal.Decimal) bool {
-	books, issues, err := h.readPairBooks(r.Context(), req.Symbol, req.LongExchangeID, req.ShortExchangeID)
-	var refused *depthRefused
-	if errors.As(err, &refused) {
-		writeDepthRefused(w, refused)
-		return false
+// checkMaxImpact reads both books and returns why an open with this max impact
+// must not be created, nil when it may be.
+func (h *Handler) checkMaxImpact(ctx context.Context, req createPositionRequest, limit decimal.Decimal, orders []decimal.Decimal) *openRefusal {
+	books, issues, err := h.readPairBooks(ctx, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
+	var budget *depthRefused
+	if errors.As(err, &budget) {
+		return &openRefusal{budget: budget} // a refusal of the request, not of the trade
 	}
 	var items []openPreflightItem
 	if err == nil {
 		items, err = preflightDepth{books: books, issues: issues}.limitRefusals(limit, orders)
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
-		return false
+		return &openRefusal{status: http.StatusInternalServerError, code: "internal", message: err.Error()}
 	}
 	if len(items) == 0 {
-		return true
+		return nil
 	}
 	code, messages := codeDepthLimit, make([]string, len(items))
 	for i, item := range items {
@@ -368,9 +387,8 @@ func (h *Handler) checkMaxImpact(w http.ResponseWriter, r *http.Request, req cre
 			code = codeDepthUnavailable
 		}
 	}
-	writeErrDetails(w, http.StatusBadRequest, code,
-		"the open is refused for its max impact, nothing was stored: "+strings.Join(messages, "; "), items)
-	return false
+	return &openRefusal{status: http.StatusBadRequest, code: code, rule: domain.RuleDepth, details: items,
+		message: "the open is refused for its max impact, no position was created: " + strings.Join(messages, "; ")}
 }
 
 // withdrawOpen deals with a stored position whose open request failed, and
@@ -765,8 +783,13 @@ func (h *Handler) handleAdjustPositionSize(w http.ResponseWriter, r *http.Reques
 // writeOrderSizeRejected answers a size that a venue would not take, and says
 // which limit failed on which venue.
 func writeOrderSizeRejected(w http.ResponseWriter, violations []ordersize.Violation) {
-	writeErrDetails(w, http.StatusBadRequest, "order_size_rejected",
-		"order size rejected, no order was sent: "+ordersize.Describe(violations), violationItems(violations))
+	orderSizeRefusal(violations).write(w)
+}
+
+// orderSizeRefusal is the answer to a size that a venue's limits do not allow.
+func orderSizeRefusal(violations []ordersize.Violation) *openRefusal {
+	return &openRefusal{status: http.StatusBadRequest, code: "order_size_rejected",
+		message: "order size rejected, no order was sent: " + ordersize.Describe(violations), details: violationItems(violations)}
 }
 
 // adjustSizeViolations checks an increase or a reduction of an open position

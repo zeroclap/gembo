@@ -9,8 +9,8 @@
 //     result, so these groups do not add up to the total. Their slippage is of
 //     the legs on that venue only.
 //   - strategy: funding or spread.
-//   - close_reason: why the deal ended; "failed" or "cancelled" for one that
-//     ended that way, and "not_ended" for one that has not.
+//   - close_reason: why the deal ended; "refused", "failed" or "cancelled" for
+//     one that ended that way, and "not_ended" for one that has not.
 //   - actor: who asked for the last close (operator, spread_monitor, reactor),
 //     or, with no close asked for, who ended it; "unknown" where the deal does
 //     not say and "not_ended" for one that has not ended.
@@ -21,6 +21,9 @@
 //
 // A band includes its lower edge. Within a group:
 //
+//   - A refused deal (issue #215) counts in Deals and in why deals ended, and is
+//     named with the ones left out. It is in no other figure: nothing was sent,
+//     and the offer it was refused on is not one that was taken.
 //   - Realized net adds up the deals that ended with a complete stored P&L, a
 //     failed open's costs included.
 //   - Expected and compared net are over the same deals: closed, complete and
@@ -170,6 +173,8 @@ func keys(by domain.DealReportBy, d deal) []string {
 // endReason is why an ended deal ended.
 func endReason(t domain.DealTrace) string {
 	switch {
+	case dealtrace.Refused(t.Deal):
+		return domain.DealEndRefused
 	case t.Deal.State == domain.DealStateFailed:
 		return string(domain.DealStateFailed)
 	case t.Deal.EndReason == "":
@@ -186,7 +191,8 @@ func actor(t domain.DealTrace) string {
 	} else {
 		for _, e := range t.Events {
 			switch e.Kind {
-			case domain.EventClosed, domain.EventFailed, domain.EventCancelled:
+			// A refusal by the API leaves only the not_sent event, by who asked.
+			case domain.EventClosed, domain.EventFailed, domain.EventCancelled, domain.EventNotSent:
 				kind = e.Actor.Kind
 			}
 		}
@@ -259,6 +265,10 @@ func (g *group) add(d deal) {
 	t := d.trace
 	r := t.Result
 	g.out.Deals++
+	if dealtrace.Refused(t.Deal) {
+		g.reasons[endReason(t)]++
+		return
+	}
 	closed := t.Deal.State == domain.DealStateClosed
 	if closed {
 		g.out.Closed++

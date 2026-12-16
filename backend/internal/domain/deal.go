@@ -55,6 +55,12 @@ func DealStateOf(s PositionStatus) DealState {
 	return DealStateEntering
 }
 
+// DealEndRefused is the end reason of a failed deal that a check stopped, so
+// that nothing was sent for it (issue #215): a POST /v1/deals the API refused,
+// which has no position, or an open that position-manager did not send. The
+// not_sent event of the deal says which check.
+const DealEndRefused = "refused"
+
 // The origins of a deal.
 const (
 	DealOriginOperator = "operator"
@@ -91,7 +97,7 @@ type Deal struct {
 	CreatedBy Actor           `json:"created_by"`
 	CreatedAt time.Time       `json:"created_at"`
 	EndedAt   *time.Time      `json:"ended_at"`
-	EndReason string          `json:"end_reason,omitempty"` // the close reason, or "cancelled"
+	EndReason string          `json:"end_reason,omitempty"` // the close reason, "cancelled" or DealEndRefused
 	// PositionID is the position of the deal, empty once that was deleted.
 	PositionID string `json:"position_id,omitempty"`
 }
@@ -244,12 +250,17 @@ const (
 	RuleDepth         NotSentRule = "depth"          // the max impact
 	RuleOrderLimits   NotSentRule = "order_limits"   // a venue's minimum or step
 	RulePriceExceeded NotSentRule = "price_exceeded" // the price range of a stepped open
+	// The rules of a create that the API refused (issue #215).
+	RuleOffer           NotSentRule = "offer"            // a bound of the request on the offer
+	RuleSpreadThreshold NotSentRule = "spread_threshold" // a target or stop-loss already met, or not checkable
 )
 
-// NotSentEvent is something that was not sent, and why.
+// NotSentEvent is something that was not sent, and why. Code is the API's error
+// code, when the API refused the create.
 type NotSentEvent struct {
 	What   string      `json:"what"`
 	Rule   NotSentRule `json:"rule"`
+	Code   string      `json:"code,omitempty"`
 	Detail string      `json:"detail"`
 }
 

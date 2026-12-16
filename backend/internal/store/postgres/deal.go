@@ -3,9 +3,11 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/zeroclap/gembo/internal/domain"
@@ -116,29 +118,105 @@ func (s *Store) CancelDeal(ctx context.Context, userID, id string, cancelled dom
 	return tag.RowsAffected() == 1, nil
 }
 
-// CreatePositionWithDeal stores a position, its deal and the event of the
-// acceptance in one transaction.
-func (s *Store) CreatePositionWithDeal(ctx context.Context, d *domain.Deal, p *domain.Position, created domain.DealEvent) error {
-	fail := func(err error) error { return fmt.Errorf("postgres create position with deal: %w", err) }
-	offer, err := json.Marshal(d.OfferAtCreate)
+// CreateRefusedDeal stores a deal that was refused, with its not_sent event and
+// no position (issue #215). The count of the day and the insert are under an
+// advisory lock of the user, so that two refusals at once cannot pass the cap;
+// the unique index on the key stores one of each refusal.
+func (s *Store) CreateRefusedDeal(ctx context.Context, d *domain.Deal, refused domain.DealEvent, key string, perDay int) (bool, error) {
+	fail := func(err error) (bool, error) { return false, fmt.Errorf("postgres create refused deal: %w", err) }
+	cols, err := encodeDeal(d)
 	if err != nil {
-		return fail(fmt.Errorf("encode the offer: %w", err))
+		return fail(err)
 	}
-	actor, err := json.Marshal(d.CreatedBy)
+	actor, err := json.Marshal(refused.Actor)
 	if err != nil {
 		return fail(fmt.Errorf("encode the actor: %w", err))
 	}
-	shown, err := nullableMarshal(d.OfferShown)
-	if err != nil {
-		return fail(fmt.Errorf("encode the offer shown: %w", err))
+	payload := refused.Payload
+	if len(payload) == 0 {
+		payload = json.RawMessage(`{}`)
 	}
-	drift, err := nullableMarshal(d.OfferDrift)
+	at := refused.At.UTC().Truncate(time.Microsecond) // as the database keeps it
+	day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
+
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return fail(fmt.Errorf("encode the offer drift: %w", err))
+		return fail(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// A statement after the lock sees what the holder before it committed.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('refused_deals:' || $1::text, 0))`, d.UserID); err != nil {
+		return fail(fmt.Errorf("lock the user's refused deals: %w", err))
+	}
+	err = tx.QueryRow(ctx, `
+		INSERT INTO deals (user_id, opportunity_key, strategy, origin, state,
+			offer_at_create, offer_shown, offer_drift, request, bounds, created_by,
+			created_at, ended_at, end_reason, refusal_key)
+		SELECT $1::uuid, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb,
+			$12::timestamptz, $12::timestamptz, $13, $14
+		WHERE (SELECT COUNT(*) FROM deals WHERE user_id = $1::uuid AND refusal_key IS NOT NULL
+			AND created_at >= $15 AND created_at < $16) < $17
+		ON CONFLICT (user_id, refusal_key) WHERE refusal_key IS NOT NULL DO NOTHING
+		RETURNING id`,
+		d.UserID, d.OpportunityKey, d.Strategy, d.Origin, domain.DealStateFailed,
+		cols.offer, cols.shown, cols.drift, cols.request, cols.bounds, cols.actor,
+		at, domain.DealEndRefused, key, day, day.AddDate(0, 0, 1), perDay,
+	).Scan(&d.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return fail(fmt.Errorf("insert the deal: %w", err))
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO deal_events (deal_id, user_id, at, kind, actor, v, payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		d.ID, d.UserID, at, refused.Kind, string(actor), refused.V, string(payload)); err != nil {
+		return fail(fmt.Errorf("insert the deal event: %w", err))
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fail(err)
+	}
+	d.State, d.CreatedAt, d.EndedAt, d.EndReason = domain.DealStateFailed, at, &at, domain.DealEndRefused
+	return true, nil
+}
+
+// dealColumns are the JSON columns of a deal as an insert takes them.
+type dealColumns struct {
+	offer, shown, drift, request, bounds, actor any
+}
+
+func encodeDeal(d *domain.Deal) (dealColumns, error) {
+	var c dealColumns
+	offer, err := json.Marshal(d.OfferAtCreate)
+	if err != nil {
+		return c, fmt.Errorf("encode the offer: %w", err)
+	}
+	actor, err := json.Marshal(d.CreatedBy)
+	if err != nil {
+		return c, fmt.Errorf("encode the actor: %w", err)
+	}
+	if c.shown, err = nullableMarshal(d.OfferShown); err != nil {
+		return c, fmt.Errorf("encode the offer shown: %w", err)
+	}
+	if c.drift, err = nullableMarshal(d.OfferDrift); err != nil {
+		return c, fmt.Errorf("encode the offer drift: %w", err)
 	}
 	request := d.Request
 	if len(request) == 0 {
 		request = json.RawMessage(`{}`)
+	}
+	c.offer, c.actor, c.request, c.bounds = string(offer), string(actor), string(request), nullableJSON(d.Bounds)
+	return c, nil
+}
+
+// CreatePositionWithDeal stores a position, its deal and the event of the
+// acceptance in one transaction.
+func (s *Store) CreatePositionWithDeal(ctx context.Context, d *domain.Deal, p *domain.Position, created domain.DealEvent) error {
+	fail := func(err error) error { return fmt.Errorf("postgres create position with deal: %w", err) }
+	cols, err := encodeDeal(d)
+	if err != nil {
+		return fail(err)
 	}
 	d.State = domain.DealStateOf(p.Status)
 
@@ -154,7 +232,7 @@ func (s *Store) CreatePositionWithDeal(ctx context.Context, d *domain.Deal, p *d
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		RETURNING id, created_at`,
 		p.UserID, d.OpportunityKey, d.Strategy, d.Origin, d.State,
-		string(offer), shown, drift, string(request), nullableJSON(d.Bounds), string(actor),
+		cols.offer, cols.shown, cols.drift, cols.request, cols.bounds, cols.actor,
 	).Scan(&d.ID, &d.CreatedAt)
 	if err != nil {
 		return fail(fmt.Errorf("insert the deal: %w", err))
