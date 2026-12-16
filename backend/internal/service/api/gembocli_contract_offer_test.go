@@ -79,13 +79,13 @@ func TestGemboCLIOpensByRefAndTheAPIHoldsTheBounds(t *testing.T) {
 			cli, ps := gemboAt(t, []domain.Arbitrage{tc.opp}, []domain.Arbitrage{tc.opp})
 			cli(open(refOfRow(t, cli, tc.kind), tc.flags...)...).want(t, 0, "Created position")
 			p := onlyPosition(t, ps)
-			offer := storedOffer(t, p)
+			offer := storedOffer(t, ps, p)
 			if p.Symbol != sizedBTC || p.LongExchangeID != "bybit" || p.ShortExchangeID != "okx" {
 				t.Errorf("position = %s long %s short %s", p.Symbol, p.LongExchangeID, p.ShortExchangeID)
 			}
 			// The version sent back is the one read, so nothing shown is kept.
 			if offer.Key != tc.opp.OfferKey || offer.Version != tc.opp.Version || offer.Arbitrage == nil || offer.Shown != nil {
-				t.Errorf("snapshot = %s, want version %s alone", p.Snapshot, tc.opp.Version)
+				t.Errorf("offer = %+v, want version %s alone", offer, tc.opp.Version)
 			}
 		})
 	}
@@ -93,7 +93,7 @@ func TestGemboCLIOpensByRefAndTheAPIHoldsTheBounds(t *testing.T) {
 	t.Run("an offer that changed is kept beside what was read", func(t *testing.T) {
 		cli, ps := gemboAt(t, []domain.Arbitrage{funding}, []domain.Arbitrage{worse})
 		cli(open(refOfRow(t, cli, "funding"))...).want(t, 0, "Created position")
-		offer := storedOffer(t, onlyPosition(t, ps))
+		offer := storedOffer(t, ps, onlyPosition(t, ps))
 		if offer.Version != worse.Version || offer.Shown == nil || offer.Shown.Version != funding.Version ||
 			offer.Drift == nil || !offer.Drift.NetAPRDelta.Decimal.Equal(dec("-6.24")) {
 			t.Errorf("offer = %+v drift %+v, want the read one, the shown one and -6.24", offer, offer.Drift)

@@ -15,6 +15,9 @@ type PnLStore interface {
 	SaveFill(ctx context.Context, f *domain.Fill) error
 	// ListFills returns a position's fills, oldest first.
 	ListFills(ctx context.Context, userID, positionID string) ([]domain.Fill, error)
+	// PositionOffer returns the offer the position was opened on, which its deal
+	// holds, and nil when there is no such position or it has no deal.
+	PositionOffer(ctx context.Context, userID, positionID string) (*domain.Offer, error)
 	// ClaimedTrades returns what of one venue and symbol already belongs to some
 	// position: the venue order IDs Gembo sent, and the stored trade IDs.
 	ClaimedTrades(ctx context.Context, userID, exchangeID, symbol string) (orderIDs, tradeIDs map[string]bool, err error)

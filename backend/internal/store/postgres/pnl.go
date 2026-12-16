@@ -3,8 +3,11 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/store"
@@ -102,6 +105,27 @@ func (s *Store) ClaimedTrades(ctx context.Context, userID, exchangeID, symbol st
 		return nil, nil, fmt.Errorf("postgres claimed trades: %w", err)
 	}
 	return orderIDs, tradeIDs, nil
+}
+
+// PositionOffer returns the offer the position's deal holds, and nil when the
+// position is not there or has no deal.
+func (s *Store) PositionOffer(ctx context.Context, userID, positionID string) (*domain.Offer, error) {
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT d.offer_at_create
+		FROM positions p JOIN deals d ON d.id = p.deal_id AND d.user_id = p.user_id
+		WHERE p.user_id = $1 AND p.id = $2`, userID, positionID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres position offer: %w", err)
+	}
+	var offer domain.Offer
+	if err := json.Unmarshal(raw, &offer); err != nil {
+		return nil, fmt.Errorf("postgres decode the offer of position %s: %w", positionID, err)
+	}
+	return &offer, nil
 }
 
 // SavePositionPnL stores a position's P&L, replacing what was there unless it

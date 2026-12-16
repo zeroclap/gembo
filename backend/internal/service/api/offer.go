@@ -186,7 +186,7 @@ func offerDrift(shown, read *domain.Arbitrage, now time.Time) *domain.OfferDrift
 // read (issue #207): the one of the position's own strategy, in its own
 // direction. The strategy comes from the request, so a spread position never
 // reads a funding opportunity, whatever the read does. It returns what the
-// position keeps of it, or why the open is refused.
+// position's deal keeps of it, or why the open is refused.
 //
 // Only a bound that the request names refuses. Without one, an opportunity that
 // is not there is stored as gone and one that could not be read as

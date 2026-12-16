@@ -13,11 +13,11 @@ import (
 // The offer a position is opened on (issues #207 and #209, from the design in
 // #205). An opportunity has a key, the same for as long as it is listed, and a
 // version, a hash of its terms at one recompute: the key says which opportunity,
-// the version what was shown of it. `positions.snapshot` holds an OfferRecord:
-// the offer as the API read it at create, or why there is none, and what the
-// client says it showed when that is another version. It is never `{}`: an empty
-// object cannot say whether there was no opportunity or whether none could be
-// read.
+// the version what was shown of it. The position's deal keeps the offer as the
+// API read it at create, or why there is none, and what the client says it showed
+// when that is another version (deals.offer_at_create, offer_shown and
+// offer_drift). The offer is never empty: it has to say whether there was no
+// opportunity or whether none could be read.
 
 // The codes POST /v1/positions refuses an open with for its offer. Only a bound
 // that the request names refuses, and a refused open stores nothing.
@@ -32,8 +32,8 @@ const (
 type OfferSchema int
 
 const (
-	// OfferSchemaLegacy is a snapshot from before offers were typed: the
-	// opportunity as the API served it, held in Legacy once it is wrapped.
+	// OfferSchemaLegacy is an offer from before offers were typed: the
+	// opportunity as the API served it, held in Legacy.
 	OfferSchemaLegacy OfferSchema = 0
 	// OfferSchemaV1 is an Offer whose Arbitrage is the domain type of this name.
 	OfferSchemaV1 OfferSchema = 1
@@ -65,14 +65,15 @@ type Offer struct {
 	ReadAt    time.Time       `json:"read_at,omitzero"`    // when the API read it
 }
 
-// OfferRecord is what a position keeps of its offer. The Offer is the API's own
-// read, which is what any bound was held against. Shown is what the client says
-// it showed, supplied by the client and trusted for nothing; it is kept only when
-// its version is not the one read, and Drift says how far apart they are.
+// OfferRecord is what the API keeps of a new position's offer, to make its deal
+// with. The Offer is the API's own read, which is what any bound was held
+// against. Shown is what the client says it showed, supplied by the client and
+// trusted for nothing; it is kept only when its version is not the one read, and
+// Drift says how far apart they are.
 type OfferRecord struct {
 	Offer
-	Shown *Offer      `json:"offer_shown,omitempty"`
-	Drift *OfferDrift `json:"offer_drift,omitempty"`
+	Shown *Offer
+	Drift *OfferDrift
 }
 
 // OfferDrift is how far what the client showed is from what the API read. The
@@ -84,19 +85,6 @@ type OfferDrift struct {
 	NetSpreadDelta decimal.NullDecimal `json:"net_spread_delta"`
 	ShownAgeMs     *int64              `json:"shown_age_ms"`
 	ReadAgeMs      *int64              `json:"read_age_ms"`
-}
-
-// OfferAbsenceOf reports why a stored snapshot holds no opportunity, or "" when
-// it does not say: an opportunity, the `{}` that older positions hold, or
-// anything that is not an object.
-func OfferAbsenceOf(snapshot json.RawMessage) OfferAbsence {
-	var s struct {
-		Absent OfferAbsence `json:"absent"`
-	}
-	if json.Unmarshal(snapshot, &s) != nil {
-		return ""
-	}
-	return s.Absent
 }
 
 // OpportunityKey is the identity of an opportunity that stays the same across

@@ -283,10 +283,6 @@ func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
 		refused.write(w)
 		return
 	}
-	if p.Snapshot, err = json.Marshal(record); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "encode the offer: "+err.Error())
-		return
-	}
 
 	// The deal is made with the position: what was accepted, and by whom.
 	actor := operatorActor(r, au)

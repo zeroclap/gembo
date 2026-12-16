@@ -183,7 +183,11 @@ func (t *Trader) syncPnL(ctx context.Context, ref domain.PositionRef) (*domain.P
 	if err != nil {
 		return nil, errors.Join(append(failed, fmt.Errorf("list funding payments: %w", err))...)
 	}
-	report := pnl.Compute(pnl.Input{Position: p, Orders: orders, Fills: fills, Funding: funding, Now: time.Now()})
+	offer, err := t.pnl.PositionOffer(ctx, p.UserID, p.ID)
+	if err != nil {
+		return nil, errors.Join(append(failed, fmt.Errorf("read offer: %w", err))...)
+	}
+	report := pnl.Compute(pnl.Input{Position: p, Offer: offer, Orders: orders, Fills: fills, Funding: funding, Now: time.Now()})
 	if err := t.pnl.SavePositionPnL(ctx, p.UserID, &report); err != nil {
 		return nil, errors.Join(append(failed, fmt.Errorf("save pnl: %w", err))...)
 	}

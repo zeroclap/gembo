@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -228,6 +229,14 @@ func TestADealKeepsWhatWasAccepted(t *testing.T) {
 
 	got := dealOf(t, ps, p.UserID, next.ID)
 
+	offer, err := ps.PositionOffer(ctx, p.UserID, next.ID)
+	if err != nil || offer == nil || offer.Version != "v1:read" || offer.Arbitrage == nil {
+		t.Errorf("offer of the position = %+v, %v", offer, err)
+	}
+	if other, err := ps.PositionOffer(ctx, "00000000-0000-4000-8000-000000000001", next.ID); err != nil || other != nil {
+		t.Errorf("another user's offer = %+v, %v", other, err)
+	}
+
 	if got.ID != d.ID || got.PositionID != next.ID || got.CreatedBy != d.CreatedBy || got.EndedAt != nil {
 		t.Errorf("deal %+v", got)
 	}
@@ -245,6 +254,8 @@ func TestADealKeepsWhatWasAccepted(t *testing.T) {
 }
 
 // Migration 019 gives every position a legacy deal from what its row holds, once.
+// Migration 020 then drops the row's copy of the offer, and its down puts it back
+// from the deal as it was.
 func TestTheDealBackfill(t *testing.T) {
 	ctx := context.Background()
 	ps, p, db := ordersFixtureAt(t)
@@ -267,7 +278,10 @@ func TestTheDealBackfill(t *testing.T) {
 		}
 		exec(string(sql))
 	}
+	// The schema as it was before 019: the column of the offer, and no deals.
+	migrate("020_drop_position_snapshot.down.sql")
 	migrate("019_create_deals.down.sql")
+	exec(`UPDATE positions SET snapshot = '{}' WHERE id = $1`, p.ID)
 
 	// position copies the fixture's row with another status and snapshot.
 	position := func(status, arbitrageType, snapshot, closeReason string) string {
@@ -351,4 +365,41 @@ func TestTheDealBackfill(t *testing.T) {
 	if d.State != domain.DealStateExiting || d.OfferAtCreate.Absent != domain.OfferGone {
 		t.Errorf("of an absent record: %+v", d)
 	}
+
+	// What the P&L reads of a position is what its deal holds.
+	offer, err := ps.PositionOffer(ctx, p.UserID, blob)
+	if err != nil || offer == nil || offer.Schema != domain.OfferSchemaLegacy || !sameJSON(t, offer.Legacy, funding) {
+		t.Errorf("offer of a funding blob = %+v, %v", offer, err)
+	}
+
+	migrate("020_drop_position_snapshot.up.sql")
+	var columns int
+	const columnSQL = `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'positions' AND column_name = 'snapshot'`
+	if err := conn.QueryRow(ctx, columnSQL).Scan(&columns); err != nil || columns != 0 {
+		t.Errorf("after 020 up: %d snapshot columns, %v", columns, err)
+	}
+
+	migrate("020_drop_position_snapshot.down.sql")
+	for id, want := range map[string]string{
+		p.ID: `{}`, blob: funding, spreadID: spread, typedID: typed, gone: `{"absent":"gone"}`,
+	} {
+		var got []byte
+		if err := conn.QueryRow(ctx, `SELECT snapshot FROM positions WHERE id = $1`, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if !sameJSON(t, got, want) {
+			t.Errorf("after 020 down: snapshot %s, want %s", got, want)
+		}
+	}
+}
+
+// sameJSON reports whether two documents hold the same, whatever their order.
+func sameJSON(t *testing.T, got []byte, want string) bool {
+	t.Helper()
+	var a, b any
+	if err := errors.Join(json.Unmarshal(got, &a), json.Unmarshal([]byte(want), &b)); err != nil {
+		t.Fatalf("compare %s with %s: %v", got, want, err)
+	}
+	return reflect.DeepEqual(a, b)
 }

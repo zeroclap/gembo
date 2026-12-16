@@ -63,7 +63,7 @@ func benchFixture(tb testing.TB) (*pgstore.Store, *domain.Position) {
 	p := &domain.Position{
 		UserID: user.ID, Symbol: "BTC/USDT:USDT", Status: domain.PositionStatusOpening,
 		SizeType: domain.SizeTypeQuantity, RequestedSize: decimal.NewFromInt(1),
-		ArbitrageType: domain.ArbitrageTypeFunding, Snapshot: []byte(`{}`),
+		ArbitrageType:  domain.ArbitrageTypeFunding,
 		LongExchangeID: "bybit", ShortExchangeID: "okx",
 	}
 	for _, leg := range []struct {

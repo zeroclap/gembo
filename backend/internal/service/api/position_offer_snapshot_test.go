@@ -1,12 +1,11 @@
 package api
 
-// What a new position keeps of the opportunity it was opened on (issues #207 and
-// #209): the one of its own strategy and direction, read once by its key, typed,
-// and never `{}`.
+// What the deal of a new position keeps of the opportunity it was opened on
+// (issues #207 and #209): the one of its own strategy and direction, read once by
+// its key, typed, and never empty.
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -50,8 +49,8 @@ func (s *offerStore) ListArbitrage(ctx context.Context) ([]domain.Arbitrage, err
 
 // createWithOffers posts a create of bybit (long) and okx (short) for 0.01 BTC to
 // a handler whose store lists arbs, and returns what the store was asked for and
-// what the position kept. A spread create is one that names a target.
-func createWithOffers(t *testing.T, spread bool, failing []domain.ArbitrageType, arbs ...domain.Arbitrage) (*offerStore, *domain.Position) {
+// what the position's deal kept. A spread create is one that names a target.
+func createWithOffers(t *testing.T, spread bool, failing []domain.ArbitrageType, arbs ...domain.Arbitrage) (*offerStore, domain.OfferRecord) {
 	t.Helper()
 	ps := newMockPositionStore()
 	st := newSizedStore(sizedBTC, "60000",
@@ -82,7 +81,7 @@ func createWithOffers(t *testing.T, spread bool, failing []domain.ArbitrageType,
 	for _, p := range ps.positions {
 		created = p
 	}
-	return os, created
+	return os, storedOffer(t, ps, created)
 }
 
 func TestCreateKeepsTheOfferOfItsOwnStrategyAndDirection(t *testing.T) {
@@ -117,7 +116,7 @@ func TestCreateKeepsTheOfferOfItsOwnStrategyAndDirection(t *testing.T) {
 		"funding, the read fails, none listed": {false, []domain.ArbitrageType{domain.ArbitrageTypeFunding}, nil, failed},
 	} {
 		t.Run(name, func(t *testing.T) {
-			os, p := createWithOffers(t, tc.spread, tc.failing, tc.arbs...)
+			os, offer := createWithOffers(t, tc.spread, tc.failing, tc.arbs...)
 			kind := domain.ArbitrageTypeFunding
 			if tc.spread {
 				kind = domain.ArbitrageTypeSpread
@@ -128,22 +127,21 @@ func TestCreateKeepsTheOfferOfItsOwnStrategyAndDirection(t *testing.T) {
 				t.Errorf("keyed reads %v, scans %d; want one keyed read of %s and no scan", os.gets, os.lists, kind)
 			}
 
-			offer := storedOffer(t, p)
 			if want := domain.OpportunityKey(kind, sizedBTC, "bybit", "okx"); offer.Schema != domain.OfferSchemaV1 || offer.Key != want || offer.ReadAt.IsZero() {
-				t.Errorf("snapshot = %s, want schema 1 of %s, with when it was read", p.Snapshot, want)
+				t.Errorf("offer = %+v, want schema 1 of %s, with when it was read", offer.Offer, want)
 			}
 			if tc.want != "" {
 				if offer.Absent != tc.want || offer.Arbitrage != nil {
-					t.Fatalf("snapshot = %s, want absent %s", p.Snapshot, tc.want)
+					t.Fatalf("offer = %+v, want absent %s", offer.Offer, tc.want)
 				}
 				return
 			}
 			got := offer.Arbitrage
 			if got == nil || got.Type != kind || offer.Absent != "" {
-				t.Fatalf("snapshot = %s, want the %s opportunity", p.Snapshot, kind)
+				t.Fatalf("offer = %+v, want the %s opportunity", offer.Offer, kind)
 			}
 			if long, short := got.Direction(); long != "bybit" || short != "okx" {
-				t.Errorf("snapshot is of %s long, %s short; want bybit long, okx short", long, short)
+				t.Errorf("the offer is of %s long, %s short; want bybit long, okx short", long, short)
 			}
 		})
 	}
@@ -158,25 +156,27 @@ func TestSpreadCreateNeverReadsOrStoresAFundingOffer(t *testing.T) {
 		"the read fails": {domain.ArbitrageTypeSpread},
 	} {
 		t.Run(name, func(t *testing.T) {
-			os, p := createWithOffers(t, true, failing, funding)
+			os, offer := createWithOffers(t, true, failing, funding)
 			for _, kind := range os.gets {
 				if kind == domain.ArbitrageTypeFunding {
 					t.Errorf("a spread create read a funding offer: %v", os.gets)
 				}
 			}
-			if got := storedOffer(t, p).Arbitrage; got != nil && got.Funding != nil {
-				t.Errorf("a spread position kept a funding offer: %s", p.Snapshot)
+			if got := offer.Arbitrage; got != nil && got.Funding != nil {
+				t.Errorf("a spread position kept a funding offer: %+v", got)
 			}
 		})
 	}
 }
 
-// storedOffer reads what a created position keeps of its offer.
-func storedOffer(t *testing.T, p *domain.Position) domain.OfferRecord {
+// storedOffer is what the deal of a created position keeps of its offer.
+func storedOffer(t *testing.T, ps *mockPositionStore, p *domain.Position) domain.OfferRecord {
 	t.Helper()
-	var record domain.OfferRecord
-	if err := json.Unmarshal(p.Snapshot, &record); err != nil {
-		t.Fatalf("snapshot = %s: %v", p.Snapshot, err)
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	d := ps.deals[p.DealID]
+	if d == nil {
+		t.Fatalf("position %s has no deal", p.ID)
 	}
-	return record
+	return domain.OfferRecord{Offer: d.OfferAtCreate, Shown: d.OfferShown, Drift: d.OfferDrift}
 }

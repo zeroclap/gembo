@@ -88,15 +88,15 @@ func TestSpreadPositionSnapshotsOnlyItsOwnDirection(t *testing.T) {
 				t.Fatalf("status %d, %d positions: %s", rec.Code, len(ps.positions), rec.Body.String())
 			}
 			for _, p := range ps.positions {
-				offer := storedOffer(t, p)
+				offer := storedOffer(t, ps, p)
 				if !tc.kept {
 					if offer.Absent != domain.OfferGone || offer.Arbitrage != nil {
-						t.Errorf("snapshot = %s, want the opportunity to be marked gone", p.Snapshot)
+						t.Errorf("offer = %+v, want the opportunity to be marked gone", offer)
 					}
 					continue
 				}
 				if got := offer.Arbitrage; got == nil || got.Spread == nil || got.Spread.BuyExchangeID != "bybit" {
-					t.Errorf("snapshot = %s, want the opportunity to buy on bybit", p.Snapshot)
+					t.Errorf("offer = %+v, want the opportunity to buy on bybit", offer)
 				}
 			}
 		})

@@ -10,22 +10,20 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
-// quote is what a snapshot showed for one leg: the price it would be filled at
+// quote is what an offer showed for one leg: the price it would be filled at
 // and the venue's taker fee in percent.
 type quote struct{ price, takerPct decimal.Decimal }
 
-// untypedNote is the note of a comparison with a snapshot from before offers
-// were typed (issue #209).
+// untypedNote is the note of a comparison with an offer from before offers were
+// typed (issue #209).
 const untypedNote = "compared with an untyped snapshot, from before offers were typed"
 
-// snapshotOpportunity reads the opportunity stored at open. A snapshot is the
-// typed offer of issue #209 (domain.OfferRecord), or the opportunity itself, as
-// positions made before it hold it, which untyped reports. note says why there
-// is none to read.
-func snapshotOpportunity(snapshot json.RawMessage) (a domain.Arbitrage, untyped bool, note string) {
-	var o domain.Offer
-	if len(snapshot) == 0 || json.Unmarshal(snapshot, &o) != nil {
-		return a, false, noSnapshotNote(snapshot)
+// offerOpportunity reads the opportunity of the offer a position was opened on:
+// the typed one of issue #209, or, for an offer from before it, the one held as
+// it was then served, which untyped reports. note says why there is none to read.
+func offerOpportunity(o *domain.Offer) (a domain.Arbitrage, untyped bool, note string) {
+	if o == nil {
+		return a, false, noOfferNote("")
 	}
 	switch o.Schema {
 	case domain.OfferSchemaV1:
@@ -33,28 +31,24 @@ func snapshotOpportunity(snapshot json.RawMessage) (a domain.Arbitrage, untyped 
 			a = *o.Arbitrage
 		}
 	case domain.OfferSchemaLegacy:
-		blob := snapshot
-		if len(o.Legacy) > 0 {
-			blob = o.Legacy
-		}
 		untyped = true
-		if json.Unmarshal(blob, &a) != nil {
-			return domain.Arbitrage{}, false, noSnapshotNote(snapshot)
+		if len(o.Legacy) > 0 && json.Unmarshal(o.Legacy, &a) != nil {
+			return domain.Arbitrage{}, false, noOfferNote(o.Absent)
 		}
 	default:
 		return a, false, fmt.Sprintf("the snapshot is of offer schema %d, which this version does not read", o.Schema)
 	}
 	if a.Funding == nil && a.Spread == nil {
-		return a, false, noSnapshotNote(snapshot)
+		return a, false, noOfferNote(o.Absent)
 	}
 	return a, untyped, ""
 }
 
-// snapshotQuotes reads the opportunity stored at open, as long as it is of the
+// offerQuotes reads what the offer showed for each leg, as long as it is of the
 // position's own direction. note says why there is nothing to compare with;
-// untyped is that of snapshotOpportunity.
-func snapshotQuotes(p *domain.Position) (long, short quote, spreadPct decimal.Decimal, funding *domain.FundingArbitrage, untyped bool, note string) {
-	a, untyped, note := snapshotOpportunity(p.Snapshot)
+// untyped is that of offerOpportunity.
+func offerQuotes(p *domain.Position, o *domain.Offer) (long, short quote, spreadPct decimal.Decimal, funding *domain.FundingArbitrage, untyped bool, note string) {
+	a, untyped, note := offerOpportunity(o)
 	if note != "" {
 		return long, short, spreadPct, nil, false, note
 	}
@@ -81,9 +75,9 @@ func snapshotQuotes(p *domain.Position) (long, short quote, spreadPct decimal.De
 	return long, short, spreadPct, funding, untyped, ""
 }
 
-// noSnapshotNote says why a snapshot holds no opportunity, as far as it knows.
-func noSnapshotNote(snapshot json.RawMessage) string {
-	switch domain.OfferAbsenceOf(snapshot) {
+// noOfferNote says why an offer holds no opportunity, as far as it knows.
+func noOfferNote(absent domain.OfferAbsence) string {
+	switch absent {
 	case domain.OfferGone:
 		return "no opportunity was listed for the pair when the position was created"
 	case domain.OfferLookupFailed:
@@ -131,10 +125,10 @@ func openings(in Input, fills []domain.Fill) map[string]opening {
 	return out
 }
 
-// expected sets the snapshot beside what was filled.
+// expected sets the offer beside what was filled.
 func expected(in Input, fills []domain.Fill, legs map[string]*legState) (*domain.ExpectedPnL, string) {
 	p := in.Position
-	long, short, spreadPct, funding, untyped, note := snapshotQuotes(p)
+	long, short, spreadPct, funding, untyped, note := offerQuotes(p, in.Offer)
 	if note != "" {
 		return nil, note
 	}
@@ -185,8 +179,8 @@ func expected(in Input, fills []domain.Fill, legs map[string]*legState) (*domain
 }
 
 // ScheduledSettlements is how many settlements a leg has after start and up to
-// end, on the schedule its snapshot gives. It reports false when the snapshot
-// does not say when the leg settles.
+// end, on the schedule its offer gives. It reports false when the offer does not
+// say when the leg settles.
 func ScheduledSettlements(leg domain.ArbitrageLeg, start, end time.Time) (int, bool) {
 	if leg.IntervalHours <= 0 || leg.NextFundingAt.IsZero() {
 		return 0, false
@@ -201,9 +195,9 @@ func ScheduledSettlements(leg domain.ArbitrageLeg, start, end time.Time) (int, b
 	return n, true
 }
 
-// scheduled is what a leg's snapshot rate comes to over the settlements after
+// scheduled is what a leg's offered rate comes to over the settlements after
 // start and up to end, on the notional it opened with. It reports false when the
-// snapshot does not say when the leg settles.
+// offer does not say when the leg settles.
 func scheduled(leg domain.ArbitrageLeg, start, end time.Time, notional decimal.Decimal) (decimal.Decimal, int, bool) {
 	n, ok := ScheduledSettlements(leg, start, end)
 	if !ok {

@@ -34,7 +34,7 @@ func closedFundingQuoted(t *testing.T, quote, id string, at time.Time, hold time
 	p.OpenedAt, p.ClosedAt = &opened, &closed
 	p.LongExchangeID, p.ShortExchangeID = venues[0], venues[1]
 	p.LongContractSize, p.ShortContractSize = dec("1"), dec("1")
-	p.Snapshot = snapshot(t, domain.Arbitrage{Type: domain.ArbitrageTypeFunding, Funding: &domain.FundingArbitrage{
+	l.offer = typed(domain.Arbitrage{Type: domain.ArbitrageTypeFunding, Funding: &domain.FundingArbitrage{
 		Long:       domain.ArbitrageLeg{ExchangeID: venues[0], Ask: dec(quote)},
 		Short:      domain.ArbitrageLeg{ExchangeID: venues[1], Bid: dec(quote)},
 		OpenSpread: dec(spread),

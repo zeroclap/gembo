@@ -11,8 +11,7 @@ import (
 // makes both and has the rules. Whatever is not known is null, and is said.
 
 // DealRecord is what is stored of one deal, read at one instant. A list or a
-// report reads only some of it: no orders, a position without its snapshot and a
-// P&L without its entries.
+// report reads only some of it: no orders, and a P&L without its entries.
 type DealRecord struct {
 	Deal   Deal
 	Events []DealEvent
