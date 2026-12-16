@@ -381,8 +381,8 @@ func (g *GemboCLI) OfferSent(positionID string) string {
 }
 
 // Deal is `gembo deals show`.
-func (g *GemboCLI) Deal(ctx context.Context, id string) (domain.DealDetail, error) {
-	var out domain.DealDetail
+func (g *GemboCLI) Deal(ctx context.Context, id string) (domain.DealTrace, error) {
+	var out domain.DealTrace
 	err := g.do(ctx, &out, "deals show", id)
 	return out, err
 }

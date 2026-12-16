@@ -212,7 +212,9 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
 | `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in USDT, to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
-| `deals show ID` | One deal (`GET /v1/deals/{id}`): the offer that was accepted, as the API read it at create, and each event with who did it; `ID` is a deal or a position ID ([Deals](#deals)). |
+| `deals list [-state S] [-strategy S] [-from DAY] [-to DAY]` | Lists deals, newest first (`GET /v1/deals`): the edge the offer showed, the stored net P&L, the net that offer promised for what was filled, the share of it captured, and why there is none ([Deals](#deals)). |
+| `deals show ID [-orders]` | One deal by phase (`GET /v1/deals/{id}`): offer, entry, held, funding, exit and result, what is missing, the orders by client order ID and each event with who did it; `ID` is a deal or a position ID. `-orders` also reads the position's orders and venue fills. |
+| `deals report [-from DAY] [-to DAY] [-by B] [-strategy S]` | Expected against realized over many deals (`GET /v1/deals/report`), grouped by `venue`, `strategy`, `close_reason`, `actor`, `apr_band` or `top_usd_band`, and every deal the edge figures leave out, with why. |
 | `pnl show ID [-fills]` | One position's realized net P&L (`GET /v1/positions/{id}/pnl`): price P&L, funding and fees, per leg, beside what the opportunity snapshot expected. `-fills` lists the venue fills it was computed from. Exits 1 when the report is incomplete. |
 | `pnl summary [-from DAY] [-to DAY] [-by close-reason\|venue]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. `-by close-reason` shows it by why each position closed and how long positions were held; `-by venue` shows it by venue, with how the opening fills compared with the offers' quotes and spreads. Exits 1 when it leaves a position out or holds one that is incomplete. |
 | `pnl recompute` | Computes every stored P&L again from the stored fills and funding payments (`POST /v1/pnl/recompute`). Asks no venue. |
@@ -250,7 +252,9 @@ not serve yet.
 ### Deals
 
 ```
-gembo deals show POSITION_ID
+gembo deals list -state closed -from 2026-12-01
+gembo deals show -orders POSITION_ID
+gembo deals report -from 2026-12-01 -to 2026-12-31 -by apr_band
 gembo -json deals show DEAL_ID
 ```
 
@@ -260,12 +264,37 @@ accepted it, and an append-only timeline of what was asked and what happened:
 who asked for a close and what the market showed, a portion the guard, the venue
 limits or the max impact kept from being sent, an automatic order held while a
 position feed was not current, a rollback, an order whose result was unknown.
-Venue facts (orders, fills, funding) are not copied into it: see `positions
-show` and `pnl show`. A deleted `pending` position leaves its deal as
-`cancelled`. Positions from before deals have a `legacy` deal with what their row
-held, and derived events.
+Venue facts (orders, fills, funding) are not copied into it: `deals show` names
+the orders by client order ID, and `-orders` reads them and the fills. A deleted
+`pending` position leaves its deal as `cancelled`. Positions from before deals
+have a `legacy` deal with what their row held, and derived events.
 
-`-json` prints every payload and both offers in full; the table cuts a long one.
+Nothing in `list`, `show` or `report` is estimated: a figure that what is stored
+does not give is shown as `-`, with the reason. The stored P&L is read, not
+computed again, and counts only when it is complete and of the position's present
+status (`pnl recompute` stores it again). The rules of each figure are:
+
+- **Expected net**, of a closed deal. Funding: the offer's rates held constant at
+  each settlement held, less its taker fees on what was filled, plus its price
+  difference on the quantity both legs opened with. Spread: its spread less the
+  position's target, on that quantity, less the fees; with no target there was no
+  promise.
+- **Edge captured**: net over expected net, when expected net is above zero.
+- **Paid-7d baseline**: what the pair had paid in the 7 days before the offer,
+  held over the same settlements. It shows whether the offered rate was
+  optimistic, whatever the execution did.
+- **Entry slippage**: each leg's average opening fill against the offer's quote,
+  in basis points; positive is worse.
+- **Exit quality**: the exit spread the closing fills gave less the one quoted
+  when the close was asked for, in percentage points; positive cost more. Not
+  known when a leg was reduced before the close.
+
+A report places a deal in the UTC day it was created. Its bands are fixed: net
+APR `<10`, `10-25`, `25-50`, `50-100`, `>=100` %, and top of book `<1k`,
+`1k-10k`, `>=10k` USD. Grouped by `venue`, a deal is in the group of each of its
+two venues with its whole result, so the groups do not add up to the total.
+`-json` prints everything; for `show`, every payload and both offers in full,
+where the table cuts a long one.
 
 ### P&L
 

@@ -34,7 +34,7 @@ type world struct {
 	started time.Time
 
 	positions map[string]*domain.Position
-	deals     map[string]*domain.DealDetail // by deal ID
+	deals     map[string]*domain.DealTrace // by deal ID
 	orders    map[string][]domain.ExchangeOrder
 	held      map[string][]base.ExchangePosition
 	free      map[string]decimal.Decimal
@@ -121,7 +121,7 @@ func newWorld() *world {
 		mode:      orderguard.ModeLive,
 		capUSD:    decimal.NewFromInt(10),
 		positions: map[string]*domain.Position{},
-		deals:     map[string]*domain.DealDetail{},
+		deals:     map[string]*domain.DealTrace{},
 		orders:    map[string][]domain.ExchangeOrder{},
 		held:      map[string][]base.ExchangePosition{},
 		free:      map[string]decimal.Decimal{},
@@ -423,7 +423,7 @@ func (w *world) create(req OpenRequest) (domain.Position, error) {
 	if w.f.dealHoldsAnother {
 		offer.Version = "v1:another"
 	}
-	w.deals[p.DealID] = &domain.DealDetail{Deal: domain.Deal{
+	w.deals[p.DealID] = &domain.DealTrace{Deal: domain.Deal{
 		ID: p.DealID, PositionID: id, State: domain.DealStateEntering, OfferAtCreate: offer,
 	}}
 	w.record(p, domain.EventCreated, domain.ActorOperator, nil)

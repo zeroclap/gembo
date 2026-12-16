@@ -1,7 +1,8 @@
 package api
 
 // Deals and their timeline (issue #210). The api records what an operator asks
-// for, on the deal of the position, and serves one deal with its events.
+// for, on the deal of the position, and serves the deals (issue #211) and the
+// report over them (issue #212).
 
 import (
 	"context"
@@ -10,12 +11,16 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/dealevent"
+	"github.com/zeroclap/gembo/internal/pkg/dealreport"
+	"github.com/zeroclap/gembo/internal/pkg/dealtrace"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -150,14 +155,19 @@ func (h *Handler) exitSnapshot(ctx context.Context, p *domain.Position) domain.E
 	return snap
 }
 
-// handleGetDeal returns one deal and its events. The id is the deal's or its
-// position's.
-func (h *Handler) handleGetDeal(w http.ResponseWriter, r *http.Request) {
+// requireDealStore is the store and the user of a read of deals.
+func (h *Handler) requireDealStore(w http.ResponseWriter, r *http.Request) (authUser, bool) {
 	if h.dealStore == nil {
 		writeErr(w, http.StatusServiceUnavailable, "positions_unavailable", "deals require a configured database")
-		return
+		return authUser{}, false
 	}
-	au, ok := h.currentAuthUser(w, r)
+	return h.currentAuthUser(w, r)
+}
+
+// handleGetDeal returns one deal assembled into its phases, with its events
+// (issue #211). The id is the deal's or its position's.
+func (h *Handler) handleGetDeal(w http.ResponseWriter, r *http.Request) {
+	au, ok := h.requireDealStore(w, r)
 	if !ok {
 		return
 	}
@@ -166,19 +176,101 @@ func (h *Handler) handleGetDeal(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "deal not found")
 		return
 	}
-	d, err := h.dealStore.GetDeal(r.Context(), au.ID, id)
+	rec, err := h.dealStore.ReadDeal(r.Context(), au.ID, id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	if d == nil {
+	if rec == nil {
 		writeErr(w, http.StatusNotFound, "not_found", "deal not found")
 		return
 	}
-	events, err := h.dealStore.ListDealEvents(r.Context(), au.ID, d.ID)
+	writeOK(w, dealtrace.Assemble(*rec))
+}
+
+var dealStates = []domain.DealState{
+	domain.DealStateEntering, domain.DealStateHeld, domain.DealStateExiting,
+	domain.DealStateClosed, domain.DealStateCancelled, domain.DealStateFailed,
+}
+
+// dealStrategy reads the strategy a list or a report is limited to; "" is both.
+func dealStrategy(w http.ResponseWriter, r *http.Request) (domain.ArbitrageType, bool) {
+	switch s := domain.ArbitrageType(r.URL.Query().Get("strategy")); s {
+	case "", domain.ArbitrageTypeFunding, domain.ArbitrageTypeSpread:
+		return s, true
+	}
+	writeErr(w, http.StatusBadRequest, "invalid_strategy", "strategy must be funding or spread")
+	return "", false
+}
+
+// handleListDeals lists deals, newest first (issue #211). state (one or more,
+// repeated or separated by commas), strategy, and from and to, the UTC days they
+// were created in, are optional.
+func (h *Handler) handleListDeals(w http.ResponseWriter, r *http.Request) {
+	au, ok := h.requireDealStore(w, r)
+	if !ok {
+		return
+	}
+	days, ok := readDays(w, r)
+	if !ok {
+		return
+	}
+	strategy, ok := dealStrategy(w, r)
+	if !ok {
+		return
+	}
+	filter := domain.DealFilter{Strategy: strategy, From: days.start, Before: days.end}
+	for _, value := range r.URL.Query()["state"] {
+		for _, name := range strings.Split(value, ",") {
+			state := domain.DealState(name)
+			if !slices.Contains(dealStates, state) {
+				writeErr(w, http.StatusBadRequest, "invalid_state", fmt.Sprintf("state %q is not one of %v", name, dealStates))
+				return
+			}
+			filter.States = append(filter.States, state)
+		}
+	}
+	records, err := h.dealStore.ReadDeals(r.Context(), au.ID, filter)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	writeOK(w, domain.DealDetail{Deal: *d, Events: events})
+	deals := make([]domain.DealSummary, len(records))
+	for i, rec := range records {
+		deals[i] = dealtrace.Summarize(rec)
+	}
+	writeOK(w, deals)
+}
+
+// handleDealReport adds up the deals created in the days from and to, grouped by
+// by (issue #212). It reads the stored P&L and computes none.
+func (h *Handler) handleDealReport(w http.ResponseWriter, r *http.Request) {
+	au, ok := h.requireDealStore(w, r)
+	if !ok {
+		return
+	}
+	days, ok := readDays(w, r)
+	if !ok {
+		return
+	}
+	strategy, ok := dealStrategy(w, r)
+	if !ok {
+		return
+	}
+	by := domain.DealReportBy(r.URL.Query().Get("by"))
+	if by == "" {
+		by = domain.DealsByStrategy
+	}
+	if !slices.Contains(domain.DealReportDimensions, by) {
+		writeErr(w, http.StatusBadRequest, "invalid_by", fmt.Sprintf("by must be one of %v", domain.DealReportDimensions))
+		return
+	}
+	records, err := h.dealStore.ReadDeals(r.Context(), au.ID, domain.DealFilter{
+		Strategy: strategy, From: days.start, Before: days.end, EventKinds: dealtrace.EventKinds,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	writeOK(w, dealreport.Build(records, dealreport.Options{From: days.from, To: days.to, By: by, Strategy: strategy}))
 }

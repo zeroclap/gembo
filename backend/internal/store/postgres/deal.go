@@ -3,11 +3,9 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/zeroclap/gembo/internal/domain"
@@ -171,82 +169,4 @@ func nullableMarshal[T any](v *T) (any, error) {
 		return nil, err
 	}
 	return string(b), nil
-}
-
-// GetDeal returns the user's deal with this id, or the one of the position with
-// it, and nil when there is none. id is a UUID.
-func (s *Store) GetDeal(ctx context.Context, userID, id string) (*domain.Deal, error) {
-	var (
-		d                                    domain.Deal
-		offer, shown, drift, request, bounds []byte
-		actor                                []byte
-	)
-	err := s.pool.QueryRow(ctx, `
-		SELECT d.id, d.user_id, d.opportunity_key, d.strategy, d.origin, d.state,
-			d.offer_at_create, d.offer_shown, d.offer_drift, d.request, d.bounds, d.created_by,
-			d.created_at, d.ended_at, COALESCE(d.end_reason, ''), COALESCE(p.id::text, '')
-		FROM deals d
-		LEFT JOIN positions p ON p.deal_id = d.id
-		WHERE d.user_id = $1 AND (d.id = $2 OR p.id = $2)`, userID, id,
-	).Scan(&d.ID, &d.UserID, &d.OpportunityKey, &d.Strategy, &d.Origin, &d.State,
-		&offer, &shown, &drift, &request, &bounds, &actor,
-		&d.CreatedAt, &d.EndedAt, &d.EndReason, &d.PositionID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("postgres get deal: %w", err)
-	}
-	d.Request, d.Bounds = request, bounds
-	for _, f := range []struct {
-		name string
-		raw  []byte
-		into any
-	}{
-		{"offer", offer, &d.OfferAtCreate},
-		{"offer shown", shown, &d.OfferShown},
-		{"offer drift", drift, &d.OfferDrift},
-		{"actor", actor, &d.CreatedBy},
-	} {
-		if len(f.raw) == 0 {
-			continue
-		}
-		if err := json.Unmarshal(f.raw, f.into); err != nil {
-			return nil, fmt.Errorf("postgres get deal: decode %s: %w", f.name, err)
-		}
-	}
-	return &d, nil
-}
-
-// ListDealEvents returns a deal's events in the order they happened.
-func (s *Store) ListDealEvents(ctx context.Context, userID, dealID string) ([]domain.DealEvent, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, deal_id, user_id, COALESCE(position_id::text, ''), at, kind, actor, v, payload, derived
-		FROM deal_events
-		WHERE user_id = $1 AND deal_id = $2
-		ORDER BY at, id`, userID, dealID)
-	if err != nil {
-		return nil, fmt.Errorf("postgres list deal events: %w", err)
-	}
-	defer rows.Close()
-	events := []domain.DealEvent{}
-	for rows.Next() {
-		var (
-			e              domain.DealEvent
-			actor, payload []byte
-		)
-		if err := rows.Scan(&e.ID, &e.DealID, &e.UserID, &e.PositionID, &e.At, &e.Kind,
-			&actor, &e.V, &payload, &e.Derived); err != nil {
-			return nil, fmt.Errorf("postgres scan deal event: %w", err)
-		}
-		if err := json.Unmarshal(actor, &e.Actor); err != nil {
-			return nil, fmt.Errorf("postgres scan deal event: decode the actor: %w", err)
-		}
-		e.Payload = payload
-		events = append(events, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("postgres list deal events: %w", err)
-	}
-	return events, nil
 }

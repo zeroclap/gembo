@@ -30,19 +30,25 @@ func dealEventFor(p *domain.Position, kind domain.DealEventKind) domain.DealEven
 
 func dealOf(t *testing.T, ps *pgstore.Store, userID, id string) *domain.Deal {
 	t.Helper()
-	d, err := ps.GetDeal(context.Background(), userID, id)
-	if err != nil || d == nil {
-		t.Fatalf("get deal %s: %v, %v", id, d, err)
+	rec, err := ps.ReadDeal(context.Background(), userID, id)
+	if err != nil || rec == nil {
+		t.Fatalf("read deal %s: %v, %v", id, rec, err)
 	}
-	return d
+	return &rec.Deal
+}
+
+func eventsOf(t *testing.T, ps *pgstore.Store, userID, dealID string) []domain.DealEvent {
+	t.Helper()
+	rec, err := ps.ReadDeal(context.Background(), userID, dealID)
+	if err != nil || rec == nil {
+		t.Fatalf("read deal %s: %v, %v", dealID, rec, err)
+	}
+	return rec.Events
 }
 
 func dealKinds(t *testing.T, ps *pgstore.Store, d *domain.Deal) []domain.DealEventKind {
 	t.Helper()
-	events, err := ps.ListDealEvents(context.Background(), d.UserID, d.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	events := eventsOf(t, ps, d.UserID, d.ID)
 	kinds := make([]domain.DealEventKind, len(events))
 	for i, e := range events {
 		kinds[i] = e.Kind
@@ -62,9 +68,9 @@ func TestAPositionUpdateWritesItsEventsAndTheDealsState(t *testing.T) {
 	if byPosition := dealOf(t, ps, p.UserID, p.ID); byPosition.ID != d.ID {
 		t.Fatalf("by position: %+v", byPosition)
 	}
-	created, err := ps.ListDealEvents(ctx, p.UserID, d.ID)
-	if err != nil || len(created) != 1 || created[0].PositionID != p.ID {
-		t.Fatalf("created events %+v, %v", created, err)
+	created := eventsOf(t, ps, p.UserID, d.ID)
+	if len(created) != 1 || created[0].PositionID != p.ID {
+		t.Fatalf("created events %+v", created)
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(created[0].Payload, &payload); err != nil || payload["position_id"] != p.ID {
@@ -114,11 +120,11 @@ func TestAPositionUpdateWritesItsEventsAndTheDealsState(t *testing.T) {
 	}
 
 	// Another user reads nothing and writes nothing.
-	if d, err := ps.GetDeal(ctx, other, p.DealID); err != nil || d != nil {
-		t.Errorf("another user's deal: %+v, %v", d, err)
+	if rec, err := ps.ReadDeal(ctx, other, p.DealID); err != nil || rec != nil {
+		t.Errorf("another user's deal: %+v, %v", rec, err)
 	}
-	if events, err := ps.ListDealEvents(ctx, other, p.DealID); err != nil || len(events) != 0 {
-		t.Errorf("another user's events: %v, %v", events, err)
+	if records, err := ps.ReadDeals(ctx, other, domain.DealFilter{}); err != nil || len(records) != 0 {
+		t.Errorf("another user's deals: %v, %v", records, err)
 	}
 	foreign := dealEventFor(p, domain.EventFeedHeld)
 	foreign.UserID = other
@@ -194,9 +200,9 @@ func TestADeletedPositionLeavesACancelledDeal(t *testing.T) {
 	if d.State != domain.DealStateCancelled || d.EndReason != "cancelled" || d.EndedAt == nil || d.PositionID != "" {
 		t.Errorf("deal %+v", d)
 	}
-	events, err := ps.ListDealEvents(ctx, p.UserID, d.ID)
-	if err != nil || len(events) != 2 || events[1].Kind != domain.EventCancelled || events[0].PositionID != "" {
-		t.Errorf("events %+v, %v: want created and cancelled, kept with no position", events, err)
+	events := eventsOf(t, ps, p.UserID, d.ID)
+	if len(events) != 2 || events[1].Kind != domain.EventCancelled || events[0].PositionID != "" {
+		t.Errorf("events %+v: want created and cancelled, kept with no position", events)
 	}
 }
 
@@ -324,10 +330,7 @@ func TestTheDealBackfill(t *testing.T) {
 	if kinds := dealKinds(t, ps, d); !slices.Equal(kinds, []domain.DealEventKind{domain.EventCreated, domain.EventClosed}) {
 		t.Errorf("events %v", kinds)
 	}
-	closedEvents, err := ps.ListDealEvents(ctx, p.UserID, d.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	closedEvents := eventsOf(t, ps, p.UserID, d.ID)
 	var closed domain.ClosedEvent
 	if err := json.Unmarshal(closedEvents[1].Payload, &closed); err != nil || closed.CloseReason != domain.CloseReasonNormal ||
 		!closed.TotalFundingPnL.Equal(decimal.RequireFromString("1.5")) {

@@ -361,9 +361,3 @@ type CancelledEvent struct {
 
 // CancelledNotDelivered is the Reason of a create that was taken back.
 const CancelledNotDelivered = "not_delivered"
-
-// DealDetail is one deal and its timeline, as GET /v1/deals/{id} serves it.
-type DealDetail struct {
-	Deal   Deal        `json:"deal"`
-	Events []DealEvent `json:"events"`
-}

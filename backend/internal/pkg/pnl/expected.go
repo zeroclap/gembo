@@ -184,12 +184,12 @@ func expected(in Input, fills []domain.Fill, legs map[string]*legState) (*domain
 	return out, ""
 }
 
-// scheduled is what a leg's snapshot rate comes to over the settlements after
-// start and up to end, on the notional it opened with. It reports false when the
-// snapshot does not say when the leg settles.
-func scheduled(leg domain.ArbitrageLeg, start, end time.Time, notional decimal.Decimal) (decimal.Decimal, int, bool) {
+// ScheduledSettlements is how many settlements a leg has after start and up to
+// end, on the schedule its snapshot gives. It reports false when the snapshot
+// does not say when the leg settles.
+func ScheduledSettlements(leg domain.ArbitrageLeg, start, end time.Time) (int, bool) {
 	if leg.IntervalHours <= 0 || leg.NextFundingAt.IsZero() {
-		return decimal.Zero, 0, false
+		return 0, false
 	}
 	every := time.Duration(leg.IntervalHours) * time.Hour
 	n := 0
@@ -197,6 +197,17 @@ func scheduled(leg domain.ArbitrageLeg, start, end time.Time, notional decimal.D
 		if at.After(start) {
 			n++
 		}
+	}
+	return n, true
+}
+
+// scheduled is what a leg's snapshot rate comes to over the settlements after
+// start and up to end, on the notional it opened with. It reports false when the
+// snapshot does not say when the leg settles.
+func scheduled(leg domain.ArbitrageLeg, start, end time.Time, notional decimal.Decimal) (decimal.Decimal, int, bool) {
+	n, ok := ScheduledSettlements(leg, start, end)
+	if !ok {
+		return decimal.Zero, 0, false
 	}
 	return leg.FundingRate.Mul(notional).Mul(decimal.NewFromInt(int64(n))), n, true
 }

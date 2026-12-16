@@ -81,6 +81,41 @@ func (h *Handler) handleGetPositionPnL(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, positionPnLResponse{PositionPnL: report, Fills: fills})
 }
 
+// dayRange is the optional from and to of a request, UTC days, both included.
+type dayRange struct {
+	from, to string    // as given
+	start    time.Time // of from; zero without one
+	end      time.Time // of the day after to; zero without one
+}
+
+// readDays reads from and to, and refuses what is no day or ends before it
+// starts.
+func readDays(w http.ResponseWriter, r *http.Request) (dayRange, bool) {
+	d := dayRange{from: r.URL.Query().Get("from"), to: r.URL.Query().Get("to")}
+	for _, day := range []struct {
+		value string
+		into  *time.Time
+	}{{d.from, &d.start}, {d.to, &d.end}} {
+		if day.value == "" {
+			continue
+		}
+		at, err := time.Parse(time.DateOnly, day.value)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_day", "from and to must be days like 2006-01-02")
+			return dayRange{}, false
+		}
+		*day.into = at
+	}
+	if d.from != "" && d.to != "" && d.from > d.to {
+		writeErr(w, http.StatusBadRequest, "invalid_day", "from is after to")
+		return dayRange{}, false
+	}
+	if !d.end.IsZero() {
+		d.end = d.end.AddDate(0, 0, 1)
+	}
+	return d, true
+}
+
 // handlePnLSummary adds up the stored P&L by UTC day, venue, strategy and close
 // reason, with what each offer showed at entry beside what was filled and how
 // long positions were held (issue #208). It reads what is stored and computes
@@ -94,15 +129,8 @@ func (h *Handler) handlePnLSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
-	for _, day := range []string{from, to} {
-		if _, err := time.Parse(time.DateOnly, day); day != "" && err != nil {
-			writeErr(w, http.StatusBadRequest, "invalid_day", "from and to must be days like 2006-01-02")
-			return
-		}
-	}
-	if from != "" && to != "" && from > to {
-		writeErr(w, http.StatusBadRequest, "invalid_day", "from is after to")
+	days, ok := readDays(w, r)
+	if !ok {
 		return
 	}
 
@@ -117,7 +145,7 @@ func (h *Handler) handlePnLSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	summary := pnl.Summarize(reports, positions, from, to)
+	summary := pnl.Summarize(reports, positions, days.from, days.to)
 	stored := make(map[string]bool, len(reports))
 	for _, report := range reports {
 		stored[report.PositionID] = true

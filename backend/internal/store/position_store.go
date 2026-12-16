@@ -49,12 +49,14 @@ type PositionStore interface {
 	LatestFundingPayment(ctx context.Context, userID, positionID, exchangeID string) (*domain.FundingPayment, error)
 }
 
-// DealStore reads deals and their events. It is the read side of what
-// PositionStore writes.
+// DealStore reads deals. It is the read side of what PositionStore writes.
+// Every read is of one user's deals, and of one instant: what it returns was all
+// true at once.
 type DealStore interface {
-	// GetDeal returns the user's deal with this id, or the one of the position
-	// with it, and nil when there is none.
-	GetDeal(ctx context.Context, userID, id string) (*domain.Deal, error)
-	// ListDealEvents returns a deal's events in the order they happened.
-	ListDealEvents(ctx context.Context, userID, dealID string) ([]domain.DealEvent, error)
+	// ReadDeal returns everything stored of the user's deal with this id, or of
+	// the one of the position with it, and nil when there is none. id is a UUID.
+	ReadDeal(ctx context.Context, userID, id string) (*domain.DealRecord, error)
+	// ReadDeals returns the user's deals that match f, newest first, each with
+	// its position, its stored P&L and the events f asks for; no orders.
+	ReadDeals(ctx context.Context, userID string, f domain.DealFilter) ([]domain.DealRecord, error)
 }

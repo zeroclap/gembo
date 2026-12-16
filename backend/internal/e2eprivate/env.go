@@ -82,7 +82,7 @@ type Gembo interface {
 	// failed. It fails at once for one that will not get there.
 	Wait(ctx context.Context, id string, want domain.PositionStatus, timeout time.Duration) (domain.Position, error)
 	// Deal is `gembo deals show`: a deal and its events (issue #210).
-	Deal(ctx context.Context, id string) (domain.DealDetail, error)
+	Deal(ctx context.Context, id string) (domain.DealTrace, error)
 	// OfferSent is the version of the offer that gembo showed and sent when it
 	// opened this position, empty when there was none to show.
 	OfferSent(positionID string) string
