@@ -28,7 +28,8 @@ func (h *Handler) requirePositionStore(w http.ResponseWriter) bool {
 	return true
 }
 
-// createPositionRequest is the JSON body for POST /v1/positions.
+// createPositionRequest is the JSON body for POST /v1/positions, and, with
+// "enter": "now", for POST /v1/deals.
 type createPositionRequest struct {
 	Symbol            string `json:"symbol"`
 	LongExchangeID    string `json:"long_exchange_id"`
@@ -67,24 +68,40 @@ type createPositionRequest struct {
 
 // handleCreatePosition creates a new position and signals the trader.
 func (h *Handler) handleCreatePosition(w http.ResponseWriter, r *http.Request) {
-	if !h.requirePositionStore(w) {
+	var req createPositionRequest
+	au, ok := h.readOpen(w, r, &req)
+	if !ok {
 		return
 	}
+	h.createPosition(w, r, au, req)
+}
+
+// readOpen is what every route that opens a position does first: it needs its
+// stores and the signed-in user, and reads the body into into.
+func (h *Handler) readOpen(w http.ResponseWriter, r *http.Request, into any) (authUser, bool) {
+	if !h.requirePositionStore(w) {
+		return authUser{}, false
+	}
 	if !h.requireUserStore(w) {
-		return
+		return authUser{}, false
 	}
 
 	au, ok := h.currentAuthUser(w, r)
 	if !ok {
-		return
+		return authUser{}, false
 	}
 
-	var req createPositionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(into); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_body", "invalid JSON body")
-		return
+		return authUser{}, false
 	}
+	return au, true
+}
 
+// createPosition checks an open, stores the position with its deal and asks
+// position-manager to open it. It is the one path of both routes that open a
+// position, so that they cannot answer differently.
+func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au authUser, req createPositionRequest) {
 	// Validate required fields.
 	if req.Symbol == "" || req.LongExchangeID == "" || req.ShortExchangeID == "" || req.LongCredentialID == "" || req.ShortCredentialID == "" {
 		writeErr(w, http.StatusBadRequest, "missing_field", "symbol, long_exchange_id, short_exchange_id, long_credential_id, and short_credential_id are required")

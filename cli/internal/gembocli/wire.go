@@ -941,6 +941,9 @@ const (
 	CodeEdgeBelowMinimum = "edge_below_minimum"
 )
 
+// EnterNow is the "enter" of a POST /v1/deals that opens in the same request.
+const EnterNow = "now"
+
 // Arbitrage is one opportunity, from GET /v1/arbitrage/funding or /spread. One
 // of Funding and Spread is set, by the route.
 type Arbitrage struct {

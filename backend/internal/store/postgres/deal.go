@@ -87,6 +87,35 @@ func (s *Store) AppendDealEvents(ctx context.Context, events ...domain.DealEvent
 	return nil
 }
 
+// CancelDeal ends a deal that has not entered (issue #214). The condition is in
+// the update itself, so that a cancel and an entry of the same deal cannot both
+// happen: whichever takes the row first leaves the other nothing to change.
+func (s *Store) CancelDeal(ctx context.Context, userID, id string, cancelled domain.DealEvent) (bool, error) {
+	fail := func(err error) (bool, error) { return false, fmt.Errorf("postgres cancel deal: %w", err) }
+	actor, err := json.Marshal(cancelled.Actor)
+	if err != nil {
+		return fail(fmt.Errorf("encode the actor: %w", err))
+	}
+	payload := cancelled.Payload
+	if len(payload) == 0 {
+		payload = json.RawMessage(`{}`)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		WITH d AS (
+			UPDATE deals SET state = $3, ended_at = $4::timestamptz, end_reason = $3
+			WHERE id = $1 AND user_id = $2 AND state IN ($5, $6)
+			RETURNING id, user_id
+		)
+		INSERT INTO deal_events (deal_id, user_id, at, kind, actor, v, payload)
+		SELECT d.id, d.user_id, $4::timestamptz, $7::text, $8::jsonb, $9::smallint, $10::jsonb FROM d`,
+		id, userID, domain.DealStateCancelled, cancelled.At, domain.DealStateProposed, domain.DealStateArmed,
+		cancelled.Kind, string(actor), cancelled.V, string(payload))
+	if err != nil {
+		return fail(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // CreatePositionWithDeal stores a position, its deal and the event of the
 // acceptance in one transaction.
 func (s *Store) CreatePositionWithDeal(ctx context.Context, d *domain.Deal, p *domain.Position, created domain.DealEvent) error {

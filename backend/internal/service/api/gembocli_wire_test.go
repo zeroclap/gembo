@@ -153,6 +153,7 @@ var wireConstants = map[string]string{
 	"CodeOfferUnavailable":        domain.CodeOfferUnavailable,
 	"CodeOfferStale":              domain.CodeOfferStale,
 	"CodeEdgeBelowMinimum":        domain.CodeEdgeBelowMinimum,
+	"EnterNow":                    domain.EnterNow,
 
 	"FundingNoHistory":              string(domain.FundingNoHistory),
 	"FundingListedAfterWindowStart": string(domain.FundingListedAfterWindowStart),

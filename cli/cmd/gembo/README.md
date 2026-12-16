@@ -9,8 +9,8 @@ It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
 their code, so everything it causes passes the API's checks and then
 `position-manager`'s order guard (`backend/internal/pkg/orderguard`). `gembo`
-itself sends no order: `positions open`, `close`, `increase`, `reduce` and
-`add-margin` ask, and `position-manager` decides.
+itself sends no order: `positions open` (also `deals enter`), `close`,
+`increase`, `reduce` and `add-margin` ask, and `position-manager` decides.
 
 It lives in `cli/`, a Go module of its own (`github.com/zeroclap/gembo/cli`,
 issue #114), and the module requires nothing from the backend. It reads the
@@ -64,7 +64,8 @@ A current API means a command can reach production without naming it, so:
   (https://gembo.example.com)`). stdout, `-json` included, is the same as with
   `-api`.
 - **Orders and the guard name their API.** Every command that asks first
-  (`positions open`, `increase`, `reduce`, `add-margin` and `delete`,
+  (`positions open`, `increase`, `reduce`, `add-margin` and `delete`, `deals enter`
+  and `cancel`,
   `credentials remove`, `flush`, `flatten`) puts it in the question; `positions
   close`, `halt` and `resume` put it in what they print. When `-api` chose it,
   the commands they suggest next repeat it.
@@ -176,8 +177,8 @@ and no sign-in says so.
 
 `-api`, `-json` and `-timeout` go before the command. A command's own flags go
 before its arguments: `gembo -json positions list -status open`. `credentials
-update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
-`delete`, take them on either side.
+update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
+`add-margin` and `delete`, take them on either side.
 
 | Command | What it does |
 |---|---|
@@ -203,7 +204,7 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `opportunities simulate funding -symbol S -long A -short B -size N [flags]` | What a funding position of that size would make over a hold (`POST /v1/arbitrage/funding/simulate`). Sends no order and creates nothing ([What a trade would make](#what-a-trade-would-make)). |
 | `opportunities simulate spread -symbol S -buy A -sell B -size USD -target-spread PCT` | What a spread trade would make if its spread narrowed to the target (`POST /v1/arbitrage/spread/simulate`). Sends no order and creates nothing. |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
-| `positions open [REF]` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, `position-manager` is not listening, the edge is below `-min-net-apr` or `-min-net-spread`, or its quotes are older than `-max-offer-age` ([Open](#open)). |
+| `positions open [REF]` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and the order guard's mode and kill switch, asks, then creates the position (`POST /v1/deals` with `"enter": "now"`). Creates nothing when the guard would refuse it, `position-manager` is not listening, the edge is below `-min-net-apr` or `-min-net-spread`, or its quotes are older than `-max-offer-age` ([Open](#open)). |
 | `positions list [-watch]` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
 | `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
@@ -212,6 +213,8 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
 | `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in USDT, to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
+| `deals enter [REF]` | The same command as `positions open`, under the name of the deal it makes: same flags, checks, question and result ([Open](#open)). |
+| `deals cancel [-yes] ID` | Asks, then cancels a deal that has not entered, a `proposed` or `armed` one (`POST /v1/deals/{id}/cancel`). Sends no order. A deal that has a position is ended through the position, and the API refuses it here. |
 | `deals list [-state S] [-strategy S] [-from DAY] [-to DAY]` | Lists deals, newest first (`GET /v1/deals`): the edge the offer showed, the stored net P&L, the net that offer promised for what was filled, the share of it captured, and why there is none ([Deals](#deals)). |
 | `deals show ID [-orders]` | One deal by phase (`GET /v1/deals/{id}`): offer, entry, held, funding, exit and result, what is missing, the orders by client order ID and each event with who did it; `ID` is a deal or a position ID. `-orders` also reads the position's orders and venue fills. |
 | `deals report [-from DAY] [-to DAY] [-by B] [-strategy S]` | Expected against realized over many deals (`GET /v1/deals/report`), grouped by `venue`, `strategy`, `close_reason`, `actor`, `apr_band` or `top_usd_band`, and every deal the edge figures leave out, with why. |
@@ -268,6 +271,12 @@ Venue facts (orders, fills, funding) are not copied into it: `deals show` names
 the orders by client order ID, and `-orders` reads them and the fills. A deleted
 `pending` position leaves its deal as `cancelled`. Positions from before deals
 have a `legacy` deal with what their row held, and derived events.
+
+A deal is entered at once with `deals enter`, which is `positions open`; a
+refused one stores nothing. The states `proposed` and `armed` (waiting to be
+entered) and `expired` are of deals that have no position: they can be listed
+and, the first two, cancelled with `deals cancel`, but nothing makes one yet
+(issue #216).
 
 Nothing in `list`, `show` or `report` is estimated: a figure that what is stored
 does not give is shown as `-`, with the reason. The stored P&L is read, not
@@ -688,6 +697,9 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002 -m
 gembo positions open EHS69J -size 0.002 -min-net-apr 15 -max-offer-age 5s
 ```
 
+`gembo deals enter` is the same command. The position it creates is the deal
+entered now, and both send `POST /v1/deals` with `"enter": "now"`.
+
 - **The trade is named** by `-symbol`, `-long` and `-short`, or by the `REF` that
   `opportunities` shows, not both. A `REF` is looked up among the funding
   opportunities, or among the spread ones when `-target-spread` or
@@ -1021,15 +1033,16 @@ nobody is signed in) there is only a `message`, what stderr says. A command that
 has printed its answer and exits 1, such as `positions preflight` that cannot
 open, prints no second document, and neither does a wrong command line (exit 2).
 
-`positions open -json -yes` prints `{"preflight": ..., "opportunity": ...,
-"position": ...}`, where `opportunity` is the one that was read, or `null` when
+`positions open -json -yes` and `deals enter -json -yes` print `{"preflight": ...,
+"opportunity": ..., "position": ...}`, where `opportunity` is the one that was read, or `null` when
 there was none, and `position` is `null` when nothing was created; `positions
 show -json` prints `{"position": ..., "orders": ...}`; `positions wait -json`
 prints the position as last read, reached or not, and so do `positions increase`,
 `reduce` and `add-margin` with `-wait` (without it they print the position as the
 API had it when it accepted); `flatten -json` prints one
 result per position, with `closing_for_seconds` for one that was already
-`closing` and was not waited for. A `-watch` prints one document a line.
+`closing` and was not waited for; `deals cancel -json` prints the deal as it was
+cancelled. A `-watch` prints one document a line.
 
 ## Exit status
 

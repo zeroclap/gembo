@@ -35,7 +35,6 @@ var coveredRoutes = map[string]string{
 	"GET /v1/exchanges/{exchange}/balances": "balances -exchange E",
 
 	"POST /v1/positions/preflight-open": "positions preflight",
-	"POST /v1/positions":                "positions open",
 	"GET /v1/positions":                 "positions list",
 	"GET /v1/positions/{id}":            "positions show ID",
 	"GET /v1/positions/{id}/orders":     "positions show ID",
@@ -45,9 +44,11 @@ var coveredRoutes = map[string]string{
 	"GET /v1/positions/{id}/funding":    "positions funding ID",
 	"DELETE /v1/positions/{id}":         "positions delete ID",
 
-	"GET /v1/deals":        "deals list",
-	"GET /v1/deals/report": "deals report",
-	"GET /v1/deals/{id}":   "deals show ID|POSITION_ID",
+	"POST /v1/deals":             "deals enter, positions open",
+	"GET /v1/deals":              "deals list",
+	"GET /v1/deals/report":       "deals report",
+	"GET /v1/deals/{id}":         "deals show ID|POSITION_ID",
+	"POST /v1/deals/{id}/cancel": "deals cancel ID",
 
 	"GET /v1/positions/{id}/pnl":            "pnl show ID",
 	"GET /v1/positions/{id}/reconciliation": "pnl reconcile ID",
@@ -74,6 +75,7 @@ var pendingRoutes = map[string]int{}
 
 // notCountedRoutes are the routes that get no command, each with the reason.
 var notCountedRoutes = map[string]string{
+	"POST /v1/positions":         `the open without "enter", for a client that is not gembo: POST /v1/deals runs the same handler, and "gembo positions open" sends that`,
 	"GET /v1/account/workspaces": "web UI only: the layout of its workspaces",
 	"PUT /v1/account/workspaces": "web UI only: the layout of its workspaces",
 	"/v1/arbitrage/ws":           `the web UI's live feed of one pair; "gembo opportunities ... -watch" shows the same data by polling`,

@@ -57,7 +57,7 @@ func TestGemboCLIShowsWhyTheCreateRouteRefusesForDepth(t *testing.T) {
 	bybit, okx := impactBooks()
 	WithDepthReaders(map[string]base.DepthReader{"bybit": bybit, "okx": okx})(h)
 	cli := gembo(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/v1/positions" {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/deals" {
 			okx.mu.Lock()
 			okx.asks = [][2]string{{"61100", "10000"}}
 			okx.mu.Unlock()
