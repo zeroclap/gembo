@@ -1062,10 +1062,17 @@ func (r *runner) readReconciliation(ctx context.Context, s *settleState) {
 
 // stepAccounts compares, for each account that traded, the change of its equity
 // with the net P&L of the positions on it, as the API's reconciliation does.
+//
+// The change is taken between two records of the balance with nothing open,
+// around a position, and position-manager makes such a record when a position
+// closes. An account with one position of the run therefore has none from before
+// it: its comparison is skipped, also in a suite named by flag, and is never a
+// pass. A verdict of "differs" fails it all the same.
 func (r *runner) stepAccounts(ctx context.Context) {
-	traded := map[string]bool{}
+	traded := map[string]int{} // the run's positions on each account
 	for _, it := range r.settle {
-		traded[it.plan.long], traded[it.plan.short] = true, true
+		traded[it.plan.long]++
+		traded[it.plan.short]++
 	}
 	mine := map[string]bool{}
 	for _, id := range r.created {
@@ -1075,7 +1082,7 @@ func (r *runner) stepAccounts(ctx context.Context) {
 	judged := func(rec domain.LedgerReconciliation) map[string]domain.AccountReconciliation {
 		out := map[string]domain.AccountReconciliation{}
 		for _, a := range rec.Accounts {
-			if traded[a.ExchangeID] && a.Judged {
+			if traded[a.ExchangeID] > 0 && a.Judged {
 				out[a.ExchangeID] = a
 			}
 		}
@@ -1087,15 +1094,27 @@ func (r *runner) stepAccounts(ctx context.Context) {
 			return false, err
 		}
 		last = rec
-		return len(judged(rec)) == len(traded), nil
+		got := judged(rec)
+		for venue, positions := range traded {
+			if _, ok := got[venue]; !ok && positions > 1 {
+				return false, nil
+			}
+		}
+		return true, nil
 	})
 	got := judged(last)
+	const name = "account equity against P&L"
 	for _, venue := range r.spec.Venues {
-		if !traded[venue] {
+		if traded[venue] == 0 {
 			continue
 		}
-		r.step("equity", venue, "account equity against P&L", func() (string, error) {
-			a, ok := got[venue]
+		a, ok := got[venue]
+		if traded[venue] == 1 && a.Status != domain.ReconcileDiffers {
+			r.record(Step{Suite: "equity", Pair: venue, Name: name, Status: StatusSkip,
+				Detail: "one position on this account: no record of its balance from before it to compare with"})
+			continue
+		}
+		r.step("equity", venue, name, func() (string, error) {
 			if !ok {
 				why := "no verdict"
 				for _, acc := range last.Accounts {

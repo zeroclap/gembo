@@ -163,7 +163,7 @@ func TestExecuteSteppedOpen_AllStepsComplete(t *testing.T) {
 	okxMock := &mockTradingExchange{id: "okx"}
 	tr := newTestTrader(ps, bybitMock, okxMock)
 
-	err := tr.executeSteppedOpen(operatorCtx(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestExecuteSteppedOpen_StepFails_PartialFill(t *testing.T) {
 	_ = callCount
 	tr := newTestTrader(ps, bybitMock, okxMock)
 
-	err := tr.executeSteppedOpen(operatorCtx(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p, nil)
 	// Should not return a hard error — partial fill means position is still open.
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -292,7 +292,7 @@ func TestExecuteSteppedOpen_NoStepsCompleted_Fails(t *testing.T) {
 	}
 	tr := newTestTrader(ps, bybitMock, okxMock)
 
-	err := tr.executeSteppedOpen(operatorCtx(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p, nil)
 	if err == nil {
 		t.Fatal("expected error when no steps completed, got nil")
 	}
@@ -338,7 +338,7 @@ func TestExecuteSteppedOpen_MarginCapitalCheck(t *testing.T) {
 	}
 	tr := newTestTrader(ps, bybitMock, okxMock)
 
-	err := tr.executeSteppedOpen(operatorCtx(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p, nil)
 	if err == nil {
 		t.Fatal("expected error from margin capital check, got nil")
 	}
@@ -375,7 +375,7 @@ func TestExecuteSteppedOpen_PriceRange_StopsExecution(t *testing.T) {
 
 	// The market store has no ticker, so checkPriceRange returns false
 	// (fail-safe): execution stops at step 0 with StopReasonPriceExceeded.
-	err := tr.executeSteppedOpen(operatorCtx(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p, nil)
 	if err == nil {
 		t.Fatal("expected error when no steps completed, got nil")
 	}
@@ -757,7 +757,7 @@ func TestExecuteSteppedOpen_UsesPerPositionLeverage(t *testing.T) {
 	// Note: StepsTotal=1 means isStepped()=false, so executeSteppedOpen won't
 	// be called via executeOpen. We call it directly.
 	// Actually, with StepsTotal=1 the loop runs once and completes.
-	err := tr.executeSteppedOpen(operatorCtx(), p)
+	err := tr.executeSteppedOpen(operatorCtx(), p, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

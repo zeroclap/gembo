@@ -52,6 +52,7 @@ type AutomaticPaths struct {
 	Rebalance     bool `yaml:"rebalance" json:"rebalance"`           // reduce the other leg after a partial close
 	SpreadMonitor bool `yaml:"spread_monitor" json:"spread_monitor"` // target, stop-loss and timeout closes
 	Reconcile     bool `yaml:"reconcile" json:"reconcile"`           // orders sent by startup reconciliation
+	ArmedEntry    bool `yaml:"armed_entry" json:"armed_entry"`       // open an armed deal once its conditions are met
 }
 
 // OrderCaps are the limits of one environment, in the quote currency (USDT). A
@@ -412,6 +413,7 @@ func applyEnv(cfg *Config) {
 		"ORDER_GUARD_REBALANCE":      &cfg.OrderGuard.Automatic.Rebalance,
 		"ORDER_GUARD_SPREAD_MONITOR": &cfg.OrderGuard.Automatic.SpreadMonitor,
 		"ORDER_GUARD_RECONCILE":      &cfg.OrderGuard.Automatic.Reconcile,
+		"ORDER_GUARD_ARMED_ENTRY":    &cfg.OrderGuard.Automatic.ArmedEntry,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v == "true" || v == "1"

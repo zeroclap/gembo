@@ -106,8 +106,16 @@ type FundingHistoryStatus struct {
 	Errors     int    `json:"errors"`
 }
 
-// DealState is where a deal is, derived from its position's status.
+// DealState is where a deal is, derived from its position's status once it has
+// one.
 type DealState string
+
+// dealArmed is the state of a deal that waits for its conditions.
+const dealArmed DealState = "armed"
+
+// guardPathArmedEntry is the name of armed entry among the automatic paths of
+// the order guard.
+const guardPathArmedEntry = "armed_entry"
 
 // OfferSchema says how a stored offer is to be read; 0 is one from before offers
 // were typed.
@@ -149,6 +157,7 @@ type Deal struct {
 	OfferShown     *Offer     `json:"offer_shown"`
 	CreatedBy      Actor      `json:"created_by"`
 	CreatedAt      time.Time  `json:"created_at"`
+	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 	EndedAt        *time.Time `json:"ended_at"`
 	EndReason      string     `json:"end_reason,omitempty"`
 	PositionID     string     `json:"position_id,omitempty"`
@@ -196,6 +205,7 @@ type DealBounds struct {
 	MinNetAPR     *decimal.Decimal `json:"min_net_apr,omitempty"`
 	MinNetSpread  *decimal.Decimal `json:"min_net_spread,omitempty"`
 	MaxOfferAgeMs int64            `json:"max_offer_age_ms,omitempty"`
+	MinTopUSD     *decimal.Decimal `json:"min_top_usd,omitempty"`
 }
 
 // TraceOffer is the offer a deal was opened on.
@@ -349,6 +359,7 @@ type DealSummary struct {
 	Strategy        ArbitrageType       `json:"strategy"`
 	State           DealState           `json:"state"`
 	CreatedAt       time.Time           `json:"created_at"`
+	ExpiresAt       *time.Time          `json:"expires_at,omitempty"`
 	EndReason       string              `json:"end_reason,omitempty"`
 	NetAPRPct       decimal.NullDecimal `json:"net_apr_pct"`
 	NetSpreadPct    decimal.NullDecimal `json:"net_spread_pct"`
@@ -940,6 +951,10 @@ const (
 	CodeOfferStale       = "offer_stale"
 	CodeEdgeBelowMinimum = "edge_below_minimum"
 )
+
+// EnterWhen is the "enter" of a POST /v1/deals that arms a deal, to be opened
+// once its conditions are met.
+const EnterWhen = "when"
 
 // EnterNow is the "enter" of a POST /v1/deals that opens in the same request.
 const EnterNow = "now"

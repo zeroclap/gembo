@@ -56,6 +56,9 @@ type runner struct {
 	// created holds the positions this run created, so that the cleanup knows
 	// what to look for.
 	created []string
+	// armed holds the deals this run armed, so that the cleanup cancels any
+	// that still waits.
+	armed []string
 	// settle holds the positions whose P&L and ledger verdict are checked at the
 	// end of the run.
 	settle []settleItem
@@ -129,6 +132,8 @@ func (r *runner) run(ctx context.Context) {
 		switch suite {
 		case SuiteOpenClose:
 			r.suiteOpenClose(ctx)
+		case SuiteArmed:
+			r.suiteArmed(ctx)
 		case SuiteAutoPaths:
 			r.suiteAutoPaths(ctx)
 		case SuiteNegative:
@@ -266,6 +271,7 @@ func (r *runner) waitReady(ctx context.Context) bool {
 		for name, on := range map[string]bool{
 			"auto_close": last.AutoClose, "rebalance": last.Rebalance,
 			"spread_monitor": last.SpreadMonitor, "reconcile": last.Reconcile,
+			"armed_entry": last.ArmedEntry || !r.spec.has(SuiteArmed),
 		} {
 			if !on {
 				off = append(off, name)
@@ -324,7 +330,7 @@ func (r *runner) waitReady(ctx context.Context) bool {
 // selectMarkets picks the cheapest market that passes the rules for each pair,
 // and decides which pairs the run covers. Nothing is sent when nothing passes.
 func (r *runner) selectMarkets(ctx context.Context) bool {
-	if !r.spec.has(SuiteOpenClose) && !r.spec.has(SuiteAutoPaths) && !r.spec.has(SuiteNegative) {
+	if !r.spec.has(SuiteOpenClose) && !r.spec.has(SuiteArmed) && !r.spec.has(SuiteAutoPaths) && !r.spec.has(SuiteNegative) {
 		return true // the funding suite selects its own
 	}
 	found := map[Pair]Candidate{}
@@ -511,6 +517,15 @@ func (r *runner) cleanup() {
 		r.progress("cleanup: the kill switch could not be set: %v", err)
 	} else {
 		r.rep.Halted = true
+	}
+	// A deal that still waits is cancelled, so that it enters nothing later. One
+	// that entered or ended refuses the cancel, which is as good: its position
+	// is closed below.
+	for _, id := range r.armed {
+		var refused *APIError
+		if err := r.env.API.CancelDeal(ctx, id); err != nil && !errors.As(err, &refused) {
+			r.progress("cleanup: an armed deal could not be cancelled: %v", err)
+		}
 	}
 	// Through Gembo first, so that its records say closed.
 	r.closeActive(ctx)

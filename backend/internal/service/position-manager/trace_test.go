@@ -27,6 +27,8 @@ func switchOff(s *orderguard.Settings, p orderguard.Path) {
 		s.Automatic.SpreadMonitor = false
 	case orderguard.PathReconcile:
 		s.Automatic.Reconcile = false
+	case orderguard.PathArmedEntry:
+		s.Automatic.ArmedEntry = false
 	}
 }
 
@@ -47,7 +49,9 @@ func TestEveryOrderPathLeavesItsEvents(t *testing.T) {
 			t.Errorf("events %v, want %v", eventKinds(got.events), want)
 		}
 		for _, e := range got.events {
-			if e.Actor.Kind == "" || e.PositionID == "" || e.At.IsZero() || e.V != domain.DealEventVersion {
+			// An event of a deal that waits has no position to name.
+			named := e.PositionID != "" || (path.waits && e.DealID != "")
+			if e.Actor.Kind == "" || !named || e.At.IsZero() || e.V != domain.DealEventVersion {
 				t.Errorf("%s: actor %+v, position %q, at %v, v %d", e.Kind, e.Actor, e.PositionID, e.At, e.V)
 			}
 		}

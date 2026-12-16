@@ -35,6 +35,8 @@ func actorFrom(ctx context.Context) domain.Actor {
 		a.Kind = domain.ActorReactor
 	case path == orderguard.PathSpreadMonitor:
 		a.Kind = domain.ActorSpreadMonitor
+	case path == orderguard.PathArmedEntry:
+		a.Kind = domain.ActorStrategy
 	}
 	a.Path = string(path)
 	return a
@@ -124,8 +126,8 @@ func (t *Trader) appendEvents(ctx context.Context, events ...domain.DealEvent) b
 }
 
 type feedHoldKey struct {
-	positionID string
-	path       orderguard.Path
+	subject string // a position ID, or "deal:" and a deal ID
+	path    orderguard.Path
 }
 
 // feedReady asks the feed gate whether the automatic order of path may be
@@ -133,17 +135,27 @@ type feedHoldKey struct {
 // released. A position held on every check is written about once. After a
 // restart the first hold is recorded again, which shows where the restart was.
 func (t *Trader) feedReady(ctx context.Context, p *domain.Position, path orderguard.Path) bool {
+	actor := actorFrom(orderguard.WithPath(ctx, path))
+	return t.gateFeed(ctx, p, path, p.ID, func(kind domain.DealEventKind, payload any) domain.DealEvent {
+		return dealevent.New(p, kind, actor, payload)
+	}, t.appendEvents)
+}
+
+// gateFeed is feedReady for whatever event makes an event of and write stores;
+// subject says what is held.
+func (t *Trader) gateFeed(ctx context.Context, p *domain.Position, path orderguard.Path, subject string,
+	event func(domain.DealEventKind, any) domain.DealEvent,
+	write func(context.Context, ...domain.DealEvent) bool) bool {
 	stale := t.feeds.check(ctx, p, path)
 
 	t.holdsMu.Lock()
 	defer t.holdsMu.Unlock()
-	key := feedHoldKey{p.ID, path}
+	key := feedHoldKey{subject, path}
 	before, held := t.holds[key]
-	actor := actorFrom(orderguard.WithPath(ctx, path))
 	events := func(kind domain.DealEventKind, legs []staleLeg) []domain.DealEvent {
 		out := make([]domain.DealEvent, len(legs))
 		for i, l := range legs {
-			out[i] = dealevent.New(p, kind, actor, domain.FeedEvent{
+			out[i] = event(kind, domain.FeedEvent{
 				Path: string(path), Venue: l.exchangeID, CredentialID: l.credentialID, AgeMs: l.ageMs,
 			})
 		}
@@ -151,7 +163,7 @@ func (t *Trader) feedReady(ctx context.Context, p *domain.Position, path ordergu
 	}
 	switch {
 	case len(stale) > 0 && !held:
-		if t.appendEvents(ctx, events(domain.EventFeedHeld, stale)...) {
+		if write(ctx, events(domain.EventFeedHeld, stale)...) {
 			if t.holds == nil {
 				t.holds = make(map[feedHoldKey][]staleLeg)
 			}
@@ -159,7 +171,7 @@ func (t *Trader) feedReady(ctx context.Context, p *domain.Position, path ordergu
 		}
 	case len(stale) == 0 && held:
 		// The age is how old the feed was when it was held.
-		if t.appendEvents(ctx, events(domain.EventFeedReleased, before)...) {
+		if write(ctx, events(domain.EventFeedReleased, before)...) {
 			delete(t.holds, key)
 		}
 	}

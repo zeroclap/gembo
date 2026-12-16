@@ -100,6 +100,10 @@ type orderPath struct {
 	depthChecked bool
 	// records is that dry_run writes down the orders it would have sent.
 	records bool
+	// waits is that it enters a deal that waits (issue #216): what setup returns
+	// is the open the deal asks for, and there is no position until it is sent.
+	// A refusal leaves the deal armed and says why on its timeline.
+	waits bool
 	// silent is that a refusal leaves nothing on the position.
 	silent bool
 	// traced is the events the path leaves on the deal, in order (issue #210).
@@ -186,6 +190,24 @@ var orderPaths = []orderPath{
 		},
 	},
 	{
+		name: "armed entry", increases: true, waits: true, streamFed: true, depthChecked: true,
+		switches: []orderguard.Path{orderguard.PathArmedEntry},
+		traced:   traced{sent: kinds(domain.EventTriggered, domain.EventOpening, domain.EventStep, domain.EventOpened), refused: kinds(domain.EventNotSent)},
+		setup: func(venues) *domain.Position {
+			return pendingPosition("armed", domain.SizeTypeQuantity, "0.01", "", 0)
+		},
+		run: runArmed,
+	},
+	{
+		name: "armed stepped entry", increases: true, waits: true, streamFed: true, depthChecked: true,
+		switches: []orderguard.Path{orderguard.PathArmedEntry},
+		traced:   traced{sent: kinds(domain.EventTriggered, domain.EventOpening, domain.EventStep, domain.EventStep, domain.EventOpened), refused: kinds(domain.EventNotSent)},
+		setup: func(venues) *domain.Position {
+			return pendingPosition("armed-steps", domain.SizeTypeQuantity, "0.02", "0.01", 2)
+		},
+		run: runArmed,
+	},
+	{
 		name: "spread monitor", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathSpreadMonitor},
 		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent)},
 		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
@@ -270,6 +292,24 @@ type outcome struct {
 	position domain.Position
 	dryRuns  int
 	events   []domain.DealEvent
+	// said is where a refusal is told: the error on the position, or, of a deal
+	// that has none, the detail of its last not_sent event.
+	said string
+	// deal is the deal of a path that waits, as it was left.
+	deal domain.Deal
+}
+
+// preparePath is a trader with what a path starts from.
+func preparePath(path orderPath, ps *mockPositionStore, v venues, settings orderguard.Settings) (*Trader, *guardState, *domain.Position) {
+	p := path.setup(v)
+	if !path.waits {
+		ps.positions[p.ID] = p
+	}
+	tr, state := guardedTrader(ps, v, settings)
+	if path.waits {
+		armFor(tr, ps, p)
+	}
+	return tr, state, p
 }
 
 // runPath runs one order path under the guard settings. tweaks change the trader
@@ -277,9 +317,7 @@ type outcome struct {
 func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted bool, tweaks ...func(*Trader)) outcome {
 	t.Helper()
 	ps, v := newMockPositionStore(), newVenues()
-	p := path.setup(v)
-	ps.positions[p.ID] = p
-	tr, state := guardedTrader(ps, v, settings)
+	tr, state, p := preparePath(path, ps, v, settings)
 	if halted {
 		state.kill = domain.KillSwitch{Halted: true, Reason: "test", Since: time.Now()}
 	}
@@ -290,7 +328,21 @@ func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted 
 
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	out := outcome{received: v.received(), position: *ps.positions[p.ID], events: slices.Clone(ps.events)}
+	out := outcome{received: v.received(), events: slices.Clone(ps.events)}
+	if path.waits {
+		out.deal = *ps.deals[0]
+		for _, position := range ps.positions {
+			if position.DealID == out.deal.ID {
+				out.position = *position
+			}
+		}
+	} else {
+		out.position = *ps.positions[p.ID]
+	}
+	out.said = out.position.ErrorMessage
+	if out.said == "" && path.waits {
+		out.said = lastNotSent(out.events)
+	}
 	for _, o := range ps.orders {
 		if o.Status == dryRunStatus {
 			out.dryRuns++
@@ -305,10 +357,10 @@ func TestEveryOrderPathSendsWhenAllowed(t *testing.T) {
 		t.Run(path.name, func(t *testing.T) {
 			got := runPath(t, path, openSettings(), false)
 			if len(got.received) == 0 {
-				t.Fatalf("nothing reached a venue; position says %q", got.position.ErrorMessage)
+				t.Fatalf("nothing reached a venue; it says %q", got.said)
 			}
-			if strings.Contains(got.position.ErrorMessage, guardNote) {
-				t.Errorf("position says %q", got.position.ErrorMessage)
+			if strings.Contains(got.said, guardNote) {
+				t.Errorf("it says %q", got.said)
 			}
 		})
 	}
@@ -326,8 +378,8 @@ func TestDryRunSendsNothingOnAnyPath(t *testing.T) {
 			if path.records && got.dryRuns == 0 {
 				t.Error("nothing records what would have been sent")
 			}
-			if !path.silent && !strings.Contains(got.position.ErrorMessage, string(orderguard.RuleDryRun)) {
-				t.Errorf("position says %q, want the dry_run refusal", got.position.ErrorMessage)
+			if !path.silent && !strings.Contains(got.said, string(orderguard.RuleDryRun)) {
+				t.Errorf("it says %q, want the dry_run refusal", got.said)
 			}
 		})
 	}
@@ -345,8 +397,8 @@ func TestModeOffSendsNothingOnAnyPath(t *testing.T) {
 			if got.dryRuns != 0 {
 				t.Errorf("%d dry-run records in mode off", got.dryRuns)
 			}
-			if !path.silent && !strings.Contains(got.position.ErrorMessage, string(orderguard.RuleModeOff)) {
-				t.Errorf("position says %q, want the mode_off refusal", got.position.ErrorMessage)
+			if !path.silent && !strings.Contains(got.said, string(orderguard.RuleModeOff)) {
+				t.Errorf("it says %q, want the mode_off refusal", got.said)
 			}
 		})
 	}
@@ -356,9 +408,7 @@ func TestNoGuardSendsNothingOnAnyPath(t *testing.T) {
 	for _, path := range orderPaths {
 		t.Run(path.name, func(t *testing.T) {
 			ps, v := newMockPositionStore(), newVenues()
-			p := path.setup(v)
-			ps.positions[p.ID] = p
-			tr, _ := guardedTrader(ps, v, openSettings())
+			tr, _, p := preparePath(path, ps, v, openSettings())
 			tr.guard = nil
 			path.run(t, tr, p)
 			if got := v.received(); len(got) != 0 {
@@ -381,8 +431,11 @@ func TestKillSwitchStopsIncreasesAndLetsClosesThroughOnEveryPath(t *testing.T) {
 			if len(got.received) != 0 {
 				t.Errorf("the venues received %v", got.received)
 			}
-			if !strings.Contains(got.position.ErrorMessage, string(orderguard.RuleKillSwitch)) {
-				t.Errorf("position says %q, want the kill switch", got.position.ErrorMessage)
+			if !strings.Contains(got.said, string(orderguard.RuleKillSwitch)) {
+				t.Errorf("it says %q, want the kill switch", got.said)
+			}
+			if path.waits && got.deal.State != domain.DealStateArmed {
+				t.Errorf("the deal is %s: the kill switch cancels nothing", got.deal.State)
 			}
 		})
 	}
@@ -393,22 +446,13 @@ func TestEachAutomaticSwitchStopsItsPath(t *testing.T) {
 		for _, off := range path.switches {
 			t.Run(path.name+" without "+string(off), func(t *testing.T) {
 				settings := openSettings()
-				switch off {
-				case orderguard.PathAutoClose:
-					settings.Automatic.AutoClose = false
-				case orderguard.PathRebalance:
-					settings.Automatic.Rebalance = false
-				case orderguard.PathSpreadMonitor:
-					settings.Automatic.SpreadMonitor = false
-				case orderguard.PathReconcile:
-					settings.Automatic.Reconcile = false
-				}
+				switchOff(&settings, off)
 				got := runPath(t, path, settings, false)
 				if len(got.received) != 0 {
 					t.Errorf("the venues received %v", got.received)
 				}
-				if !strings.Contains(got.position.ErrorMessage, string(orderguard.RulePathOff)) {
-					t.Errorf("position says %q, want path_off", got.position.ErrorMessage)
+				if !strings.Contains(got.said, string(orderguard.RulePathOff)) {
+					t.Errorf("it says %q, want path_off", got.said)
 				}
 			})
 		}
@@ -418,7 +462,8 @@ func TestEachAutomaticSwitchStopsItsPath(t *testing.T) {
 // A position feed that is not current holds every path that is decided from it,
 // and no other (issue #68): a manually requested close is how a stale feed is
 // dealt with, and reconciliation reads the venue itself. A hold is not a refusal
-// by the guard: it leaves the position as it is and writes nothing to it.
+// by the guard: it leaves the position as it is and writes nothing to it, and a
+// deal that waits goes on waiting.
 func TestAStaleFeedHoldsTheStreamFedPathsAndNoOther(t *testing.T) {
 	feeds := map[string]func(*Trader){
 		"no heartbeat": func(tr *Trader) { tr.feeds = staleFeeds(tr.logger) },
@@ -440,6 +485,12 @@ func TestAStaleFeedHoldsTheStreamFedPathsAndNoOther(t *testing.T) {
 				if got.dryRuns != 0 {
 					t.Errorf("%d dry-run records: a hold is decided before anything is sent", got.dryRuns)
 				}
+				if path.waits {
+					if got.deal.State != domain.DealStateArmed || got.position.ID != "" {
+						t.Errorf("deal %s, position %q: a held deal waits", got.deal.State, got.position.ID)
+					}
+					return
+				}
 				if got.position.Status != domain.PositionStatusOpen || got.position.ErrorMessage != "" {
 					t.Errorf("status %s, message %q: a hold leaves the position as it is", got.position.Status, got.position.ErrorMessage)
 				}
@@ -448,7 +499,9 @@ func TestAStaleFeedHoldsTheStreamFedPathsAndNoOther(t *testing.T) {
 	}
 }
 
-// Every stream-fed path is covered by the test above only if it is marked.
+// Every path that the feed gates is covered by the test above only if it is
+// marked: those decided from the feed's events, and an armed entry, which is
+// not to open what nothing is watching.
 func TestTheStreamFedPathsAreTheOnesThatAreDecidedFromEvents(t *testing.T) {
 	var got []string
 	for _, path := range orderPaths {
@@ -457,7 +510,7 @@ func TestTheStreamFedPathsAreTheOnesThatAreDecidedFromEvents(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := []string{"auto-close", "rebalance", "spread monitor"}; !slices.Equal(got, want) {
+	if want := []string{"armed entry", "armed stepped entry", "auto-close", "rebalance", "spread monitor"}; !slices.Equal(got, want) {
 		t.Errorf("stream-fed paths %v, want %v", got, want)
 	}
 }

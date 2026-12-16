@@ -65,7 +65,7 @@ func runIn(w *world, spec Spec) Report {
 
 func TestRunPassesWhenEverythingWorks(t *testing.T) {
 	w := newWorld()
-	rep := runIn(w, specOf(SuiteOpenClose, SuiteAutoPaths, SuiteNegative))
+	rep := runIn(w, specOf(SuiteOpenClose, SuiteArmed, SuiteAutoPaths, SuiteNegative))
 
 	if !rep.Passed() {
 		t.Fatalf("a working system did not pass:\n%s", summary(rep))
@@ -375,6 +375,7 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"a ledger that differs", func(w *world) { w.f.reconDiffers = true }, []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
 		{"a ledger never read", func(w *world) { w.f.reconNever = true }, []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
 		{"an account that does not add up", func(w *world) { w.f.accountsDiffer = true }, []string{SuiteOpenClose}, []string{"account equity"}},
+		{"an account of one position that does not add up", func(w *world) { w.f.accountsDiffer = true }, []string{SuiteArmed}, []string{"account equity"}},
 		{"the reactor not closing the other leg", func(w *world) { w.f.autoCloseOff = true }, []string{SuiteAutoPaths}, []string{"other leg closed"}},
 		{"the monitor not closing", func(w *world) { w.f.monitorOff = true }, []string{SuiteAutoPaths}, []string{"spread monitor", "closes the position"}},
 		{"a guard that refuses nothing", func(w *world) { w.f.guardAllowsAll = true }, []string{SuiteNegative}, []string{"is refused"}},
@@ -414,6 +415,16 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"a deal holding another offer than was sent", func(w *world) { w.f.dealHoldsAnother = true }, []string{SuiteOpenClose}, []string{"deal recorded"}},
 		{"gembo failing to show the deal", gemboFails("deals show"), []string{SuiteOpenClose}, []string{"deal recorded"}},
 		{"gembo failing an open that went through", func(w *world) { w.f.gemboLosesOpenReply = true }, []string{SuiteOpenClose}, []string{"funding open"}},
+
+		// Armed entry (issue #216).
+		{"an armed deal that never enters", func(w *world) { w.f.armedNeverEnters = true }, []string{SuiteArmed}, []string{"entry triggers and opens"}},
+		{"an armed deal entering with its edge unmet", func(w *world) { w.f.armedIgnoresEdge = true }, []string{SuiteArmed}, []string{"waits while the edge is not met"}},
+		{"a cancel that leaves the deal armed", func(w *world) { w.f.armedCancelKeeps = true }, []string{SuiteArmed}, []string{"waits while the edge is not met"}},
+		{"an armed entry recorded as the operator's", func(w *world) { w.f.armedByOperator = true }, []string{SuiteArmed}, []string{"armed deal recorded"}},
+		{"an armed order without an ID", func(w *world) { w.f.noOrderID = true }, []string{SuiteArmed}, []string{"armed orders recorded"}},
+		{"armed entry switched off", func(w *world) { w.f.armedSwitchedOff = true }, []string{SuiteArmed}, []string{"order guard live"}},
+		{"gembo failing to arm", gemboFails("deals arm"), []string{SuiteArmed}, []string{"waits while the edge is not met"}},
+		{"gembo failing to list the opportunities", gemboFails("opportunities funding"), []string{SuiteArmed}, []string{"the pair is listed"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -431,6 +442,52 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 				t.Errorf("the stack was left in %q", w.mode)
 			}
 		})
+	}
+}
+
+// The armed suite arms one deal that waits and one that enters, in the direction
+// the opportunity is listed, and leaves no deal armed.
+func TestTheArmedSuiteEntersOneDealAndLeavesNoneArmed(t *testing.T) {
+	w := newWorld()
+	rep := runIn(w, named(specOf(SuiteArmed)))
+
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	if len(w.armed) != 2 || len(w.positions) != 1 {
+		t.Fatalf("%d deals armed and %d positions, want 2 and 1", len(w.armed), len(w.positions))
+	}
+	listed := w.opportunities()
+	for id, req := range w.armed {
+		if state := w.deals[id].Deal.State; state == domain.DealStateArmed {
+			t.Errorf("deal %s is still armed", id)
+		}
+		if !slices.ContainsFunc(listed, func(a domain.Arbitrage) bool {
+			long, short := a.Direction()
+			return long == req.Long && short == req.Short
+		}) {
+			t.Errorf("armed long %s short %s, which is not as listed", req.Long, req.Short)
+		}
+		if req.MaxImpact.IsZero() || req.ExpiresIn != armedFor {
+			t.Errorf("armed with max impact %s for %s", req.MaxImpact, req.ExpiresIn)
+		}
+	}
+}
+
+// A deal that the run leaves armed is cancelled by the cleanup, through the API,
+// also when gembo cannot.
+func TestTheCleanupCancelsADealLeftArmed(t *testing.T) {
+	w := newWorld()
+	w.f.armedNeverEnters, w.f.gemboFails = true, "deals cancel"
+	rep := runIn(w, specOf(SuiteArmed))
+
+	if rep.Passed() {
+		t.Fatal("passed")
+	}
+	for id := range w.armed {
+		if state := w.deals[id].Deal.State; state == domain.DealStateArmed {
+			t.Errorf("deal %s is still armed after the run", id)
+		}
 	}
 }
 
@@ -481,6 +538,54 @@ func TestTheNextPositionWaitsForTheBalancesToBeRecorded(t *testing.T) {
 	expectFail(t, rep, "account equity")
 	if !w.allFlat() || !rep.Flat() {
 		t.Errorf("an account is not flat:\n%s", summary(rep))
+	}
+}
+
+// An account with one position of the run has no record of its balance from
+// before it, so its equity cannot be compared. That is a skip, also for a suite
+// named by flag, and never a pass.
+func TestARunOfOnePositionSkipsTheAccountEquity(t *testing.T) {
+	for _, suite := range []string{SuiteArmed, SuiteFunding, SuiteNegative} {
+		t.Run(suite, func(t *testing.T) {
+			w := newWorld()
+			if suite == SuiteFunding {
+				w.settleIn = 4 * time.Minute
+			}
+			rep := runIn(w, named(specOf(suite)))
+			if !rep.Passed() {
+				t.Fatalf("did not pass:\n%s", summary(rep))
+			}
+			got := steps(rep, "account equity")
+			if len(got) != 2 {
+				t.Fatalf("%d account equity steps, want one per leg:\n%s", len(got), summary(rep))
+			}
+			for _, s := range got {
+				if s.Status != StatusSkip {
+					t.Errorf("%s is %s: %s", label(s), s.Status, s.Detail)
+				}
+			}
+		})
+	}
+}
+
+// From two positions on an account its equity has to be compared: a balance
+// that was not recorded fails the run.
+func TestARunOfTwoPositionsMustCompareTheAccountEquity(t *testing.T) {
+	spec := specOf(SuiteOpenClose)
+	spec.Pairs = PairsOne
+
+	rep := runIn(newWorld(), spec)
+	if got := steps(rep, "account equity"); !rep.Passed() || len(got) != 2 ||
+		got[0].Status != StatusPass || got[1].Status != StatusPass {
+		t.Fatalf("got %+v:\n%s", got, summary(rep))
+	}
+
+	w := newWorld()
+	w.f.noEquityRecords = true
+	rep = runIn(w, spec)
+	expectFail(t, rep, "account equity")
+	if rep.Passed() {
+		t.Error("passed")
 	}
 }
 

@@ -353,7 +353,11 @@ func TestTheMaxImpactIsCheckedOnTheOpensAndOnNoOtherPath(t *testing.T) {
 				if len(got.received) != 0 || reads == 0 {
 					t.Errorf("the venues received %v after %d reads", got.received, reads)
 				}
-				if got.position.StopReason != domain.StopReasonDepth {
+				if path.waits {
+					if got.deal.State != domain.DealStateArmed || !strings.Contains(got.said, "max impact of 0.5% not met") {
+						t.Errorf("deal %s, it says %q", got.deal.State, got.said)
+					}
+				} else if got.position.StopReason != domain.StopReasonDepth {
 					t.Errorf("stop reason %q, message %q", got.position.StopReason, got.position.ErrorMessage)
 				}
 				return
@@ -376,7 +380,7 @@ func TestTheDepthCheckedPathsAreTheOpens(t *testing.T) {
 			got = append(got, path.name)
 		}
 	}
-	if strings.Join(got, ", ") != "open, stepped open" {
+	if strings.Join(got, ", ") != "open, stepped open, armed entry, armed stepped entry" {
 		t.Errorf("depth-checked paths %v", got)
 	}
 }

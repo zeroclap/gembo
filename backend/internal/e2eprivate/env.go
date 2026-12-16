@@ -44,6 +44,7 @@ type GuardView struct {
 	Mode      orderguard.Mode
 	// Automatic says which automatic paths are on.
 	AutoClose, Rebalance, SpreadMonitor, Reconcile bool
+	ArmedEntry                                     bool
 	MaxOrderNotional                               decimal.Decimal
 	Halted                                         bool
 	Listening                                      bool
@@ -83,6 +84,13 @@ type Gembo interface {
 	Wait(ctx context.Context, id string, want domain.PositionStatus, timeout time.Duration) (domain.Position, error)
 	// Deal is `gembo deals show`: a deal and its events (issue #210).
 	Deal(ctx context.Context, id string) (domain.DealTrace, error)
+	// FundingOpportunities is `gembo opportunities funding`.
+	FundingOpportunities(ctx context.Context) ([]domain.Arbitrage, error)
+	// Arm is `gembo deals arm`: it stores a deal that position-manager opens by
+	// itself once its conditions are met (issue #216).
+	Arm(ctx context.Context, req ArmRequest) (domain.Deal, error)
+	// CancelDeal is `gembo deals cancel`.
+	CancelDeal(ctx context.Context, id string) error
 	// OfferSent is the version of the offer that gembo showed and sent when it
 	// opened this position, empty when there was none to show.
 	OfferSent(positionID string) string
@@ -119,6 +127,8 @@ type API interface {
 	Position(ctx context.Context, id string) (domain.Position, error)
 	Close(ctx context.Context, id string) error
 	Halt(ctx context.Context, reason string) error
+	// CancelDeal cancels a deal that has not entered.
+	CancelDeal(ctx context.Context, id string) error
 }
 
 // Venues is what the run reads and does at the venues themselves, with the keys of

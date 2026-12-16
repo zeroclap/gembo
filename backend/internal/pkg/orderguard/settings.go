@@ -38,6 +38,7 @@ const (
 	PathRebalance     Path = "rebalance"
 	PathSpreadMonitor Path = "spread_monitor"
 	PathReconcile     Path = "reconcile"
+	PathArmedEntry    Path = "armed_entry" // position-manager entering an armed deal (issue #216)
 )
 
 type pathsKey struct{}
@@ -124,6 +125,8 @@ func (s Settings) enabled(p Path) bool {
 		return s.Automatic.SpreadMonitor
 	case PathReconcile:
 		return s.Automatic.Reconcile
+	case PathArmedEntry:
+		return s.Automatic.ArmedEntry
 	}
 	return false
 }

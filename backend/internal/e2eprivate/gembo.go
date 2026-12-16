@@ -387,6 +387,54 @@ func (g *GemboCLI) Deal(ctx context.Context, id string) (domain.DealTrace, error
 	return out, err
 }
 
+// FundingOpportunities is `gembo opportunities funding`: every row.
+func (g *GemboCLI) FundingOpportunities(ctx context.Context) ([]domain.Arbitrage, error) {
+	var out []domain.Arbitrage
+	err := g.do(ctx, &out, "opportunities funding")
+	return out, err
+}
+
+// Arm is `gembo deals arm`. It names no credential, as Open does not. A deal
+// that gembo printed is returned also with an error, so that the run knows of it.
+func (g *GemboCLI) Arm(ctx context.Context, req ArmRequest) (domain.Deal, error) {
+	args := append(sizeArgs(req.OpenRequest), "-yes",
+		"-min-net-apr="+req.MinNetAPR.String(), "-expires-in="+req.ExpiresIn.String())
+	inv, err := g.run(ctx, gemboCommandTimeout, "", "deals arm", args...)
+	if err != nil {
+		return domain.Deal{}, err
+	}
+	var out struct {
+		Preflight *preflightReply `json:"preflight"`
+		Deal      *domain.Deal    `json:"deal"`
+	}
+	readErr := inv.read(&out)
+	var d domain.Deal
+	if out.Deal != nil {
+		d = *out.Deal
+	}
+	switch {
+	case inv.Code != 0:
+		return d, inv.failure()
+	case readErr != nil:
+		return d, readErr
+	case d.ID == "" || d.State != domain.DealStateArmed:
+		return d, fmt.Errorf("gembo deals arm exited 0 and printed deal %q as %q", d.ID, d.State)
+	}
+	return d, nil
+}
+
+// CancelDeal is `gembo deals cancel`.
+func (g *GemboCLI) CancelDeal(ctx context.Context, id string) error {
+	var d domain.Deal
+	if err := g.do(ctx, &d, "deals cancel", "-yes", id); err != nil {
+		return err
+	}
+	if d.ID != id || d.State != domain.DealStateCancelled {
+		return fmt.Errorf("gembo deals cancel %s printed deal %q as %q", id, d.ID, d.State)
+	}
+	return nil
+}
+
 // List is `gembo positions list`: every position, or those with these statuses.
 func (g *GemboCLI) List(ctx context.Context, statuses ...domain.PositionStatus) ([]domain.Position, error) {
 	var args []string
@@ -523,6 +571,7 @@ func (g *GemboCLI) Guard(ctx context.Context) (GuardView, error) {
 		v.Mode = s.Settings.Mode
 		v.AutoClose, v.Rebalance = s.Settings.Automatic.AutoClose, s.Settings.Automatic.Rebalance
 		v.SpreadMonitor, v.Reconcile = s.Settings.Automatic.SpreadMonitor, s.Settings.Automatic.Reconcile
+		v.ArmedEntry = s.Settings.Automatic.ArmedEntry
 		v.MaxOrderNotional = s.Settings.Caps.MaxOrderNotional
 	}
 	return v, nil

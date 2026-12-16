@@ -17,6 +17,7 @@ import (
 
 const dealsUsage = `Usage:
   gembo deals enter [REF] [flags]                              open now, as a deal: the same command as positions open
+  gembo deals arm [REF] [flags]                                open later, by itself, when conditions are met
   gembo deals cancel ID                                        cancel a deal that has not entered (proposed or armed)
   gembo deals list [-state S] [-strategy S] [-from D] [-to D]  deals, newest first, with what each came to
   gembo deals show ID [-orders]                                one deal by phase; ID is the deal's or its position's
@@ -43,10 +44,10 @@ position's orders and venue fills. It reads what is stored and asks no venue.
 -json prints everything, payloads and offers in full.
 `
 
-const dealCancelDescription = `Cancel a deal that has not entered, one that is proposed or armed. It sends no
-order and closes nothing. A deal that has a position is ended through it:
-"gembo positions close", or "gembo positions delete" while it is pending.
-Nothing makes a proposed or armed deal yet.
+const dealCancelDescription = `Cancel a deal that has not entered, one that is proposed or armed ("deals
+arm"). It sends no order and closes nothing. A deal that has a position is ended
+through it: "gembo positions close", or "gembo positions delete" while it is
+pending.
 `
 
 const dealReportDescription = `Add up the deals created in the UTC days -from to -to (both included, all days
@@ -73,6 +74,8 @@ func (a *app) deals(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "enter":
 		return a.open(ctx, "deals enter", args[1:])
+	case "arm":
+		return a.dealsArm(ctx, args[1:])
 	case "cancel":
 		return a.dealsCancel(ctx, args[1:])
 	case "list":
@@ -184,6 +187,9 @@ func renderDealList(out *bytes.Buffer, deals []DealSummary) {
 		state := clean(string(d.State))
 		if d.EndReason != "" && d.EndReason != string(d.State) {
 			state += " (" + clean(d.EndReason) + ")"
+		}
+		if d.State == dealArmed && d.ExpiresAt != nil {
+			state += " until " + ts(*d.ExpiresAt)
 		}
 		net := dealAmount(d.Net, d.Currency)
 		if d.Net.Valid && !d.Complete {
@@ -417,6 +423,9 @@ func offerLine(o TraceOffer) string {
 		if b.MaxOfferAgeMs > 0 {
 			required = append(required, fmt.Sprintf("max offer age %d ms", b.MaxOfferAgeMs))
 		}
+		if b.MinTopUSD != nil {
+			required = append(required, "min "+b.MinTopUSD.String()+" USD at the quoted prices")
+		}
 		parts = append(parts, "required "+strings.Join(required, ", "))
 	}
 	return strings.Join(parts, " · ")
@@ -589,6 +598,13 @@ func renderDeal(out *bytes.Buffer, d DealTrace) {
 	fmt.Fprintf(out, "  position    %s\n", position)
 	fmt.Fprintf(out, "  opportunity %s\n", clean(deal.OpportunityKey))
 	fmt.Fprintf(out, "  created     %s by %s\n", ts(deal.CreatedAt), actorName(deal.CreatedBy))
+	if deal.ExpiresAt != nil {
+		waits := "was armed, to expire "
+		if deal.State == dealArmed {
+			waits = "armed: waits for its conditions until "
+		}
+		fmt.Fprintf(out, "  entry by    %s%s\n", waits, ts(*deal.ExpiresAt))
+	}
 	if deal.EndedAt != nil {
 		reason := ""
 		if deal.EndReason != "" {

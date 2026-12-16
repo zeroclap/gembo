@@ -142,16 +142,33 @@ func (e edge) below(o openFlags) error {
 	case e.row == nil:
 		return fmt.Errorf("%s cannot be met, because %s: nothing was created", flagName, e.missing())
 	}
-	var name string
-	var value decimal.Decimal
-	if e.pair.kind == kindFunding {
-		name, value = "net APR after fees", e.row.arb.Funding.Fees.NetAPRAfterFees
-	} else {
-		name, value = "net spread", e.row.arb.Spread.NetSpreadPct
-	}
+	name, value := e.value()
 	if value.LessThan(*least) {
 		// In full: rounded, it could read as the minimum it is below.
 		return fmt.Errorf("the %s is %s%%, below %s %s: nothing was created", name, value, flagName, least)
+	}
+	return nil
+}
+
+// value is the edge of an opportunity that was found, and its name.
+func (e edge) value() (string, decimal.Decimal) {
+	if e.pair.kind == kindFunding {
+		return "net APR after fees", e.row.arb.Funding.Fees.NetAPRAfterFees
+	}
+	return "net spread", e.row.arb.Spread.NetSpreadPct
+}
+
+// meets is nil when there is an opportunity whose edge is at least least, else
+// why not.
+func (e edge) meets(least decimal.Decimal) error {
+	switch {
+	case e.err != nil:
+		return fmt.Errorf("the opportunity cannot be read: %w", e.err)
+	case e.row == nil:
+		return errors.New(e.missing())
+	}
+	if name, value := e.value(); value.LessThan(least) {
+		return fmt.Errorf("the %s is %s%%, below the minimum", name, value)
 	}
 	return nil
 }

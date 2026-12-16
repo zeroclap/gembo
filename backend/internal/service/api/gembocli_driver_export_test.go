@@ -136,7 +136,7 @@ func NewDriverTradingAPI(t *testing.T) *DriverAPI {
 	h.signals = &fakeSignaler{listeners: 1}
 	raw, err := json.Marshal(orderguard.Settings{
 		Env: "ci", Mode: orderguard.ModeLive,
-		Automatic: config.AutomaticPaths{AutoClose: true, Rebalance: true, SpreadMonitor: true, Reconcile: true},
+		Automatic: config.AutomaticPaths{AutoClose: true, Rebalance: true, SpreadMonitor: true, Reconcile: true, ArmedEntry: true},
 		Caps: config.OrderCaps{
 			MaxOrderNotional: dec("100000"), MaxLegNotional: dec("100000"), MaxVenueGrossNotional: dec("100000"),
 			MaxOpenPositions: 5, MaxLeverage: 2, MaxDailyRealizedLoss: dec("10"),
@@ -149,6 +149,13 @@ func NewDriverTradingAPI(t *testing.T) *DriverAPI {
 		t.Fatal(err)
 	}
 	return serveDriverAPI(t, &DriverAPI{h: h, ps: ps})
+}
+
+// ListFunding lists a funding opportunity of the pair, long bybit and short okx.
+func (d *DriverAPI) ListFunding() {
+	d.h.store.(*mockStore).arbitrages = []domain.Arbitrage{
+		contractFundingOpp(sizedBTC, "bybit", "okx", "10.95", "10.74", "0.0311", time.Second),
+	}
 }
 
 // Stored returns how many positions there are, and the one with this ID.

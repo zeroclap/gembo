@@ -129,6 +129,29 @@ func (m *mockPositionStore) CreateRefusedDeal(_ context.Context, d *domain.Deal,
 	return true, nil
 }
 
+// CreateArmedDeal stores an armed deal as the database would: at most most of
+// them for a user.
+func (m *mockPositionStore) CreateArmedDeal(_ context.Context, d *domain.Deal, armed domain.DealEvent, most int) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	waiting := 0
+	for _, other := range m.deals {
+		if other.UserID == d.UserID && other.State == domain.DealStateArmed {
+			waiting++
+		}
+	}
+	if waiting >= most {
+		return false, nil
+	}
+	d.ID = fmt.Sprintf("00000000-0000-4000-8000-%012d", len(m.deals)+1)
+	d.State, d.CreatedAt = domain.DealStateArmed, armed.At
+	copied := *d
+	m.deals[d.ID] = &copied
+	armed.ID, armed.DealID = int64(len(m.events)+1), d.ID
+	m.events = append(m.events, armed)
+	return true, nil
+}
+
 // CancelDeal ends a deal as the database would: only one that has not entered.
 func (m *mockPositionStore) CancelDeal(_ context.Context, userID, id string, cancelled domain.DealEvent) (bool, error) {
 	m.mu.Lock()

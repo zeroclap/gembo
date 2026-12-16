@@ -17,8 +17,9 @@ import (
 // DealState is where a deal is. Once a deal has a position, it is derived from
 // the position's status in the statement that changes it, and is never set on a
 // path of its own. Before that it is proposed or armed, and ends from there
-// without a position as cancelled or expired (issue #214); nothing makes a
-// proposed, armed or expired deal yet (issue #216).
+// without a position as cancelled or expired (issue #214). An armed one waits
+// for its conditions, which position-manager evaluates (issue #216); nothing
+// makes a proposed one yet.
 type DealState string
 
 const (
@@ -72,9 +73,13 @@ const (
 	DealOriginStrategyPrefix = "strategy:"
 )
 
-// EnterNow is the "enter" of a POST /v1/deals that opens the position in the
-// same request. It is the only one served; entering on conditions is issue #216.
-const EnterNow = "now"
+// The "enter" of a POST /v1/deals: now opens the position in the same request,
+// when arms a deal that position-manager enters once its conditions are met
+// (issue #216).
+const (
+	EnterNow  = "now"
+	EnterWhen = "when"
+)
 
 // Deal is one trade, from the offer that was accepted to where it ended.
 type Deal struct {
@@ -96,8 +101,11 @@ type Deal struct {
 	Bounds    json.RawMessage `json:"bounds"`
 	CreatedBy Actor           `json:"created_by"`
 	CreatedAt time.Time       `json:"created_at"`
-	EndedAt   *time.Time      `json:"ended_at"`
-	EndReason string          `json:"end_reason,omitempty"` // the close reason, "cancelled" or DealEndRefused
+	// ExpiresAt is when an armed deal stops waiting, nil of any other. It stays
+	// on a deal that entered, and marks it as one that was armed.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	EndedAt   *time.Time `json:"ended_at"`
+	EndReason string     `json:"end_reason,omitempty"` // the close reason, "cancelled", "expired" or DealEndRefused
 	// PositionID is the position of the deal, empty once that was deleted.
 	PositionID string `json:"position_id,omitempty"`
 }
@@ -123,11 +131,15 @@ type DealRequest struct {
 	MaxHoldDuration   int64           `json:"max_hold_duration"`
 }
 
-// DealBounds is what the operator required of the offer the API read.
+// DealBounds is what the operator required of the offer the API read, or, of an
+// armed deal, of the offer position-manager enters on.
 type DealBounds struct {
 	MinNetAPR     *decimal.Decimal `json:"min_net_apr,omitempty"`
 	MinNetSpread  *decimal.Decimal `json:"min_net_spread,omitempty"`
 	MaxOfferAgeMs int64            `json:"max_offer_age_ms,omitempty"`
+	// MinTopUSD is the least that can be traded at the quoted prices going in,
+	// the offer's entry_top_usd. Only an armed deal has it.
+	MinTopUSD *decimal.Decimal `json:"min_top_usd,omitempty"`
 }
 
 // ActorKind is who made an event.
@@ -140,8 +152,10 @@ const (
 	ActorSpreadMonitor   ActorKind = "spread_monitor"
 	ActorRollback        ActorKind = "rollback"  // undoing an open that did not complete
 	ActorReconcile       ActorKind = "reconcile" // position-manager's startup reconciliation
-	ActorStrategy        ActorKind = "strategy"  // reserved for a strategy (issue #157); nothing writes it yet
-	ActorUnknown         ActorKind = "unknown"   // of a backfilled event
+	// ActorStrategy is what decides an entry on its own: position-manager's
+	// evaluator of armed deals (issue #216), and later a strategy (issue #157).
+	ActorStrategy ActorKind = "strategy"
+	ActorUnknown  ActorKind = "unknown" // of a backfilled event
 )
 
 // Actor says who did something. It never holds a token: TokenID is the token's
@@ -203,7 +217,34 @@ const (
 	EventOrderResolved  DealEventKind = "order_resolved"         // OrderEvent
 	EventClosed         DealEventKind = "closed"                 // ClosedEvent
 	EventCancelled      DealEventKind = "cancelled"              // CancelledEvent
+	EventArmed          DealEventKind = "armed"                  // ArmedEvent
+	EventTriggered      DealEventKind = "triggered"              // TriggeredEvent: an armed deal's conditions were met
+	EventExpired        DealEventKind = "expired"                // ExpiredEvent
 )
+
+// ArmedEvent is the acceptance of a deal that waits: what it waits for, until
+// when, and the offer as the API read it then, or why there was none.
+type ArmedEvent struct {
+	ExpiresAt    time.Time       `json:"expires_at"`
+	Bounds       DealBounds      `json:"bounds"`
+	MaxImpactPct decimal.Decimal `json:"max_impact_pct"`
+	OfferVersion string          `json:"offer_version,omitempty"`
+	Absent       OfferAbsence    `json:"absent,omitempty"`
+}
+
+// TriggeredEvent is an armed deal entering: the offer it acted on, which is also
+// the deal's offer_at_create from then on. The store adds position_id.
+type TriggeredEvent struct {
+	OfferVersion string              `json:"offer_version"`
+	NetAPRPct    decimal.NullDecimal `json:"net_apr_pct"`    // of a funding offer
+	NetSpreadPct decimal.NullDecimal `json:"net_spread_pct"` // of a spread offer
+	EntryTopUSD  decimal.NullDecimal `json:"entry_top_usd"`
+}
+
+// ExpiredEvent is an armed deal whose time ran out.
+type ExpiredEvent struct {
+	ExpiresAt time.Time `json:"expires_at"`
+}
 
 // CreatedEvent is the acceptance. The store adds position_id.
 type CreatedEvent struct {
@@ -253,6 +294,10 @@ const (
 	// The rules of a create that the API refused (issue #215).
 	RuleOffer           NotSentRule = "offer"            // a bound of the request on the offer
 	RuleSpreadThreshold NotSentRule = "spread_threshold" // a target or stop-loss already met, or not checkable
+	// The rules that only an armed entry has (issue #216).
+	RuleFeed        NotSentRule = "feed"        // a leg's position feed is not current
+	RuleCredential  NotSentRule = "credential"  // a credential of the deal cannot be used
+	RuleInterrupted NotSentRule = "interrupted" // position-manager stopped before the first order
 )
 
 // NotSentEvent is something that was not sent, and why. Code is the API's error

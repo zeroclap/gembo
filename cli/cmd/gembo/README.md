@@ -64,8 +64,8 @@ A current API means a command can reach production without naming it, so:
   (https://gembo.example.com)`). stdout, `-json` included, is the same as with
   `-api`.
 - **Orders and the guard name their API.** Every command that asks first
-  (`positions open`, `increase`, `reduce`, `add-margin` and `delete`, `deals enter`
-  and `cancel`,
+  (`positions open`, `increase`, `reduce`, `add-margin` and `delete`, `deals enter`,
+  `arm` and `cancel`,
   `credentials remove`, `flush`, `flatten`) puts it in the question; `positions
   close`, `halt` and `resume` put it in what they print. When `-api` chose it,
   the commands they suggest next repeat it.
@@ -214,6 +214,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in USDT, to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
 | `deals enter [REF]` | The same command as `positions open`, under the name of the deal it makes: same flags, checks, question and result ([Open](#open)). |
+| `deals arm [REF]` | Asks, then stores a deal that `position-manager` opens **by itself, with real orders**, once its conditions are met and before it expires (`POST /v1/deals` with `"enter": "when"`). Sends no order ([Armed entry](#armed-entry)). |
 | `deals cancel [-yes] ID` | Asks, then cancels a deal that has not entered, a `proposed` or `armed` one (`POST /v1/deals/{id}/cancel`). Sends no order. A deal that has a position is ended through the position, and the API refuses it here. |
 | `deals list [-state S] [-strategy S] [-from DAY] [-to DAY]` | Lists deals, newest first (`GET /v1/deals`): the edge the offer showed, the stored net P&L, the net that offer promised for what was filled, the share of it captured, and why there is none ([Deals](#deals)). |
 | `deals show ID [-orders]` | One deal by phase (`GET /v1/deals/{id}`): offer, entry, held, funding, exit and result, what is missing, the orders by client order ID and each event with who did it; `ID` is a deal or a position ID. `-orders` also reads the position's orders and venue fills. |
@@ -272,10 +273,11 @@ the orders by client order ID, and `-orders` reads them and the fills. A deleted
 `pending` position leaves its deal as `cancelled`. Positions from before deals
 have a `legacy` deal with what their row held, and derived events.
 
-A deal is entered at once with `deals enter`, which is `positions open`. The
-states `proposed` and `armed` (waiting to be entered) and `expired` are of deals
-that have no position: they can be listed and, the first two, cancelled with
-`deals cancel`, but nothing makes one yet (issue #216).
+A deal is entered at once with `deals enter`, which is `positions open`, or
+later with `deals arm` ([Armed entry](#armed-entry)). The states `armed`
+(waiting to be entered) and `expired` are of deals that have no position: they
+can be listed and, the first, cancelled with `deals cancel`. `proposed` is
+reserved: nothing makes one yet.
 
 **A refused open is a deal too** (issue #215), so that "why didn't I enter" has
 an answer. It is `failed`, ended `refused`, with the offer as it was read at the
@@ -331,6 +333,81 @@ APR `<10`, `10-25`, `25-50`, `50-100`, `>=100` %, and top of book `<1k`,
 two venues with its whole result, so the groups do not add up to the total.
 `-json` prints everything; for `show`, every payload and both offers in full,
 where the table cuts a long one.
+
+### Armed entry
+
+```
+gembo deals arm -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002 -min-net-apr 25 -max-impact 0.2 -expires-in 4h
+gembo deals arm AE9AV2 -size-type price -size 200 -min-net-apr 25 -min-top-usd 5000 -max-impact 0.2 -expires-in 4h
+gembo deals list -state armed
+gembo deals show DEAL_ID
+gembo deals cancel DEAL_ID
+```
+
+An armed deal waits for its offer, and `position-manager` opens it with **real
+orders, with nobody asking** (issue #216). It is an automatic path of the order
+guard, `armed_entry`, and **off unless the operator of `position-manager`
+switches it on** (`ORDER_GUARD_ARMED_ENTRY=true`). `guard` shows the switch, and
+`deals arm` says when it is off.
+
+**What it takes.** The open as `positions open` describes it (its size is held to
+both venues' limits when armed), and:
+
+| Flag | |
+|---|---|
+| `-min-net-apr`, or `-min-net-spread` for a spread position | **Required.** The edge after fees to wait for. |
+| `-max-impact` | **Required.** Both books are read before each order, and an open over it is not sent. |
+| `-expires-in` or `-expires-at` | **Required.** At most 24 hours from now. |
+| `-min-top-usd` | Also wait until this much can be traded at the quoted prices. |
+| `-max-offer-age` | Wait for quotes at most this old. Quotes older than `position-manager`'s limit (10 s unless configured) are never acted on. |
+
+At most 10 deals of a user wait at once.
+
+**When it opens.** `position-manager` looks every 2 seconds, and reads the
+opportunity itself: what you were shown when arming is not used. It opens when
+all of this holds:
+
+- the opportunity is listed in this direction, its quotes are fresh and its edge
+  and top of book meet the deal;
+- both legs' position feeds are current;
+- both credentials can still be used;
+- a spread position's target and stop-loss are not already met;
+- the size passes both venues' limits, and a stepped open's price range holds;
+- the order guard would approve it: mode `live`, kill switch off, the switch on,
+  every cap set and room under each;
+- both books fill the first order within `-max-impact`.
+
+While only the offer is short of the deal nothing is written: that is what it
+waits for. When the offer is met and something else holds it, `deals show` says
+what, once: a `not_sent` event (the guard, the books, the limits, a spread
+threshold, a credential) or `feed_held`. The deal stays `armed` and is tried
+again. In `dry_run` it never opens, and its `not_sent` event says what would have
+been sent.
+
+**What it does then.** The deal gets its position and is opened as any position
+is: the guard approves both legs before the first order, both books are read
+again before each order, and the fills and P&L are recorded. The deal holds the
+offer it acted on, and its events `armed`, `triggered` and the open's are under
+the actor `strategy`. A stepped open also checks the offer and the feeds before
+each portion, and stops with `stop_reason` `conditions` when either no longer
+holds; what is already open stays, and you close it as usual. A spread
+position's target, stop-loss and max hold are the spread monitor's from then on;
+a funding position is closed by you, or by the automatic paths that close any.
+
+**It enters once.** A deal that was claimed is never armed or sent again: if
+`position-manager` stops between the two, the next start fails the position
+with nothing sent. An open that fails ends the deal as any failed open does. Arm
+a new one to try again.
+
+**What stops it.** `deals cancel` ends it. It expires at its time and is then
+`expired`. The kill switch, the mode and the switch keep it from opening and
+cancel nothing: it opens when they allow, if it has not expired. Nothing about
+an armed deal holds back a close.
+
+`deals arm` asks before it arms (`-yes` for a script), and `-json` prints
+`{"preflight": ..., "opportunity": ..., "deal": ...}`. Arming only stores the
+deal, so it does not need `position-manager` to be running; nothing is evaluated
+until it is.
 
 ### P&L
 
@@ -1069,8 +1146,9 @@ prints the position as last read, reached or not, and so do `positions increase`
 `reduce` and `add-margin` with `-wait` (without it they print the position as the
 API had it when it accepted); `flatten -json` prints one
 result per position, with `closing_for_seconds` for one that was already
-`closing` and was not waited for; `deals cancel -json` prints the deal as it was
-cancelled. A `-watch` prints one document a line.
+`closing` and was not waited for; `deals arm -json -yes` prints `{"preflight":
+..., "opportunity": ..., "deal": ...}`; `deals cancel -json` prints the deal as it
+was cancelled. A `-watch` prints one document a line.
 
 ## Exit status
 

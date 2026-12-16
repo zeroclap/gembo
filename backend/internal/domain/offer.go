@@ -29,6 +29,11 @@ const (
 	CodeEdgeBelowMinimum = "edge_below_minimum" // its net APR or net spread is under the minimum
 )
 
+// CodeTopBelowMinimum is that less can be traded at the quoted prices than an
+// armed deal requires, or how much is not known (issue #216). No request is
+// refused with it: an armed deal waits.
+const CodeTopBelowMinimum = "top_below_minimum"
+
 // OfferSchema says how a stored offer is to be read.
 type OfferSchema int
 
@@ -163,6 +168,18 @@ func (a Arbitrage) OldestQuoteAge(now time.Time) (time.Duration, bool) {
 		oldest = max(oldest, now.Sub(q.SourceTime))
 	}
 	return oldest, true
+}
+
+// EntryTopUSD is what can be traded on both legs at the quoted prices going in,
+// null when it is not known.
+func (a Arbitrage) EntryTopUSD() decimal.NullDecimal {
+	switch {
+	case a.Type == ArbitrageTypeFunding && a.Funding != nil:
+		return a.Funding.EntryTopUSD
+	case a.Type == ArbitrageTypeSpread && a.Spread != nil:
+		return a.Spread.EntryTopUSD
+	}
+	return decimal.NullDecimal{}
 }
 
 // NetEdge is what an opportunity offers after fees, in percent: a funding one's

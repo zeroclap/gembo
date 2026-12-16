@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -44,9 +43,10 @@ type offerEcho struct {
 type offerBounds struct {
 	edge *decimal.Decimal // net APR after fees, or net spread, by the strategy
 	age  time.Duration    // of the older quote; 0 = none
+	top  *decimal.Decimal // USD at the quoted prices; only an armed deal has it
 }
 
-func (b offerBounds) given() bool { return b.edge != nil || b.age > 0 }
+func (b offerBounds) given() bool { return b.edge != nil || b.age > 0 || b.top != nil }
 
 // openRefusal is why an open is refused. No position is made of it.
 type openRefusal struct {
@@ -131,35 +131,26 @@ func checkOfferEcho(e *offerEcho, key string) *openRefusal {
 	return nil
 }
 
+// dealBounds are the bounds as a deal of this strategy keeps them.
+func (b offerBounds) dealBounds(kind domain.ArbitrageType) domain.DealBounds {
+	out := domain.DealBounds{MaxOfferAgeMs: b.age.Milliseconds(), MinTopUSD: b.top}
+	if kind == domain.ArbitrageTypeSpread {
+		out.MinNetSpread = b.edge
+	} else {
+		out.MinNetAPR = b.edge
+	}
+	return out
+}
+
 // check holds the bounds against what the API read, at the time it read it.
 func (b offerBounds) check(a domain.Arbitrage, now time.Time) *openRefusal {
-	refuse := func(code, field, message, have, want string) *openRefusal {
-		message += "; no position was created"
-		return &openRefusal{status: http.StatusConflict, code: code, message: message, rule: domain.RuleOffer,
-			details: []openPreflightItem{{Code: code, Field: field, Message: message, Have: have, Want: want}}}
+	short := b.dealBounds(a.Type).Shortfall(a, now)
+	if short == nil {
+		return nil
 	}
-	if b.age > 0 {
-		const field = "max_offer_age_ms"
-		want := strconv.FormatInt(b.age.Milliseconds(), 10)
-		age, known := a.OldestQuoteAge(now)
-		if !known {
-			return refuse(domain.CodeOfferStale, field, "the age of the opportunity's quotes is not known, and the request requires at most "+b.age.String(), "", want)
-		}
-		if age > b.age {
-			return refuse(domain.CodeOfferStale, field,
-				fmt.Sprintf("the older quote of the opportunity is %s old, more than %s %s", age.Round(time.Millisecond), field, want),
-				strconv.FormatInt(age.Milliseconds(), 10), want)
-		}
-	}
-	if b.edge != nil {
-		name, field := edgeBound(a.Type)
-		have, ok := a.NetEdge()
-		if !ok || have.LessThan(*b.edge) {
-			return refuse(domain.CodeEdgeBelowMinimum, field,
-				fmt.Sprintf("the %s is %s%%, below %s %s", name, have, field, b.edge), have.String(), b.edge.String())
-		}
-	}
-	return nil
+	message := short.Message + "; no position was created"
+	return &openRefusal{status: http.StatusConflict, code: short.Code, message: message, rule: domain.RuleOffer,
+		details: []openPreflightItem{{Code: short.Code, Field: short.Field, Message: message, Have: short.Have, Want: short.Want}}}
 }
 
 // offerDrift says how far what the client showed is from what was read; read is

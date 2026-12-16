@@ -38,7 +38,7 @@ func (s *Store) snapshot(ctx context.Context, read func(q querier) error) error 
 const dealSelect = `
 	SELECT d.id, d.user_id, d.opportunity_key, d.strategy, d.origin, d.state,
 		d.offer_at_create, d.offer_shown, d.offer_drift, d.request, d.bounds, d.created_by,
-		d.created_at, d.ended_at, COALESCE(d.end_reason, ''), COALESCE(p.id::text, '')
+		d.created_at, d.ended_at, COALESCE(d.end_reason, ''), COALESCE(p.id::text, ''), d.expires_at
 	FROM deals d
 	LEFT JOIN positions p ON p.deal_id = d.id`
 
@@ -50,7 +50,7 @@ func scanDeal(row interface{ Scan(...any) error }) (domain.Deal, error) {
 	)
 	if err := row.Scan(&d.ID, &d.UserID, &d.OpportunityKey, &d.Strategy, &d.Origin, &d.State,
 		&offer, &shown, &drift, &request, &bounds, &actor,
-		&d.CreatedAt, &d.EndedAt, &d.EndReason, &d.PositionID); err != nil {
+		&d.CreatedAt, &d.EndedAt, &d.EndReason, &d.PositionID, &d.ExpiresAt); err != nil {
 		return domain.Deal{}, err
 	}
 	d.Request, d.Bounds = request, bounds

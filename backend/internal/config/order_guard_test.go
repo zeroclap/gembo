@@ -64,6 +64,7 @@ func TestOrderGuardEnvOverrides(t *testing.T) {
 	t.Setenv("ORDER_GUARD_REBALANCE", "")
 	t.Setenv("ORDER_GUARD_SPREAD_MONITOR", "1")
 	t.Setenv("ORDER_GUARD_RECONCILE", "yes") // not "true" or "1": off
+	t.Setenv("ORDER_GUARD_ARMED_ENTRY", "true")
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -72,7 +73,7 @@ func TestOrderGuardEnvOverrides(t *testing.T) {
 	if cfg.OrderGuard.Mode != "dry_run" {
 		t.Errorf("mode %q, want dry_run", cfg.OrderGuard.Mode)
 	}
-	want := AutomaticPaths{Rebalance: true, SpreadMonitor: true}
+	want := AutomaticPaths{Rebalance: true, SpreadMonitor: true, ArmedEntry: true}
 	if cfg.OrderGuard.Automatic != want {
 		t.Errorf("automatic %+v, want %+v", cfg.OrderGuard.Automatic, want)
 	}

@@ -472,6 +472,7 @@ func TestEachAutomaticPathHasItsOwnSwitch(t *testing.T) {
 		orderguard.PathRebalance:     func(a *config.AutomaticPaths) { a.Rebalance = true },
 		orderguard.PathSpreadMonitor: func(a *config.AutomaticPaths) { a.SpreadMonitor = true },
 		orderguard.PathReconcile:     func(a *config.AutomaticPaths) { a.Reconcile = true },
+		orderguard.PathArmedEntry:    func(a *config.AutomaticPaths) { a.ArmedEntry = true },
 	}
 	for on, enable := range switches {
 		t.Run(string(on), func(t *testing.T) {
@@ -500,6 +501,51 @@ func TestEachAutomaticPathHasItsOwnSwitch(t *testing.T) {
 					t.Errorf("%s is off: the venue received %v", path, v.calls)
 				}
 			}
+		})
+	}
+}
+
+// Precheck answers as Approve would for a position that is not stored yet, and
+// approves nothing.
+func TestPrecheckAsksWhatApproveAsksAndApprovesNothing(t *testing.T) {
+	ctx := orderguard.WithPath(context.Background(), orderguard.PathArmedEntry)
+	req := request("0.1")
+	req.PositionID, req.NewPosition = "", false
+
+	f := newFixture()
+	f.settings.Automatic.ArmedEntry = true
+	g := f.guard()
+	if err := g.Precheck(ctx, req); err != nil {
+		t.Fatalf("Precheck: %v", err)
+	}
+	// Nothing was approved: an order is still refused.
+	v := &venue{id: "bybit"}
+	_, err := orderguard.Wrap(v, g).CreateMarketOrder(ctx, symbol, domain.OrderSideBuy, 0.1, testClientID)
+	wantRule(t, err, orderguard.RuleNotApproved)
+
+	for _, tt := range []struct {
+		name string
+		set  func(*fixture)
+		rule orderguard.Rule
+	}{
+		{"switch off", func(f *fixture) { f.settings.Automatic.ArmedEntry = false }, orderguard.RulePathOff},
+		{"mode off", func(f *fixture) { f.settings.Mode = orderguard.ModeOff }, orderguard.RuleModeOff},
+		{"dry run", func(f *fixture) { f.settings.Mode = orderguard.ModeDryRun }, orderguard.RuleDryRun},
+		{"kill switch", func(f *fixture) {
+			f.state.kill = domain.KillSwitch{Halted: true, Reason: "test", Since: time.Now()}
+		}, orderguard.RuleKillSwitch},
+		{"no cap", func(f *fixture) { f.settings.Caps.MaxOrderNotional = decimal.Zero }, orderguard.RuleCapNotSet},
+		// The new position counts against their number.
+		{"no room", func(f *fixture) {
+			f.positions = append(f.positions, position("a", domain.PositionStatusOpen, "0.1", "0.1"),
+				position("b", domain.PositionStatusOpen, "0.1", "0.1"))
+		}, orderguard.RuleOpenPositions},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture()
+			f.settings.Automatic.ArmedEntry = true
+			tt.set(f)
+			wantRule(t, f.guard().Precheck(ctx, req), tt.rule)
 		})
 	}
 }

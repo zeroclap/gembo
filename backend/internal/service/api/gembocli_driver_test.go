@@ -253,7 +253,7 @@ func TestGemboCLIDriverOfTheE2EOnTheOrderGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !v.Published || !v.Listening || v.Mode != "live" || v.Halted || !v.AutoClose || !v.Rebalance ||
-			!v.SpreadMonitor || !v.Reconcile || !v.MaxOrderNotional.Equal(decimal.NewFromInt(100000)) {
+			!v.SpreadMonitor || !v.Reconcile || !v.ArmedEntry || !v.MaxOrderNotional.Equal(decimal.NewFromInt(100000)) {
 			t.Errorf("guard: %+v", v)
 		}
 		if err := g.Halt(ctx, "e2e-private"); err != nil {
@@ -278,6 +278,50 @@ func TestGemboCLIDriverOfTheE2EOnTheOrderGuard(t *testing.T) {
 			t.Errorf("guard after resume: %+v, %v", v, err)
 		}
 	})
+}
+
+// What the armed suite does: reads the direction of the opportunity, arms, reads
+// the deal and cancels it (issue #216).
+func TestGemboCLIDriverOfTheE2EOnArmedDeals(t *testing.T) {
+	a := api.NewDriverTradingAPI(t)
+	a.ListFunding()
+	g, ctx := driver(a), context.Background()
+	req := e2eprivate.ArmRequest{
+		OpenRequest: e2eprivate.OpenRequest{
+			Symbol: api.DriverSymbol, Long: "bybit", Short: "okx",
+			Quantity: decimal.RequireFromString("0.5"), Leverage: 2, MaxImpact: decimal.RequireFromString("1"),
+		},
+		MinNetAPR: decimal.RequireFromString("-1000000"), ExpiresIn: 5 * time.Minute,
+	}
+	a.Do(func() {
+		rows, err := g.FundingOpportunities(ctx)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("opportunities: %+v, %v", rows, err)
+		}
+		if long, short := rows[0].Direction(); long != "bybit" || short != "okx" || rows[0].Symbol != api.DriverSymbol {
+			t.Errorf("listed %s long %s short %s", rows[0].Symbol, long, short)
+		}
+
+		d, err := g.Arm(ctx, req)
+		if err != nil || d.State != domain.DealStateArmed || d.ExpiresAt == nil {
+			t.Fatalf("arm: %+v, %v", d, err)
+		}
+		got, err := g.Deal(ctx, d.ID)
+		if err != nil || got.Deal.State != domain.DealStateArmed || got.Deal.PositionID != "" ||
+			len(got.Events) != 1 || got.Events[0].Kind != domain.EventArmed {
+			t.Errorf("armed deal: %+v, %v", got, err)
+		}
+		if err := g.CancelDeal(ctx, d.ID); err != nil {
+			t.Fatalf("cancel: %v", err)
+		}
+		var ae *e2eprivate.APIError
+		if err := g.CancelDeal(ctx, d.ID); !errors.As(err, &ae) || ae.Code != "invalid_status" {
+			t.Errorf("a second cancel: %v", err)
+		}
+	})
+	if n, _ := a.Stored(""); n != 0 {
+		t.Errorf("%d positions stored", n)
+	}
 }
 
 func TestGemboCLIDriverOfTheE2EOnSpreadLimits(t *testing.T) {

@@ -15,7 +15,8 @@ const (
 	StatusPass Status = "pass"
 	StatusFail Status = "fail"
 	// StatusSkip is a step that was not run and is said not to have passed. A
-	// suite named by flag is never skipped: it fails instead.
+	// suite named by flag is never skipped: it fails instead. A check that the
+	// run's own orders cannot make possible (stepAccounts) is a skip either way.
 	StatusSkip Status = "skip"
 )
 

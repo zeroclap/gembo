@@ -212,6 +212,30 @@ func TestByActorAndNotEnded(t *testing.T) {
 	}
 }
 
+// A deal that was armed and ran out is ended by the strategy that waited, and
+// one still waiting has not ended (issue #216).
+func TestArmedDealsInTheReport(t *testing.T) {
+	waiting := domain.DealRecord{Deal: domain.Deal{
+		ID: "w", Strategy: domain.ArbitrageTypeFunding, State: domain.DealStateArmed,
+		OpportunityKey: "funding|ETH/USDT:USDT|gate|okx", OfferAtCreate: domain.Offer{Schema: domain.OfferSchemaV1, Absent: domain.OfferGone},
+	}}
+	expired := waiting
+	expired.Deal.ID, expired.Deal.State, expired.Deal.EndReason = "e", domain.DealStateExpired, "expired"
+	expired.Events = []domain.DealEvent{
+		{Kind: domain.EventNotSent, Actor: domain.Actor{Kind: domain.ActorStrategy}, Payload: json.RawMessage(`{}`)},
+		{Kind: domain.EventExpired, Actor: domain.Actor{Kind: domain.ActorStrategy}, Payload: json.RawMessage(`{}`)},
+	}
+
+	for by, want := range map[domain.DealReportBy][]string{
+		domain.DealsByActor:       {"not_ended:1", "strategy:1"},
+		domain.DealsByCloseReason: {"expired:1", "not_ended:1"},
+	} {
+		if got := keys(build(by, waiting, expired)); !slices.Equal(got, want) {
+			t.Errorf("by %s: %v, want %v", by, got, want)
+		}
+	}
+}
+
 func TestCurrenciesAreKeptApart(t *testing.T) {
 	records := []domain.DealRecord{
 		deals()[0],

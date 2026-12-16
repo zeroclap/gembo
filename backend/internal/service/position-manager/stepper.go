@@ -28,14 +28,15 @@ func isStepped(p *domain.Position) bool {
 //     exchanges
 //  4. Loop over each step:
 //     a. Check the portion against both venues' order limits (issue #48)
-//     b. Check price range against live tickers
+//     b. Check price range against live tickers, and, for an armed entry, that
+//     its feed is current and its offer still meets the deal (issue #216)
 //     c. With a max impact, read both books and check the portion (issue #177)
 //     d. Ask the order guard again: the kill switch or a price may have changed
 //     e. Place one portion on both legs concurrently
 //     f. Accumulate fill data (VWAP entry price, total qty, cost, fees)
 //     g. Persist progress after each step
 //  5. Finalize: mark as "open" (all steps) or "partially_open" (stopped early)
-func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) error {
+func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position, gate openGate) error {
 	longExch, err := t.tradingExchangeForLeg(ctx, p, "long")
 	if err != nil {
 		return t.failPosition(ctx, p, fmt.Errorf("long exchange: %w", err))
@@ -199,6 +200,21 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 				"reason", reason,
 			)
 			break
+		}
+
+		// An armed entry is held to what it was entered on, portion by portion.
+		if gate != nil {
+			if rule, err := gate(ctx, p); err != nil {
+				stopErr = fmt.Errorf("step %d not sent: %w", stepNum, err)
+				p.StopReason = domain.StopReasonConditions
+				stopped = notSentStep(stepNum, rule, err)
+				t.logger.Warn("stepped execution stopped: the conditions of the armed entry",
+					"position_id", p.ID,
+					"step", stepNum,
+					"error", err,
+				)
+				break
+			}
 		}
 
 		// With a max impact, both books are read for the size of this portion
