@@ -13,7 +13,13 @@ import (
 
 // positionColumns is the shared SELECT column list for positions.
 // Every Get/List query must use this exact list and scan order.
-const positionColumns = `
+const positionColumns = positionColumnsToSnapshot + `snapshot` + positionColumnsAfterSnapshot
+
+// dealPositionColumns is positionColumns without the snapshot, which a read of
+// deals does not need: the deal holds the offer.
+const dealPositionColumns = positionColumnsToSnapshot + `'{}'::jsonb` + positionColumnsAfterSnapshot
+
+const positionColumnsToSnapshot = `
 	id, user_id, COALESCE(deal_id::text, ''), symbol, status, size_type, requested_size,
 	COALESCE(requested_base_qty, 0),
 	COALESCE(arbitrage_type, 'funding'),
@@ -31,7 +37,9 @@ const positionColumns = `
 	long_exit_impact_pct, short_exit_impact_pct,
 	COALESCE(long_exit_price, 0), COALESCE(long_close_fees, 0),
 	COALESCE(short_exit_price, 0), COALESCE(short_close_fees, 0),
-	snapshot,
+	`
+
+const positionColumnsAfterSnapshot = `,
 	COALESCE(long_mark_price, 0), COALESCE(short_mark_price, 0),
 	COALESCE(long_unrealized_pnl, 0), COALESCE(short_unrealized_pnl, 0),
 	COALESCE(total_funding_pnl, 0),

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -31,6 +32,10 @@ type mockPositionStore struct {
 	// after it is deleted.
 	deals  map[string]*domain.Deal
 	events []domain.DealEvent
+	// pnls is the stored P&L a read of deals finds, and filters what it was
+	// asked for.
+	pnls    map[string]domain.PositionPnL
+	filters []domain.DealFilter
 }
 
 func newMockPositionStore() *mockPositionStore {
@@ -39,6 +44,7 @@ func newMockPositionStore() *mockPositionStore {
 		orders:    make(map[string][]domain.ExchangeOrder),
 		funding:   make(map[string][]domain.FundingPayment),
 		deals:     make(map[string]*domain.Deal),
+		pnls:      make(map[string]domain.PositionPnL),
 	}
 }
 
@@ -89,27 +95,56 @@ func (m *mockPositionStore) AppendDealEvents(_ context.Context, events ...domain
 	return nil
 }
 
-func (m *mockPositionStore) GetDeal(_ context.Context, userID, id string) (*domain.Deal, error) {
+// record of a deal as the database would read it.
+func (m *mockPositionStore) dealRecord(d domain.Deal) domain.DealRecord {
+	rec := domain.DealRecord{Deal: d}
+	for _, e := range m.events {
+		if e.DealID == d.ID && e.UserID == d.UserID {
+			rec.Events = append(rec.Events, e)
+		}
+	}
+	if p := m.positions[d.PositionID]; p != nil {
+		copied := *p
+		rec.Position = &copied
+		rec.Orders = slices.Clone(m.orders[p.ID])
+		if r, ok := m.pnls[p.ID]; ok {
+			rec.PnL = &r
+		}
+	} else {
+		rec.Deal.PositionID = ""
+	}
+	return rec
+}
+
+func (m *mockPositionStore) ReadDeal(_ context.Context, userID, id string) (*domain.DealRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, d := range m.deals {
 		if d.UserID == userID && (d.ID == id || d.PositionID == id) {
-			copied := *d
-			return &copied, nil
+			rec := m.dealRecord(*d)
+			return &rec, nil
 		}
 	}
 	return nil, nil
 }
 
-func (m *mockPositionStore) ListDealEvents(_ context.Context, userID, dealID string) ([]domain.DealEvent, error) {
+func (m *mockPositionStore) ReadDeals(_ context.Context, userID string, f domain.DealFilter) ([]domain.DealRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := []domain.DealEvent{}
-	for _, e := range m.events {
-		if e.UserID == userID && e.DealID == dealID {
-			out = append(out, e)
+	m.filters = append(m.filters, f)
+	out := []domain.DealRecord{}
+	for _, d := range m.deals {
+		if d.UserID != userID || (f.Strategy != "" && d.Strategy != f.Strategy) ||
+			(len(f.States) > 0 && !slices.Contains(f.States, d.State)) ||
+			(!f.From.IsZero() && d.CreatedAt.Before(f.From)) || (!f.Before.IsZero() && !d.CreatedAt.Before(f.Before)) {
+			continue
 		}
+		rec := m.dealRecord(*d)
+		rec.Orders = nil
+		rec.Events = slices.DeleteFunc(rec.Events, func(e domain.DealEvent) bool { return !slices.Contains(f.EventKinds, e.Kind) })
+		out = append(out, rec)
 	}
+	slices.SortFunc(out, func(a, b domain.DealRecord) int { return b.Deal.CreatedAt.Compare(a.Deal.CreatedAt) })
 	return out, nil
 }
 

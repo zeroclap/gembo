@@ -57,10 +57,11 @@ func TestACreateMakesADealWithWhatWasAccepted(t *testing.T) {
 	h, ps := newSizedHandler("61000", bybitLimits, okxLimits)
 
 	p := createdPosition(t, postCreate(t, h, qty("0.5")))
-	d, err := ps.GetDeal(context.Background(), "test-user-id", p.ID)
-	if err != nil || d == nil || d.ID != p.DealID {
-		t.Fatalf("deal %+v, %v; position %s of deal %s", d, err, p.ID, p.DealID)
+	rec, err := ps.ReadDeal(context.Background(), "test-user-id", p.ID)
+	if err != nil || rec == nil || rec.Deal.ID != p.DealID {
+		t.Fatalf("deal %+v, %v; position %s of deal %s", rec, err, p.ID, p.DealID)
 	}
+	d := &rec.Deal
 	if d.OpportunityKey != "funding|"+sizedBTC+"|bybit|okx" || d.Origin != domain.DealOriginOperator ||
 		d.OfferAtCreate.Absent != domain.OfferGone || d.CreatedBy.Kind != domain.ActorOperator ||
 		d.CreatedBy.UserID != "test-user-id" || d.CreatedBy.TokenID == "" || d.Bounds != nil {
@@ -198,7 +199,7 @@ func TestTheDealRouteTakesAnIDAndShowsOnlyTheUsersOwn(t *testing.T) {
 	p := createdPosition(t, postCreate(t, h, qty("0.5")))
 
 	rec := callDeal(h, "GET", "/v1/deals/"+p.DealID)
-	got := data[domain.DealDetail](t, rec)
+	got := data[domain.DealTrace](t, rec)
 	if got.Deal.ID != p.DealID || len(got.Events) != 1 {
 		t.Errorf("deal %+v", got)
 	}
@@ -210,5 +211,63 @@ func TestTheDealRouteTakesAnIDAndShowsOnlyTheUsersOwn(t *testing.T) {
 	ps.deals[p.DealID].UserID = "someone-else"
 	if rec := callDeal(h, "GET", "/v1/deals/"+p.DealID); rec.Code != http.StatusNotFound {
 		t.Errorf("another user's deal: status = %d", rec.Code)
+	}
+}
+
+func TestTheDealListAndReportAreOfTheUsersDealsInTheDaysAsked(t *testing.T) {
+	h, ps := newSizedHandler("61000", bybitLimits, okxLimits)
+	p := createdPosition(t, postCreate(t, h, qty("0.5")))
+	ps.deals[p.DealID].CreatedAt = time.Date(2026, 3, 10, 23, 59, 0, 0, time.UTC)
+
+	listed := func(query string) []domain.DealSummary {
+		t.Helper()
+		rec := callDeal(h, "GET", "/v1/deals"+query)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d: %s", query, rec.Code, rec.Body.String())
+		}
+		return data[[]domain.DealSummary](t, rec)
+	}
+	for query, want := range map[string]int{
+		"": 1, "?from=2026-03-10&to=2026-03-10": 1, "?from=2026-03-11": 0, "?to=2026-03-09": 0,
+		"?state=entering": 1, "?state=closed,failed": 0, "?state=closed&state=entering": 1,
+		"?strategy=funding": 1, "?strategy=spread": 0,
+	} {
+		if got := listed(query); len(got) != want {
+			t.Errorf("%q: %d deals, want %d", query, len(got), want)
+		}
+	}
+	if got := listed("")[0]; got.ID != p.DealID || got.Symbol != p.Symbol || got.NoEdge == nil || got.Net.Valid {
+		t.Errorf("summary %+v", got)
+	}
+
+	rec := callDeal(h, "GET", "/v1/deals/report?from=2026-03-10&strategy=funding")
+	report := data[domain.DealReport](t, rec)
+	if report.By != domain.DealsByStrategy || report.From != "2026-03-10" || report.Total.Deals != 1 ||
+		len(report.LeftOut) != 1 || report.LeftOut[0].Reason != domain.NoEdgeNotClosed {
+		t.Errorf("report %+v", report)
+	}
+	// The report reads the events its figures are taken from.
+	if last := ps.filters[len(ps.filters)-1]; !slices.Contains(last.EventKinds, domain.EventCloseRequested) {
+		t.Errorf("filter %+v", last)
+	}
+
+	for path, code := range map[string]string{
+		"/v1/deals?state=open":                    "invalid_state",
+		"/v1/deals?strategy=carry":                "invalid_strategy",
+		"/v1/deals?from=yesterday":                "invalid_day",
+		"/v1/deals?from=2026-03-02&to=2026-03-01": "invalid_day",
+		"/v1/deals/report?by=pair":                "invalid_by",
+		"/v1/deals/report?strategy=carry":         "invalid_strategy",
+		"/v1/deals/report?to=2026-3-1":            "invalid_day",
+	} {
+		rec := callDeal(h, "GET", path)
+		if rec.Code != http.StatusBadRequest || decodeResponse(t, rec).Error.Code != code {
+			t.Errorf("%s: status = %d: %s, want %s", path, rec.Code, rec.Body.String(), code)
+		}
+	}
+
+	ps.deals[p.DealID].UserID = "someone-else"
+	if got := listed(""); len(got) != 0 {
+		t.Errorf("another user's deals: %+v", got)
 	}
 }

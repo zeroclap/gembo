@@ -114,13 +114,15 @@ func scanOrders(rows pgx.Rows) ([]domain.ExchangeOrder, error) {
 	return orders, nil
 }
 
+// listOrdersSQL selects a position's orders, oldest first.
+const listOrdersSQL = `SELECT ` + orderColumns + `
+	FROM orders
+	WHERE user_id = $1 AND position_id = $2
+	ORDER BY created_at ASC, step ASC`
+
 // ListOrdersByPosition returns all orders for a given position, ordered by created_at asc.
 func (s *Store) ListOrdersByPosition(ctx context.Context, userID, positionID string) ([]domain.ExchangeOrder, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+orderColumns+`
-		FROM orders
-		WHERE user_id = $1 AND position_id = $2
-		ORDER BY created_at ASC, step ASC`, userID, positionID,
-	)
+	rows, err := s.pool.Query(ctx, listOrdersSQL, userID, positionID)
 	if err != nil {
 		return nil, fmt.Errorf("postgres list orders: %w", err)
 	}

@@ -163,10 +163,271 @@ type DealEvent struct {
 	Derived bool            `json:"derived"`
 }
 
-// DealDetail is what GET /v1/deals/{id} serves.
-type DealDetail struct {
-	Deal   Deal        `json:"deal"`
-	Events []DealEvent `json:"events"`
+// DealTrace is one deal and what is known of each of its phases, as
+// GET /v1/deals/{id} serves it.
+type DealTrace struct {
+	Deal    Deal          `json:"deal"`
+	Events  []DealEvent   `json:"events"`
+	Offer   TraceOffer    `json:"offer"`
+	Entry   TraceEntry    `json:"entry"`
+	Held    TraceHeld     `json:"held"`
+	Funding *TraceFunding `json:"funding"` // null for a spread deal
+	Exit    TraceExit     `json:"exit"`
+	Result  TraceResult   `json:"result"`
+	Orders  []TraceOrder  `json:"orders"`
+	Gaps    []TraceGap    `json:"gaps"`
+}
+
+// TraceGap is something a phase of a deal does not say, and why.
+type TraceGap struct {
+	Phase  string `json:"phase"`
+	Reason string `json:"reason"`
+}
+
+// OfferDrift is how far what was shown is from what the API read.
+type OfferDrift struct {
+	NetAPRDelta    decimal.NullDecimal `json:"net_apr_delta"`
+	NetSpreadDelta decimal.NullDecimal `json:"net_spread_delta"`
+	ShownAgeMs     *int64              `json:"shown_age_ms"`
+}
+
+// DealBounds is what the operator required of the offer the API read.
+type DealBounds struct {
+	MinNetAPR     *decimal.Decimal `json:"min_net_apr,omitempty"`
+	MinNetSpread  *decimal.Decimal `json:"min_net_spread,omitempty"`
+	MaxOfferAgeMs int64            `json:"max_offer_age_ms,omitempty"`
+}
+
+// TraceOffer is the offer a deal was opened on.
+type TraceOffer struct {
+	Typed            bool                `json:"typed"`
+	Absent           OfferAbsence        `json:"absent,omitempty"`
+	Version          string              `json:"version,omitempty"`
+	AgeMs            *int64              `json:"age_ms"`
+	NetAPRPct        decimal.NullDecimal `json:"net_apr_pct"`
+	NetSpreadPct     decimal.NullDecimal `json:"net_spread_pct"`
+	ShownVersion     string              `json:"shown_version,omitempty"`
+	ShownRecommended *bool               `json:"shown_recommended"`
+	Drift            *OfferDrift         `json:"drift"`
+	Bounds           *DealBounds         `json:"bounds"`
+}
+
+// StepEvent is one portion of an open.
+type StepEvent struct {
+	N          int        `json:"n"`
+	Outcome    string     `json:"outcome"`
+	StopReason StopReason `json:"stop_reason,omitempty"`
+}
+
+// NotSentEvent is something that was not sent, and why.
+type NotSentEvent struct {
+	What   string `json:"what"`
+	Rule   string `json:"rule"`
+	Detail string `json:"detail"`
+}
+
+// TraceLeg is one leg's opening fills against the offer's quote, in basis
+// points; positive is worse.
+type TraceLeg struct {
+	Venue      string          `json:"venue"`
+	SlippageBp decimal.Decimal `json:"slippage_bp"`
+}
+
+// TraceEntry is how the position of a deal was opened.
+type TraceEntry struct {
+	StepsTotal        int                 `json:"steps_total"`
+	Steps             []StepEvent         `json:"steps"`
+	NotSent           []NotSentEvent      `json:"not_sent"`
+	OpenedAt          *time.Time          `json:"opened_at"`
+	Status            PositionStatus      `json:"status,omitempty"`
+	ExpectedSpreadPct decimal.NullDecimal `json:"expected_spread_pct"`
+	FilledSpreadPct   decimal.NullDecimal `json:"filled_spread_pct"`
+	Long              *TraceLeg           `json:"long"`
+	Short             *TraceLeg           `json:"short"`
+	Predicted         *FillPrediction     `json:"predicted"`
+}
+
+// MarginEvent is a transfer of isolated margin on one leg.
+type MarginEvent struct {
+	Leg    string          `json:"leg"`
+	Amount decimal.Decimal `json:"amount"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// SizeEvent is a size increase or reduction of both legs.
+type SizeEvent struct {
+	Action  string          `json:"action"`
+	BaseQty decimal.Decimal `json:"base_qty"`
+	Error   string          `json:"error,omitempty"`
+}
+
+// RebalancedEvent is a leg reduced to match a partial close of the other.
+type RebalancedEvent struct {
+	Leg     string          `json:"leg"`
+	BaseQty decimal.Decimal `json:"base_qty"`
+}
+
+// TraceFeedHold is how often automatic orders were held for one feed.
+type TraceFeedHold struct {
+	Path      string `json:"path"`
+	Venue     string `json:"venue"`
+	Holds     int    `json:"holds"`
+	HeldSecs  int64  `json:"held_secs"`
+	StillHeld bool   `json:"still_held"`
+}
+
+// TraceHeld is what happened while a position was held.
+type TraceHeld struct {
+	HoldSecs    *int64            `json:"hold_secs"`
+	FeedHolds   []TraceFeedHold   `json:"feed_holds"`
+	Margin      []MarginEvent     `json:"margin"`
+	SizeChanges []SizeEvent       `json:"size_changes"`
+	Rebalances  []RebalancedEvent `json:"rebalances"`
+}
+
+// TraceFunding is what a funding deal was offered to be paid, and was paid.
+type TraceFunding struct {
+	Expected       decimal.NullDecimal `json:"expected"`
+	Settlements    int                 `json:"settlements"`
+	Paid           decimal.NullDecimal `json:"paid"`
+	Payments       int                 `json:"payments"`
+	Paid7dBaseline decimal.NullDecimal `json:"paid_7d_baseline"`
+}
+
+// ExitTrigger is the rule that fired an automatic close, and what it saw.
+type ExitTrigger struct {
+	Rule      string          `json:"rule"`
+	Observed  decimal.Decimal `json:"observed"`
+	Threshold decimal.Decimal `json:"threshold"`
+}
+
+// TraceExit is how a position was closed.
+type TraceExit struct {
+	CloseReason       CloseReason         `json:"close_reason,omitempty"`
+	RequestedBy       *Actor              `json:"requested_by"`
+	RequestedAt       *time.Time          `json:"requested_at"`
+	Trigger           *ExitTrigger        `json:"trigger"`
+	SnapshotSource    string              `json:"snapshot_source,omitempty"`
+	SnapshotSpreadPct decimal.NullDecimal `json:"snapshot_spread_pct"`
+	FilledSpreadPct   decimal.NullDecimal `json:"filled_spread_pct"`
+	QualityPct        decimal.NullDecimal `json:"quality_pct"`
+	Failures          []string            `json:"failures"`
+}
+
+// DealNoEdge is why a deal has no edge captured.
+type DealNoEdge struct {
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
+}
+
+// TraceResult is what a deal came to.
+type TraceResult struct {
+	Complete     bool                `json:"complete"`
+	Issues       []string            `json:"issues"`
+	Currency     string              `json:"currency,omitempty"`
+	Net          decimal.NullDecimal `json:"net"`
+	ExpectedNet  decimal.NullDecimal `json:"expected_net"`
+	EdgeCaptured decimal.NullDecimal `json:"edge_captured"`
+	NoEdge       *DealNoEdge         `json:"no_edge"`
+}
+
+// TraceOrder names an order of a deal's position.
+type TraceOrder struct {
+	ClientOrderID string `json:"client_order_id,omitempty"`
+	ExchangeID    string `json:"exchange_id"`
+	Leg           string `json:"leg"`
+	Action        string `json:"action"`
+	Status        string `json:"status"`
+}
+
+// DealSummary is a deal's row of GET /v1/deals.
+type DealSummary struct {
+	ID              string              `json:"id"`
+	Symbol          string              `json:"symbol"`
+	LongExchangeID  string              `json:"long_exchange_id"`
+	ShortExchangeID string              `json:"short_exchange_id"`
+	Strategy        ArbitrageType       `json:"strategy"`
+	State           DealState           `json:"state"`
+	CreatedAt       time.Time           `json:"created_at"`
+	EndReason       string              `json:"end_reason,omitempty"`
+	NetAPRPct       decimal.NullDecimal `json:"net_apr_pct"`
+	NetSpreadPct    decimal.NullDecimal `json:"net_spread_pct"`
+	Currency        string              `json:"currency,omitempty"`
+	Net             decimal.NullDecimal `json:"net"`
+	Complete        bool                `json:"complete"`
+	ExpectedNet     decimal.NullDecimal `json:"expected_net"`
+	EdgeCaptured    decimal.NullDecimal `json:"edge_captured"`
+	NoEdge          *DealNoEdge         `json:"no_edge"`
+}
+
+// DealReport adds up deals, by the UTC days they were created in.
+type DealReport struct {
+	From     string            `json:"from,omitempty"`
+	To       string            `json:"to,omitempty"`
+	By       string            `json:"by"`
+	Strategy ArbitrageType     `json:"strategy,omitempty"`
+	Total    DealReportGroup   `json:"total"`
+	Groups   []DealReportGroup `json:"groups"`
+	LeftOut  []DealLeftOut     `json:"left_out"`
+}
+
+// DealReportGroup is the figures of the deals with one value of the dimension.
+type DealReportGroup struct {
+	Key                  string               `json:"key"`
+	Deals                int                  `json:"deals"`
+	Closed               int                  `json:"closed"`
+	Complete             int                  `json:"complete"`
+	Money                []DealReportMoney    `json:"money"`
+	EdgeDeals            int                  `json:"edge_deals"`
+	EdgeMedian           decimal.NullDecimal  `json:"edge_median"`
+	Slippage             []DealReportSlippage `json:"slippage"`
+	HoldDeals            int                  `json:"hold_deals"`
+	HoldP50              *int64               `json:"hold_p50_secs"`
+	CloseReasons         []DealReportCount    `json:"close_reasons"`
+	ExitQualityDeals     int                  `json:"exit_quality_deals"`
+	ExitQualityMedianPct decimal.NullDecimal  `json:"exit_quality_median_pct"`
+	NetAPRDriftDeals     int                  `json:"net_apr_drift_deals"`
+	NetAPRDriftMedian    decimal.NullDecimal  `json:"net_apr_drift_median"`
+	NetSpreadDriftDeals  int                  `json:"net_spread_drift_deals"`
+	NetSpreadDriftMedian decimal.NullDecimal  `json:"net_spread_drift_median"`
+}
+
+// DealReportMoney is the amounts of a group in one settle currency.
+type DealReportMoney struct {
+	Currency         string              `json:"currency"`
+	RealizedDeals    int                 `json:"realized_deals"`
+	RealizedNet      decimal.Decimal     `json:"realized_net"`
+	ComparedDeals    int                 `json:"compared_deals"`
+	ExpectedNet      decimal.Decimal     `json:"expected_net"`
+	ComparedNet      decimal.Decimal     `json:"compared_net"`
+	EdgeWeighted     decimal.NullDecimal `json:"edge_weighted"`
+	FundingDeals     int                 `json:"funding_deals"`
+	FundingExpected  decimal.Decimal     `json:"funding_expected"`
+	FundingPaid      decimal.Decimal     `json:"funding_paid"`
+	BaselineDeals    int                 `json:"baseline_deals"`
+	BaselineExpected decimal.Decimal     `json:"baseline_expected"`
+	BaselinePaid     decimal.Decimal     `json:"baseline_paid"`
+}
+
+// DealReportSlippage is the entry slippage of the legs on one venue.
+type DealReportSlippage struct {
+	Venue string          `json:"venue"`
+	Legs  int             `json:"legs"`
+	P50Bp decimal.Decimal `json:"p50_bp"`
+	P90Bp decimal.Decimal `json:"p90_bp"`
+}
+
+// DealReportCount is how many deals ended for one reason.
+type DealReportCount struct {
+	Reason string `json:"reason"`
+	Deals  int    `json:"deals"`
+}
+
+// DealLeftOut names a deal that is not in the edge figures, and why.
+type DealLeftOut struct {
+	DealID string `json:"deal_id"`
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
 }
 
 // Position is what GET /v1/positions and /v1/positions/{id} serve.
@@ -238,6 +499,7 @@ type Position struct {
 
 // ExchangeOrder is one order of a position, from GET /v1/positions/{id}/orders.
 type ExchangeOrder struct {
+	ClientOrderID    string          `json:"client_order_id,omitempty"`
 	ExchangeID       string          `json:"exchange_id"`
 	Side             string          `json:"side"`   // "buy" or "sell"
 	Leg              string          `json:"leg"`    // "long" or "short"

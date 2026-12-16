@@ -57,7 +57,9 @@ Commands:
   positions add-margin -leg long|short ID AMOUNT
                         ask for isolated margin, in USDT, to be added to a leg (-wait)
   positions delete ID   remove a pending position, one that never opened; sends no order
-  deals show ID         one deal and its events: the offer accepted and what happened (ID of the deal or position)
+  deals list            deals, newest first: the offer's edge, net, expected and captured (-state, -strategy, -from, -to)
+  deals show ID         one deal by phase, from the offer accepted to the result (ID of the deal or position; -orders)
+  deals report          expected against realized over many deals (-by strategy|venue|..., -from, -to)
   pnl show ID           one position's net P&L: price, funding and fees, per leg (-fills)
   pnl summary           net P&L by UTC day, venue and strategy (-from, -to); -by close-reason adds hold time, -by venue entry slippage
   pnl recompute         compute the stored P&L again from the stored fills; asks no venue

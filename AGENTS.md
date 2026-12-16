@@ -181,6 +181,7 @@ Every position has a deal (issue #210; design in #205): a thin row made with it,
 - No close waits on a snapshot and no close reads a book. The operator close reads its exit snapshot after `position-manager` has been asked.
 - A new order path, or a new write that changes a status, names its events in `orderPaths[].traced` (`order_guard_test.go`), which runs every path under every mode, the kill switch and a stale feed. `position-manager`'s tests fail on any change of status written with no event.
 - `make bench-gate` (CI) holds the cost of an event on a position write under 1 ms.
+- Deals are read with `ReadDeal`/`ReadDeals` (issues #211, #212): one repeatable-read, read-only transaction, always by user. `internal/pkg/dealtrace` assembles one deal and defines every per-deal figure; `internal/pkg/dealreport` only groups and adds them up, so that `deals show` and `deals report` cannot disagree. A figure the rows do not give is null with its reason, never a zero or an estimate, and the P&L is `position_pnl`'s, not recomputed. A new event kind that a figure reads goes in `dealtrace.EventKinds`, which is all a report reads.
 
 ### Order guard
 
