@@ -16,6 +16,8 @@ import (
 )
 
 const dealsUsage = `Usage:
+  gembo deals enter [REF] [flags]                              open now, as a deal: the same command as positions open
+  gembo deals cancel ID                                        cancel a deal that has not entered (proposed or armed)
   gembo deals list [-state S] [-strategy S] [-from D] [-to D]  deals, newest first, with what each came to
   gembo deals show ID [-orders]                                one deal by phase; ID is the deal's or its position's
   gembo deals report [-from D] [-to D] [-by B] [-strategy S]   expected against realized over many deals
@@ -35,6 +37,12 @@ then what is missing and why, the orders and the deal's events. ID is a deal ID
 or a position ID; a deal outlives a deleted position. -orders also reads the
 position's orders and venue fills. It reads what is stored and asks no venue.
 -json prints everything, payloads and offers in full.
+`
+
+const dealCancelDescription = `Cancel a deal that has not entered, one that is proposed or armed. It sends no
+order and closes nothing. A deal that has a position is ended through it:
+"gembo positions close", or "gembo positions delete" while it is pending.
+Nothing makes a proposed or armed deal yet.
 `
 
 const dealReportDescription = `Add up the deals created in the UTC days -from to -to (both included, all days
@@ -58,6 +66,10 @@ func (a *app) deals(ctx context.Context, args []string) error {
 		return usagef("deals needs a subcommand\n\n%s", dealsUsage)
 	}
 	switch args[0] {
+	case "enter":
+		return a.open(ctx, "deals enter", args[1:])
+	case "cancel":
+		return a.dealsCancel(ctx, args[1:])
 	case "list":
 		return a.dealsList(ctx, args[1:])
 	case "show":
@@ -112,7 +124,7 @@ func (a *app) dealsList(ctx context.Context, args []string) error {
 	var days dayFlags
 	var state, strategy string
 	fs := a.flags("deals list", "gembo deals list [-state S] [-strategy S] [-from DAY] [-to DAY]", dealListDescription)
-	fs.StringVar(&state, "state", "", "only these states, separated by commas: entering, held, exiting, closed, cancelled, failed")
+	fs.StringVar(&state, "state", "", "only these states, separated by commas: proposed, armed, entering, held, exiting, closed, cancelled, expired, failed")
 	fs.StringVar(&strategy, "strategy", "", "only one strategy: funding or spread")
 	days.register(fs)
 	rest, err := a.parse(fs, args)
@@ -227,6 +239,54 @@ func offerAge(ms *int64) string {
 	return fmt.Sprintf("%.1f s old", float64(*ms)/1000)
 }
 
+// ---- cancel ----
+
+func (a *app) dealsCancel(ctx context.Context, args []string) error {
+	var yes bool
+	fs := a.flags("deals cancel", "gembo deals cancel [-yes] ID", dealCancelDescription)
+	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	rest, err := a.parseAnywhere(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
+		return usagef("deals cancel takes one deal ID")
+	}
+	id := strings.TrimSpace(rest[0])
+	if err := a.needYesForJSON(yes); err != nil {
+		return err
+	}
+	path := "/v1/deals/" + url.PathEscape(id)
+	if !yes {
+		raw, err := a.call(ctx, http.MethodGet, path, nil, nil)
+		if err != nil {
+			return err
+		}
+		var d DealTrace
+		if err := json.Unmarshal(raw, &d); err != nil {
+			return fmt.Errorf("read deal: %w", err)
+		}
+		question := fmt.Sprintf("It sends no order.\nCancel deal %s (%s, %s) on %s?",
+			clean(d.Deal.ID), clean(d.Deal.OpportunityKey), clean(string(d.Deal.State)), a.target)
+		if err := a.confirm(question); err != nil {
+			return err
+		}
+	}
+	raw, err := a.call(ctx, http.MethodPost, path+"/cancel", nil, nil)
+	if err != nil {
+		return err
+	}
+	if a.asJSON {
+		return a.emit(raw)
+	}
+	var deal Deal
+	if err := json.Unmarshal(raw, &deal); err != nil {
+		return fmt.Errorf("read cancelled deal: %w", err)
+	}
+	a.printf("Cancelled deal %s on %s. No order was sent.\n", clean(deal.ID), a.target)
+	return nil
+}
+
 // ---- show ----
 
 func (a *app) dealsShow(ctx context.Context, args []string) error {
@@ -295,7 +355,7 @@ func (a *app) dealsShow(ctx context.Context, args []string) error {
 	renderDeal(&out, d)
 	if withOrders {
 		if d.Deal.PositionID == "" {
-			fmt.Fprintln(&out, "Order details: none, the position was deleted before anything was sent")
+			fmt.Fprintln(&out, "Order details: none, the deal has no position, so nothing was sent")
 		} else {
 			renderDealOrders(&out, orders)
 			report.renderFills(&out)
@@ -516,9 +576,10 @@ func resultLines(r TraceResult) []string {
 func renderDeal(out *bytes.Buffer, d DealTrace) {
 	deal := d.Deal
 	fmt.Fprintf(out, "Deal %s (%s, %s)\n", clean(deal.ID), clean(string(deal.State)), clean(deal.Origin))
+	// None when the pending one was deleted, or the deal never had one.
 	position := clean(deal.PositionID)
 	if position == "" {
-		position = "deleted"
+		position = "none"
 	}
 	fmt.Fprintf(out, "  position    %s\n", position)
 	fmt.Fprintf(out, "  opportunity %s\n", clean(deal.OpportunityKey))

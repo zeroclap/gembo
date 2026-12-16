@@ -49,10 +49,14 @@ type PositionStore interface {
 	LatestFundingPayment(ctx context.Context, userID, positionID, exchangeID string) (*domain.FundingPayment, error)
 }
 
-// DealStore reads deals. It is the read side of what PositionStore writes.
-// Every read is of one user's deals, and of one instant: what it returns was all
-// true at once.
+// DealStore reads deals, and ends one that has no position. What is written of a
+// deal that has one is written by PositionStore, with the position. Every read is
+// of one user's deals, and of one instant: what it returns was all true at once.
 type DealStore interface {
+	// CancelDeal ends the user's deal with this id as cancelled, with the event,
+	// in one statement, when it has not entered (DealState.Waiting). It reports
+	// false, and writes nothing, when there is no such deal. id is a UUID.
+	CancelDeal(ctx context.Context, userID, id string, cancelled domain.DealEvent) (bool, error)
 	// ReadDeal returns everything stored of the user's deal with this id, or of
 	// the one of the position with it, and nil when there is none. id is a UUID.
 	ReadDeal(ctx context.Context, userID, id string) (*domain.DealRecord, error)

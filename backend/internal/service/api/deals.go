@@ -2,7 +2,8 @@ package api
 
 // Deals and their timeline (issue #210). The api records what an operator asks
 // for, on the deal of the position, and serves the deals (issue #211) and the
-// report over them (issue #212).
+// report over them (issue #212). POST /v1/deals opens a position as a deal, and
+// a deal that has not entered is cancelled here (issue #214).
 
 import (
 	"context"
@@ -38,6 +39,106 @@ var uuidPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 // WithDealStore sets the store behind the deal endpoint.
 func WithDealStore(ds store.DealStore) HandlerOption {
 	return func(h *Handler) { h.dealStore = ds }
+}
+
+const (
+	codeInvalidEnter    = "invalid_enter"
+	codeDealHasPosition = "deal_has_position"
+)
+
+// enterDealRequest is the JSON body for POST /v1/deals: how to enter, and, for
+// now, the open itself.
+type enterDealRequest struct {
+	Enter string `json:"enter"` // domain.EnterNow
+	createPositionRequest
+}
+
+// handleEnterDeal enters a deal at once (issue #214). It is POST /v1/positions
+// under the name of the deal it makes: the same checks, answers and reply, which
+// is the position, with its deal_id.
+func (h *Handler) handleEnterDeal(w http.ResponseWriter, r *http.Request) {
+	var req enterDealRequest
+	au, ok := h.readOpen(w, r, &req)
+	if !ok {
+		return
+	}
+	if req.Enter != domain.EnterNow {
+		writeErr(w, http.StatusBadRequest, codeInvalidEnter,
+			fmt.Sprintf("enter must be %q: nothing enters on conditions yet", domain.EnterNow))
+		return
+	}
+	h.createPosition(w, r, au, req.createPositionRequest)
+}
+
+// cancelRefusal is why a deal cannot be cancelled, or "" when it can. A deal
+// that has a position is ended through the position.
+func cancelRefusal(d domain.Deal) (code, message string) {
+	switch {
+	case d.State.Waiting():
+		return "", ""
+	case d.PositionID != "" && !dealtrace.Ended(d.State):
+		return codeDealHasPosition, fmt.Sprintf("the deal is %s and has position %s: end it through the position "+
+			"(close it, or delete it while it is pending)", d.State, d.PositionID)
+	}
+	return "invalid_status", fmt.Sprintf("only a proposed or armed deal can be cancelled, and this one is %s", d.State)
+}
+
+// handleCancelDeal ends a proposed or armed deal (issue #214). It sends no order
+// and signals nobody: the deal never had a position.
+func (h *Handler) handleCancelDeal(w http.ResponseWriter, r *http.Request) {
+	au, ok := h.requireDealStore(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if !uuidPattern.MatchString(id) {
+		writeErr(w, http.StatusNotFound, "not_found", "deal not found")
+		return
+	}
+	// read answers the request itself when there is no deal to go on with.
+	read := func() (domain.Deal, bool) {
+		rec, err := h.dealStore.ReadDeal(r.Context(), au.ID, id)
+		switch {
+		case err != nil:
+			writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		case rec == nil:
+			writeErr(w, http.StatusNotFound, "not_found", "deal not found")
+		default:
+			return rec.Deal, true
+		}
+		return domain.Deal{}, false
+	}
+	d, ok := read()
+	if !ok {
+		return
+	}
+	if code, message := cancelRefusal(d); code != "" {
+		writeErr(w, http.StatusConflict, code, message)
+		return
+	}
+
+	cancelled := dealevent.OfDeal(&d, domain.EventCancelled, operatorActor(r, au),
+		domain.CancelledEvent{Reason: domain.CancelledBeforeEntry})
+	cancelled.At = cancelled.At.Truncate(time.Microsecond) // as the database keeps it
+	done, err := h.dealStore.CancelDeal(r.Context(), au.ID, d.ID, cancelled)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	if !done {
+		// It entered or ended between the read and the cancel.
+		if d, ok = read(); !ok {
+			return
+		}
+		code, message := cancelRefusal(d)
+		if code == "" {
+			code, message = "invalid_status", "the deal changed while it was being cancelled: try again"
+		}
+		writeErr(w, http.StatusConflict, code, message)
+		return
+	}
+	d.State, d.EndedAt, d.EndReason = domain.DealStateCancelled, &cancelled.At, string(domain.DealStateCancelled)
+	writeOK(w, d)
 }
 
 // operatorActor is who sent the request. The token's id names the sign-in; the
@@ -189,8 +290,9 @@ func (h *Handler) handleGetDeal(w http.ResponseWriter, r *http.Request) {
 }
 
 var dealStates = []domain.DealState{
-	domain.DealStateEntering, domain.DealStateHeld, domain.DealStateExiting,
-	domain.DealStateClosed, domain.DealStateCancelled, domain.DealStateFailed,
+	domain.DealStateProposed, domain.DealStateArmed, domain.DealStateEntering,
+	domain.DealStateHeld, domain.DealStateExiting, domain.DealStateClosed,
+	domain.DealStateCancelled, domain.DealStateExpired, domain.DealStateFailed,
 }
 
 // dealStrategy reads the strategy a list or a report is limited to; "" is both.

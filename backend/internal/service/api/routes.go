@@ -196,10 +196,13 @@ func (h *Handler) routes() []route {
 		auth("GET /v1/positions/{id}/orders", h.handleListPositionOrders),
 		auth("GET /v1/positions/{id}/funding", h.handleListPositionFunding),
 
-		// Deals, their timeline and the report over them (issues #210 to #212).
+		// Deals, their timeline and the report over them (issues #210 to #212),
+		// and entering and cancelling them (issue #214).
+		auth("POST /v1/deals", h.handleEnterDeal),
 		auth("GET /v1/deals", h.handleListDeals),
 		auth("GET /v1/deals/report", h.handleDealReport),
 		auth("GET /v1/deals/{id}", h.handleGetDeal),
+		auth("POST /v1/deals/{id}/cancel", h.handleCancelDeal),
 
 		// P&L from the venue fills (issue #69).
 		auth("GET /v1/positions/{id}/pnl", h.handleGetPositionPnL),

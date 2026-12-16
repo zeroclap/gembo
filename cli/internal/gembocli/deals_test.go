@@ -106,13 +106,13 @@ func TestDealsShowWithOrdersReadsThePositionsRoutes(t *testing.T) {
 	}
 }
 
-// A deal whose position was deleted has no orders to read.
-func TestDealsShowWithOrdersOfADeletedPosition(t *testing.T) {
+// A deal without a position has no orders to read.
+func TestDealsShowWithOrdersOfADealWithoutAPosition(t *testing.T) {
 	f := newFakeAPI(t)
 	f.onData("GET /v1/deals/deal-3", http.StatusOK, DealTrace{Deal: Deal{ID: "deal-3", State: "cancelled"}})
 	r := f.run("", "deals", "show", "-orders", "deal-3")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "position    deleted", "never opened", "no P&L stored", "the position was deleted before anything was sent")
+	mustContain(t, "stdout", r.stdout, "position    none", "never opened", "no P&L stored", "the deal has no position, so nothing was sent")
 	if got := f.asked(); len(got) != 1 {
 		t.Errorf("requests = %+v", got)
 	}

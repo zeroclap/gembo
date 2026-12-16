@@ -18,6 +18,7 @@ import (
 const positionsUsage = `Usage:
   gembo positions preflight [flags]   check an open against both venues' limits; sends nothing
   gembo positions open [REF] [flags]  preflight, ask, then create a position for position-manager to open
+                                      (the same command as deals enter)
   gembo positions list [flags]        list positions
   gembo positions show ID             one position and its orders
   gembo positions funding ID          each funding payment of a position, with the sums
@@ -39,7 +40,7 @@ func (a *app) positions(ctx context.Context, args []string) error {
 	case "preflight":
 		return a.preflight(ctx, rest)
 	case "open":
-		return a.open(ctx, rest)
+		return a.open(ctx, "positions open", rest)
 	case "list":
 		return a.list(ctx, rest)
 	case "show":
@@ -201,7 +202,9 @@ func (o *openFlags) preflightRequest() preflightRequest {
 	}
 }
 
+// createRequest is the body of POST /v1/deals.
 type createRequest struct {
+	Enter             string `json:"enter"` // EnterNow
 	Symbol            string `json:"symbol"`
 	LongExchangeID    string `json:"long_exchange_id"`
 	LongCredentialID  string `json:"long_credential_id"`
@@ -238,6 +241,7 @@ type createOffer struct {
 // was asked about.
 func (o *openFlags) createRequest(longCred, shortCred string, shown edge) createRequest {
 	req := createRequest{
+		Enter:  EnterNow,
 		Symbol: o.symbol, LongExchangeID: o.long, LongCredentialID: longCred,
 		ShortExchangeID: o.short, ShortCredentialID: shortCred,
 		SizeType: o.sizeType, RequestedSize: o.size, PortionSize: o.portion,
@@ -472,7 +476,8 @@ func (a *app) guardSummary(ctx context.Context) (summary string, refusal error) 
 
 const openDescription = `Check an open, show the edge being bought, ask, then create a position.
 position-manager opens it: this command only creates the request, and the order
-guard decides whether anything is sent.
+guard decides whether anything is sent. "positions open" and "deals enter" are
+one command: the position is the deal entered now (POST /v1/deals).
 
 The check is the preflight, with what both venues' order books say of the size:
 a thin book warns and does not stop the open, unless you give -max-impact.
@@ -505,9 +510,10 @@ read. The API keeps what it read on the position, and what you were shown when
 that had changed. The edge can still move before position-manager's orders fill.
 `
 
-func (a *app) open(ctx context.Context, args []string) error {
+// open is "positions open" and "deals enter": command is the one that was run.
+func (a *app) open(ctx context.Context, command string, args []string) error {
 	var o openFlags
-	fs := a.flags("positions open", "gembo positions open [REF] [flags]", openDescription)
+	fs := a.flags(command, "gembo "+command+" [REF] [flags]", openDescription)
 	o.register(fs, true)
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -517,14 +523,14 @@ func (a *app) open(ctx context.Context, args []string) error {
 	if len(rest) > 0 {
 		ref, ok := parseRef(rest[0])
 		if !ok {
-			return usagef("positions open takes a REF of %d characters, as opportunities shows it, and flags: not %q", refLen, rest[0])
+			return usagef("%s takes a REF of %d characters, as opportunities shows it, and flags: not %q", command, refLen, rest[0])
 		}
 		o.ref = ref
 		if rest, err = a.parse(fs, rest[1:]); err != nil {
 			return err
 		}
 		if len(rest) > 0 {
-			return usagef("positions open takes one REF and flags, not also %q", rest[0])
+			return usagef("%s takes one REF and flags, not also %q", command, rest[0])
 		}
 	}
 	if err := o.check(true); err != nil {
@@ -613,7 +619,7 @@ func (a *app) open(ctx context.Context, args []string) error {
 		}
 	}
 
-	posRaw, err := a.call(ctx, http.MethodPost, "/v1/positions", nil, o.createRequest(longCred.ID, shortCred.ID, opp))
+	posRaw, err := a.call(ctx, http.MethodPost, "/v1/deals", nil, o.createRequest(longCred.ID, shortCred.ID, opp))
 	if err != nil {
 		return nothingCreated(err)
 	}
@@ -624,8 +630,12 @@ func (a *app) open(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(posRaw, &p); err != nil {
 		return fmt.Errorf("read created position: %w", err)
 	}
-	a.printf("Created position %s (%s). position-manager opens it; follow it with: %s\n",
-		clean(p.ID), p.Status, a.command("positions show "+clean(p.ID)))
+	deal := ""
+	if p.DealID != "" {
+		deal = ", deal " + clean(p.DealID)
+	}
+	a.printf("Created position %s (%s)%s. position-manager opens it; follow it with: %s\n",
+		clean(p.ID), p.Status, deal, a.command("positions show "+clean(p.ID)))
 	return nil
 }
 

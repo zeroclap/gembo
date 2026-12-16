@@ -56,12 +56,11 @@ func guardData(mode string, halted bool) map[string]any {
 	}
 }
 
-// createCalls are the requests that create a position, and nothing else under
-// /v1/positions.
+// createCalls are the requests that create a position.
 func createCalls(f *fakeAPI) []recorded {
 	var out []recorded
 	for _, c := range f.asked() {
-		if c.Method == http.MethodPost && c.Path == "/v1/positions" {
+		if c.Method == http.MethodPost && c.Path == "/v1/deals" {
 			out = append(out, c)
 		}
 	}
@@ -74,7 +73,7 @@ func openAPI(t *testing.T, mode string, canOpen bool) *fakeAPI {
 	f.onData("GET /v1/account/credentials", http.StatusOK, credentials())
 	f.onData("POST /v1/positions/preflight-open", http.StatusOK, preflightData(canOpen))
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData(mode, false))
-	f.onData("POST /v1/positions", http.StatusCreated, Position{ID: "pos-1", Status: PositionStatusPending})
+	f.onData("POST /v1/deals", http.StatusCreated, Position{ID: "pos-1", Status: PositionStatusPending})
 	return f
 }
 
@@ -169,6 +168,7 @@ func TestOpenCreatesThePositionWhenConfirmed(t *testing.T) {
 		}
 		body := decodeBody(t, create[0])
 		want := map[string]any{
+			"enter":  "now",
 			"symbol": "BTC/USDT:USDT", "long_exchange_id": "bybit", "long_credential_id": "cred-bybit",
 			"short_exchange_id": "okx", "short_credential_id": "cred-okx",
 			"size_type": "quantity", "requested_size": "0.002", "portion_size": "0.001",
@@ -336,7 +336,7 @@ func TestOpenNeedsAnUnambiguousAccountForEachLeg(t *testing.T) {
 	r := f.run("y\n", openArgs...)
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "more than one credential is stored for bybit", "-long-credential", "cred-bybit", "cred-bybit-2")
-	if len(f.askedFor("POST", "/v1/positions")) != 0 {
+	if len(f.askedFor("POST", "/v1/deals")) != 0 {
 		t.Fatal("something was sent although the account was ambiguous")
 	}
 
@@ -367,7 +367,7 @@ func TestOpenRefusesACredentialOfAnotherExchangeOrNoneStored(t *testing.T) {
 	mustContain(t, "stderr", r.stderr, "no credential is stored for bybit")
 
 	for _, c := range f.asked() {
-		if c.Path == "/v1/positions/preflight-open" || (c.Method == "POST" && c.Path == "/v1/positions") {
+		if c.Path == "/v1/positions/preflight-open" || (c.Method == "POST" && c.Path == "/v1/deals") {
 			t.Fatalf("%s %s was sent although no account could be chosen", c.Method, c.Path)
 		}
 	}

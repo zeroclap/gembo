@@ -55,6 +55,13 @@ func New(p *domain.Position, kind domain.DealEventKind, actor domain.Actor, payl
 	}
 }
 
+// OfDeal is an event of a deal that has no position, as of now.
+func OfDeal(d *domain.Deal, kind domain.DealEventKind, actor domain.Actor, payload any) domain.DealEvent {
+	e := New(&domain.Position{UserID: d.UserID}, kind, actor, payload)
+	e.DealID = d.ID
+	return e
+}
+
 // Payload is v as the JSON payload of an event, under the two rules of this
 // package. A nil v is {}.
 func Payload(v any) json.RawMessage {

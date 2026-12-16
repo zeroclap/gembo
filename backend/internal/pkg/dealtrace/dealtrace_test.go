@@ -218,7 +218,19 @@ func TestADealWithoutAnEdge(t *testing.T) {
 			change: func(r *domain.DealRecord) {
 				r.Deal.State, r.Deal.PositionID, r.Position, r.PnL = domain.DealStateCancelled, "", nil, nil
 			},
-			reason: domain.NoEdgeNeverOpened, detail: "deleted",
+			reason: domain.NoEdgeNeverOpened, detail: "cancelled before anything was sent",
+		},
+		"armed": {
+			change: func(r *domain.DealRecord) {
+				r.Deal.State, r.Deal.PositionID, r.Position, r.PnL = domain.DealStateArmed, "", nil, nil
+			},
+			reason: domain.NoEdgeNotClosed, detail: "has not entered",
+		},
+		"expired": {
+			change: func(r *domain.DealRecord) {
+				r.Deal.State, r.Deal.PositionID, r.Position, r.PnL = domain.DealStateExpired, "", nil, nil
+			},
+			reason: domain.NoEdgeNeverOpened, detail: "expired",
 		},
 		"failed with costs": {
 			change: func(r *domain.DealRecord) {

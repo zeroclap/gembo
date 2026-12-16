@@ -160,7 +160,7 @@ func TestOpenSendsTheOfferItShowedAndTheBounds(t *testing.T) {
 func TestOpenSaysNothingWasCreatedWhenTheAPIRefusesTheOffer(t *testing.T) {
 	for _, code := range []string{CodeOfferGone, CodeOfferUnavailable, CodeOfferStale, CodeEdgeBelowMinimum} {
 		f := edgeAPI(t)
-		f.on("POST /v1/positions", func(w http.ResponseWriter, _ *http.Request) {
+		f.on("POST /v1/deals", func(w http.ResponseWriter, _ *http.Request) {
 			fail(w, http.StatusConflict, code, "the API read something else; nothing was stored")
 		})
 		r := f.run("", with("-min-net-apr", "10", "-yes")...)

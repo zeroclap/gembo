@@ -14,18 +14,31 @@ import (
 // update it explains. Venue facts (orders, fills, funding, the ledger) stay
 // where they are and are referenced, never copied.
 
-// DealState is where a deal is. It is derived from the position's status in the
-// statement that changes it, and is never set on a path of its own.
+// DealState is where a deal is. Once a deal has a position, it is derived from
+// the position's status in the statement that changes it, and is never set on a
+// path of its own. Before that it is proposed or armed, and ends from there
+// without a position as cancelled or expired (issue #214); nothing makes a
+// proposed, armed or expired deal yet (issue #216).
 type DealState string
 
 const (
+	DealStateProposed DealState = "proposed" // waiting for the operator to enter it
+	DealStateArmed    DealState = "armed"    // waiting for its conditions
+	DealStateExpired  DealState = "expired"  // its time ran out before it entered
+
 	DealStateEntering  DealState = "entering"
 	DealStateHeld      DealState = "held"
 	DealStateExiting   DealState = "exiting"
 	DealStateClosed    DealState = "closed"
-	DealStateCancelled DealState = "cancelled" // deleted while pending: nothing was sent
+	DealStateCancelled DealState = "cancelled" // cancelled or deleted: nothing was sent
 	DealStateFailed    DealState = "failed"
 )
+
+// Waiting reports whether a deal in this state has not entered: it has no
+// position, nothing was sent for it, and it can be cancelled.
+func (s DealState) Waiting() bool {
+	return s == DealStateProposed || s == DealStateArmed
+}
 
 // DealStateOf is the state of the deal of a position with this status.
 func DealStateOf(s PositionStatus) DealState {
@@ -48,7 +61,14 @@ const (
 	// DealOriginLegacy is a deal made for a position from before deals: what it
 	// lacks is not guessed, and its events are derived.
 	DealOriginLegacy = "legacy"
+	// DealOriginStrategyPrefix begins the origin of a deal that a strategy made,
+	// "strategy:<name>" (issue #157). It is reserved: nothing writes it yet.
+	DealOriginStrategyPrefix = "strategy:"
 )
+
+// EnterNow is the "enter" of a POST /v1/deals that opens the position in the
+// same request. It is the only one served; entering on conditions is issue #216.
+const EnterNow = "now"
 
 // Deal is one trade, from the offer that was accepted to where it ended.
 type Deal struct {
@@ -114,6 +134,7 @@ const (
 	ActorSpreadMonitor   ActorKind = "spread_monitor"
 	ActorRollback        ActorKind = "rollback"  // undoing an open that did not complete
 	ActorReconcile       ActorKind = "reconcile" // position-manager's startup reconciliation
+	ActorStrategy        ActorKind = "strategy"  // reserved for a strategy (issue #157); nothing writes it yet
 	ActorUnknown         ActorKind = "unknown"   // of a backfilled event
 )
 
@@ -352,12 +373,16 @@ type ClosedEvent struct {
 	TotalFundingPnL decimal.Decimal `json:"total_funding_pnl"`
 }
 
-// CancelledEvent is a pending position that was removed: nothing was sent. The
-// store adds position_id. Reason is "not_delivered" when position-manager never
-// had the request, and empty for a delete.
+// CancelledEvent is a deal that ended with nothing sent: a pending position that
+// was removed, or a proposed or armed deal that the operator cancelled. Reason is
+// "not_delivered" when position-manager never had the request, "before_entry" for
+// a deal cancelled before it had a position, and empty for a delete.
 type CancelledEvent struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// CancelledNotDelivered is the Reason of a create that was taken back.
-const CancelledNotDelivered = "not_delivered"
+// The reasons of a CancelledEvent.
+const (
+	CancelledNotDelivered = "not_delivered" // a create that was taken back
+	CancelledBeforeEntry  = "before_entry"  // a proposed or armed deal (issue #214)
+)

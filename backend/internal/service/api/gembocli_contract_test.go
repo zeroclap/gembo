@@ -497,7 +497,7 @@ func TestGemboCLIShowsWhyTheCreateRouteRejectsASize(t *testing.T) {
 	raised := bybitLimits
 	raised.minAmount = "1"
 	cli := gembo(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == "/v1/positions" {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/deals" {
 			h.store = newSizedStore(sizedBTC, "61000", raised.market("bybit", sizedBTC), okxLimits.market("okx", sizedBTC))
 		}
 		h.ServeHTTP(w, r)

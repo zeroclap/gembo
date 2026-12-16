@@ -57,6 +57,8 @@ Commands:
   positions add-margin -leg long|short ID AMOUNT
                         ask for isolated margin, in USDT, to be added to a leg (-wait)
   positions delete ID   remove a pending position, one that never opened; sends no order
+  deals enter [REF]     open now, as a deal: the same command as positions open
+  deals cancel ID       cancel a deal that has not entered (proposed or armed); sends no order
   deals list            deals, newest first: the offer's edge, net, expected and captured (-state, -strategy, -from, -to)
   deals show ID         one deal by phase, from the offer accepted to the result (ID of the deal or position; -orders)
   deals report          expected against realized over many deals (-by strategy|venue|..., -from, -to)
@@ -82,8 +84,8 @@ Commands:
 
 -api, -json and -timeout go before the command; a command's own flags go before
 its arguments: gembo -json positions list -status open
-(credentials update and remove, and positions increase, reduce, add-margin and
-delete take them on either side.)
+(credentials update and remove, deals cancel, and positions increase, reduce,
+add-margin and delete take them on either side.)
 
 With -json a command that fails prints why on stdout too, with the API's error
 code when it gave one: {"error": {"message": ..., "code": ..., "status": ...}}.

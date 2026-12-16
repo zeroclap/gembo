@@ -95,6 +95,21 @@ func (m *mockPositionStore) AppendDealEvents(_ context.Context, events ...domain
 	return nil
 }
 
+// CancelDeal ends a deal as the database would: only one that has not entered.
+func (m *mockPositionStore) CancelDeal(_ context.Context, userID, id string, cancelled domain.DealEvent) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d := m.deals[id]
+	if d == nil || d.UserID != userID || !d.State.Waiting() {
+		return false, nil
+	}
+	at := cancelled.At
+	d.State, d.EndedAt, d.EndReason = domain.DealStateCancelled, &at, string(domain.DealStateCancelled)
+	cancelled.ID, cancelled.DealID = int64(len(m.events)+1), id
+	m.events = append(m.events, cancelled)
+	return true, nil
+}
+
 // record of a deal as the database would read it.
 func (m *mockPositionStore) dealRecord(d domain.Deal) domain.DealRecord {
 	rec := domain.DealRecord{Deal: d}

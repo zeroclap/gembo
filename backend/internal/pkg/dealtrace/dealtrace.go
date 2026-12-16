@@ -89,7 +89,7 @@ func Assemble(rec domain.DealRecord) domain.DealTrace {
 		b.gap(domain.PhaseEntry, "made for a position from before deals: the request, who did what and the decisions were never recorded")
 	}
 	if rec.Position == nil {
-		b.gap(domain.PhaseEntry, "the position was deleted")
+		b.gap(domain.PhaseEntry, "%s", noPosition(rec))
 	}
 	b.offer()
 	b.entry()
@@ -104,6 +104,27 @@ func Assemble(rec domain.DealRecord) domain.DealTrace {
 		})
 	}
 	return b.out
+}
+
+// noPosition says why a deal has no position: it never had one, or the pending
+// one it had was deleted.
+func noPosition(rec domain.DealRecord) string {
+	switch {
+	case rec.Deal.State.Waiting():
+		return "the deal has not entered"
+	case rec.Deal.State == domain.DealStateExpired:
+		return "the deal expired before it entered"
+	}
+	for _, e := range rec.Events {
+		if e.Kind != domain.EventCancelled {
+			continue
+		}
+		var c domain.CancelledEvent
+		if json.Unmarshal(e.Payload, &c) == nil && c.Reason == domain.CancelledBeforeEntry {
+			return "the deal was cancelled before it entered"
+		}
+	}
+	return "the position was deleted"
 }
 
 // Summarize is a deal's row in a list: the figures of its trace. It needs no
@@ -541,7 +562,11 @@ func (b *builder) result() {
 	p := b.rec.Position
 	switch state := b.rec.Deal.State; {
 	case state == domain.DealStateCancelled:
-		none(domain.NoEdgeNeverOpened, "the position was deleted before anything was sent")
+		none(domain.NoEdgeNeverOpened, "the deal was cancelled before anything was sent")
+	case state == domain.DealStateExpired:
+		none(domain.NoEdgeNeverOpened, "the deal expired before it entered")
+	case state.Waiting():
+		none(domain.NoEdgeNotClosed, "the deal has not entered: there is no result yet")
 	case state == domain.DealStateFailed:
 		detail := "the position failed while it was being opened"
 		if p != nil && p.ErrorMessage != "" {
@@ -653,7 +678,7 @@ func (b *builder) baseline(out *domain.TraceFunding, e *domain.ExpectedPnL) {
 // Ended reports whether nothing more happens to a deal in this state.
 func Ended(s domain.DealState) bool {
 	switch s {
-	case domain.DealStateClosed, domain.DealStateFailed, domain.DealStateCancelled:
+	case domain.DealStateClosed, domain.DealStateFailed, domain.DealStateCancelled, domain.DealStateExpired:
 		return true
 	}
 	return false
