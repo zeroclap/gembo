@@ -119,12 +119,19 @@ error with the API's code, which is how the run knows to ask again on
 | finds it among the open or closed ones | `gembo positions list -status` |
 | reads its funding payments (`funding` suite) | `gembo positions funding` |
 | closes it | `gembo positions close` |
+| reads the deal of a position it opened and closed (`open_close`) | `gembo deals show` |
 | sets and clears the kill switch | `gembo halt`, `gembo resume` |
 | reads the P&L and the ledger verdict | `gembo pnl show`, `gembo pnl reconcile` |
 | compares each account's equity | `gembo pnl equity` |
 
 The run exercises no other command, such as `flatten`, `pnl summary` or `pnl
 recompute`.
+
+After each open and close of `open_close`, the `deal recorded` step reads the
+deal (issue #210): its offer is the typed one with the version `gembo` sent when
+there was an opportunity to show, its events hold the operator's
+`close_requested` and a `closed` with the reason the position has, and it is
+closed. It reads only; no order is sent for it.
 
 ### What does not go through gembo, on purpose
 

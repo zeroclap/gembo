@@ -134,12 +134,13 @@ func emptyOut(p *domain.Position, leg string) {
 
 // keepOpen puts back a position whose close did not complete, to be closed
 // again. It is marked, so that the spread monitor does not send the close again
-// by itself.
-func (t *Trader) keepOpen(ctx context.Context, p *domain.Position, cause error) error {
+// by itself. events are recorded before the failure.
+func (t *Trader) keepOpen(ctx context.Context, p *domain.Position, cause error, events ...domain.DealEvent) error {
 	p.Status = heldStatus(p)
 	p.CloseReason = domain.CloseReasonFailed
 	p.ErrorMessage = closeFailedNote + cause.Error()
-	t.persistAndPublish(ctx, p)
+	events = append(events, t.event(ctx, p, domain.EventCloseFailed, domain.ErrorEvent{Error: cause.Error()}))
+	t.persistAndPublish(ctx, p, events...)
 	return cause
 }
 

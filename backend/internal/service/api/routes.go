@@ -19,6 +19,7 @@ type Handler struct {
 	registry      *base.Registry
 	store         store.Store
 	positionStore store.PositionStore // nil if PostgreSQL is not configured.
+	dealStore     store.DealStore     // nil if PostgreSQL is not configured.
 	userStore     store.UserStore     // nil if PostgreSQL is not configured.
 	redis         *goredis.Client     // for Pub/Sub signaling to the trader process.
 	// signals publishes the requests that only position-manager may carry out,
@@ -194,6 +195,9 @@ func (h *Handler) routes() []route {
 		auth("DELETE /v1/positions/{id}", h.handleDeletePosition),
 		auth("GET /v1/positions/{id}/orders", h.handleListPositionOrders),
 		auth("GET /v1/positions/{id}/funding", h.handleListPositionFunding),
+
+		// Deals and their timeline (issue #210).
+		auth("GET /v1/deals/{id}", h.handleGetDeal),
 
 		// P&L from the venue fills (issue #69).
 		auth("GET /v1/positions/{id}/pnl", h.handleGetPositionPnL),

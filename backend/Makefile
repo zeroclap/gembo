@@ -1,4 +1,4 @@
-.PHONY: build market-data-collector account-data-collector api arbitrage-worker position-manager \
+.PHONY: bench-gate build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
         tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
         reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration \
@@ -76,6 +76,13 @@ vulncheck:
 
 test:
 	go test ./...
+
+# What an event of a deal adds to a position write (issue #210): fails when p50 or
+# p95 of UpdatePosition with one event is more than 1 ms over plain, three rounds
+# in a row. Needs GEMBO_TEST_DATABASE_URL; without it the test skips.
+bench-gate:
+	@test -n "$$GEMBO_TEST_DATABASE_URL" || { echo "GEMBO_TEST_DATABASE_URL is required: the gate would skip, not run" >&2; exit 1; }
+	GEMBO_BENCH_GATE=1 go test -count=1 -v -run '^TestUpdatePositionWithAnEventStaysFast$$' ./internal/store/postgres/
 
 # The CLI (../cli, a module of its own, issue #114) built and run against this
 # backend's real API handlers. These tests are part of `make test`, but go test

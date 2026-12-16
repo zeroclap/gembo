@@ -249,7 +249,7 @@ func TestAttemptRollbackKeepsWhatAVenueMayHold(t *testing.T) {
 				legs[i] = &openLeg{exch: l.v, order: &order}
 			}
 
-			left, err := tr.attemptRollback(operatorCtx(), p, legs[0], legs[1])
+			left, _, err := tr.attemptRollback(operatorCtx(), p, legs[0], legs[1])
 
 			var sent []string
 			for _, v := range []*faultyVenue{long, short} {

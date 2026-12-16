@@ -31,7 +31,7 @@ func (w *world) gembo(ctx context.Context, _, args []string, _ string) (GemboRes
 		return gemboSays(2, nil, "gembo: want -api, -json and a command"), nil
 	}
 	name, rest := args[3], args[4:]
-	if (name == "positions" || name == "pnl") && len(rest) > 0 {
+	if (name == "positions" || name == "pnl" || name == "deals") && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
 	}
 	w.commands = append(w.commands, name)
@@ -132,7 +132,15 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 			w.tick() // position-manager has opened it by the time anyone looks
 			return gemboSays(1, nil, "gembo: Post \"/v1/positions\": connection reset by peer"), nil
 		}
-		return gemboSays(0, map[string]any{"preflight": preflight, "position": p}, ""), nil
+		offered := domain.Arbitrage{OfferKey: "funding|" + p.Symbol, Version: offeredVersion(request())}
+		return gemboSays(0, map[string]any{"preflight": preflight, "opportunity": offered, "position": p}, ""), nil
+
+	case "deals show":
+		deal, ok := w.deals[id]
+		if !ok {
+			return gemboAPIError(&APIError{Status: 404, Code: "not_found"}), nil
+		}
+		return gemboSays(0, deal, ""), nil
 
 	case "positions list":
 		out := []domain.Position{}

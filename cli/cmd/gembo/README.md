@@ -212,6 +212,7 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
 | `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in USDT, to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
+| `deals show ID` | One deal (`GET /v1/deals/{id}`): the offer that was accepted, as the API read it at create, and each event with who did it; `ID` is a deal or a position ID ([Deals](#deals)). |
 | `pnl show ID [-fills]` | One position's realized net P&L (`GET /v1/positions/{id}/pnl`): price P&L, funding and fees, per leg, beside what the opportunity snapshot expected. `-fills` lists the venue fills it was computed from. Exits 1 when the report is incomplete. |
 | `pnl summary [-from DAY] [-to DAY] [-by close-reason\|venue]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. `-by close-reason` shows it by why each position closed and how long positions were held; `-by venue` shows it by venue, with how the opening fills compared with the offers' quotes and spreads. Exits 1 when it leaves a position out or holds one that is incomplete. |
 | `pnl recompute` | Computes every stored P&L again from the stored fills and funding payments (`POST /v1/pnl/recompute`). Asks no venue. |
@@ -245,6 +246,26 @@ reads as listening.
 Not here yet: the environment commands (`gembo env`, M3), and the P&L
 reconciliation with each venue's ledger (issues #70 and #74), which the API does
 not serve yet.
+
+### Deals
+
+```
+gembo deals show POSITION_ID
+gembo -json deals show DEAL_ID
+```
+
+Every position has a deal (issue #210), named on `positions show` and on the
+position in `-json`. It holds the offer that was accepted and the request that
+accepted it, and an append-only timeline of what was asked and what happened:
+who asked for a close and what the market showed, a portion the guard, the venue
+limits or the max impact kept from being sent, an automatic order held while a
+position feed was not current, a rollback, an order whose result was unknown.
+Venue facts (orders, fills, funding) are not copied into it: see `positions
+show` and `pnl show`. A deleted `pending` position leaves its deal as
+`cancelled`. Positions from before deals have a `legacy` deal with what their row
+held, and derived events.
+
+`-json` prints every payload and both offers in full; the table cuts a long one.
 
 ### P&L
 

@@ -192,7 +192,8 @@ func offerDrift(shown, read *domain.Arbitrage, now time.Time) *domain.OfferDrift
 // is not there is stored as gone and one that could not be read as
 // lookup_failed, and the create goes on, as it does for a pair nobody lists: a
 // Redis error does not decide whether an operator can open a position.
-func (h *Handler) offerSnapshot(ctx context.Context, p *domain.Position, echo *offerEcho, bounds offerBounds) (json.RawMessage, *openRefusal) {
+func (h *Handler) offerSnapshot(ctx context.Context, p *domain.Position, echo *offerEcho, bounds offerBounds) (domain.OfferRecord, *openRefusal) {
+	var none domain.OfferRecord
 	long, short := p.LongExchangeID, p.ShortExchangeID
 	arb, err := h.arbitrageFor(ctx, p.ArbitrageType, p.Symbol, long, short)
 	now := time.Now().UTC()
@@ -207,19 +208,19 @@ func (h *Handler) offerSnapshot(ctx context.Context, p *domain.Position, echo *o
 			"strategy", p.ArbitrageType, "symbol", p.Symbol,
 			"long_exchange", long, "short_exchange", short, "error", err)
 		if bounds.given() {
-			return nil, &openRefusal{status: http.StatusServiceUnavailable, code: domain.CodeOfferUnavailable,
+			return none, &openRefusal{status: http.StatusServiceUnavailable, code: domain.CodeOfferUnavailable,
 				message: "the opportunity could not be read, so what the request requires of it cannot be checked; nothing was stored"}
 		}
 		record.Absent = domain.OfferLookupFailed
 	case arb == nil:
 		if bounds.given() {
-			return nil, &openRefusal{status: http.StatusConflict, code: domain.CodeOfferGone,
+			return none, &openRefusal{status: http.StatusConflict, code: domain.CodeOfferGone,
 				message: fmt.Sprintf("there is no %s opportunity for the pair in this direction now; nothing was stored", p.ArbitrageType)}
 		}
 		record.Absent = domain.OfferGone
 	default:
 		if refused := bounds.check(*arb, now); refused != nil {
-			return nil, refused
+			return none, refused
 		}
 		record.Arbitrage, record.Version = arb, arb.Version
 	}
@@ -227,10 +228,5 @@ func (h *Handler) offerSnapshot(ctx context.Context, p *domain.Position, echo *o
 		record.Shown = &domain.Offer{Schema: domain.OfferSchemaV1, Key: echo.Key, Version: echo.Version, Arbitrage: echo.Shown}
 		record.Drift = offerDrift(echo.Shown, arb, now)
 	}
-	b, err := json.Marshal(record)
-	if err != nil {
-		return nil, &openRefusal{status: http.StatusInternalServerError, code: "internal",
-			message: "encode the offer: " + err.Error()}
-	}
-	return b, nil
+	return record, nil
 }

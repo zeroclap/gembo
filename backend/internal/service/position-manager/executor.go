@@ -121,7 +121,8 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 
 	// Transition to opening.
 	p.Status = domain.PositionStatusOpening
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	opening := t.event(ctx, p, domain.EventOpening, domain.OpeningEvent{StepsTotal: p.StepsTotal})
+	if err := t.store.UpdatePosition(ctx, p, opening); err != nil {
 		return fmt.Errorf("update position to opening: %w", err)
 	}
 
@@ -160,7 +161,7 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	}
 	baseQty = ordersize.FloorToStep(baseQty, limits.floorTo(p))
 	if err := t.checkOrders(ctx, p, limits, baseQty); err != nil {
-		return t.failPosition(ctx, p, err)
+		return t.failPosition(ctx, p, err, t.notSent(ctx, p, "open", domain.RuleOrderLimits, err))
 	}
 	p.RequestedBaseQty = baseQty
 
@@ -175,7 +176,7 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	books, err := t.checkMaxImpact(ctx, p, baseQty, decimal.Zero, decimal.Zero)
 	if err != nil {
 		p.StopReason = domain.StopReasonDepth
-		return t.failPosition(ctx, p, err)
+		return t.failPosition(ctx, p, err, t.notSent(ctx, p, "open", domain.RuleDepth, err))
 	}
 
 	// The guard decides both legs, and their margin settings, before anything is
@@ -265,14 +266,17 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 		// An order that may exist is neither rolled back around nor failed on: the
 		// other leg may be its pair (issue #67).
 		if isUnknown(longRes.err) || isUnknown(shortRes.err) {
-			return t.holdUnknown(ctx, p, "open", err)
+			return t.holdUnknown(ctx, p, "open", err, t.unknownOrders(ctx, p,
+				sentOrder{&longOrder, longRes.err}, sentOrder{&shortOrder, shortRes.err})...)
 		}
-		left, undoErr := t.attemptRollback(ctx, p,
+		left, undone, undoErr := t.attemptRollback(ctx, p,
 			&openLeg{exch: longExch, order: &longOrder}, &openLeg{exch: shortExch, order: &shortOrder})
+		events := append([]domain.DealEvent{t.stepEvent(ctx, p, 1, failedOutcome(&longOrder, &shortOrder),
+			domain.StopReasonStepFailed, &longOrder, &shortOrder)}, undone...)
 		if len(left) > 0 {
-			return t.keepHeld(ctx, p, left, inOneLine(err, undoErr))
+			return t.keepHeld(ctx, p, left, inOneLine(err, undoErr), events...)
 		}
-		return t.failPosition(ctx, p, err)
+		return t.failPosition(ctx, p, err, events...)
 	}
 
 	longResult, shortResult := longRes.order, shortRes.order
@@ -293,7 +297,10 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 	p.ShortEntryFees = shortResult.FeeCost
 	books.recordExit(p)
 
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	if err := t.store.UpdatePosition(ctx, p,
+		t.stepEvent(ctx, p, 1, domain.StepFilled, domain.StopReasonNone, &longOrder, &shortOrder),
+		t.event(ctx, p, domain.EventOpened, domain.OpenedEvent{Status: p.Status}),
+	); err != nil {
 		return fmt.Errorf("update position to open: %w", err)
 	}
 
@@ -397,7 +404,8 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 		// back to be closed again: it stays closing, and the next start asks the
 		// venue (issue #67). takeOffFilled has left that leg as it was.
 		if isUnknown(long.err) || isUnknown(short.err) {
-			return t.holdUnknown(ctx, p, "close", err)
+			return t.holdUnknown(ctx, p, "close", err, t.unknownOrders(ctx, p,
+				sentOrder{&long.record, long.err}, sentOrder{&short.record, short.err})...)
 		}
 		return t.keepOpen(ctx, p, err)
 	}
@@ -422,7 +430,7 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 		p.TotalFundingPnL = fundingPnL
 	}
 
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	if err := t.store.UpdatePosition(ctx, p, t.closedEvent(ctx, p)); err != nil {
 		return fmt.Errorf("update position to closed: %w", err)
 	}
 
@@ -592,11 +600,20 @@ func buildLegError(longErr, shortErr error) error {
 	}
 }
 
-// failPosition marks a position as failed with the given error message.
-func (t *Trader) failPosition(ctx context.Context, p *domain.Position, cause error) error {
+// closedEvent is the end of a position that was just closed.
+func (t *Trader) closedEvent(ctx context.Context, p *domain.Position) domain.DealEvent {
+	return t.event(ctx, p, domain.EventClosed, domain.ClosedEvent{
+		CloseReason: p.CloseReason, TotalFundingPnL: p.TotalFundingPnL,
+	})
+}
+
+// failPosition marks a position as failed with the given error message. events
+// say what led to it, and are recorded before the failure itself.
+func (t *Trader) failPosition(ctx context.Context, p *domain.Position, cause error, events ...domain.DealEvent) error {
 	p.Status = domain.PositionStatusFailed
 	p.ErrorMessage = cause.Error()
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	events = append(events, t.event(ctx, p, domain.EventFailed, domain.ErrorEvent{Error: cause.Error()}))
+	if err := t.store.UpdatePosition(ctx, p, events...); err != nil {
 		t.logger.Error("failed to update position to failed state",
 			"position_id", p.ID, "error", err)
 	}

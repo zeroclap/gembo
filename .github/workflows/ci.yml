@@ -120,6 +120,14 @@ jobs:
       - name: CLI contract (the built CLI against the real handlers, never cached)
         working-directory: backend
         run: make test-cli-contract
+      # A position write sits right before an order is sent: with an event of its
+      # deal it must stay within 1 ms of what it cost without (issue #210). The
+      # -race run above skips it, which would only measure the detector.
+      - name: deal event latency gate (without -race)
+        working-directory: backend
+        env:
+          GEMBO_TEST_DATABASE_URL: postgres://postgres:ci-throwaway@localhost:5432/postgres?sslmode=disable
+        run: make bench-gate
       - name: reconnect reproduction (without -race)
         working-directory: backend
         # Excluded from the -race run: it provokes CCXT's own teardown races.

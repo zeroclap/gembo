@@ -76,9 +76,12 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 		return fmt.Errorf("unknown size action %q", sig.Action)
 	}
 	what := fmt.Sprintf(domain.SizeChangeNote, sig.Action, sig.DeltaBaseQty)
+	sizeEvent := func(kind domain.DealEventKind, cause string) domain.DealEvent {
+		return t.event(ctx, p, kind, domain.SizeEvent{Action: sig.Action, BaseQty: sig.DeltaBaseQty, Error: cause})
+	}
 	fail := func(err error) error {
 		p.ErrorMessage = what + domain.ChangeFailedNote + err.Error()
-		t.persistAndPublish(ctx, p)
+		t.persistAndPublish(ctx, p, sizeEvent(domain.EventSizeFailed, err.Error()))
 		return err
 	}
 	if !sig.DeltaBaseQty.IsPositive() {
@@ -122,7 +125,11 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 		err = t.guard.AllowReduce(ctx)
 	}
 	if err != nil {
-		t.recordRefusal(ctx, p, what, err, legs[0].record, legs[1].record)
+		failed := sizeEvent(domain.EventSizeFailed, "not sent: "+err.Error())
+		if !t.recordRefusal(ctx, p, what, err, []domain.DealEvent{failed}, legs[0].record, legs[1].record) {
+			// The position already says so; this request still gets its answer.
+			t.appendEvents(ctx, failed)
+		}
 		return fmt.Errorf("%s not sent: %w", what, err)
 	}
 
@@ -167,13 +174,15 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 		if p.SizeType == domain.SizeTypeQuantity {
 			p.RequestedSize = decimal.Max(decimal.Zero, p.RequestedSize.Add(delta))
 		}
-		return t.persistFills(ctx, userID, p, fills)
+		return t.persistFills(ctx, userID, p, fills, sizeEvent(domain.EventSizeChanged, ""))
 	}
 
 	problems, undone := t.undoResize(ctx, p, increase, legs)
 	fills = append(fills, undone...)
 	p.ErrorMessage = what + domain.ChangeFailedNote + strings.Join(problems, "; ")
-	if err := t.persistFills(ctx, userID, p, fills); err != nil {
+	events := append(t.unknownOrders(ctx, p, sentOrder{&legs[0].record, legs[0].err}, sentOrder{&legs[1].record, legs[1].err}),
+		sizeEvent(domain.EventSizeFailed, strings.Join(problems, "; ")))
+	if err := t.persistFills(ctx, userID, p, fills, events...); err != nil {
 		return err
 	}
 	return errors.New(p.ErrorMessage)
@@ -279,8 +288,9 @@ func applyFill(p *domain.Position, f legFill) {
 }
 
 // persistFills writes a size change onto the position as it is now, so that what
-// others changed while the orders were out is kept.
-func (t *Trader) persistFills(ctx context.Context, userID string, changed *domain.Position, fills []legFill) error {
+// others changed while the orders were out is kept, with the events of it.
+func (t *Trader) persistFills(ctx context.Context, userID string, changed *domain.Position, fills []legFill,
+	events ...domain.DealEvent) error {
 	ctx = context.WithoutCancel(ctx)
 	p, err := t.store.GetPosition(ctx, userID, changed.ID)
 	if err != nil || p == nil {
@@ -292,7 +302,7 @@ func (t *Trader) persistFills(ctx context.Context, userID string, changed *domai
 		applyFill(p, f)
 	}
 	p.RequestedBaseQty, p.RequestedSize, p.ErrorMessage = requestedBase, requested, note
-	t.persistAndPublish(ctx, p)
+	t.persistAndPublish(ctx, p, events...)
 	return nil
 }
 
@@ -314,20 +324,26 @@ func (t *Trader) executeMargin(ctx context.Context, userID string, sig domain.Po
 	}
 	what := fmt.Sprintf(domain.MarginTransferNote, sig.Amount, sig.Leg)
 
+	marginEvent := func(kind domain.DealEventKind, cause string) domain.DealEvent {
+		return t.event(ctx, p, kind, domain.MarginEvent{Leg: sig.Leg, Amount: sig.Amount, Error: cause})
+	}
 	exch, err := t.tradingExchangeForLeg(ctx, p, sig.Leg)
 	if err == nil {
 		err = exch.TransferIsolatedMargin(ctx, p.Symbol, side, sig.Amount.InexactFloat64())
 	}
 	if err != nil {
 		if _, refused := orderguard.AsRefusal(err); refused {
-			t.recordRefusal(ctx, p, what, err)
+			failed := marginEvent(domain.EventMarginFailed, "not sent: "+err.Error())
+			if !t.recordRefusal(ctx, p, what, err, []domain.DealEvent{failed}) {
+				t.appendEvents(ctx, failed)
+			}
 		} else {
 			p.ErrorMessage = what + domain.ChangeFailedNote + err.Error()
-			t.persistAndPublish(ctx, p)
+			t.persistAndPublish(ctx, p, marginEvent(domain.EventMarginFailed, err.Error()))
 		}
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	clearGuardNote(p)
-	t.persistAndPublish(ctx, p)
+	t.persistAndPublish(ctx, p, marginEvent(domain.EventMarginDone, ""))
 	return nil
 }

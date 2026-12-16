@@ -17,11 +17,11 @@ type closeSignaller struct {
 	closing chan domain.CloseReason
 }
 
-func (s *closeSignaller) UpdatePosition(ctx context.Context, p *domain.Position) error {
+func (s *closeSignaller) UpdatePosition(ctx context.Context, p *domain.Position, events ...domain.DealEvent) error {
 	if p.Status == domain.PositionStatusClosing {
 		s.closing <- p.CloseReason
 	}
-	return s.mockPositionStore.UpdatePosition(ctx, p)
+	return s.mockPositionStore.UpdatePosition(ctx, p, events...)
 }
 
 // position-manager registers no exchange: its clients come from stored
@@ -77,7 +77,7 @@ func TestSpreadMonitor_ClosesThePositionAsItIsNow(t *testing.T) {
 	current.LongFilledQty = dec("0.2")
 	f.store.positions[current.ID] = &current
 
-	f.monitor.triggerClose(context.Background(), &listed, domain.CloseReasonStopLoss)
+	f.monitor.triggerClose(context.Background(), &listed, domain.CloseReasonStopLoss, domain.ExitSnapshot{})
 
 	got := f.store.positions[current.ID]
 	if got.Status != domain.PositionStatusClosing || !got.LongFilledQty.Equal(dec("0.2")) {
@@ -90,7 +90,7 @@ func TestSpreadMonitor_DoesNotReopenAClosedPosition(t *testing.T) {
 	listed := *f.position
 	f.position.Status = domain.PositionStatusClosed
 
-	f.monitor.triggerClose(context.Background(), &listed, domain.CloseReasonStopLoss)
+	f.monitor.triggerClose(context.Background(), &listed, domain.CloseReasonStopLoss, domain.ExitSnapshot{})
 
 	if got := f.store.positions[f.position.ID].Status; got != domain.PositionStatusClosed {
 		t.Errorf("status %s, want closed", got)

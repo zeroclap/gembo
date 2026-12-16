@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/startuptest"
@@ -48,7 +49,12 @@ func postgresPosition(t *testing.T, status domain.PositionStatus, edit func(*dom
 	if edit != nil {
 		edit(p)
 	}
-	must(ps.CreatePosition(ctx, p))
+	key := domain.OpportunityKey(p.ArbitrageType, p.Symbol, p.LongExchangeID, p.ShortExchangeID)
+	actor := domain.Actor{Kind: domain.ActorOperator, UserID: p.UserID}
+	must(ps.CreatePositionWithDeal(ctx, &domain.Deal{
+		OpportunityKey: key, Strategy: p.ArbitrageType, Origin: domain.DealOriginOperator, CreatedBy: actor,
+		OfferAtCreate: domain.Offer{Schema: domain.OfferSchemaV1, Key: key, Absent: domain.OfferGone},
+	}, p, domain.DealEvent{Kind: domain.EventCreated, At: time.Now().UTC(), Actor: actor, V: domain.DealEventVersion}))
 	must(ps.UpdatePosition(ctx, p)) // the fills
 	return ps, p
 }

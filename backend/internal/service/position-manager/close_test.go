@@ -237,7 +237,7 @@ func TestTheSpreadMonitorDoesNotSendAFailedCloseAgain(t *testing.T) {
 	monitor := newSpreadMonitor(tr, tr.marketStore)
 
 	monitor.checkPositions(context.Background())
-	monitor.triggerClose(context.Background(), p, domain.CloseReasonStopLoss)
+	monitor.triggerClose(context.Background(), p, domain.CloseReasonStopLoss, domain.ExitSnapshot{})
 	if got := ps.positions[p.ID]; got.Status != domain.PositionStatusOpen {
 		t.Fatalf("status %s, want it left open", got.Status)
 	}
@@ -261,7 +261,7 @@ func TestACloseOfTheSpreadMonitorKeepsItsReason(t *testing.T) {
 			ps.positions[p.ID] = p
 			tr, _ := guardedTrader(ps, v, openSettings())
 
-			newSpreadMonitor(tr, tr.marketStore).triggerClose(context.Background(), p, reason)
+			newSpreadMonitor(tr, tr.marketStore).triggerClose(context.Background(), p, reason, domain.ExitSnapshot{})
 			if err := tr.executeClose(context.Background(), p.UserID, p.ID); err != nil {
 				t.Fatal(err)
 			}

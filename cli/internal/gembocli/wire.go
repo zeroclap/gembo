@@ -16,6 +16,7 @@ package gembocli
 // changing the API.
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -105,9 +106,73 @@ type FundingHistoryStatus struct {
 	Errors     int    `json:"errors"`
 }
 
+// DealState is where a deal is, derived from its position's status.
+type DealState string
+
+// OfferSchema says how a stored offer is to be read; 0 is one from before offers
+// were typed.
+type OfferSchema int
+
+// OfferAbsence says why there is no opportunity in an offer.
+type OfferAbsence string
+
+// ActorKind is who made an event of a deal.
+type ActorKind string
+
+// DealEventKind names what happened to a deal.
+type DealEventKind string
+
+// Offer is one opportunity as somebody read it, or why there is none.
+type Offer struct {
+	Schema    OfferSchema  `json:"schema"`
+	Key       string       `json:"key"`
+	Version   string       `json:"version,omitempty"`
+	Absent    OfferAbsence `json:"absent,omitempty"`
+	Arbitrage *Arbitrage   `json:"arbitrage,omitempty"`
+	ReadAt    time.Time    `json:"read_at,omitzero"`
+}
+
+// Actor is who did something to a deal. It holds no token.
+type Actor struct {
+	Kind   ActorKind `json:"kind"`
+	Client string    `json:"client,omitempty"`
+	Path   string    `json:"path,omitempty"`
+}
+
+// Deal is one trade, from the offer that was accepted to where it ended.
+type Deal struct {
+	ID             string     `json:"id"`
+	OpportunityKey string     `json:"opportunity_key"`
+	Origin         string     `json:"origin"`
+	State          DealState  `json:"state"`
+	OfferAtCreate  Offer      `json:"offer_at_create"`
+	OfferShown     *Offer     `json:"offer_shown"`
+	CreatedBy      Actor      `json:"created_by"`
+	CreatedAt      time.Time  `json:"created_at"`
+	EndedAt        *time.Time `json:"ended_at"`
+	EndReason      string     `json:"end_reason,omitempty"`
+	PositionID     string     `json:"position_id,omitempty"`
+}
+
+// DealEvent is one entry of a deal's timeline. The payload is by its kind.
+type DealEvent struct {
+	At      time.Time       `json:"at"`
+	Kind    DealEventKind   `json:"kind"`
+	Actor   Actor           `json:"actor"`
+	Payload json.RawMessage `json:"payload"`
+	Derived bool            `json:"derived"`
+}
+
+// DealDetail is what GET /v1/deals/{id} serves.
+type DealDetail struct {
+	Deal   Deal        `json:"deal"`
+	Events []DealEvent `json:"events"`
+}
+
 // Position is what GET /v1/positions and /v1/positions/{id} serve.
 type Position struct {
 	ID               string          `json:"id"`
+	DealID           string          `json:"deal_id,omitempty"`
 	Symbol           string          `json:"symbol"`
 	Status           PositionStatus  `json:"status"`
 	SizeType         SizeType        `json:"size_type"`

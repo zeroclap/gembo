@@ -410,6 +410,9 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"gembo saying closed while the venues hold the position", func(w *world) { w.f.gemboSaysClosed = true }, []string{SuiteOpenClose}, []string{"accounts flat"}},
 		{"gembo not listing an open position", func(w *world) { w.f.gemboListsNothing = true }, []string{SuiteOpenClose}, []string{"listed as open"}},
 		{"gembo opening under the kill switch", func(w *world) { w.f.gemboIgnoresKillSwitch = true }, []string{SuiteNegative}, []string{"gembo will not open"}},
+		{"a deal without the operator's close", func(w *world) { w.f.dealLosesClose = true }, []string{SuiteOpenClose}, []string{"deal recorded"}},
+		{"a deal holding another offer than was sent", func(w *world) { w.f.dealHoldsAnother = true }, []string{SuiteOpenClose}, []string{"deal recorded"}},
+		{"gembo failing to show the deal", gemboFails("deals show"), []string{SuiteOpenClose}, []string{"deal recorded"}},
 		{"gembo failing an open that went through", func(w *world) { w.f.gemboLosesOpenReply = true }, []string{SuiteOpenClose}, []string{"funding open"}},
 	}
 	for _, tc := range tests {

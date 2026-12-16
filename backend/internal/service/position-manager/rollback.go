@@ -38,13 +38,14 @@ func (h legHolding) held() bool { return h.unknown == nil && h.contracts.IsPosit
 // attemptRollback closes a leg that was opened when the other was not. Two legs
 // that both hold something without either order having filled are left, as they
 // hedge each other. It returns what the legs may still hold, to be put on the
-// position, and why that is not nothing.
+// position, the events of what it did, for the write that ends the open, and why
+// what is held is not nothing.
 //
 // A leg whose order was accepted and never finished is asked about at its venue,
 // as are both legs when neither is known to hold anything: a call that failed may
 // still have reached the venue (issue #67). A venue that cannot answer leaves
 // the leg counted as holding what was ordered.
-func (t *Trader) attemptRollback(ctx context.Context, p *domain.Position, long, short *openLeg) ([]legFill, error) {
+func (t *Trader) attemptRollback(ctx context.Context, p *domain.Position, long, short *openLeg) ([]legFill, []domain.DealEvent, error) {
 	legs := [2]*openLeg{long, short}
 	var has [2]legHolding
 	for i, l := range legs {
@@ -89,24 +90,31 @@ func (t *Trader) attemptRollback(ctx context.Context, p *domain.Position, long, 
 		}
 	}
 
-	var left []legFill
+	var (
+		left   []legFill
+		events []domain.DealEvent
+	)
 	for i, l := range legs {
 		h := has[i]
 		if !h.contracts.IsPositive() {
+			if i == undo {
+				events = append(events, t.rollbackEvent(ctx, p, l.order.Leg, domain.RollbackClosed, nil))
+			}
 			continue
 		}
 		leg := l.order.Leg
+		events = append(events, t.rollbackEvent(ctx, p, leg, domain.RollbackHeld, h.unknown))
 		if h.unknown != nil {
 			problems = append(problems, fmt.Errorf("the %s leg may be held, check %s: %w", leg, l.order.ExchangeID, h.unknown))
 		}
 		left = append(left, heldFill(p, leg, h.contracts, h.entry, h.fees))
 	}
 	if len(left) == 0 {
-		return nil, nil
+		return nil, events, nil
 	}
 	err := inOneLine(problems...)
 	t.logger.Error("open not undone: a venue may still hold part of it", "position_id", p.ID, "error", err)
-	return left, err
+	return left, events, err
 }
 
 // inOneLine joins errors into one that reads on a single line, for a position's
@@ -220,7 +228,8 @@ func heldFill(p *domain.Position, leg string, contracts, entry, fees decimal.Dec
 // keepHeld records a position whose open did not complete with what a venue may
 // still hold, so that it counts against the order guard's caps and can be
 // closed. Like a failed close, it is not sent again by anything but an operator.
-func (t *Trader) keepHeld(ctx context.Context, p *domain.Position, left []legFill, cause error) error {
+// events are what led to it.
+func (t *Trader) keepHeld(ctx context.Context, p *domain.Position, left []legFill, cause error, events ...domain.DealEvent) error {
 	for _, f := range left {
 		applyFill(p, f)
 	}
@@ -229,6 +238,8 @@ func (t *Trader) keepHeld(ctx context.Context, p *domain.Position, left []legFil
 	p.Status = heldStatus(p)
 	p.CloseReason = domain.CloseReasonFailed
 	p.ErrorMessage = openNotUndoneNote + cause.Error()
-	t.persistAndPublish(ctx, p)
+	events = append(events, t.event(ctx, p, domain.EventOpened,
+		domain.OpenedEvent{Status: p.Status, StepsCompleted: p.StepsCompleted}))
+	t.persistAndPublish(ctx, p, events...)
 	return cause
 }

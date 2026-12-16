@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -26,6 +27,10 @@ type mockPositionStore struct {
 	positions map[string]*domain.Position
 	orders    map[string][]domain.ExchangeOrder
 	funding   map[string][]domain.FundingPayment
+	// deals and events are what was written of them; a position keeps its deal
+	// after it is deleted.
+	deals  map[string]*domain.Deal
+	events []domain.DealEvent
 }
 
 func newMockPositionStore() *mockPositionStore {
@@ -33,18 +38,79 @@ func newMockPositionStore() *mockPositionStore {
 		positions: make(map[string]*domain.Position),
 		orders:    make(map[string][]domain.ExchangeOrder),
 		funding:   make(map[string][]domain.FundingPayment),
+		deals:     make(map[string]*domain.Deal),
 	}
 }
 
-func (m *mockPositionStore) CreatePosition(_ context.Context, p *domain.Position) error {
+func (m *mockPositionStore) record(events []domain.DealEvent) {
+	for _, e := range events {
+		e.ID = int64(len(m.events) + 1)
+		if p, ok := m.positions[e.PositionID]; ok {
+			e.DealID = p.DealID
+		}
+		m.events = append(m.events, e)
+	}
+}
+
+// kinds is the kinds of the events written, in order.
+func (m *mockPositionStore) kinds() []domain.DealEventKind {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]domain.DealEventKind, len(m.events))
+	for i, e := range m.events {
+		out[i] = e.Kind
+	}
+	return out
+}
+
+func (m *mockPositionStore) CreatePositionWithDeal(_ context.Context, d *domain.Deal, p *domain.Position, created domain.DealEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p.ID = "pos-" + p.Symbol
 	if p.UserID == "" {
 		p.UserID = "test-user-id"
 	}
+	// A UUID, as the database gives, so that GET /v1/deals/{id} takes it.
+	d.ID = fmt.Sprintf("00000000-0000-4000-8000-%012d", len(m.deals)+1)
+	d.PositionID, d.State, d.CreatedAt = p.ID, domain.DealStateOf(p.Status), time.Now().UTC()
+	p.DealID = d.ID
 	m.positions[p.ID] = p
+	copied := *d
+	m.deals[d.ID] = &copied
+	created.PositionID = p.ID
+	m.record([]domain.DealEvent{created})
 	return nil
+}
+
+func (m *mockPositionStore) AppendDealEvents(_ context.Context, events ...domain.DealEvent) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.record(events)
+	return nil
+}
+
+func (m *mockPositionStore) GetDeal(_ context.Context, userID, id string) (*domain.Deal, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, d := range m.deals {
+		if d.UserID == userID && (d.ID == id || d.PositionID == id) {
+			copied := *d
+			return &copied, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *mockPositionStore) ListDealEvents(_ context.Context, userID, dealID string) ([]domain.DealEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []domain.DealEvent{}
+	for _, e := range m.events {
+		if e.UserID == userID && e.DealID == dealID {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 
 func (m *mockPositionStore) GetPosition(_ context.Context, userID, id string) (*domain.Position, error) {
@@ -88,19 +154,26 @@ func (m *mockPositionStore) ListPositions(_ context.Context, f domain.PositionFi
 	return out, nil
 }
 
-func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position) error {
+func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position, events ...domain.DealEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.positions[p.ID] = p
+	m.record(events)
 	return nil
 }
 
-func (m *mockPositionStore) DeletePosition(_ context.Context, userID, id string) error {
+func (m *mockPositionStore) DeletePosition(_ context.Context, userID, id string, events ...domain.DealEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.positions[id]
 	if ok && p.UserID != "" && p.UserID != userID {
 		return nil
+	}
+	m.record(events)
+	if ok {
+		if d := m.deals[p.DealID]; d != nil {
+			d.State, d.EndReason = domain.DealStateCancelled, "cancelled"
+		}
 	}
 	delete(m.positions, id)
 	delete(m.orders, id)
@@ -197,7 +270,10 @@ func (m *mockPositionStore) LatestFundingPayment(_ context.Context, _, _, _ stri
 }
 
 // Verify interface compliance at compile time.
-var _ store.PositionStore = (*mockPositionStore)(nil)
+var (
+	_ store.PositionStore = (*mockPositionStore)(nil)
+	_ store.DealStore     = (*mockPositionStore)(nil)
+)
 
 // ---------------------------------------------------------------------------
 // Mock Store (for arbitrage snapshot)
@@ -286,7 +362,7 @@ func newTestHandler(ps *mockPositionStore, st *mockStore) *Handler {
 		{ID: "cred-short", UserID: "test-user-id", ExchangeID: "okx", Title: "OKX", APIKey: "k", APISecret: "s", Passphrase: "p", IsDefault: true},
 	}
 	if ps != nil {
-		opts = append(opts, WithPositionStore(ps))
+		opts = append(opts, WithPositionStore(ps), WithDealStore(ps))
 	}
 	opts = append(opts, WithUserStore(us))
 	opts = append(opts, WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))

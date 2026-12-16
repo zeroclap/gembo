@@ -85,7 +85,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 	floorTo := limits.floorTo(p)
 	plan := ordersize.Plan(totalBaseQty, portionBaseQty, p.StepsTotal, floorTo)
 	if err := t.checkOrders(ctx, p, limits, plan...); err != nil {
-		return t.failPosition(ctx, p, err)
+		return t.failPosition(ctx, p, err, t.notSent(ctx, p, "open", domain.RuleOrderLimits, err))
 	}
 
 	// With a max impact, the first portion is checked before anything at all is
@@ -94,7 +94,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 	if len(plan) > 0 {
 		if _, err := t.checkMaxImpact(ctx, p, plan[0], decimal.Zero, decimal.Zero); err != nil {
 			p.StopReason = domain.StopReasonDepth
-			return t.failPosition(ctx, p, fmt.Errorf("step 1: %w", err))
+			return t.failPosition(ctx, p, fmt.Errorf("step 1: %w", err), t.notSent(ctx, p, "step 1", domain.RuleDepth, err))
 		}
 	}
 
@@ -142,7 +142,17 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		// What a step that failed left behind, and why.
 		left    []legFill
 		stepErr error
+		// The events of the step that stopped the open, recorded with the
+		// write that ends it.
+		stopped []domain.DealEvent
 	)
+	// notSentStep is the events of a step that was not sent.
+	notSentStep := func(n int, rule domain.NotSentRule, why error) []domain.DealEvent {
+		return []domain.DealEvent{
+			t.stepEvent(ctx, p, n, domain.StepStopped, p.StopReason, nil, nil),
+			t.notSent(ctx, p, fmt.Sprintf("step %d", n), rule, why),
+		}
+	}
 
 	for step := range p.StepsTotal {
 		stepNum := step + 1
@@ -165,6 +175,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		if err := t.checkOrders(ctx, p, limits, stepBaseQty); err != nil {
 			limitErr = err
 			p.StopReason = domain.StopReasonOrderLimits
+			stopped = notSentStep(stepNum, domain.RuleOrderLimits, err)
 			t.logger.Warn("stepped execution stopped: order size outside venue limits",
 				"position_id", p.ID,
 				"step", stepNum,
@@ -181,6 +192,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		if ok, reason := t.checkPriceRange(ctx, p); !ok {
 			stopErr = fmt.Errorf("step %d not sent: %s", stepNum, reason)
 			p.StopReason = domain.StopReasonPriceExceeded
+			stopped = notSentStep(stepNum, domain.RulePriceExceeded, errors.New(reason))
 			t.logger.Warn("stepped execution stopped: price out of range",
 				"position_id", p.ID,
 				"step", stepNum,
@@ -195,6 +207,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		if err != nil {
 			stopErr = fmt.Errorf("step %d: %w", stepNum, err)
 			p.StopReason = domain.StopReasonDepth
+			stopped = notSentStep(stepNum, domain.RuleDepth, err)
 			t.logger.Warn("stepped execution stopped by the max impact",
 				"position_id", p.ID,
 				"step", stepNum,
@@ -208,6 +221,7 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		if err != nil {
 			stopErr = fmt.Errorf("step %d not sent: %w", stepNum, err)
 			p.StopReason = domain.StopReasonOrderGuard
+			stopped = notSentStep(stepNum, domain.RuleOrderGuard, err)
 			t.logger.Warn("stepped execution stopped by the order guard",
 				"position_id", p.ID,
 				"step", stepNum,
@@ -223,11 +237,13 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 
 		if err := t.storeOrder(ctx, &longOrder); err != nil {
 			p.StopReason = domain.StopReasonStepFailed
+			stopped = []domain.DealEvent{t.stepEvent(ctx, p, stepNum, domain.StepStopped, p.StopReason, nil, nil)}
 			t.logger.Error("stepped execution: create long order record", "position_id", p.ID, "step", stepNum, "error", err)
 			break
 		}
 		if err := t.storeOrder(ctx, &shortOrder); err != nil {
 			p.StopReason = domain.StopReasonStepFailed
+			stopped = []domain.DealEvent{t.stepEvent(ctx, p, stepNum, domain.StepStopped, p.StopReason, &longOrder, nil)}
 			t.logger.Error("stepped execution: create short order record", "position_id", p.ID, "step", stepNum, "error", err)
 			break
 		}
@@ -279,12 +295,18 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 			if isUnknown(longRes.err) || isUnknown(shortRes.err) {
 				unknownErr = fmt.Errorf("step %d: %w", stepNum, buildLegError(longRes.err, shortRes.err))
 				p.StopReason = domain.StopReasonStepFailed
+				stopped = t.unknownOrders(ctx, p, sentOrder{&longOrder, longRes.err}, sentOrder{&shortOrder, shortRes.err})
 				break
 			}
 			// Step failed. Rollback this step's fills if needed.
-			var undoErr error
-			left, undoErr = t.attemptRollback(ctx, p,
+			var (
+				undone  []domain.DealEvent
+				undoErr error
+			)
+			left, undone, undoErr = t.attemptRollback(ctx, p,
 				&openLeg{exch: longExch, order: &longOrder}, &openLeg{exch: shortExch, order: &shortOrder})
+			stopped = append([]domain.DealEvent{t.stepEvent(ctx, p, stepNum, failedOutcome(&longOrder, &shortOrder),
+				domain.StopReasonStepFailed, &longOrder, &shortOrder)}, undone...)
 			stepErr = inOneLine(fmt.Errorf("step %d: %w", stepNum, buildLegError(longRes.err, shortRes.err)), undoErr)
 			p.StopReason = domain.StopReasonStepFailed
 			t.logger.Error("stepped execution: step failed",
@@ -325,7 +347,8 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		p.ShortEntryFees = shortTotalFees
 		p.ShortEntryPrice = vwapPrice(shortTotalCost, shortTotalBaseQty)
 
-		if err := t.store.UpdatePosition(ctx, p); err != nil {
+		done := t.stepEvent(ctx, p, stepNum, domain.StepFilled, domain.StopReasonNone, &longOrder, &shortOrder)
+		if err := t.store.UpdatePosition(ctx, p, done); err != nil {
 			t.logger.Error("stepped execution: persist step progress",
 				"position_id", p.ID, "step", stepNum, "error", err)
 			// Continue — the data is in memory even if the persist failed.
@@ -343,21 +366,21 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 	}
 
 	if unknownErr != nil {
-		return t.holdUnknown(ctx, p, "stepped open", unknownErr)
+		return t.holdUnknown(ctx, p, "stepped open", unknownErr, stopped...)
 	}
 
 	// Finalize the position based on how many steps completed.
 	if len(left) > 0 {
-		return t.keepHeld(ctx, p, left, stepErr)
+		return t.keepHeld(ctx, p, left, stepErr, stopped...)
 	}
 	if p.StepsCompleted == 0 {
 		if limitErr != nil {
-			return t.failPosition(ctx, p, limitErr)
+			return t.failPosition(ctx, p, limitErr, stopped...)
 		}
 		if stopErr != nil {
-			return t.failPosition(ctx, p, stopErr)
+			return t.failPosition(ctx, p, stopErr, stopped...)
 		}
-		return t.failPosition(ctx, p, fmt.Errorf("stepped execution: no steps completed, stop_reason=%s", p.StopReason))
+		return t.failPosition(ctx, p, fmt.Errorf("stepped execution: no steps completed, stop_reason=%s", p.StopReason), stopped...)
 	}
 
 	now := time.Now().UTC()
@@ -373,7 +396,9 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position) err
 		p.Status = domain.PositionStatusOpen
 	}
 
-	if err := t.store.UpdatePosition(ctx, p); err != nil {
+	events := append(stopped, t.event(ctx, p, domain.EventOpened,
+		domain.OpenedEvent{Status: p.Status, StepsCompleted: p.StepsCompleted}))
+	if err := t.store.UpdatePosition(ctx, p, events...); err != nil {
 		return fmt.Errorf("update position to open: %w", err)
 	}
 

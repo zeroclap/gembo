@@ -35,6 +35,7 @@ Architecture: collectors, API, worker, and position manager are separate process
 | `make arbitrage-worker` | Build arbitrage worker only |
 | `make position-manager` | Build position manager only |
 | `make test` | Run all Go tests (`go test ./...`) |
+| `make bench-gate` | What a deal event adds to a position write (issue #210): fails when p50 or p95 of `UpdatePosition` with one event is over plain by more than 1 ms in three rounds. Needs `GEMBO_TEST_DATABASE_URL`; CI runs it without `-race` |
 | `make test-cli-contract` | Build the CLI (`../cli`) and run it against this backend's real API handlers (`TestGemboCLI...` in `internal/service/api`), never from the test cache. Part of `make test` too, but `go test` does not see a change that touches only `cli/`, so a cached result can predate it; CI runs this target (issue #114). Fails when `../cli` is missing |
 | `make test-integration` | Public API integration tests for every venue that has an `integration_test.go` (Bybit, Binance, Gate, OKX; `-tags integration`); needs direct REST and WebSocket access to the exchanges and non-US egress for Bybit and Binance; rewrites a venue's recorded fixtures only when all of that venue's tests pass. `INTEGRATION_EXCHANGES=gate` narrows it to one venue |
 | `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e (issue #7): starts Redis + collector + API with no credentials and checks what the API serves. Default `MODE=live` (non-US egress); `MODE=replay` uses the recorded fixtures. Needs `redis-server`. See `backend/cmd/e2e-public/README.md` |
@@ -170,6 +171,16 @@ An open may carry `max_impact_pct` (`slippage_pct` is the older name of the same
 An opportunity has a key (`domain.OpportunityKey`: strategy, symbol, direction) and a version, a hash of its terms (`Arbitrage.ContentVersion`; issue #209). The calculators set both with `Identify` before an opportunity is written; whoever else writes one does the same. `TestContentVersionIsPinned` pins the hash of a fixed opportunity: a change to `domain.Arbitrage` or what it holds that alters it bumps the `v1:` scheme, and a field that changes on a recompute without the terms changing is left out of the hash.
 
 `POST /v1/positions` reads the offer itself with one keyed read and stores a typed `domain.OfferRecord` in `positions.snapshot`. `min_net_apr`, `min_net_spread` and `max_offer_age_ms` are held against that read, never against what the client echoes, and only they refuse: without them a missing or unreadable offer is stored as absent and the create goes on (`internal/service/api/offer.go`). The client's `shown` is kept, labelled, only when its version differs. `gembo` names a row by a `REF`, which it resolves itself; the API only ever receives the key.
+
+### Deals and the event timeline
+
+Every position has a deal (issue #210; design in #205): a thin row made with it, holding the typed offer it was opened on and the request, and `deal_events`, an append-only record of decisions and of what nothing else sees. Venue facts stay in `orders`, `fills`, `funding_payments` and `ledger_entries` and are referenced, never copied.
+
+- A change of a position's status is written with the event that explains it: `UpdatePosition(ctx, p, events...)` is one statement, so the row, the deal's state and the events are stored together or not at all, in one round trip. The state is derived from the status; nothing sets it on a path of its own. Only what changes no position column is appended with `AppendDealEvents` (a feed hold or release, recorded on each change and not on each check; what startup learns of an unknown order; a request the API passed on; an operator's exit snapshot).
+- Make events with `internal/pkg/dealevent`, never by hand: it redacts URLs, drops NULs and keeps each payload under the database's cap, so that an event cannot fail the position write it goes with.
+- No close waits on a snapshot and no close reads a book. The operator close reads its exit snapshot after `position-manager` has been asked.
+- A new order path, or a new write that changes a status, names its events in `orderPaths[].traced` (`order_guard_test.go`), which runs every path under every mode, the kill switch and a stale feed. `position-manager`'s tests fail on any change of status written with no event.
+- `make bench-gate` (CI) holds the cost of an event on a position write under 1 ms.
 
 ### Order guard
 
