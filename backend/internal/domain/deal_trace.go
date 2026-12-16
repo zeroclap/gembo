@@ -239,6 +239,7 @@ type DealSummary struct {
 	Origin          string        `json:"origin"`
 	State           DealState     `json:"state"`
 	CreatedAt       time.Time     `json:"created_at"`
+	ExpiresAt       *time.Time    `json:"expires_at,omitempty"` // of a deal that was armed
 	EndedAt         *time.Time    `json:"ended_at"`
 	EndReason       string        `json:"end_reason,omitempty"`
 	// The offer's, as in TraceOffer.

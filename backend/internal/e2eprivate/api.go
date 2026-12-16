@@ -170,6 +170,10 @@ func (c *HTTPAPI) Close(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodPost, "/v1/positions/"+url.PathEscape(id)+"/close", nil, nil)
 }
 
+func (c *HTTPAPI) CancelDeal(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/v1/deals/"+url.PathEscape(id)+"/cancel", nil, nil)
+}
+
 func (c *HTTPAPI) Halt(ctx context.Context, reason string) error {
 	return c.do(ctx, http.MethodPost, "/v1/order-guard/halt", map[string]string{"reason": reason}, nil)
 }

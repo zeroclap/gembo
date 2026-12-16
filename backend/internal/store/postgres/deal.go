@@ -15,6 +15,7 @@ import (
 
 // eventRow is one element of the JSON array the event statements read.
 type eventRow struct {
+	DealID     string               `json:"deal_id,omitempty"` // read only for a deal with no position
 	UserID     string               `json:"user_id"`
 	PositionID string               `json:"position_id"`
 	At         time.Time            `json:"at"`
@@ -40,7 +41,7 @@ func encodeEvents(events []domain.DealEvent) (string, error) {
 		}
 		last = e.At
 		rows[i] = eventRow{
-			UserID: e.UserID, PositionID: e.PositionID, At: e.At, Kind: e.Kind,
+			DealID: e.DealID, UserID: e.UserID, PositionID: e.PositionID, At: e.At, Kind: e.Kind,
 			Actor: e.Actor, V: e.V, Payload: e.Payload,
 		}
 		if len(e.Payload) == 0 {

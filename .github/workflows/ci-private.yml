@@ -53,7 +53,7 @@ on:
       # README.md). They are refused for any other image, so that a run is never
       # mistaken for one that was narrowed.
       suites:
-        description: "e2e-private: all, or some of open_close, auto_paths, negative, funding, separated by commas. A suite named here must run"
+        description: "e2e-private: all, or some of open_close, armed, auto_paths, negative, funding, separated by commas. A suite named here must run"
         type: string
         default: all
       pairs:
@@ -119,10 +119,10 @@ jobs:
           PAIRS="${PAIRS:-all}"
           CLOSE_LEFTOVERS="${CLOSE_LEFTOVERS:-false}"
 
-          suite='(open_close|auto_paths|negative|funding)'
+          suite='(open_close|armed|auto_paths|negative|funding)'
           suites_re="^(all|${suite}(,${suite})*)\$"
           if [[ ! "${SUITES}" =~ ${suites_re} ]]; then
-            echo "::error::suites must be all, or some of open_close, auto_paths, negative and funding, separated by commas, with no spaces."
+            echo "::error::suites must be all, or some of open_close, armed, auto_paths, negative and funding, separated by commas, with no spaces."
             exit 1
           fi
           [[ "${PAIRS}" =~ ^(all|cover|one)$ ]] || { echo "::error::pairs must be all, cover or one."; exit 1; }

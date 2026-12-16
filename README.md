@@ -84,12 +84,13 @@ The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` its
 | Setting | Where | Default |
 |---|---|---|
 | Mode: `off`, `dry_run` (record what would be sent) or `live` | `ORDER_GUARD_MODE`, or `order_guard.mode` in `config.yaml` | `off` |
-| Automatic paths | `ORDER_GUARD_AUTO_CLOSE`, `ORDER_GUARD_REBALANCE`, `ORDER_GUARD_SPREAD_MONITOR`, `ORDER_GUARD_RECONCILE` (`true` or `1`) | all off |
+| Automatic paths | `ORDER_GUARD_AUTO_CLOSE`, `ORDER_GUARD_REBALANCE`, `ORDER_GUARD_SPREAD_MONITOR`, `ORDER_GUARD_RECONCILE`, `ORDER_GUARD_ARMED_ENTRY` (`true` or `1`) | all off |
 | Caps | `order_guard.caps.<GEMBO_ENV>` in `config.yaml` | a `ci` profile only |
 
 - An open or an increase needs `live`, a cap profile with all six caps, the kill switch clear, and a quote on both venues no older than `quote_quality.max_ticker_age`.
 - A reduce-only close needs `live` (and its switch, when it is an automatic one). The kill switch and the caps never hold it back.
 - Switching an automatic path off also stops the closes that path sends.
+- `armed_entry` is the one automatic path that opens: an armed deal ([`gembo deals arm`](cli/cmd/gembo/README.md)) enters once its conditions are met. With the switch off, or while the guard would refuse it, the deal waits and sends nothing.
 - With no `prod` or `dev` profile, nothing opens there until one is added.
 - The daily loss cap sets the kill switch. It stays set until someone resumes.
 

@@ -132,6 +132,7 @@ func childEnv(e stackEnv, pprofPort int, mode orderguard.Mode) []string {
 			"ORDER_GUARD_REBALANCE=true",
 			"ORDER_GUARD_SPREAD_MONITOR=true",
 			"ORDER_GUARD_RECONCILE=true",
+			"ORDER_GUARD_ARMED_ENTRY=true",
 		)
 	}
 	return env

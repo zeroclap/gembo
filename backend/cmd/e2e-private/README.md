@@ -18,7 +18,9 @@ Redis, Postgres, `market-data-collector`, `account-data-collector`, `api`,
 `arbitrage-worker` and `position-manager`, all under `GEMBO_ENV=ci`, so they are
 held to the same startup checks as production and to the `ci` caps of
 `configs/config.yaml` (order $10, leg $15, venue gross $20, 2 positions, leverage
-2). Every automatic path is on, in `live` mode (owner decision 8).
+2). Every automatic path is on, in `live` mode (owner decision 8), armed entry
+included: it is on here so that the `armed` suite can test it, and stays off
+everywhere else unless the owner switches it on.
 
 - Redis and Postgres are throwaway and bound to loopback. With `-postgres-url` the
   run creates and drops a database on a server you name instead of starting one.
@@ -37,7 +39,7 @@ held to the same startup checks as production and to the `ci` caps of
 ## Use
 
 ```
-e2e-private [-suites all|open_close,auto_paths,negative,funding]
+e2e-private [-suites all|open_close,armed,auto_paths,negative,funding]
             [-pairs all|cover|one] [-symbol SYM] [-close-leftovers]
             [-exchanges bybit,binance,okx] [-deadline D] [-min-free-usdt N]
             [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
@@ -115,11 +117,13 @@ error with the API's code, which is how the run knows to ask again on
 | checks that a size can be opened | `gembo positions preflight` |
 | opens a position | `gembo positions open -yes` |
 | waits for it to be open, closed or, when refused, failed | `gembo positions wait -for` |
+| reads which way a pair is listed (`armed`) | `gembo opportunities funding` |
+| arms a deal and cancels it (`armed`) | `gembo deals arm -yes`, `gembo deals cancel -yes` |
 | reads it and its orders | `gembo positions show` |
 | finds it among the open or closed ones | `gembo positions list -status` |
 | reads its funding payments (`funding` suite) | `gembo positions funding` |
 | closes it | `gembo positions close` |
-| reads the deal of a position it opened and closed (`open_close`) | `gembo deals show` |
+| reads the deal of a position it opened and closed (`open_close`, `armed`) | `gembo deals show` |
 | sets and clears the kill switch | `gembo halt`, `gembo resume` |
 | reads the P&L and the ledger verdict | `gembo pnl show`, `gembo pnl reconcile` |
 | compares each account's equity | `gembo pnl equity` |
@@ -155,6 +159,23 @@ and is listed as such; each venue holds its leg (the long on the long venue, the
 short on the short one, the size that was sent); its orders have the venue's own
 order IDs and are `filled`. Close; the position is `closed` with reason `normal`;
 both accounts are flat; the close orders are recorded; it is listed as closed.
+
+**`armed`** (issue #216): armed entry on the cheapest pair, the path that opens a
+position with nobody asking. The direction is the one the funding opportunity of
+the pair is listed in.
+- A deal that waits for a net APR no market has: after several evaluations it is
+  still armed, has no position and nothing has reached a venue; `deals cancel`
+  ends it.
+- A deal that any net APR meets, with a max impact of 1 %, armed for 5 minutes:
+  `position-manager` must enter it by itself. The position becomes `open`, each
+  venue holds its leg, the run closes it, both accounts are flat, and the deal
+  holds the operator's arm, the strategy's entry on the offer it acted on, and the
+  close. Its P&L, ledgers and equity are checked at the end with the others'. A
+  deal that does not enter in time is cancelled, and the step says what the deal
+  said holds it.
+
+If the first deal does not wait, the second is not armed. The cleanup cancels, over
+the API, every deal the run armed that still waits.
 
 **`auto_paths`**: on the cheapest pair.
 - The reactor: one leg is closed **at the venue**, past Gembo, and position-manager
@@ -238,7 +259,8 @@ the run's deadline or an interrupt (Ctrl-C):
    a close needs it;
 2. the kill switch of the stack under test is set, so that no automatic path can
    open exposure while the accounts are flattened (a close is never held back by
-   it, and the stack goes away with the run);
+   it, and the stack goes away with the run), and every deal the run armed that
+   still waits is cancelled;
 3. each position that is still open is closed through the API, not with `gembo`.
    This includes one whose open `gembo` reported as failed;
 4. every account is read at the venue and, if it holds anything, flattened with
@@ -294,6 +316,10 @@ sees a leg closed at the venue in time for the reactor test.
 
 The max impact of an open (issue #177) has not run on the test accounts: it is
 verified against the fakes and the real handlers only, until the next run.
+
+The `armed` suite (issue #216) has not run on the test accounts: armed entry is
+verified against fakes, a real Postgres and the real API handlers only, until the
+owner runs it.
 
 The private CI job (`infra/ci-private/`) can run this image: `ci-private.yml` takes
 `image: e2e-private` and the run flags as inputs, and the job has the time, the

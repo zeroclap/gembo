@@ -31,6 +31,9 @@ const (
 	// SuiteOpenClose opens and closes one funding and one spread position per
 	// pair, and checks what each venue and each ledger say.
 	SuiteOpenClose = "open_close"
+	// SuiteArmed tests armed entry: a deal that waits, and one that
+	// position-manager opens by itself (issue #216).
+	SuiteArmed = "armed"
 	// SuiteAutoPaths tests the paths that send orders on their own: the
 	// reactor closing the other leg, and the spread monitor.
 	SuiteAutoPaths = "auto_paths"
@@ -43,7 +46,7 @@ const (
 
 // AllSuites is every suite, in the order a default run takes them. Funding is
 // last: it waits for a settlement, which the others do not.
-var AllSuites = []string{SuiteOpenClose, SuiteAutoPaths, SuiteNegative, SuiteFunding}
+var AllSuites = []string{SuiteOpenClose, SuiteArmed, SuiteAutoPaths, SuiteNegative, SuiteFunding}
 
 // Pairs says which pairs of venues the two-venue suites cover.
 type Pairs string

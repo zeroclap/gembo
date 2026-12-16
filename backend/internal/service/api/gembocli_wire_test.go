@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 // wireTypes pairs each struct of wire.go with the domain type the API writes it
@@ -140,6 +141,9 @@ var wireConstants = map[string]string{
 	"SizeTypePrice":               string(domain.SizeTypePrice),
 	"SizeTypeQuantity":            string(domain.SizeTypeQuantity),
 	"StopReasonNone":              string(domain.StopReasonNone),
+	"EnterWhen":                   domain.EnterWhen,
+	"dealArmed":                   string(domain.DealStateArmed),
+	"guardPathArmedEntry":         string(orderguard.PathArmedEntry),
 	"ArbitrageTypeFunding":        string(domain.ArbitrageTypeFunding),
 	"ArbitrageTypeSpread":         string(domain.ArbitrageTypeSpread),
 	"ReconcileMatches":            string(domain.ReconcileMatches),

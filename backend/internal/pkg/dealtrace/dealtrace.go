@@ -66,7 +66,7 @@ const maxDetail = 200
 var EventKinds = []domain.DealEventKind{
 	domain.EventOpened, domain.EventCloseRequested, domain.EventExitSnapshot,
 	domain.EventClosed, domain.EventFailed, domain.EventCancelled,
-	domain.EventSizeChanged, domain.EventRebalanced, domain.EventNotSent,
+	domain.EventSizeChanged, domain.EventRebalanced, domain.EventNotSent, domain.EventExpired,
 }
 
 // builder assembles one trace.
@@ -140,7 +140,7 @@ func Summarize(rec domain.DealRecord) domain.DealSummary {
 	s := domain.DealSummary{
 		ID: d.ID, PositionID: d.PositionID, OpportunityKey: d.OpportunityKey,
 		Strategy: d.Strategy, Origin: d.Origin, State: d.State,
-		CreatedAt: d.CreatedAt, EndedAt: d.EndedAt, EndReason: d.EndReason,
+		CreatedAt: d.CreatedAt, ExpiresAt: d.ExpiresAt, EndedAt: d.EndedAt, EndReason: d.EndReason,
 		NetAPRPct: t.Offer.NetAPRPct, NetSpreadPct: t.Offer.NetSpreadPct,
 		Currency: t.Result.Currency, Net: t.Result.Net, Complete: t.Result.Complete,
 		ExpectedNet: t.Result.ExpectedNet, EdgeCaptured: t.Result.EdgeCaptured, NoEdge: t.Result.NoEdge,

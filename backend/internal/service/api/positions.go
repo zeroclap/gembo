@@ -100,66 +100,67 @@ func (h *Handler) readOpen(w http.ResponseWriter, r *http.Request, into any) (au
 	return au, true
 }
 
-// createPosition checks an open, stores the position with its deal and asks
-// position-manager to open it. It is the one path of both routes that open a
-// position, so that they cannot answer differently. keepRefused is the one thing
-// they do not share: POST /v1/deals keeps a refused open (issue #215).
-func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au authUser, req createPositionRequest, keepRefused bool) {
+// parseOpen checks what a request to open a position says, apart from what the
+// market and the venues show, and returns the position it asks for and the
+// bounds it sets on the offer. It answers the request itself when it is wrong.
+// Opening and arming a deal both start here, so that they take the same requests.
+func (h *Handler) parseOpen(w http.ResponseWriter, r *http.Request, au authUser, req createPositionRequest) (*domain.Position, offerBounds, bool) {
+	fail := func() (*domain.Position, offerBounds, bool) { return nil, offerBounds{}, false }
 	// Validate required fields.
 	if req.Symbol == "" || req.LongExchangeID == "" || req.ShortExchangeID == "" || req.LongCredentialID == "" || req.ShortCredentialID == "" {
 		writeErr(w, http.StatusBadRequest, "missing_field", "symbol, long_exchange_id, short_exchange_id, long_credential_id, and short_credential_id are required")
-		return
+		return fail()
 	}
 	if req.SizeType != string(domain.SizeTypePrice) && req.SizeType != string(domain.SizeTypeQuantity) {
 		writeErr(w, http.StatusBadRequest, "invalid_size_type", "size_type must be 'price' or 'quantity'")
-		return
+		return fail()
 	}
 	size, err := decimal.NewFromString(req.RequestedSize)
 	if err != nil || size.LessThanOrEqual(decimal.Zero) {
 		writeErr(w, http.StatusBadRequest, "invalid_size", "requested_size must be a positive number")
-		return
+		return fail()
 	}
 	if req.LongExchangeID == req.ShortExchangeID {
 		writeErr(w, http.StatusBadRequest, "same_exchange", "long and short exchanges must differ")
-		return
+		return fail()
 	}
 	if req.LongCredentialID == req.ShortCredentialID {
 		writeErr(w, http.StatusBadRequest, "same_credential", "long and short credentials must differ")
-		return
+		return fail()
 	}
 
 	longCredential, err := h.userStore.GetExchangeCredentialByID(r.Context(), au.ID, req.LongCredentialID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "failed to resolve long credential")
-		return
+		return fail()
 	}
 	if longCredential == nil {
 		writeErr(w, http.StatusBadRequest, "invalid_credential", "long_credential_id was not found for this user")
-		return
+		return fail()
 	}
 	if longCredential.ExchangeID != req.LongExchangeID {
 		writeErr(w, http.StatusBadRequest, "invalid_credential_exchange", "long_credential_id exchange does not match long_exchange_id")
-		return
+		return fail()
 	}
 
 	shortCredential, err := h.userStore.GetExchangeCredentialByID(r.Context(), au.ID, req.ShortCredentialID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", "failed to resolve short credential")
-		return
+		return fail()
 	}
 	if shortCredential == nil {
 		writeErr(w, http.StatusBadRequest, "invalid_credential", "short_credential_id was not found for this user")
-		return
+		return fail()
 	}
 	if shortCredential.ExchangeID != req.ShortExchangeID {
 		writeErr(w, http.StatusBadRequest, "invalid_credential_exchange", "short_credential_id exchange does not match short_exchange_id")
-		return
+		return fail()
 	}
 
 	// Validate leverage. Zero means "use global config fallback".
 	if req.Leverage < 0 {
 		writeErr(w, http.StatusBadRequest, "invalid_leverage", "leverage must be >= 0 (0 = use global default)")
-		return
+		return fail()
 	}
 
 	// Parse optional stepped execution parameters.
@@ -169,11 +170,11 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 		portionSize, err = decimal.NewFromString(req.PortionSize)
 		if err != nil || portionSize.LessThan(decimal.Zero) {
 			writeErr(w, http.StatusBadRequest, "invalid_portion_size", "portion_size must be a non-negative number")
-			return
+			return fail()
 		}
 		if portionSize.GreaterThan(decimal.Zero) && portionSize.GreaterThan(size) {
 			writeErr(w, http.StatusBadRequest, "invalid_portion_size", "portion_size must not exceed requested_size")
-			return
+			return fail()
 		}
 	}
 
@@ -181,32 +182,32 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 		priceMin, err = decimal.NewFromString(req.PriceMin)
 		if err != nil || priceMin.LessThan(decimal.Zero) {
 			writeErr(w, http.StatusBadRequest, "invalid_price_min", "price_min must be a non-negative number")
-			return
+			return fail()
 		}
 	}
 	if req.PriceMax != "" {
 		priceMax, err = decimal.NewFromString(req.PriceMax)
 		if err != nil || priceMax.LessThanOrEqual(decimal.Zero) {
 			writeErr(w, http.StatusBadRequest, "invalid_price_max", "price_max must be a positive number")
-			return
+			return fail()
 		}
 	}
 	if !priceMin.IsZero() && !priceMax.IsZero() && priceMin.GreaterThanOrEqual(priceMax) {
 		writeErr(w, http.StatusBadRequest, "invalid_price_range", "price_min must be less than price_max")
-		return
+		return fail()
 	}
 
 	maxImpact, err := parseMaxImpact(req.MaxImpactPct, req.SlippagePct)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_max_impact", err.Error())
-		return
+		writeErr(w, http.StatusBadRequest, codeInvalidMaxImpact, err.Error())
+		return fail()
 	}
 
 	if req.MarginCapital != "" {
 		marginCapital, err = decimal.NewFromString(req.MarginCapital)
 		if err != nil || marginCapital.LessThan(decimal.Zero) {
 			writeErr(w, http.StatusBadRequest, "invalid_margin_capital", "margin_capital must be a non-negative number")
-			return
+			return fail()
 		}
 	}
 
@@ -221,7 +222,7 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 	}
 	if refused != nil {
 		refused.write(w)
-		return
+		return fail()
 	}
 
 	// Compute steps total: ceil(requested_size / portion_size), the same figure
@@ -257,7 +258,7 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 			if terr != nil {
 				writeErr(w, http.StatusBadRequest, "invalid_target_spread_pct",
 					"target_spread_pct must be a valid number")
-				return
+				return fail()
 			}
 			p.TargetSpreadPct = targetSpread
 		}
@@ -266,12 +267,25 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 			if serr != nil {
 				writeErr(w, http.StatusBadRequest, "invalid_stop_loss_spread_pct",
 					"stop_loss_spread_pct must be a valid number")
-				return
+				return fail()
 			}
 			p.StopLossSpreadPct = slSpread
 		}
 		p.MaxHoldDuration = req.MaxHoldDuration
 	}
+	return p, bounds, true
+}
+
+// createPosition checks an open, stores the position with its deal and asks
+// position-manager to open it. It is the one path of both routes that open a
+// position, so that they cannot answer differently. keepRefused is the one thing
+// they do not share: POST /v1/deals keeps a refused open (issue #215).
+func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au authUser, req createPositionRequest, keepRefused bool) {
+	p, bounds, ok := h.parseOpen(w, r, au, req)
+	if !ok {
+		return
+	}
+	size, portionSize, maxImpact, stepsTotal, strategy := p.RequestedSize, p.PortionSize, p.MaxImpactPct, p.StepsTotal, p.ArbitrageType
 
 	// refuse answers an open that is refused for what the market or the venues
 	// showed. record is what was read of the offer, nil before it was read.

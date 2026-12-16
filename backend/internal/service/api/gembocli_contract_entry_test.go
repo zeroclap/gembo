@@ -4,6 +4,7 @@ package api
 // handlers. See gembocli_contract_test.go for why.
 
 import (
+	"encoding/json"
 	"net/http"
 	"sync"
 	"testing"
@@ -128,4 +129,44 @@ func TestGemboCLIShowsARefusedDeal(t *testing.T) {
 	cli("deals", "show", id).want(t, 0, "Deal "+id+" (failed, operator)", "position    none", "(refused)",
 		"not sent: open (offer: the older quote of the opportunity is", "the open was refused, so it never had a position")
 	cli("deals", "report", "-by", "close_reason").want(t, 0, "refused 1", id+"  refused: the older quote")
+}
+
+// An armed deal (issue #216), from the built CLI to the real handlers: armed,
+// listed and shown with what it waits for, and cancelled.
+func TestGemboCLIArmsADeal(t *testing.T) {
+	h, ps := newGuardHandler(&fakeGuardStore{})
+	st := h.store.(*mockStore)
+	st.arbitrages = []domain.Arbitrage{contractFundingOpp(sizedBTC, "bybit", "okx", "10.95", "10.74", "0.0311", time.Second)}
+	h.store = &offerStore{marketDataStore: &marketDataStore{mockStore: st}, failing: map[domain.ArbitrageType]bool{}}
+	cli := gembo(t, h)
+	args := append(append([]string{"deals", "arm", "-yes"}, openHalfBTC[3:]...),
+		"-min-net-apr", "20", "-max-impact", "0.5", "-min-top-usd", "100", "-expires-in", "2h")
+
+	r := cli(args...)
+	r.want(t, 0, "waits for net APR after fees at least 20%", "below the minimum", "Armed deal ", "No order was sent.")
+
+	deals := keptDeals(ps)
+	if len(deals) != 1 || storedPositions(ps) != 0 {
+		t.Fatalf("%d deals and %d positions", len(deals), storedPositions(ps))
+	}
+	d := deals[0]
+	if d.State != domain.DealStateArmed || d.ExpiresAt == nil || time.Until(*d.ExpiresAt) < time.Hour {
+		t.Errorf("deal %+v", d)
+	}
+	cli("deals", "list", "-state", "armed").want(t, 0, d.ID, "armed until ")
+	cli("deals", "show", d.ID).want(t, 0, "armed: waits for its conditions until ", "required min net APR 20%",
+		"min 100 USD at the quoted prices", "the deal has not entered", "armed")
+
+	r = cli("-json", "deals", "show", d.ID)
+	r.want(t, 0)
+	var got domain.DealTrace
+	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil || got.Deal.ExpiresAt == nil || len(got.Events) != 1 {
+		t.Errorf("trace %v: %s", err, r.stdout)
+	}
+
+	// What the API refuses is said as the API said it.
+	cli(append(args, "-expires-in", "48h")...).want(t, 1, "invalid_expires_at")
+
+	cli("deals", "cancel", "-yes", d.ID).want(t, 0, "Cancelled deal "+d.ID)
+	wantKinds(t, ps, domain.EventArmed, domain.EventCancelled)
 }

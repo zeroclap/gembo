@@ -70,7 +70,7 @@ func openSettings() orderguard.Settings {
 		Env:  config.EnvCI,
 		Mode: orderguard.ModeLive,
 		Automatic: config.AutomaticPaths{
-			AutoClose: true, Rebalance: true, SpreadMonitor: true, Reconcile: true,
+			AutoClose: true, Rebalance: true, SpreadMonitor: true, Reconcile: true, ArmedEntry: true,
 		},
 		Caps: config.OrderCaps{
 			MaxOrderNotional: high, MaxLegNotional: high, MaxVenueGrossNotional: high,

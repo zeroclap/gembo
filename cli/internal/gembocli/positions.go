@@ -204,7 +204,7 @@ func (o *openFlags) preflightRequest() preflightRequest {
 
 // createRequest is the body of POST /v1/deals.
 type createRequest struct {
-	Enter             string `json:"enter"` // EnterNow
+	Enter             string `json:"enter"` // EnterNow or EnterWhen
 	Symbol            string `json:"symbol"`
 	LongExchangeID    string `json:"long_exchange_id"`
 	LongCredentialID  string `json:"long_credential_id"`
@@ -228,6 +228,10 @@ type createRequest struct {
 	MinNetAPR     string       `json:"min_net_apr,omitempty"`
 	MinNetSpread  string       `json:"min_net_spread,omitempty"`
 	MaxOfferAgeMs int64        `json:"max_offer_age_ms,omitempty"`
+
+	// Of an armed deal only (EnterWhen).
+	ExpiresAt string `json:"expires_at,omitempty"`
+	MinTopUSD string `json:"min_top_usd,omitempty"`
 }
 
 // createOffer is the opportunity as it was shown, sent back with the open.
@@ -441,6 +445,24 @@ func pickCredential(creds []Credential, exchange, id, flagName string) (Credenti
 	return Credential{}, fmt.Errorf("more than one credential is stored for %s, name one with -%s: %s", exchange, flagName, strings.Join(names, "; "))
 }
 
+// pickCredentials reads the stored credentials and finds the accounts that trade
+// the two legs.
+func (a *app) pickCredentials(ctx context.Context, o openFlags) (long, short Credential, err error) {
+	raw, err := a.call(ctx, http.MethodGet, "/v1/account/credentials", nil, nil)
+	if err != nil {
+		return long, short, fmt.Errorf("list credentials: %w", err)
+	}
+	var creds []Credential
+	if err := json.Unmarshal(raw, &creds); err != nil {
+		return long, short, fmt.Errorf("read credentials: %w", err)
+	}
+	if long, err = pickCredential(creds, o.long, o.longCred, "long-credential"); err != nil {
+		return long, short, err
+	}
+	short, err = pickCredential(creds, o.short, o.shortCred, "short-credential")
+	return long, short, err
+}
+
 var (
 	errGuardRefuses = errors.New("the order guard would refuse this open, so nothing was created")
 	errNotListening = errors.New("position-manager is not listening, so nothing was created")
@@ -549,19 +571,7 @@ func (a *app) open(ctx context.Context, command string, args []string) error {
 		}
 	}
 
-	raw, err := a.call(ctx, http.MethodGet, "/v1/account/credentials", nil, nil)
-	if err != nil {
-		return fmt.Errorf("list credentials: %w", err)
-	}
-	var creds []Credential
-	if err := json.Unmarshal(raw, &creds); err != nil {
-		return fmt.Errorf("read credentials: %w", err)
-	}
-	longCred, err := pickCredential(creds, o.long, o.longCred, "long-credential")
-	if err != nil {
-		return err
-	}
-	shortCred, err := pickCredential(creds, o.short, o.shortCred, "short-credential")
+	longCred, shortCred, err := a.pickCredentials(ctx, o)
 	if err != nil {
 		return err
 	}

@@ -26,6 +26,7 @@ import (
 //   - Position Reactor: subscribes to exchange position state events from the collector
 //   - FundingTracker: periodically checks for new funding payments
 //   - SpreadMonitor: polls open spread positions for auto-close triggers
+//   - Armed entry: opens armed deals once their conditions are met (armed.go)
 //   - Fill sync: records venue trades and the P&L of each position (fills.go)
 type Trader struct {
 	registry      *base.PrivateExchangeRegistry
@@ -36,6 +37,8 @@ type Trader struct {
 	logger        *slog.Logger
 	cfg           config.PositionManagerConfig
 	spreadMonitor *SpreadMonitor
+	// armed is the deals that wait to be entered (issue #216). Nil enters none.
+	armed *armedEntries
 	// quality says which quotes and books may be acted on: the spread monitor's
 	// (issue #60), a stepped open's price range and an open's max impact.
 	quality domain.QualityPolicy
@@ -143,6 +146,12 @@ func New(
 // detect any changes that occurred while the trader was down. Reconciliation
 // failures are logged but do not prevent the trader from starting.
 func (t *Trader) Run(ctx context.Context) error {
+	// Before anything else opens: an armed open that was claimed and not sent
+	// is not sent now.
+	if t.armed != nil {
+		t.failUnsentArmedOpens(ctx)
+	}
+
 	// Reconcile positions before entering the main loops. This catches
 	// closures, partial closes, and stuck transitions that happened while
 	// the trader was offline (Redis pubsub events are fire-and-forget).
@@ -175,6 +184,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.spreadMonitor != nil {
 		g.Go(func() error {
 			return t.spreadMonitor.run(ctx)
+		})
+	}
+
+	if t.armed != nil {
+		g.Go(func() error {
+			return t.runArmedEvaluator(ctx)
 		})
 	}
 

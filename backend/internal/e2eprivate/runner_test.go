@@ -65,7 +65,7 @@ func runIn(w *world, spec Spec) Report {
 
 func TestRunPassesWhenEverythingWorks(t *testing.T) {
 	w := newWorld()
-	rep := runIn(w, specOf(SuiteOpenClose, SuiteAutoPaths, SuiteNegative))
+	rep := runIn(w, specOf(SuiteOpenClose, SuiteArmed, SuiteAutoPaths, SuiteNegative))
 
 	if !rep.Passed() {
 		t.Fatalf("a working system did not pass:\n%s", summary(rep))
@@ -414,6 +414,16 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"a deal holding another offer than was sent", func(w *world) { w.f.dealHoldsAnother = true }, []string{SuiteOpenClose}, []string{"deal recorded"}},
 		{"gembo failing to show the deal", gemboFails("deals show"), []string{SuiteOpenClose}, []string{"deal recorded"}},
 		{"gembo failing an open that went through", func(w *world) { w.f.gemboLosesOpenReply = true }, []string{SuiteOpenClose}, []string{"funding open"}},
+
+		// Armed entry (issue #216).
+		{"an armed deal that never enters", func(w *world) { w.f.armedNeverEnters = true }, []string{SuiteArmed}, []string{"entry triggers and opens"}},
+		{"an armed deal entering with its edge unmet", func(w *world) { w.f.armedIgnoresEdge = true }, []string{SuiteArmed}, []string{"waits while the edge is not met"}},
+		{"a cancel that leaves the deal armed", func(w *world) { w.f.armedCancelKeeps = true }, []string{SuiteArmed}, []string{"waits while the edge is not met"}},
+		{"an armed entry recorded as the operator's", func(w *world) { w.f.armedByOperator = true }, []string{SuiteArmed}, []string{"armed deal recorded"}},
+		{"an armed order without an ID", func(w *world) { w.f.noOrderID = true }, []string{SuiteArmed}, []string{"armed orders recorded"}},
+		{"armed entry switched off", func(w *world) { w.f.armedSwitchedOff = true }, []string{SuiteArmed}, []string{"order guard live"}},
+		{"gembo failing to arm", gemboFails("deals arm"), []string{SuiteArmed}, []string{"waits while the edge is not met"}},
+		{"gembo failing to list the opportunities", gemboFails("opportunities funding"), []string{SuiteArmed}, []string{"the pair is listed"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -431,6 +441,52 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 				t.Errorf("the stack was left in %q", w.mode)
 			}
 		})
+	}
+}
+
+// The armed suite arms one deal that waits and one that enters, in the direction
+// the opportunity is listed, and leaves no deal armed.
+func TestTheArmedSuiteEntersOneDealAndLeavesNoneArmed(t *testing.T) {
+	w := newWorld()
+	rep := runIn(w, named(specOf(SuiteArmed)))
+
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	if len(w.armed) != 2 || len(w.positions) != 1 {
+		t.Fatalf("%d deals armed and %d positions, want 2 and 1", len(w.armed), len(w.positions))
+	}
+	listed := w.opportunities()
+	for id, req := range w.armed {
+		if state := w.deals[id].Deal.State; state == domain.DealStateArmed {
+			t.Errorf("deal %s is still armed", id)
+		}
+		if !slices.ContainsFunc(listed, func(a domain.Arbitrage) bool {
+			long, short := a.Direction()
+			return long == req.Long && short == req.Short
+		}) {
+			t.Errorf("armed long %s short %s, which is not as listed", req.Long, req.Short)
+		}
+		if req.MaxImpact.IsZero() || req.ExpiresIn != armedFor {
+			t.Errorf("armed with max impact %s for %s", req.MaxImpact, req.ExpiresIn)
+		}
+	}
+}
+
+// A deal that the run leaves armed is cancelled by the cleanup, through the API,
+// also when gembo cannot.
+func TestTheCleanupCancelsADealLeftArmed(t *testing.T) {
+	w := newWorld()
+	w.f.armedNeverEnters, w.f.gemboFails = true, "deals cancel"
+	rep := runIn(w, specOf(SuiteArmed))
+
+	if rep.Passed() {
+		t.Fatal("passed")
+	}
+	for id := range w.armed {
+		if state := w.deals[id].Deal.State; state == domain.DealStateArmed {
+			t.Errorf("deal %s is still armed after the run", id)
+		}
 	}
 }
 

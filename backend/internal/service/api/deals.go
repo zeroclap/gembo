@@ -47,29 +47,46 @@ const (
 	codeDealHasPosition = "deal_has_position"
 )
 
-// enterDealRequest is the JSON body for POST /v1/deals: how to enter, and, for
-// now, the open itself.
+// enterDealRequest is the JSON body for POST /v1/deals: how to enter, the open
+// itself, and, for an armed deal (enter "when"), until when it waits.
 type enterDealRequest struct {
-	Enter string `json:"enter"` // domain.EnterNow
+	Enter string `json:"enter"` // domain.EnterNow or domain.EnterWhen
 	createPositionRequest
+	// Of enter "when" only (issue #216); see armDeal.
+	ExpiresAt *string `json:"expires_at"` // RFC 3339; required
+	MinTopUSD *string `json:"min_top_usd"`
 }
 
-// handleEnterDeal enters a deal at once (issue #214). It is POST /v1/positions
-// under the name of the deal it makes: the same checks, answers and reply, which
-// is the position, with its deal_id. A refusal of it is also kept as a deal
-// (issue #215).
+// handleEnterDeal enters a deal, at once or once its conditions are met.
+//
+// With enter "now" (issue #214) it is POST /v1/positions under the name of the
+// deal it makes: the same checks, answers and reply, which is the position, with
+// its deal_id. A refusal of it is also kept as a deal (issue #215).
+//
+// With enter "when" (issue #216) it arms a deal; see armDeal.
 func (h *Handler) handleEnterDeal(w http.ResponseWriter, r *http.Request) {
 	var req enterDealRequest
 	au, ok := h.readOpen(w, r, &req)
 	if !ok {
 		return
 	}
-	if req.Enter != domain.EnterNow {
+	switch req.Enter {
+	case domain.EnterNow:
+		if req.ExpiresAt != nil {
+			writeErr(w, http.StatusBadRequest, codeInvalidExpiresAt, "expires_at is of an armed deal, enter \"when\"")
+			return
+		}
+		if req.MinTopUSD != nil {
+			writeErr(w, http.StatusBadRequest, codeInvalidMinTop, "min_top_usd is of an armed deal, enter \"when\"")
+			return
+		}
+		h.createPosition(w, r, au, req.createPositionRequest, true)
+	case domain.EnterWhen:
+		h.armDeal(w, r, au, req)
+	default:
 		writeErr(w, http.StatusBadRequest, codeInvalidEnter,
-			fmt.Sprintf("enter must be %q: nothing enters on conditions yet", domain.EnterNow))
-		return
+			fmt.Sprintf("enter must be %q or %q", domain.EnterNow, domain.EnterWhen))
 	}
-	h.createPosition(w, r, au, req.createPositionRequest, true)
 }
 
 // cancelRefusal is why a deal cannot be cancelled, or "" when it can. A deal
@@ -179,13 +196,7 @@ func newDeal(p *domain.Position, record domain.OfferRecord, bounds offerBounds, 
 		CreatedBy:      actor,
 	}
 	if bounds.given() {
-		b := domain.DealBounds{MaxOfferAgeMs: bounds.age.Milliseconds()}
-		if p.ArbitrageType == domain.ArbitrageTypeSpread {
-			b.MinNetSpread = bounds.edge
-		} else {
-			b.MinNetAPR = bounds.edge
-		}
-		if d.Bounds, err = json.Marshal(b); err != nil {
+		if d.Bounds, err = json.Marshal(bounds.dealBounds(p.ArbitrageType)); err != nil {
 			return nil, fmt.Errorf("encode the bounds: %w", err)
 		}
 	}

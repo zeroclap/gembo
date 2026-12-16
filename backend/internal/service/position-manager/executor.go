@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/shopspring/decimal"
 	"golang.org/x/sync/errgroup"
 
@@ -44,68 +45,100 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 
+		case d := <-t.armedReady():
+			if !t.enterAfterRequests(ctx, ch, d) {
+				return nil
+			}
+
 		case msg, ok := <-ch:
 			if !ok {
 				return nil
 			}
-
-			positionID := msg.Payload
-			userID := rediskey.UserIDFromChannel(msg.Channel)
-			if userID == "" {
-				t.logger.Warn("received position signal with invalid channel", "channel", msg.Channel)
-				continue
-			}
-
-			switch msg.Channel {
-			case rediskey.UserPositionPending(userID):
-				t.logger.Info("received open signal", "position_id", positionID)
-				if err := t.executeOpen(ctx, userID, positionID); err != nil {
-					t.logUnfinished(ctx, "execute open failed", positionID, err)
-				}
-
-			case rediskey.UserPositionClosing(userID):
-				t.logger.Info("received close signal", "position_id", positionID)
-				if err := t.executeClose(ctx, userID, positionID); err != nil {
-					t.logUnfinished(ctx, "execute close failed", positionID, err)
-				}
-
-			case rediskey.UserPositionResize(userID):
-				var sig domain.PositionSizeSignal
-				if err := json.Unmarshal([]byte(msg.Payload), &sig); err != nil {
-					t.logger.Warn("received invalid size signal", "error", err)
-					continue
-				}
-				t.logger.Info("received size signal", "position_id", sig.PositionID,
-					"action", sig.Action, "delta_base_qty", sig.DeltaBaseQty)
-				if err := t.executeResize(ctx, userID, sig); err != nil {
-					t.logUnfinished(ctx, "execute size change failed", sig.PositionID, err)
-				}
-
-			case rediskey.UserPositionMargin(userID):
-				var sig domain.PositionMarginSignal
-				if err := json.Unmarshal([]byte(msg.Payload), &sig); err != nil {
-					t.logger.Warn("received invalid margin signal", "error", err)
-					continue
-				}
-				t.logger.Info("received margin signal", "position_id", sig.PositionID,
-					"leg", sig.Leg, "amount", sig.Amount)
-				if err := t.executeMargin(ctx, userID, sig); err != nil {
-					t.logUnfinished(ctx, "execute margin transfer failed", sig.PositionID, err)
-				}
-			}
+			t.handleSignal(ctx, msg)
 		}
 	}
 }
 
-// executeOpen handles the full open flow for a position:
+// enterAfterRequests carries out the requests that are waiting on ch, and then
+// enters the armed deal d: no close waits behind an open that nobody asked for.
+// It reports false when ch is closed.
+func (t *Trader) enterAfterRequests(ctx context.Context, ch <-chan *goredis.Message, d domain.Deal) bool {
+	for {
+		select {
+		case msg, ok := <-ch:
+			if !ok {
+				return false
+			}
+			t.handleSignal(ctx, msg)
+		default:
+			t.enterArmed(ctx, d)
+			return true
+		}
+	}
+}
+
+// handleSignal carries out one request of the API.
+func (t *Trader) handleSignal(ctx context.Context, msg *goredis.Message) {
+	positionID := msg.Payload
+	userID := rediskey.UserIDFromChannel(msg.Channel)
+	if userID == "" {
+		t.logger.Warn("received position signal with invalid channel", "channel", msg.Channel)
+		return
+	}
+
+	switch msg.Channel {
+	case rediskey.UserPositionPending(userID):
+		t.logger.Info("received open signal", "position_id", positionID)
+		if err := t.executeOpen(ctx, userID, positionID); err != nil {
+			t.logUnfinished(ctx, "execute open failed", positionID, err)
+		}
+
+	case rediskey.UserPositionClosing(userID):
+		t.logger.Info("received close signal", "position_id", positionID)
+		if err := t.executeClose(ctx, userID, positionID); err != nil {
+			t.logUnfinished(ctx, "execute close failed", positionID, err)
+		}
+
+	case rediskey.UserPositionResize(userID):
+		var sig domain.PositionSizeSignal
+		if err := json.Unmarshal([]byte(msg.Payload), &sig); err != nil {
+			t.logger.Warn("received invalid size signal", "error", err)
+			return
+		}
+		t.logger.Info("received size signal", "position_id", sig.PositionID,
+			"action", sig.Action, "delta_base_qty", sig.DeltaBaseQty)
+		if err := t.executeResize(ctx, userID, sig); err != nil {
+			t.logUnfinished(ctx, "execute size change failed", sig.PositionID, err)
+		}
+
+	case rediskey.UserPositionMargin(userID):
+		var sig domain.PositionMarginSignal
+		if err := json.Unmarshal([]byte(msg.Payload), &sig); err != nil {
+			t.logger.Warn("received invalid margin signal", "error", err)
+			return
+		}
+		t.logger.Info("received margin signal", "position_id", sig.PositionID,
+			"leg", sig.Leg, "amount", sig.Amount)
+		if err := t.executeMargin(ctx, userID, sig); err != nil {
+			t.logUnfinished(ctx, "execute margin transfer failed", sig.PositionID, err)
+		}
+	}
+}
+
+// executeOpen opens a position that the API stored and asked for.
+func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) error {
+	return t.runOpen(orderguard.WithPath(ctx, orderguard.PathOperator), userID, positionID, nil)
+}
+
+// runOpen handles the full open flow for a position, on the order path ctx
+// names. gate, when not nil, is asked before each portion of a stepped open.
 //  1. Fetch position from PG and validate status
 //  2. Size the legs, check the venues' limits and ask the order guard
 //  3. Set margin mode (with leverage) on both exchanges
 //  4. Place market orders on both legs concurrently
 //  5. Poll orders until filled
 //  6. Update position with fill details and transition to "open"
-func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) error {
-	ctx = orderguard.WithPath(ctx, orderguard.PathOperator)
+func (t *Trader) runOpen(ctx context.Context, userID, positionID string, gate openGate) error {
 	p, err := t.store.GetPosition(ctx, userID, positionID)
 	if err != nil {
 		return fmt.Errorf("get position: %w", err)
@@ -128,7 +161,7 @@ func (t *Trader) executeOpen(ctx context.Context, userID, positionID string) err
 
 	// Stepped execution: delegate to the stepped executor if configured.
 	if isStepped(p) {
-		return t.executeSteppedOpen(ctx, p)
+		return t.executeSteppedOpen(ctx, p, gate)
 	}
 
 	longExch, err := t.tradingExchangeForLeg(ctx, p, "long")

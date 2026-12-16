@@ -303,8 +303,8 @@ Start a run on `main`. The first one can be small: the cheapest pair, one suite.
 gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=e2e-private -f suites=open_close -f pairs=one
 ```
 
-The inputs are `suites` (`all`, or some of `open_close`, `auto_paths`, `negative`
-and `funding`, separated by commas), `pairs` (`all`, `cover` or `one`), `symbol`
+The inputs are `suites` (`all`, or some of `open_close`, `armed`, `auto_paths`,
+`negative` and `funding`, separated by commas), `pairs` (`all`, `cover` or `one`), `symbol`
 (one market, such as `SOL/USDT:USDT`) and `close_leftovers` (`true` or `false`);
 their defaults are the default run: every suite, every pair, no leftover closed.
 Their meaning is in [the command's README](../../backend/cmd/e2e-private/README.md).

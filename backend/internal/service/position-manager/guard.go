@@ -29,6 +29,11 @@ const guardNote = "order guard refused"
 // approveOpen asks for everything that opening these portions sends: an order on
 // each leg per portion and, when margin is set, the margin settings.
 func (t *Trader) approveOpen(ctx context.Context, p *domain.Position, margin bool, baseQtys ...decimal.Decimal) (context.Context, error) {
+	return t.guard.Approve(ctx, t.openRequest(p, margin, baseQtys...))
+}
+
+// openRequest is what approveOpen asks the guard for.
+func (t *Trader) openRequest(p *domain.Position, margin bool, baseQtys ...decimal.Decimal) orderguard.Request {
 	leg := func(name, venue string, side domain.OrderSide) orderguard.Leg {
 		cs := legContractSize(p, name)
 		orders := make([]decimal.Decimal, len(baseQtys))
@@ -37,7 +42,7 @@ func (t *Trader) approveOpen(ctx context.Context, p *domain.Position, margin boo
 		}
 		return orderguard.Leg{Name: name, Venue: venue, Side: side, ContractSize: cs, Orders: orders}
 	}
-	return t.guard.Approve(ctx, orderguard.Request{
+	return orderguard.Request{
 		PositionID:  p.ID,
 		Symbol:      p.Symbol,
 		Leverage:    t.resolveLeverage(p),
@@ -47,7 +52,7 @@ func (t *Trader) approveOpen(ctx context.Context, p *domain.Position, margin boo
 			leg("long", p.LongExchangeID, domain.OrderSideBuy),
 			leg("short", p.ShortExchangeID, domain.OrderSideSell),
 		},
-	})
+	}
 }
 
 // orderIntent is the record of one order on a leg: action "open" buys the long

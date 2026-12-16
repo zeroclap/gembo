@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -162,6 +163,12 @@ func TestHaltCloseAndActiveRoutes(t *testing.T) {
 	}
 	if f.bodies["POST /v1/order-guard/halt"]["reason"] != "e2e" {
 		t.Errorf("halt body %v", f.bodies["POST /v1/order-guard/halt"])
+	}
+	if err := c.CancelDeal(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(f.requests, "POST /v1/deals/d1/cancel") {
+		t.Errorf("no cancel was asked: %v", f.requests)
 	}
 	f.status["POST /v1/positions/p1/close"] = 202
 	if err := c.Close(ctx, "p1"); err != nil {

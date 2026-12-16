@@ -312,6 +312,8 @@ func TestTheDealBackfill(t *testing.T) {
 	migrate("019_create_deals.up.sql")
 	// A second run finds every position dealt with and adds nothing.
 	migrate("019_create_deals.up.sql")
+	// The reads of today need the columns that later migrations add.
+	migrate("023_add_armed_entry.up.sql")
 
 	var deals, events, derived int
 	if err := conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM deals), (SELECT count(*) FROM deal_events),

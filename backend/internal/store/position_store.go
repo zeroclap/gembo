@@ -49,11 +49,15 @@ type PositionStore interface {
 	LatestFundingPayment(ctx context.Context, userID, positionID, exchangeID string) (*domain.FundingPayment, error)
 }
 
-// DealStore reads deals, ends one that has not entered and keeps a refused one,
-// which have no position. What is written of a deal that has one is written by
-// PositionStore, with the position. Every read is of one user's deals, and of one
-// instant: what it returns was all true at once.
+// DealStore reads deals, arms one, ends one that has not entered and keeps a
+// refused one, which have no position. What is written of a deal that has one is
+// written by PositionStore, with the position. Every read is of one user's deals,
+// and of one instant: what it returns was all true at once.
 type DealStore interface {
+	// CreateArmedDeal stores d, which has no position, as armed until
+	// d.ExpiresAt, with the event of the acceptance (issue #216). It stores
+	// nothing, and reports false, when the user already has most armed deals.
+	CreateArmedDeal(ctx context.Context, d *domain.Deal, armed domain.DealEvent, most int) (bool, error)
 	// CancelDeal ends the user's deal with this id as cancelled, with the event,
 	// in one statement, when it has not entered (DealState.Waiting). It reports
 	// false, and writes nothing, when there is no such deal. id is a UUID.
@@ -70,4 +74,25 @@ type DealStore interface {
 	// ReadDeals returns the user's deals that match f, newest first, each with
 	// its position, its stored P&L and the events f asks for; no orders.
 	ReadDeals(ctx context.Context, userID string, f domain.DealFilter) ([]domain.DealRecord, error)
+}
+
+// ArmedDealStore is what position-manager does with armed deals (issue #216). A
+// change of one is made only while it is still armed, so that a deal enters at
+// most once, and not after it was cancelled or its time ran out.
+type ArmedDealStore interface {
+	// ListArmedDeals returns every user's armed deals.
+	ListArmedDeals(ctx context.Context) ([]domain.Deal, error)
+	// ExpireDeal ends an armed deal whose time has run out at expired.At. It
+	// reports false, and writes nothing, when there is no such deal.
+	ExpireDeal(ctx context.Context, userID, id string, expired domain.DealEvent) (bool, error)
+	// EnterArmedDeal claims the armed deal d and stores its position p with it,
+	// with d.OfferAtCreate as the offer acted on and the triggered event. It
+	// reports false, and writes nothing, when the deal is no longer armed or
+	// its time has run out at triggered.At.
+	EnterArmedDeal(ctx context.Context, d *domain.Deal, p *domain.Position, triggered domain.DealEvent) (bool, error)
+	// AppendEventsOfDeals records events of deals with no position, each naming
+	// its deal by DealID and UserID.
+	AppendEventsOfDeals(ctx context.Context, events ...domain.DealEvent) error
+	// ListUnsentArmedPositions returns the pending positions of armed deals.
+	ListUnsentArmedPositions(ctx context.Context) ([]domain.Position, error)
 }

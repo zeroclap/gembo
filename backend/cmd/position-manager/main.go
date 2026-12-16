@@ -131,6 +131,7 @@ func main() {
 		"rebalance", guardSettings.Automatic.Rebalance,
 		"spread_monitor", guardSettings.Automatic.SpreadMonitor,
 		"reconcile", guardSettings.Automatic.Reconcile,
+		"armed_entry", guardSettings.Automatic.ArmedEntry,
 	)
 	if missing := orderguard.MissingCaps(guardSettings.Caps); len(missing) > 0 {
 		log.Warn("order guard: nothing that opens or increases exposure is allowed, caps are not set",
@@ -145,6 +146,7 @@ func main() {
 		positionmanager.WithDepthReaders(depthReaders),
 		positionmanager.WithPnLStore(ps),
 		positionmanager.WithLedgerStore(ps),
+		positionmanager.WithArmedDeals(ps),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

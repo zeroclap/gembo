@@ -32,6 +32,8 @@ type mockPositionStore struct {
 	// event is noticed (see TestMain).
 	events  []domain.DealEvent
 	written map[string]domain.PositionStatus
+	// deals are the armed deals, and those that were (armed_test.go).
+	deals []*domain.Deal
 }
 
 func newMockPositionStore() *mockPositionStore {

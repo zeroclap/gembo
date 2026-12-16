@@ -150,6 +150,26 @@ func (g *Guard) sendable(ctx context.Context) error {
 	return nil
 }
 
+// Precheck says why Approve would refuse to open a position that is not stored
+// yet, and returns nil when it would not (issue #216). It asks what Approve asks,
+// with the new position holding nothing, so that what has to wait for the guard
+// can wait without making a position. It approves nothing and reserves nothing:
+// Approve still has to be asked once the position is stored, and may answer
+// otherwise by then. req.PositionID is not looked at.
+func (g *Guard) Precheck(ctx context.Context, req Request) error {
+	if err := g.switches(ctx); err != nil {
+		return err
+	}
+	req.PositionID, req.NewPosition = "", true
+	if err := g.check(ctx, req, &domain.Position{}); err != nil {
+		return err
+	}
+	if g.settings.Mode == ModeDryRun {
+		return refuse(RuleDryRun, "nothing was sent; would %s", req.describe())
+	}
+	return nil
+}
+
 // Approve checks every call of the request, and approves all of them or none.
 // The returned context carries the approval: pass it to the Client methods that
 // send them. A refusal names the rule and the numbers.
@@ -157,7 +177,7 @@ func (g *Guard) Approve(ctx context.Context, req Request) (context.Context, erro
 	if err := g.switches(ctx); err != nil {
 		return ctx, err
 	}
-	if err := g.check(ctx, req); err != nil {
+	if err := g.check(ctx, req, nil); err != nil {
 		return ctx, err
 	}
 	if g.settings.Mode == ModeDryRun {
@@ -178,8 +198,10 @@ func (g *Guard) Approve(ctx context.Context, req Request) (context.Context, erro
 	return context.WithValue(ctx, permitKey{}, p), nil
 }
 
-// check applies the kill switch and the caps.
-func (g *Guard) check(ctx context.Context, req Request) error {
+// check applies the kill switch and the caps. unstored stands for the position
+// of a request whose position is not stored yet; it is nil for one that is, which
+// is then looked up.
+func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Position) error {
 	if g.state == nil || g.positions == nil || g.prices == nil {
 		return refuse(RuleStateUnavailable, "this guard has no state to check the kill switch and the caps against: it only allows a close")
 	}
@@ -212,10 +234,10 @@ func (g *Guard) check(ctx context.Context, req Request) error {
 	if err != nil {
 		return refuse(RuleStateUnavailable, "cannot list the open positions: %v", err)
 	}
-	var self *domain.Position
+	self := unstored
 	others := make([]domain.Position, 0, len(active))
 	for i := range active {
-		if active[i].ID == req.PositionID {
+		if unstored == nil && active[i].ID == req.PositionID {
 			self = &active[i]
 			continue
 		}

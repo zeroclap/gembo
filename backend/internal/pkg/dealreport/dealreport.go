@@ -192,7 +192,7 @@ func actor(t domain.DealTrace) string {
 		for _, e := range t.Events {
 			switch e.Kind {
 			// A refusal by the API leaves only the not_sent event, by who asked.
-			case domain.EventClosed, domain.EventFailed, domain.EventCancelled, domain.EventNotSent:
+			case domain.EventClosed, domain.EventFailed, domain.EventCancelled, domain.EventNotSent, domain.EventExpired:
 				kind = e.Actor.Kind
 			}
 		}

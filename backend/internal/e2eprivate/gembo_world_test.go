@@ -31,7 +31,7 @@ func (w *world) gembo(ctx context.Context, _, args []string, _ string) (GemboRes
 		return gemboSays(2, nil, "gembo: want -api, -json and a command"), nil
 	}
 	name, rest := args[3], args[4:]
-	if (name == "positions" || name == "pnl" || name == "deals") && len(rest) > 0 {
+	if (name == "positions" || name == "pnl" || name == "deals" || name == "opportunities") && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
 	}
 	w.commands = append(w.commands, name)
@@ -62,6 +62,8 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 	maxHold := fs.Duration("max-hold", 0, "")
 	timeout := fs.Duration("timeout", 0, "")
 	yes := fs.Bool("yes", false, "")
+	minNetAPR := str("min-net-apr")
+	expiresIn := fs.Duration("expires-in", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return gemboSays(2, nil, "gembo: "+err.Error()), nil
 	}
@@ -135,6 +137,22 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		offered := domain.Arbitrage{OfferKey: "funding|" + p.Symbol, Version: offeredVersion(request())}
 		return gemboSays(0, map[string]any{"preflight": preflight, "opportunity": offered, "position": p}, ""), nil
 
+	case "opportunities funding":
+		return gemboSays(0, w.opportunities(), ""), nil
+
+	case "deals arm":
+		if !*yes || *minNetAPR == "" || *expiresIn <= 0 || *maxImpact == "" {
+			return gemboSays(2, nil, "gembo: deals arm needs -yes, -min-net-apr, -max-impact and -expires-in"), nil
+		}
+		d := w.arm(ArmRequest{OpenRequest: request(), MinNetAPR: decimal.RequireFromString(*minNetAPR), ExpiresIn: *expiresIn})
+		return gemboSays(0, map[string]any{"preflight": preflight, "opportunity": nil, "deal": d}, ""), nil
+
+	case "deals cancel":
+		if err := w.CancelDeal(ctx, id); err != nil {
+			return gemboAPIError(err), nil
+		}
+		return gemboSays(0, domain.Deal{ID: id, State: domain.DealStateCancelled}, ""), nil
+
 	case "deals show":
 		deal, ok := w.deals[id]
 		if !ok {
@@ -206,7 +224,8 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		return gemboSays(0, map[string]any{
 			"settings": map[string]any{
 				"env": "ci", "mode": w.mode, "caps": caps,
-				"automatic": config.AutomaticPaths{AutoClose: !w.f.autoPathsOff, Rebalance: true, SpreadMonitor: true, Reconcile: true},
+				"automatic": config.AutomaticPaths{AutoClose: !w.f.autoPathsOff, Rebalance: true, SpreadMonitor: true, Reconcile: true,
+					ArmedEntry: !w.f.armedSwitchedOff},
 			},
 			"kill_switch":                domain.KillSwitch{Halted: w.halted},
 			"position_manager_listening": !w.f.listenNever,

@@ -30,8 +30,9 @@ func TestOnlyADealThatHasNotEnteredIsCancelled(t *testing.T) {
 		t.Helper()
 		var id string
 		err := conn.QueryRow(ctx, `
-			INSERT INTO deals (user_id, opportunity_key, strategy, origin, state, offer_at_create, request, created_by)
-			SELECT user_id, opportunity_key, strategy, origin, $2, offer_at_create, request, created_by
+			INSERT INTO deals (user_id, opportunity_key, strategy, origin, state, offer_at_create, request, created_by, expires_at)
+			SELECT user_id, opportunity_key, strategy, origin, $2, offer_at_create, request, created_by,
+				NOW() + INTERVAL '1 hour' -- an armed deal cannot be without one
 			FROM deals WHERE id = $1 RETURNING id`, p.DealID, state).Scan(&id)
 		if err != nil {
 			t.Fatalf("a %s deal: %v", state, err)
@@ -115,7 +116,8 @@ func TestTheEntryStatesMigration(t *testing.T) {
 		}
 	}
 	setState := func(state domain.DealState) error {
-		_, err := conn.Exec(ctx, `UPDATE deals SET state = $2 WHERE id = $1`, p.DealID, state)
+		_, err := conn.Exec(ctx, `UPDATE deals SET state = $2, expires_at = NOW() + INTERVAL '1 hour' WHERE id = $1`,
+			p.DealID, state)
 		return err
 	}
 

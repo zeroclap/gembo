@@ -71,6 +71,7 @@ const (
 	StopReasonStepFailed    StopReason = "step_failed"    // a portion order failed on one or both legs
 	StopReasonOrderLimits   StopReason = "order_limits"   // a portion was below a venue minimum or off its amount step; not sent
 	StopReasonOrderGuard    StopReason = "order_guard"    // the order guard refused a portion (mode, kill switch or a cap); not sent
+	StopReasonConditions    StopReason = "conditions"     // an armed entry's offer or position feed no longer allowed a portion; not sent
 )
 
 // Position represents an open or historical arbitrage position consisting of

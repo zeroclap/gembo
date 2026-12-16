@@ -218,12 +218,11 @@ func TestEnterNowAnswersAsAPositionCreateDoes(t *testing.T) {
 	}
 }
 
-func TestADealIsOnlyEnteredNow(t *testing.T) {
+func TestADealIsEnteredNowOrArmed(t *testing.T) {
 	const fields = `"symbol":"BTC/USDT:USDT","long_exchange_id":"bybit","long_credential_id":"cred-long",` +
 		`"short_exchange_id":"okx","short_credential_id":"cred-short","size_type":"quantity","requested_size":"0.01"`
 	for name, body := range map[string]string{
 		"no enter":         `{` + fields + `}`,
-		"on conditions":    `{"enter":"when",` + fields + `}`,
 		"another spelling": `{"enter":"NOW",` + fields + `}`,
 		// Asked before the open is looked at.
 		"nothing else": `{"enter":"later"}`,

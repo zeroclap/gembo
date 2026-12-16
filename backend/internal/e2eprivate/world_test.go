@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -35,6 +36,7 @@ type world struct {
 
 	positions map[string]*domain.Position
 	deals     map[string]*domain.DealTrace // by deal ID
+	armed     map[string]ArmRequest        // what each armed deal asked for
 	orders    map[string][]domain.ExchangeOrder
 	held      map[string][]base.ExchangePosition
 	free      map[string]decimal.Decimal
@@ -111,6 +113,13 @@ type faults struct {
 	// of the deals
 	dealLosesClose   bool // no close_requested event is recorded
 	dealHoldsAnother bool // the stored offer is not the one that was sent
+
+	// of armed entry
+	armedNeverEnters bool
+	armedIgnoresEdge bool // a deal is entered whatever edge it waits for
+	armedCancelKeeps bool // a cancel is answered and the deal stays armed
+	armedByOperator  bool // the entry is recorded as an operator's
+	armedSwitchedOff bool // position-manager has armed entry off
 }
 
 const fakeSymbol = "SOL/USDT:USDT"
@@ -122,6 +131,7 @@ func newWorld() *world {
 		capUSD:    decimal.NewFromInt(10),
 		positions: map[string]*domain.Position{},
 		deals:     map[string]*domain.DealTrace{},
+		armed:     map[string]ArmRequest{},
 		orders:    map[string][]domain.ExchangeOrder{},
 		held:      map[string][]base.ExchangePosition{},
 		free:      map[string]decimal.Decimal{},
@@ -212,8 +222,88 @@ func (w *world) Sleep(ctx context.Context, d time.Duration) error {
 	return nil
 }
 
+// fakeNetAPR is the net APR after fees of every opportunity the world lists.
+var fakeNetAPR = decimal.NewFromInt(10)
+
+// enterArmed is position-manager entering each armed deal whose edge is met.
+func (w *world) enterArmed() {
+	for _, id := range slices.Sorted(maps.Keys(w.armed)) {
+		req, d := w.armed[id], w.deals[id]
+		if d.Deal.State != domain.DealStateArmed || w.f.armedNeverEnters || w.halted || w.mode != orderguard.ModeLive ||
+			(req.MinNetAPR.GreaterThan(fakeNetAPR) && !w.f.armedIgnoresEdge) {
+			continue
+		}
+		for _, at := range w.closedAt {
+			if w.now.Sub(at) < 10*time.Second {
+				w.openedTooSoon = true
+			}
+		}
+		p := &domain.Position{
+			ID: fmt.Sprintf("pos-%d", len(w.positions)+1), DealID: id, Symbol: req.Symbol, Status: domain.PositionStatusPending,
+			ArbitrageType: domain.ArbitrageTypeFunding, RequestedSize: req.Quantity,
+			LongExchangeID: req.Long, ShortExchangeID: req.Short, Leverage: req.Leverage, MaxImpactPct: req.MaxImpact,
+		}
+		w.positions[p.ID] = p
+		version := offeredVersion(req.OpenRequest)
+		d.Deal.PositionID = p.ID
+		d.Deal.OfferAtCreate = domain.Offer{Schema: domain.OfferSchemaV1, Version: version}
+		actor := domain.ActorStrategy
+		if w.f.armedByOperator {
+			actor = domain.ActorOperator
+		}
+		w.record(p, domain.EventTriggered, actor, domain.TriggeredEvent{OfferVersion: version})
+	}
+}
+
+// arm stores an armed deal, as the API does.
+func (w *world) arm(req ArmRequest) domain.Deal {
+	id := fmt.Sprintf("deal-armed-%d", len(w.armed)+1)
+	w.armed[id] = req
+	w.deals[id] = &domain.DealTrace{
+		Deal: domain.Deal{ID: id, State: domain.DealStateArmed},
+		Events: []domain.DealEvent{{Kind: domain.EventArmed, At: w.now, Payload: json.RawMessage(`{}`),
+			Actor: domain.Actor{Kind: domain.ActorOperator}}},
+	}
+	return w.deals[id].Deal
+}
+
+func (w *world) CancelDeal(_ context.Context, id string) error {
+	d, ok := w.deals[id]
+	if !ok {
+		return &APIError{Status: 404, Code: "not_found"}
+	}
+	if d.Deal.State != domain.DealStateArmed {
+		return &APIError{Status: 409, Code: "invalid_status"}
+	}
+	if !w.f.armedCancelKeeps {
+		d.Deal.State = domain.DealStateCancelled
+	}
+	return nil
+}
+
+// opportunities are the funding opportunities the world lists: one for each pair
+// of venues, short on the alphabetically first, which is not the direction the
+// selection works out for equal rates.
+func (w *world) opportunities() []domain.Arbitrage {
+	var out []domain.Arbitrage
+	venues := []string{"binance", "bybit", "okx"}
+	for i, a := range venues {
+		for _, b := range venues[i+1:] {
+			out = append(out, domain.Arbitrage{
+				Type: domain.ArbitrageTypeFunding, Symbol: fakeSymbol, ExchangeA: a, ExchangeB: b,
+				Funding: &domain.FundingArbitrage{
+					Long: domain.ArbitrageLeg{ExchangeID: b}, Short: domain.ArbitrageLeg{ExchangeID: a},
+					Fees: domain.ArbitrageFees{NetAPRAfterFees: fakeNetAPR},
+				},
+			})
+		}
+	}
+	return out
+}
+
 // tick moves every position on by what the stack would have done in the meantime.
 func (w *world) tick() {
+	w.enterArmed()
 	ids := make([]string, 0, len(w.positions))
 	for id := range w.positions {
 		ids = append(ids, id)

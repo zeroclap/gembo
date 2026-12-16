@@ -24,12 +24,14 @@ type mockMarketStore struct {
 	// fallback is the market returned for a key with none of its own, so that
 	// tests that are not about order limits need none (issue #48).
 	fallback *domain.Market
+	offers   map[string]domain.Arbitrage // keyed by offerKey (armed_test.go)
 }
 
 func newMockMarketStore() *mockMarketStore {
 	return &mockMarketStore{
 		tickers: make(map[string]*domain.Ticker),
 		markets: make(map[string]domain.Market),
+		offers:  make(map[string]domain.Arbitrage),
 	}
 }
 
@@ -110,9 +112,21 @@ func (m *mockMarketStore) SetBalance(context.Context, domain.Balance) error { re
 func (m *mockMarketStore) ListBalances(context.Context, string, string) ([]domain.Balance, error) {
 	return nil, nil
 }
-func (m *mockMarketStore) SetArbitrage(context.Context, domain.Arbitrage) error { return nil }
-func (m *mockMarketStore) GetArbitrage(context.Context, domain.ArbitrageType, string, string, string) (*domain.Arbitrage, error) {
-	return nil, nil
+func (m *mockMarketStore) SetArbitrage(_ context.Context, a domain.Arbitrage) error {
+	long, short := a.Direction()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.offers[offerKey(a.Type, a.Symbol, long, short)] = a
+	return nil
+}
+func (m *mockMarketStore) GetArbitrage(_ context.Context, kind domain.ArbitrageType, symbol, a, b string) (*domain.Arbitrage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	offer, ok := m.offers[offerKey(kind, symbol, a, b)]
+	if !ok {
+		return nil, nil
+	}
+	return &offer, nil
 }
 func (m *mockMarketStore) ListArbitrage(context.Context) ([]domain.Arbitrage, error) {
 	return nil, nil
