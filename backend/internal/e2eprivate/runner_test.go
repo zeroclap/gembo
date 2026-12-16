@@ -375,6 +375,7 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"a ledger that differs", func(w *world) { w.f.reconDiffers = true }, []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
 		{"a ledger never read", func(w *world) { w.f.reconNever = true }, []string{SuiteOpenClose}, []string{"ledger reconciliation"}},
 		{"an account that does not add up", func(w *world) { w.f.accountsDiffer = true }, []string{SuiteOpenClose}, []string{"account equity"}},
+		{"an account of one position that does not add up", func(w *world) { w.f.accountsDiffer = true }, []string{SuiteArmed}, []string{"account equity"}},
 		{"the reactor not closing the other leg", func(w *world) { w.f.autoCloseOff = true }, []string{SuiteAutoPaths}, []string{"other leg closed"}},
 		{"the monitor not closing", func(w *world) { w.f.monitorOff = true }, []string{SuiteAutoPaths}, []string{"spread monitor", "closes the position"}},
 		{"a guard that refuses nothing", func(w *world) { w.f.guardAllowsAll = true }, []string{SuiteNegative}, []string{"is refused"}},
@@ -537,6 +538,54 @@ func TestTheNextPositionWaitsForTheBalancesToBeRecorded(t *testing.T) {
 	expectFail(t, rep, "account equity")
 	if !w.allFlat() || !rep.Flat() {
 		t.Errorf("an account is not flat:\n%s", summary(rep))
+	}
+}
+
+// An account with one position of the run has no record of its balance from
+// before it, so its equity cannot be compared. That is a skip, also for a suite
+// named by flag, and never a pass.
+func TestARunOfOnePositionSkipsTheAccountEquity(t *testing.T) {
+	for _, suite := range []string{SuiteArmed, SuiteFunding, SuiteNegative} {
+		t.Run(suite, func(t *testing.T) {
+			w := newWorld()
+			if suite == SuiteFunding {
+				w.settleIn = 4 * time.Minute
+			}
+			rep := runIn(w, named(specOf(suite)))
+			if !rep.Passed() {
+				t.Fatalf("did not pass:\n%s", summary(rep))
+			}
+			got := steps(rep, "account equity")
+			if len(got) != 2 {
+				t.Fatalf("%d account equity steps, want one per leg:\n%s", len(got), summary(rep))
+			}
+			for _, s := range got {
+				if s.Status != StatusSkip {
+					t.Errorf("%s is %s: %s", label(s), s.Status, s.Detail)
+				}
+			}
+		})
+	}
+}
+
+// From two positions on an account its equity has to be compared: a balance
+// that was not recorded fails the run.
+func TestARunOfTwoPositionsMustCompareTheAccountEquity(t *testing.T) {
+	spec := specOf(SuiteOpenClose)
+	spec.Pairs = PairsOne
+
+	rep := runIn(newWorld(), spec)
+	if got := steps(rep, "account equity"); !rep.Passed() || len(got) != 2 ||
+		got[0].Status != StatusPass || got[1].Status != StatusPass {
+		t.Fatalf("got %+v:\n%s", got, summary(rep))
+	}
+
+	w := newWorld()
+	w.f.noEquityRecords = true
+	rep = runIn(w, spec)
+	expectFail(t, rep, "account equity")
+	if rep.Passed() {
+		t.Error("passed")
 	}
 }
 

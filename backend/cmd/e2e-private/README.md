@@ -210,6 +210,12 @@ says `matches` (it waits up to 8 minutes for the ledgers to be read); and each
 account's equity change against the net P&L of its positions agrees, with no
 position of the run differing.
 
+The equity comparison needs a position between two records of the account's
+balance with nothing open, and `position-manager` makes such a record when a
+position closes. An account with one position of the run has none from before it,
+so its comparison is a `skip`, also in a suite named by flag: a run of `armed`,
+`funding` or `negative` alone does not check account equity. `open_close` does.
+
 ### Max impact
 
 The positions opened with a max impact (`open_close`'s funding ones and the

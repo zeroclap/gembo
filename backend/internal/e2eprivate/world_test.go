@@ -98,6 +98,7 @@ type faults struct {
 	noPrediction     bool // position-manager records no predicted fill
 	predictsAlways   bool // position-manager reads books with no max impact
 	accountsDiffer   bool
+	noEquityRecords  bool // no balance is recorded, so no account is judged
 	listenNever      bool
 	balanceReadFails bool
 
@@ -658,14 +659,15 @@ func (w *world) reconciliation(id string) domain.PositionReconciliation {
 
 func (w *world) equity() domain.LedgerReconciliation {
 	out := domain.LedgerReconciliation{}
-	traded := map[string]bool{}
+	traded := map[string]int{}
 	for _, p := range w.positions {
 		if len(w.orders[p.ID]) > 0 {
-			traded[p.LongExchangeID], traded[p.ShortExchangeID] = true, true
+			traded[p.LongExchangeID]++
+			traded[p.ShortExchangeID]++
 		}
 	}
 	for _, v := range []string{"bybit", "binance", "okx"} {
-		if !traded[v] {
+		if traded[v] == 0 {
 			continue
 		}
 		acc := domain.AccountReconciliation{ExchangeID: v, Judged: w.now.Sub(w.started) > time.Minute, Status: domain.ReconcileMatches}
@@ -673,8 +675,14 @@ func (w *world) equity() domain.LedgerReconciliation {
 			acc.Judged = false
 			acc.Issues = []string{"1 position(s) were open at a snapshot"}
 		}
+		// position-manager records a balance with nothing open when a position
+		// closes: after one position there is one such record.
+		if traded[v] < 2 || w.f.noEquityRecords {
+			acc.Judged, acc.Status = false, domain.ReconcileIncomplete
+			acc.Issues = []string{"the period holds fewer than two equity snapshots of this account"}
+		}
 		if w.f.accountsDiffer {
-			acc.Status = domain.ReconcileDiffers
+			acc.Judged, acc.Status = true, domain.ReconcileDiffers
 			acc.Unexplained = decimal.RequireFromString("0.5")
 		}
 		out.Accounts = append(out.Accounts, acc)
