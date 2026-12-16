@@ -31,6 +31,7 @@ import (
 // cannot be added without saying what it is read from.
 var wireTypes = map[string]reflect.Type{
 	"Position":           reflect.TypeFor[domain.Position](),
+	"LegLiquidation":     reflect.TypeFor[domain.LegLiquidation](),
 	"Offer":              reflect.TypeFor[domain.Offer](),
 	"Actor":              reflect.TypeFor[domain.Actor](),
 	"Deal":               reflect.TypeFor[domain.Deal](),

@@ -233,6 +233,14 @@ Every order carries a client order ID, and the order is stored with it before it
 - A row that matches no position is shown as unowned, never dropped: the balance moved by it.
 - A new venue's ledger reader needs a recorded reply file, a canned-reply test for each call and a `reconciletest.Run` test beside the others in its package.
 
+### Liquidations
+
+The position feed says only that contracts are gone. Whether the venue took them (a liquidation or an auto-deleveraging) is read from its trades, after the fact, by a client that can send nothing: no order waits for it or is decided by it (issue #221). `internal/service/position-manager/liquidation.go` has when it looks and what it cannot see.
+
+- `FetchTrades` asked for every trade of a symbol returns the venue's own orders too and marks them (`base.Trade.Forced`). Bybit: `execType` `BustTrade`/`AdlTrade` (CCXT asks for `Trade` only, so each is a request of its own) and `createType` `CreateByLiq`. OKX: the fill's `subType` 100-107 and 125-128. Binance: the trade list does not say, so `/fapi/v1/forceOrders` is read beside it. A new private venue marks them too.
+- None of these has been seen from a real liquidation: the values are the venues' documented ones, and the canned tests are written from them.
+- `positions.liquidations` is written by `RecordLiquidation` alone. A leg taken whole makes the close reason `liquidated`, which the store applies in SQL, so a writer holding an older copy cannot undo it.
+
 ### Private e2e
 
 `cmd/e2e-private` (logic in `internal/e2eprivate`, issue #74) is the one place that sends real orders on purpose, and only on the CI test accounts, only with the order guard's `ci` caps, only when the owner runs it. Read `cmd/e2e-private/README.md` before changing it.

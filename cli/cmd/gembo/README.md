@@ -206,7 +206,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open [REF]` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and the order guard's mode and kill switch, asks, then creates the position (`POST /v1/deals` with `"enter": "now"`). Creates nothing when the guard would refuse it, `position-manager` is not listening, the edge is below `-min-net-apr` or `-min-net-spread`, or its quotes are older than `-max-offer-age` ([Open](#open)). |
 | `positions list [-watch]` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
-| `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
+| `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`, and each leg the venue liquidated or auto-deleveraged (`venue took`, [Liquidations](#liquidations)). |
 | `positions close ID` | Asks `position-manager` to close a position. |
 | `positions funding ID` | Each funding payment recorded for a position (`GET /v1/positions/{id}/funding`): when, leg, exchange, rate and amount, and the sums ([Funding payments](#funding-payments)). |
 | `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` or `failed` with `-for`. Sends nothing. |
@@ -452,7 +452,8 @@ of them. Nothing is estimated and nothing is stored for it.
 
 - `-by close-reason`: the P&L by why each position closed (`normal`, `auto_close`,
   `liquidated`, `target_reached`, `stop_loss`, `timeout`, `close_failed`; `(none)`
-  for one that has no reason, such as one still held), and how long the closed
+  for one that has no reason, such as one still held; `liquidated` is below,
+  [Liquidations](#liquidations)), and how long the closed
   positions were held, from opening to closing: the mean, median, shortest and
   longest, for all of them and for each close reason. A position is placed in the
   day it **closed**.
@@ -506,6 +507,26 @@ funding row could belong to two positions on the same account and market. Both
 commands print what they have in either case; a verdict is only given when none
 of these applies. Venue ledgers go back about a week, so no older position can
 be compared.
+
+### Liquidations
+
+A leg that the venue closed by itself, a liquidation or an auto-deleveraging
+(ADL), looks in the position feed like one closed by hand. `position-manager`
+tells them apart from the venue's trades, a few seconds after the contracts are
+gone (issue #221):
+
+- `positions show` has a `venue took` line for the leg: which, on which venue,
+  `liquidation` or `adl`, and when. `part of` means the venue took only some.
+- The deal's timeline (`deals show`) has a `liquidation_detected` event for each
+  order of the venue's own, with its contracts and average price.
+- A leg taken whole makes the position's close reason `liquidated`, whatever
+  closes the other leg: the reactor, you, or a restart's reconciliation. Until
+  then the position is as it was: with `auto_close` off, the other leg stays
+  open until you close it. A position that lost only part of a leg keeps the
+  reason of what closed it.
+
+The close of the other leg does not wait for this, so a `closed` position can
+read `auto_close` for a few seconds first.
 
 ### Exchange keys
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // guardRefusals are the guards under which position-manager would only fail a
@@ -205,4 +206,26 @@ func TestShowDoesNotCallAFailedCloseClosed(t *testing.T) {
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "partially_open", "close failed: short leg")
 	mustNotContain(t, "stdout", r.stdout, "closed by")
+}
+
+// A leg the venue closed by itself is named, on an open position too, where
+// auto-close is off and nothing else says why its partner is alone (issue #221).
+func TestShowNamesWhatTheVenueTook(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	f := newFakeAPI(t)
+	f.onData("GET /v1/positions/pos-1", http.StatusOK, Position{
+		ID: "pos-1", Status: PositionStatusOpen, LongExchangeID: "bybit", ShortExchangeID: "okx",
+		Liquidations: []LegLiquidation{
+			{Leg: "long", Kind: "liquidation", At: at, Whole: true},
+			{Leg: "short", Kind: "adl", At: at},
+		},
+	})
+	f.onData("GET /v1/positions/pos-1/orders", http.StatusOK, []ExchangeOrder{})
+
+	r := f.run("", "positions", "show", "pos-1")
+
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout,
+		"venue took  the long leg on bybit (liquidation), 2026-12-01T10:00:00Z",
+		"venue took  part of the short leg on okx (adl), 2026-12-01T10:00:00Z")
 }

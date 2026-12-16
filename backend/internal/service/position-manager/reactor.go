@@ -124,6 +124,13 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 
 		// Detect whether the event represents a closure or partial close.
 		action := t.detectAction(p, event, leg)
+		// Whatever is done about it, the venue may have taken the contracts
+		// itself, which its trades say later (issue #221).
+		if action != reactorActionNone {
+			t.suspectLeg(p, leg, event.Contracts.String(), action == reactorActionAutoClose)
+		} else {
+			t.forgetSuspicions(p.ID, leg)
+		}
 
 		// Persist updated state.
 		if err := t.store.UpdatePosition(ctx, p); err != nil {
@@ -295,7 +302,10 @@ func (t *Trader) detectAction(p *domain.Position, event *domain.ExchangePosition
 
 // autoCloseRemainingLeg closes the other leg of a position when one leg was
 // closed externally (manually on exchange UI, or liquidated). It places a market
-// order to close the remaining leg and updates the position to closed.
+// order to close the remaining leg and updates the position to closed. Which of
+// the two it was is found out apart from this (liquidation.go), and no order
+// waits for it: the store makes "liquidated" the close reason when a liquidation
+// is recorded, before this write or after it.
 func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, closedLeg string) {
 	ctx = orderguard.WithPath(ctx, orderguard.PathAutoClose)
 	logger := t.logger.With(

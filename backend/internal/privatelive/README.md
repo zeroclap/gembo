@@ -28,7 +28,9 @@ with the `CI_*` variables `private-smoke` reads.
 3. Sets isolated margin at 2x, buys the smallest size worth 5.50 to 10 USDT,
    reads the order and the position every way the adapter can, adds 0.50 USDT of
    margin, closes with a reduce-only order, closes again with nothing open, and
-   reads the trades, the ledger and the funding history. The position stream is
+   reads the trades (each order's, and every trade of the symbol, which reads
+   what the venue closed itself too: issue #221), the ledger and the funding
+   history. The position stream is
    subscribed before the order and has until after the margin is added to report
    the position.
 4. On Bybit only, before that close: buys a second market the same way,

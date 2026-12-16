@@ -220,6 +220,7 @@ const (
 	EventArmed          DealEventKind = "armed"                  // ArmedEvent
 	EventTriggered      DealEventKind = "triggered"              // TriggeredEvent: an armed deal's conditions were met
 	EventExpired        DealEventKind = "expired"                // ExpiredEvent
+	EventLiquidation    DealEventKind = "liquidation_detected"   // LiquidationEvent: the venue forced contracts off a leg
 )
 
 // ArmedEvent is the acceptance of a deal that waits: what it waits for, until
@@ -427,6 +428,22 @@ const (
 type ClosedEvent struct {
 	CloseReason     CloseReason     `json:"close_reason"`
 	TotalFundingPnL decimal.Decimal `json:"total_funding_pnl"`
+}
+
+// LiquidationEvent is one order of the venue's own that took contracts off a leg,
+// a liquidation or an auto-deleveraging (issue #221). The amounts are of its
+// trades seen when it was detected; the fills are the record of what they were.
+type LiquidationEvent struct {
+	Leg       string          `json:"leg"`
+	Venue     string          `json:"venue"`
+	Kind      ForcedClose     `json:"kind"`
+	At        time.Time       `json:"at"` // of the last of those trades
+	Contracts decimal.Decimal `json:"contracts"`
+	BaseQty   decimal.Decimal `json:"base_qty"`
+	Price     decimal.Decimal `json:"price"` // their average
+	// VenueOrderID is the venue's order, or its trade where it names none. A
+	// deal's timeline holds each once.
+	VenueOrderID string `json:"venue_order_id"`
 }
 
 // CancelledEvent is a deal that ended with nothing sent: a pending position that

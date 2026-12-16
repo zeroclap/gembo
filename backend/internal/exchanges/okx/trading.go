@@ -2,6 +2,7 @@ package okx
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -170,13 +171,37 @@ func (c *Client) FetchOrderByClientID(ctx context.Context, clientOrderID, symbol
 	return ccxtutil.MapOrder(order, exchangeID), nil
 }
 
-// FetchTrades returns the account's trades from OKX's fill history.
+// FetchTrades returns the account's trades from OKX's fill history, which holds
+// the venue's own fills with the account's.
 func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error) {
 	rows, err := c.api.FetchMyTrades(base.MyTradesOptions(q, "ordId", tradesFetchLimit)...)
 	if err != nil {
 		return nil, fmt.Errorf("okx fetch trades %s: %w", q.Symbol, err)
 	}
-	return base.MapTrades(rows), nil
+	trades := base.MapTrades(rows)
+	for i := range trades {
+		trades[i].Forced = forcedClose(trades[i].Raw)
+	}
+	return trades, nil
+}
+
+// forcedClose reads from a fill whether OKX made its order itself, by the fill's
+// subType: 100 to 107 are a liquidation, in part or whole, and 125 to 128 an
+// auto-deleveraging.
+func forcedClose(raw json.RawMessage) domain.ForcedClose {
+	var row struct {
+		SubType string `json:"subType"`
+	}
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return ""
+	}
+	switch row.SubType {
+	case "100", "101", "102", "103", "104", "105", "106", "107":
+		return domain.ForcedLiquidation
+	case "125", "126", "127", "128":
+		return domain.ForcedADL
+	}
+	return ""
 }
 
 // FetchPosition returns the current position for a symbol, or nil if none is open.

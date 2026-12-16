@@ -441,6 +441,15 @@ type DealLeftOut struct {
 	Detail string `json:"detail"`
 }
 
+// LegLiquidation is a leg that the venue forced contracts off by itself: a
+// liquidation or an auto-deleveraging, as Kind says.
+type LegLiquidation struct {
+	Leg   string    `json:"leg"`
+	Kind  string    `json:"kind"`
+	At    time.Time `json:"at"`
+	Whole bool      `json:"whole"` // it took the last of the leg
+}
+
 // Position is what GET /v1/positions and /v1/positions/{id} serve.
 type Position struct {
 	ID               string          `json:"id"`
@@ -499,8 +508,9 @@ type Position struct {
 	ShortCollateral  decimal.Decimal `json:"short_collateral"`
 	ShortMarginRatio decimal.Decimal `json:"short_margin_ratio"`
 
-	CloseReason  CloseReason `json:"close_reason,omitempty"`
-	ErrorMessage string      `json:"error_message,omitempty"`
+	CloseReason  CloseReason      `json:"close_reason,omitempty"`
+	Liquidations []LegLiquidation `json:"liquidations,omitempty"`
+	ErrorMessage string           `json:"error_message,omitempty"`
 
 	CreatedAt time.Time  `json:"created_at"`
 	OpenedAt  *time.Time `json:"opened_at,omitempty"`

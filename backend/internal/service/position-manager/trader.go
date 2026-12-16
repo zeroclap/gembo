@@ -61,6 +61,11 @@ type Trader struct {
 	reactMu sync.Mutex
 	held    sync.Map
 
+	// suspects are the legs that lost contracts no order of Gembo's took, to be
+	// looked at in the venue's trades (liquidation.go, issue #221).
+	suspectMu sync.Mutex
+	suspects  map[suspectKey]*suspect
+
 	// holds are the automatic orders that the feed gate last answered no to, so
 	// that each change is recorded once on the deal (trace.go).
 	holdsMu sync.Mutex

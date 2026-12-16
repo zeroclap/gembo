@@ -2,7 +2,9 @@ package bybit
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,13 +158,57 @@ func onlyOrder(orders []ccxt.Order, clientOrderID string) (*domain.ExchangeOrder
 	return nil, fmt.Errorf("bybit returned %d orders for client order ID %s", len(found), clientOrderID)
 }
 
-// FetchTrades returns the account's trades from Bybit's execution list.
+// forcedExecTypes are the execution types of the trades that Bybit makes itself
+// and CCXT does not ask for: it sends execType=Trade unless told otherwise, which
+// leaves out a takeover liquidation (BustTrade) and an auto-deleveraging
+// (AdlTrade).
+var forcedExecTypes = []string{"BustTrade", "AdlTrade"}
+
+// FetchTrades returns the account's trades from Bybit's execution list. Asked
+// for every trade of the symbol, it reads the venue's own executions too, a
+// request for each type, and says which trades the venue made.
 func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Trade, error) {
 	rows, err := c.api.FetchMyTrades(base.MyTradesOptions(q, "orderId", tradesFetchLimit)...)
 	if err != nil {
 		return nil, fmt.Errorf("bybit fetch trades %s: %w", q.Symbol, err)
 	}
-	return base.MapTrades(rows), nil
+	if q.OrderID != "" {
+		return base.MapTrades(rows), nil
+	}
+	for _, execType := range forcedExecTypes {
+		more, err := c.api.FetchMyTrades(append(base.MyTradesOptions(q, "orderId", tradesFetchLimit),
+			ccxt.WithFetchMyTradesParams(map[string]any{"execType": execType}))...)
+		if err != nil {
+			return nil, fmt.Errorf("bybit fetch trades %s of type %s: %w", q.Symbol, execType, err)
+		}
+		rows = append(rows, more...)
+	}
+	trades := base.MapTrades(rows)
+	slices.SortStableFunc(trades, func(a, b base.Trade) int { return a.Timestamp.Compare(b.Timestamp) })
+	for i := range trades {
+		trades[i].Forced = forcedClose(trades[i].Raw)
+	}
+	return trades, nil
+}
+
+// forcedClose reads from an execution whether Bybit made its order itself. A
+// takeover and an auto-deleveraging have an execution type of their own; a
+// liquidation in steps is a plain trade whose order was created by it.
+func forcedClose(raw json.RawMessage) domain.ForcedClose {
+	var row struct {
+		ExecType   string `json:"execType"`
+		CreateType string `json:"createType"`
+	}
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return ""
+	}
+	switch {
+	case row.ExecType == "AdlTrade" || row.CreateType == "CreateByAdl_PassThrough":
+		return domain.ForcedADL
+	case row.ExecType == "BustTrade" || row.CreateType == "CreateByLiq" || row.CreateType == "CreateByTakeOver_PassThrough":
+		return domain.ForcedLiquidation
+	}
+	return ""
 }
 
 // FetchPosition returns the current position for a symbol, or nil if none is open.
