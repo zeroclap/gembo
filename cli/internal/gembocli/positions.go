@@ -479,6 +479,10 @@ position-manager opens it: this command only creates the request, and the order
 guard decides whether anything is sent. "positions open" and "deals enter" are
 one command: the position is the deal entered now (POST /v1/deals).
 
+An open the API refuses for what the market or the venues showed is kept as a
+failed deal ("deals show"). Nothing is recorded when this command stops before
+it asks: the preflight, the guard or a minimum edge.
+
 The check is the preflight, with what both venues' order books say of the size:
 a thin book warns and does not stop the open, unless you give -max-impact.
 

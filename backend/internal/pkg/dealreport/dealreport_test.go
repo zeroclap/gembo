@@ -263,3 +263,47 @@ func TestAReportOfNothing(t *testing.T) {
 		t.Errorf("the lists are not arrays: %s", b)
 	}
 }
+
+// refused is a deal a check stopped: no position, an offer that had moved since
+// it was shown.
+func refused(id string) domain.DealRecord {
+	r := closedDeal(spec{id: id, long: "okx", short: "bybit", apr: "12", top: "2000", net: "0", slipLong: "0"})
+	r.Deal.State, r.Deal.EndReason, r.Deal.PositionID = domain.DealStateFailed, domain.DealEndRefused, ""
+	r.Deal.OpportunityKey = "funding|BTC/USDT:USDT|okx|bybit"
+	r.Deal.OfferDrift = &domain.OfferDrift{NetAPRDelta: null("-30")}
+	r.Position, r.PnL = nil, nil
+	r.Events = []domain.DealEvent{{Kind: domain.EventNotSent, Actor: domain.Actor{Kind: domain.ActorOperator},
+		Payload: json.RawMessage(`{"what":"open","rule":"offer","detail":"below the minimum"}`)}}
+	return r
+}
+
+// A refused deal is counted, grouped and named, and is in no other figure.
+func TestRefusedDealsAreInNoFigure(t *testing.T) {
+	without := build(domain.DealsByCloseReason, deals()...)
+	with := build(domain.DealsByCloseReason, append(deals(), refused("r1"), refused("r2"))...)
+
+	if got := keys(with); !slices.Equal(got, []string{"normal:4", "refused:2"}) {
+		t.Errorf("groups %v", got)
+	}
+	want := without.Total
+	want.Deals += 2
+	want.CloseReasons = append(slices.Clone(want.CloseReasons), domain.DealReportCount{Reason: "refused", Deals: 2})
+	gotJSON, _ := json.Marshal(with.Total)
+	wantJSON, _ := json.Marshal(want)
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("total %s, want %s", gotJSON, wantJSON)
+	}
+	if len(with.LeftOut) != 2 || with.LeftOut[0].Reason != domain.NoEdgeRefused || with.LeftOut[0].Detail != "below the minimum" {
+		t.Errorf("left out %+v", with.LeftOut)
+	}
+	for by, group := range map[domain.DealReportBy]string{
+		domain.DealsByActor:      "operator:1",
+		domain.DealsByAPRBand:    "10-25:2", // with the deal at 10 %
+		domain.DealsByStrategy:   "funding:5",
+		domain.DealsByTopUSDBand: "1k-10k:2", // with the deal at 1000
+	} {
+		if got := keys(build(by, append(deals(), refused("r1"))...)); !slices.Contains(got, group) {
+			t.Errorf("by %s: %v, want %s", by, got, group)
+		}
+	}
+}

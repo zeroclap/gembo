@@ -215,12 +215,23 @@ const updatePositionSQL = `
 // or not at all, in one round trip. $52 is the deal's state, $53 the events.
 // The column a deal takes its end reason from is $42, the close reason, and its
 // end time $45, the closing time.
+//
+// A deal whose position fails with a not_sent event ends refused (issue #215): a
+// check stopped the open before any order. A failure after an order was sent
+// records no not_sent, and one that had to undo a leg has a rollback. A later
+// write of the failed position keeps the reason.
 const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, deal_id, user_id
 ), d AS (
 	UPDATE deals SET
 		state = $52,
 		ended_at = CASE WHEN $52 IN ('closed', 'failed') THEN COALESCE(ended_at, $45, NOW()) END,
-		end_reason = CASE WHEN $52 = 'closed' THEN $42 END
+		end_reason = CASE
+			WHEN $52 = 'closed' THEN $42
+			WHEN $52 = 'failed' THEN COALESCE(end_reason, CASE
+				WHEN $53::jsonb @> '[{"kind":"` + string(domain.EventNotSent) + `"}]'
+					AND NOT $53::jsonb @> '[{"kind":"` + string(domain.EventRollback) + `"}]'
+				THEN '` + domain.DealEndRefused + `' END)
+		END
 	WHERE id = (SELECT deal_id FROM u)
 )
 INSERT INTO deal_events (deal_id, user_id, position_id, at, kind, actor, v, payload)

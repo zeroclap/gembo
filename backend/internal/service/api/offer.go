@@ -48,15 +48,24 @@ type offerBounds struct {
 
 func (b offerBounds) given() bool { return b.edge != nil || b.age > 0 }
 
-// openRefusal is why an open is refused for its offer. Nothing is stored.
+// openRefusal is why an open is refused. No position is made of it.
 type openRefusal struct {
 	status  int
 	code    string
 	message string
 	details []openPreflightItem
+	// rule is the check that refused the trade, which POST /v1/deals keeps as a
+	// refused deal; "" of a request that was refused for anything else.
+	rule domain.NotSentRule
+	// budget is set when the books could not be asked for: the reply says when.
+	budget *depthRefused
 }
 
 func (r *openRefusal) write(w http.ResponseWriter) {
+	if r.budget != nil {
+		writeDepthRefused(w, r.budget)
+		return
+	}
 	writeErrDetails(w, r.status, r.code, r.message, r.details)
 }
 
@@ -125,8 +134,8 @@ func checkOfferEcho(e *offerEcho, key string) *openRefusal {
 // check holds the bounds against what the API read, at the time it read it.
 func (b offerBounds) check(a domain.Arbitrage, now time.Time) *openRefusal {
 	refuse := func(code, field, message, have, want string) *openRefusal {
-		message += "; nothing was stored"
-		return &openRefusal{status: http.StatusConflict, code: code, message: message,
+		message += "; no position was created"
+		return &openRefusal{status: http.StatusConflict, code: code, message: message, rule: domain.RuleOffer,
 			details: []openPreflightItem{{Code: code, Field: field, Message: message, Have: have, Want: want}}}
 	}
 	if b.age > 0 {
@@ -185,15 +194,15 @@ func offerDrift(shown, read *domain.Arbitrage, now time.Time) *domain.OfferDrift
 // offerSnapshot reads the opportunity a new position is opened on, with one keyed
 // read (issue #207): the one of the position's own strategy, in its own
 // direction. The strategy comes from the request, so a spread position never
-// reads a funding opportunity, whatever the read does. It returns what the
-// position's deal keeps of it, or why the open is refused.
+// reads a funding opportunity, whatever the read does. It returns what a deal
+// keeps of it, and why the open is refused, if it is: a refused deal keeps the
+// same.
 //
 // Only a bound that the request names refuses. Without one, an opportunity that
 // is not there is stored as gone and one that could not be read as
 // lookup_failed, and the create goes on, as it does for a pair nobody lists: a
 // Redis error does not decide whether an operator can open a position.
 func (h *Handler) offerSnapshot(ctx context.Context, p *domain.Position, echo *offerEcho, bounds offerBounds) (domain.OfferRecord, *openRefusal) {
-	var none domain.OfferRecord
 	long, short := p.LongExchangeID, p.ShortExchangeID
 	arb, err := h.arbitrageFor(ctx, p.ArbitrageType, p.Symbol, long, short)
 	now := time.Now().UTC()
@@ -202,31 +211,30 @@ func (h *Handler) offerSnapshot(ctx context.Context, p *domain.Position, echo *o
 		Key:    domain.OpportunityKey(p.ArbitrageType, p.Symbol, long, short),
 		ReadAt: now,
 	}}
+	var refused *openRefusal
 	switch {
 	case err != nil:
 		slog.Warn("read the opportunity of a new position",
 			"strategy", p.ArbitrageType, "symbol", p.Symbol,
 			"long_exchange", long, "short_exchange", short, "error", err)
 		if bounds.given() {
-			return none, &openRefusal{status: http.StatusServiceUnavailable, code: domain.CodeOfferUnavailable,
-				message: "the opportunity could not be read, so what the request requires of it cannot be checked; nothing was stored"}
+			refused = &openRefusal{status: http.StatusServiceUnavailable, code: domain.CodeOfferUnavailable, rule: domain.RuleOffer,
+				message: "the opportunity could not be read, so what the request requires of it cannot be checked; no position was created"}
 		}
 		record.Absent = domain.OfferLookupFailed
 	case arb == nil:
 		if bounds.given() {
-			return none, &openRefusal{status: http.StatusConflict, code: domain.CodeOfferGone,
-				message: fmt.Sprintf("there is no %s opportunity for the pair in this direction now; nothing was stored", p.ArbitrageType)}
+			refused = &openRefusal{status: http.StatusConflict, code: domain.CodeOfferGone, rule: domain.RuleOffer,
+				message: fmt.Sprintf("there is no %s opportunity for the pair in this direction now; no position was created", p.ArbitrageType)}
 		}
 		record.Absent = domain.OfferGone
 	default:
-		if refused := bounds.check(*arb, now); refused != nil {
-			return none, refused
-		}
+		refused = bounds.check(*arb, now)
 		record.Arbitrage, record.Version = arb, arb.Version
 	}
 	if echo != nil && echo.Shown != nil && echo.Version != record.Version {
 		record.Shown = &domain.Offer{Schema: domain.OfferSchemaV1, Key: echo.Key, Version: echo.Version, Arbitrage: echo.Shown}
 		record.Drift = offerDrift(echo.Shown, arb, now)
 	}
-	return record, nil
+	return record, refused
 }

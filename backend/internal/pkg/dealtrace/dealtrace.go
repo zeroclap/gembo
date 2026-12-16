@@ -34,6 +34,9 @@
 //     price is then not the close's alone.
 //   - Hold time is from the first "opened" event to the "closed" one, or from the
 //     position's opened_at to its closed_at where there are no such events.
+//   - A refused deal (issue #215), one a check stopped before any order, has no
+//     result: no net, no funding and no edge, whatever P&L is stored of the
+//     position that failed. Its not_sent event says why.
 package dealtrace
 
 import (
@@ -63,7 +66,7 @@ const maxDetail = 200
 var EventKinds = []domain.DealEventKind{
 	domain.EventOpened, domain.EventCloseRequested, domain.EventExitSnapshot,
 	domain.EventClosed, domain.EventFailed, domain.EventCancelled,
-	domain.EventSizeChanged, domain.EventRebalanced,
+	domain.EventSizeChanged, domain.EventRebalanced, domain.EventNotSent,
 }
 
 // builder assembles one trace.
@@ -110,6 +113,8 @@ func Assemble(rec domain.DealRecord) domain.DealTrace {
 // one it had was deleted.
 func noPosition(rec domain.DealRecord) string {
 	switch {
+	case Refused(rec.Deal):
+		return "the open was refused, so it never had a position"
 	case rec.Deal.State.Waiting():
 		return "the deal has not entered"
 	case rec.Deal.State == domain.DealStateExpired:
@@ -169,11 +174,30 @@ func typedOffer(d domain.Deal) *domain.Arbitrage {
 func absence(a domain.OfferAbsence) string {
 	switch a {
 	case domain.OfferGone:
-		return "no opportunity was listed for the pair when it was opened"
+		return "no opportunity was listed for the pair when the open was asked for"
 	case domain.OfferLookupFailed:
-		return "the opportunity could not be read when it was opened"
+		return "the opportunity could not be read when the open was asked for"
 	}
-	return "no opportunity was stored when it was opened"
+	return "no opportunity was stored when the open was asked for"
+}
+
+// Refused reports whether a check stopped the open of d, so that nothing was
+// sent for it: the API refused it, or position-manager did not send it.
+func Refused(d domain.Deal) bool {
+	return d.State == domain.DealStateFailed && d.EndReason == domain.DealEndRefused
+}
+
+// refusal says what stopped a refused deal: its last not_sent event, else the
+// error of its position.
+func (b *builder) refusal() string {
+	stopped, _ := events[domain.NotSentEvent](b, domain.PhaseResult, domain.EventNotSent)
+	if n := len(stopped); n > 0 {
+		return cut(stopped[n-1].Detail)
+	}
+	if p := b.rec.Position; p != nil && p.ErrorMessage != "" {
+		return cut(p.ErrorMessage)
+	}
+	return "the open was refused"
 }
 
 func (b *builder) offer() {
@@ -548,8 +572,9 @@ func (b *builder) expectedNet() (decimal.Decimal, string) {
 
 func (b *builder) result() {
 	out := domain.TraceResult{ClosedAt: b.closedAt(), Issues: []string{}}
+	refused := Refused(b.rec.Deal)
 	incomplete := b.incomplete()
-	if r := b.rec.PnL; r != nil {
+	if r := b.rec.PnL; r != nil && !refused {
 		out.Currency, out.Net = r.Currency, decimal.NewNullDecimal(r.Net)
 		out.Complete = incomplete == ""
 		out.Issues = append(out.Issues, r.Issues...)
@@ -561,6 +586,8 @@ func (b *builder) result() {
 	}
 	p := b.rec.Position
 	switch state := b.rec.Deal.State; {
+	case refused:
+		none(domain.NoEdgeRefused, b.refusal())
 	case state == domain.DealStateCancelled:
 		none(domain.NoEdgeNeverOpened, "the deal was cancelled before anything was sent")
 	case state == domain.DealStateExpired:
@@ -600,7 +627,7 @@ func (b *builder) result() {
 }
 
 func (b *builder) funding() {
-	if b.rec.Deal.Strategy == domain.ArbitrageTypeSpread {
+	if b.rec.Deal.Strategy == domain.ArbitrageTypeSpread || Refused(b.rec.Deal) {
 		return
 	}
 	out := &domain.TraceFunding{Paid7dMissing: []domain.FundingMissing{}}

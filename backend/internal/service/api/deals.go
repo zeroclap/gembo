@@ -2,8 +2,9 @@ package api
 
 // Deals and their timeline (issue #210). The api records what an operator asks
 // for, on the deal of the position, and serves the deals (issue #211) and the
-// report over them (issue #212). POST /v1/deals opens a position as a deal, and
-// a deal that has not entered is cancelled here (issue #214).
+// report over them (issue #212). POST /v1/deals opens a position as a deal, a
+// deal that has not entered is cancelled here (issue #214), and a refused one is
+// kept (issue #215, refused.go).
 
 import (
 	"context"
@@ -55,7 +56,8 @@ type enterDealRequest struct {
 
 // handleEnterDeal enters a deal at once (issue #214). It is POST /v1/positions
 // under the name of the deal it makes: the same checks, answers and reply, which
-// is the position, with its deal_id.
+// is the position, with its deal_id. A refusal of it is also kept as a deal
+// (issue #215).
 func (h *Handler) handleEnterDeal(w http.ResponseWriter, r *http.Request) {
 	var req enterDealRequest
 	au, ok := h.readOpen(w, r, &req)
@@ -67,7 +69,7 @@ func (h *Handler) handleEnterDeal(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("enter must be %q: nothing enters on conditions yet", domain.EnterNow))
 		return
 	}
-	h.createPosition(w, r, au, req.createPositionRequest)
+	h.createPosition(w, r, au, req.createPositionRequest, true)
 }
 
 // cancelRefusal is why a deal cannot be cancelled, or "" when it can. A deal
@@ -321,7 +323,9 @@ func (h *Handler) handleListDeals(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := domain.DealFilter{Strategy: strategy, From: days.start, Before: days.end}
+	// A not_sent event says why an open was refused.
+	filter := domain.DealFilter{Strategy: strategy, From: days.start, Before: days.end,
+		EventKinds: []domain.DealEventKind{domain.EventNotSent}}
 	for _, value := range r.URL.Query()["state"] {
 		for _, name := range strings.Split(value, ",") {
 			state := domain.DealState(name)

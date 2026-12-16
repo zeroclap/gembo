@@ -241,14 +241,14 @@ func TestCreateRefusesWhatABoundDoesNotAllow(t *testing.T) {
 			}
 			if tc.status == http.StatusCreated {
 				if got.stored == nil {
-					t.Fatal("nothing was stored")
+					t.Fatal("no position was created")
 				}
 				return
 			}
 			if got.stored != nil {
 				t.Errorf("a refused create stored %s", got.stored.ID)
 			}
-			if got.errors == nil || got.errors.Code != tc.code || !strings.Contains(got.errors.Message, "nothing was stored") {
+			if got.errors == nil || got.errors.Code != tc.code || !strings.Contains(got.errors.Message, "no position was created") {
 				t.Fatalf("error %+v, want %s", got.errors, tc.code)
 			}
 			if tc.field == "" {

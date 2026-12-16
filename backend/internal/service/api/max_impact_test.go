@@ -73,7 +73,7 @@ func refusedFor(t *testing.T, h *Handler, ps *mockPositionStore, rec *httptest.R
 	if resp.Error == nil || resp.Error.Code != code {
 		t.Fatalf("error %+v, want code %s", resp.Error, code)
 	}
-	for _, want := range append([]string{"nothing was stored"}, says...) {
+	for _, want := range append([]string{"no position was created"}, says...) {
 		if !strings.Contains(resp.Error.Message, want) {
 			t.Errorf("message %q does not mention %q", resp.Error.Message, want)
 		}

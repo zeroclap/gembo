@@ -272,11 +272,38 @@ the orders by client order ID, and `-orders` reads them and the fills. A deleted
 `pending` position leaves its deal as `cancelled`. Positions from before deals
 have a `legacy` deal with what their row held, and derived events.
 
-A deal is entered at once with `deals enter`, which is `positions open`; a
-refused one stores nothing. The states `proposed` and `armed` (waiting to be
-entered) and `expired` are of deals that have no position: they can be listed
-and, the first two, cancelled with `deals cancel`, but nothing makes one yet
-(issue #216).
+A deal is entered at once with `deals enter`, which is `positions open`. The
+states `proposed` and `armed` (waiting to be entered) and `expired` are of deals
+that have no position: they can be listed and, the first two, cancelled with
+`deals cancel`, but nothing makes one yet (issue #216).
+
+**A refused open is a deal too** (issue #215), so that "why didn't I enter" has
+an answer. It is `failed`, ended `refused`, with the offer as it was read at the
+time and a `not_sent` event that names the check:
+
+- The API refuses the create of `deals enter` (`POST /v1/deals`) for the size
+  (`order_size_rejected`, `market_data_unavailable`), the books (`depth_limit`,
+  `depth_unavailable`), a spread target or stop-loss (`spread_threshold_met`,
+  `spread_quotes_unusable`) or a bound on the offer (`edge_below_minimum`,
+  `offer_stale`, `offer_gone`, `offer_unavailable`). Such a deal has no
+  position. A request that is wrong in itself keeps nothing.
+- `position-manager` does not send the open of a position that was created: the
+  order guard (its kill switch, mode or caps), the max impact, a venue limit, or
+  the price range of a stepped open's first portion. The position is `failed`
+  and its deal `refused`.
+
+The API keeps the same refusal (trade, check, size and bounds) once a UTC day,
+and at most 50 refused deals a day; past that the refusal is only returned.
+`POST /v1/positions` keeps nothing it refuses. `deals list -state failed` and
+`deals show` show refused deals; `deals report` counts them in `DEALS` and in
+`ENDED BY refused`, names each with why, and puts them in no other figure.
+
+**What `gembo` holds back itself is not recorded.** `positions open` and `deals
+enter` send no create when the preflight refuses (the size, or the books with
+`-max-impact`), when the guard would refuse, or when the edge they read is below
+`-min-net-apr` or `-min-net-spread`. A refused deal is left by what only the API
+checks (`-max-offer-age`, a spread threshold), by what changed between those
+checks and the request, and by `position-manager`.
 
 Nothing in `list`, `show` or `report` is estimated: a figure that what is stored
 does not give is shown as `-`, with the reason. The stored P&L is read, not
@@ -774,8 +801,9 @@ refused: leave the flag out for no limit.
 - **At create**, the preflight says `can open  no` with `depth_limit` when a leg
   is over it or the 50 levels cannot fill it, and `depth_unavailable` when a book
   cannot be read or used. The API checks the same when it is asked to create the
-  position, and stores nothing when it refuses. The error names the leg, the
-  impact and the book's age.
+  position, and creates none when it refuses (it keeps a
+  [refused deal](#deals)). The error names the leg, the impact and the book's
+  age.
 - **Before each order**, `position-manager` reads both books again. An order over
   the limit, or one that cannot be checked, is not sent: the open stops with
   `stopped depth` and the reason as the position's error. A single open, or the

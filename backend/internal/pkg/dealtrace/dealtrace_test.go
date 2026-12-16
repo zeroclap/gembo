@@ -470,3 +470,92 @@ func TestTradeOfADeletedPosition(t *testing.T) {
 		t.Errorf("%s %s %s", symbol, long, short)
 	}
 }
+
+// refusedByTheAPI is a deal of a POST /v1/deals that was refused: no position.
+func refusedByTheAPI() domain.DealRecord {
+	rec := fundingDeal()
+	at := opened
+	rec.Deal.State, rec.Deal.EndReason, rec.Deal.PositionID, rec.Deal.EndedAt = domain.DealStateFailed, domain.DealEndRefused, "", &at
+	rec.Position, rec.PnL, rec.Orders = nil, nil, nil
+	rec.Events = []domain.DealEvent{event(domain.EventNotSent, 0, domain.ActorOperator,
+		domain.NotSentEvent{What: "open", Rule: domain.RuleOffer, Code: domain.CodeEdgeBelowMinimum, Detail: "below the minimum"})}
+	return rec
+}
+
+// refusedByPositionManager is a position that failed with nothing sent, and the
+// complete zero P&L that is stored of it.
+func refusedByPositionManager() domain.DealRecord {
+	rec := fundingDeal()
+	rec.Deal.State, rec.Deal.EndReason = domain.DealStateFailed, domain.DealEndRefused
+	rec.Position.Status, rec.Position.OpenedAt, rec.Position.ClosedAt = domain.PositionStatusFailed, nil, nil
+	rec.Position.ErrorMessage = "open not sent: kill switch"
+	rec.PnL = &domain.PositionPnL{PositionID: "p1", Status: domain.PositionStatusFailed, Currency: "USDT", Complete: true}
+	rec.Orders = nil
+	rec.Events = []domain.DealEvent{
+		event(domain.EventNotSent, 0, domain.ActorPositionManager,
+			domain.NotSentEvent{What: "open", Rule: domain.RuleOrderGuard, Detail: "kill switch"}),
+		event(domain.EventFailed, 0, domain.ActorPositionManager, domain.ErrorEvent{Error: "open not sent: kill switch"}),
+	}
+	return rec
+}
+
+// A refused deal has no result, whatever P&L is stored, and says what stopped it.
+func TestARefusedDealHasNoResult(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rec    domain.DealRecord
+		detail string
+	}{
+		"by the API":                          {refusedByTheAPI(), "below the minimum"},
+		"by position-manager":                 {refusedByPositionManager(), "kill switch"},
+		"by position-manager, with no events": {withoutEvents(refusedByPositionManager()), "open not sent: kill switch"},
+		"by the API, with no events":          {withoutEvents(refusedByTheAPI()), "the open was refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := dealtrace.Assemble(tc.rec)
+
+			r := got.Result
+			if r.Net.Valid || r.Complete || r.ExpectedNet.Valid || r.EdgeCaptured.Valid || r.Currency != "" || r.ClosedAt != nil {
+				t.Errorf("result %+v", r)
+			}
+			if r.NoEdge == nil || r.NoEdge.Reason != domain.NoEdgeRefused || r.NoEdge.Detail != tc.detail {
+				t.Errorf("no edge %+v, want %q", r.NoEdge, tc.detail)
+			}
+			if got.Funding != nil {
+				t.Errorf("funding %+v", got.Funding)
+			}
+			if got.Entry.Long != nil || got.Held.HoldSecs != nil {
+				t.Errorf("entry %+v, held %+v", got.Entry, got.Held)
+			}
+			// The offer read at the time is shown.
+			if got.Offer.Version != "v1:aaaa" || !got.Offer.NetAPRPct.Valid {
+				t.Errorf("offer %+v", got.Offer)
+			}
+			if tc.rec.Position == nil && !hasGap(got, domain.PhaseEntry, "the open was refused, so it never had a position") {
+				t.Errorf("gaps %+v", got.Gaps)
+			}
+			if hasGap(got, domain.PhaseEntry, "deleted") {
+				t.Errorf("gaps %+v", got.Gaps)
+			}
+		})
+	}
+}
+
+func withoutEvents(rec domain.DealRecord) domain.DealRecord {
+	rec.Events = nil
+	return rec
+}
+
+// A failed deal that was not refused is as it was: a failure after an order was
+// sent has a result.
+func TestAFailedDealThatWasNotRefusedKeepsItsNet(t *testing.T) {
+	rec := refusedByPositionManager()
+	rec.Deal.EndReason = ""
+	rec.PnL.Net = dec("-0.3")
+
+	got := dealtrace.Assemble(rec)
+
+	if !got.Result.Net.Valid || !got.Result.Complete || got.Result.NoEdge == nil ||
+		got.Result.NoEdge.Reason != domain.NoEdgeNeverOpened || got.Funding == nil {
+		t.Errorf("result %+v, funding %+v", got.Result, got.Funding)
+	}
+}

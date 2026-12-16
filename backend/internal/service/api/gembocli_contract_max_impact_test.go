@@ -66,7 +66,7 @@ func TestGemboCLIShowsWhyTheCreateRouteRefusesForDepth(t *testing.T) {
 	}))
 
 	cli(append(openHalfBTC, "-max-impact", "0.05")...).want(t, 1, "can open  yes", "depth_limit (HTTP 400)",
-		"nothing was stored", "okx short leg", "the impact going in")
+		"no position was created", "okx short leg", "the impact going in")
 	if n := storedPositions(ps); n != 0 {
 		t.Fatalf("%d positions stored", n)
 	}

@@ -19,8 +19,9 @@ import (
 // offer_drift). The offer is never empty: it has to say whether there was no
 // opportunity or whether none could be read.
 
-// The codes POST /v1/positions refuses an open with for its offer. Only a bound
-// that the request names refuses, and a refused open stores nothing.
+// The codes an open is refused with for its offer. Only a bound that the request
+// names refuses, and a refused open makes no position; POST /v1/deals keeps it
+// as a refused deal (issue #215).
 const (
 	CodeOfferGone        = "offer_gone"         // no opportunity for the pair, in this direction
 	CodeOfferUnavailable = "offer_unavailable"  // it could not be read
