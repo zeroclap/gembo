@@ -1,6 +1,7 @@
 // Package pnl computes what a position earned from what is stored about it: the
 // venue's fills and funding payments, beside the opportunity snapshot taken at
-// open (issue #69). It reads nothing itself, so the same stored data always
+// open (issue #69): the typed offer of issue #209, or the untyped one of before
+// it, which a report says. It reads nothing itself, so the same stored data always
 // gives the same answer.
 //
 // Per leg, price P&L is realized against the average price of what the leg holds

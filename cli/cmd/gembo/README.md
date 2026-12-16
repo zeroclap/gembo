@@ -203,7 +203,7 @@ update` and `remove`, and `positions increase`, `reduce`, `add-margin` and
 | `opportunities simulate funding -symbol S -long A -short B -size N [flags]` | What a funding position of that size would make over a hold (`POST /v1/arbitrage/funding/simulate`). Sends no order and creates nothing ([What a trade would make](#what-a-trade-would-make)). |
 | `opportunities simulate spread -symbol S -buy A -sell B -size USD -target-spread PCT` | What a spread trade would make if its spread narrowed to the target (`POST /v1/arbitrage/spread/simulate`). Sends no order and creates nothing. |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
-| `positions open` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, `position-manager` is not listening, or the edge is below `-min-net-apr` or `-min-net-spread` ([Open](#open)). |
+| `positions open [REF]` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and the order guard's mode and kill switch, asks, then creates the position (`POST /v1/positions`). Creates nothing when the guard would refuse it, `position-manager` is not listening, the edge is below `-min-net-apr` or `-min-net-spread`, or its quotes are older than `-max-offer-age` ([Open](#open)). |
 | `positions list [-watch]` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
 | `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`. |
 | `positions close ID` | Asks `position-manager` to close a position. |
@@ -514,6 +514,12 @@ The opportunities the arbitrage worker has computed (issue #132), as the API
 ranks them. The API takes no query for any filter or order, so they are applied
 here and apply to `-json` too.
 
+- **Every row has a `REF`** (issue #209), 6 characters that name it in the next
+  command: `positions open REF` needs no symbol or venues. It is a hash of the
+  strategy, the symbol and the two legs, so it is the same on every machine and
+  for as long as that trade is listed; a pair that turns the other way round is
+  another row with another `REF`. `-json` carries what it comes from, `key`, and
+  `version`, a hash of the row's terms that changes with them.
 - **A row is what you compare with the venues' screens.** For funding: both
   legs' bid, ask, mark price, funding rate, interval, next funding time and taker
   fee; the APR, the net APR after fees, the net rate for 8 hours, the open
@@ -629,8 +635,15 @@ store nothing: no order is sent and nothing is created, so nothing is asked.
 ```
 gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002
 gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002 -min-net-apr 15
+gembo positions open EHS69J -size 0.002 -min-net-apr 15 -max-offer-age 5s
 ```
 
+- **The trade is named** by `-symbol`, `-long` and `-short`, or by the `REF` that
+  `opportunities` shows, not both. A `REF` is looked up among the funding
+  opportunities, or among the spread ones when `-target-spread` or
+  `-stop-loss-spread` is given, and the command says so when it is one of the
+  other list. One that names two trades (`ambiguous REF`) opens nothing: name
+  the trade in full.
 - `-size` is in base units (`-size-type quantity`, the default) or in money
   (`-size-type price`, floored to whole steps by the server).
 - `-long-credential` and `-short-credential` name the accounts by ID. Without
@@ -664,11 +677,19 @@ gembo positions open -symbol BTC/USDT:USDT -long bybit -short okx -size 0.002 -m
   command exits 1. `-yes` does not skip the check, and when you answer the
   question yourself the edge is read again after your answer. The flag of the
   other strategy is a usage error.
-- **That check is this command's, not the API's.** The API takes its own snapshot
-  of the opportunity when it receives the request and holds it against nothing,
-  so the edge can change between the last read and `POST /v1/positions`, and
-  again before `position-manager`'s orders fill. The API has no minimum of its
-  own.
+- **The API holds them too** (issue #209). The request carries the minimum, and
+  the API reads the opportunity itself when it receives it and creates nothing
+  when that read does not meet it: `edge_below_minimum`, `offer_gone` when the
+  opportunity is no longer there, `offer_unavailable` when it could not be read.
+  `-max-offer-age 5s` asks the same of the age of the older quote behind the
+  API's read (`offer_stale`). With none of the three flags the API refuses
+  nothing for the opportunity. The edge can still change before
+  `position-manager`'s orders fill.
+- **What was accepted is kept on the position** (`snapshot` in `-json positions
+  show`): the opportunity as the API read it, with its `version`, or why there
+  was none. The command sends what it showed you, and when that was another
+  version by the time the API read it, both are kept, with how far apart they
+  are (`offer_shown`, `offer_drift`).
 - It says when nothing will be sent. When the open would be refused outright
   (`position-manager` is not listening, the kill switch is on, the mode is
   `off`, or a cap is not set) it creates nothing and exits 1. In `dry_run`, and when the guard cannot be
@@ -965,5 +986,5 @@ result per position, with `closing_for_seconds` for one that was already
 | | |
 |---|---|
 | 0 | Done, or a `-watch` was interrupted. |
-| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions open` found the edge below `-min-net-apr` or `-min-net-spread`, or none to hold against it; or `opportunities simulate` found no opportunity for the pair, or printed a result whose costs the books could not give; or the API does not have what `markets`, `tickers` or `funding-rates` was asked for, or refused a read of a `-watch`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` without `-watch` printed a reading older than `-stale-after`; or `health` got no answer; or `positions increase`, `reduce` or `add-margin` found the order guard will refuse, or with `-wait` did not see the change made. |
+| 1 | It failed, was not confirmed, or could not write its output; or `auth status` found no session the API accepts; or no `-api` was given and there is no current API; or `positions preflight` cannot open; or the order guard would refuse `positions open`; or `positions open` found the edge below `-min-net-apr` or `-min-net-spread`, or none to hold against it, or the API refused the open for its offer; or `opportunities simulate` found no opportunity for the pair, or printed a result whose costs the books could not give; or the API does not have what `markets`, `tickers` or `funding-rates` was asked for, or refused a read of a `-watch`; or `positions close` or `flatten` found the guard's mode sends nothing; or `flatten` left a position it could not close, or found one `closing` for longer than `-stale-after`; or `positions wait` or `flatten -wait` did not see the status it waited for; or `pnl show` or `pnl summary` printed a P&L that misses something; or `pnl reconcile` or `pnl equity` printed a comparison that differs from a venue's ledger or could not be judged; or `balances` without `-watch` printed a reading older than `-stale-after`; or `health` got no answer; or `positions increase`, `reduce` or `add-margin` found the order guard will refuse, or with `-wait` did not see the change made. |
 | 2 | The command line is wrong. Nothing was sent. |

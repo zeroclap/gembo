@@ -2,6 +2,7 @@ package pnl
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -13,19 +14,54 @@ import (
 // and the venue's taker fee in percent.
 type quote struct{ price, takerPct decimal.Decimal }
 
+// untypedNote is the note of a comparison with a snapshot from before offers
+// were typed (issue #209).
+const untypedNote = "compared with an untyped snapshot, from before offers were typed"
+
+// snapshotOpportunity reads the opportunity stored at open. A snapshot is the
+// typed offer of issue #209 (domain.OfferRecord), or the opportunity itself, as
+// positions made before it hold it, which untyped reports. note says why there
+// is none to read.
+func snapshotOpportunity(snapshot json.RawMessage) (a domain.Arbitrage, untyped bool, note string) {
+	var o domain.Offer
+	if len(snapshot) == 0 || json.Unmarshal(snapshot, &o) != nil {
+		return a, false, noSnapshotNote(snapshot)
+	}
+	switch o.Schema {
+	case domain.OfferSchemaV1:
+		if o.Arbitrage != nil {
+			a = *o.Arbitrage
+		}
+	case domain.OfferSchemaLegacy:
+		blob := snapshot
+		if len(o.Legacy) > 0 {
+			blob = o.Legacy
+		}
+		untyped = true
+		if json.Unmarshal(blob, &a) != nil {
+			return domain.Arbitrage{}, false, noSnapshotNote(snapshot)
+		}
+	default:
+		return a, false, fmt.Sprintf("the snapshot is of offer schema %d, which this version does not read", o.Schema)
+	}
+	if a.Funding == nil && a.Spread == nil {
+		return a, false, noSnapshotNote(snapshot)
+	}
+	return a, untyped, ""
+}
+
 // snapshotQuotes reads the opportunity stored at open, as long as it is of the
-// position's own direction. A snapshot is an opportunity, `{"absent": "<why>"}`
-// (issue #207) or, on a position created before that, `{}`; the last two hold
-// nothing to compare with.
-func snapshotQuotes(p *domain.Position) (long, short quote, spreadPct decimal.Decimal, funding *domain.FundingArbitrage, note string) {
-	var a domain.Arbitrage
-	if len(p.Snapshot) == 0 || json.Unmarshal(p.Snapshot, &a) != nil || (a.Funding == nil && a.Spread == nil) {
-		return long, short, spreadPct, nil, noSnapshotNote(p.Snapshot)
+// position's own direction. note says why there is nothing to compare with;
+// untyped is that of snapshotOpportunity.
+func snapshotQuotes(p *domain.Position) (long, short quote, spreadPct decimal.Decimal, funding *domain.FundingArbitrage, untyped bool, note string) {
+	a, untyped, note := snapshotOpportunity(p.Snapshot)
+	if note != "" {
+		return long, short, spreadPct, nil, false, note
 	}
 	const reversed = "the snapshot is of the opposite direction"
 	if f := a.Funding; f != nil {
 		if f.Long.ExchangeID != p.LongExchangeID || f.Short.ExchangeID != p.ShortExchangeID {
-			return long, short, spreadPct, nil, reversed
+			return long, short, spreadPct, nil, false, reversed
 		}
 		long = quote{price: f.Long.Ask, takerPct: f.Long.TakerFeePct}
 		short = quote{price: f.Short.Bid, takerPct: f.Short.TakerFeePct}
@@ -33,16 +69,16 @@ func snapshotQuotes(p *domain.Position) (long, short quote, spreadPct decimal.De
 	} else {
 		s := a.Spread
 		if s.BuyExchangeID != p.LongExchangeID || s.SellExchangeID != p.ShortExchangeID {
-			return long, short, spreadPct, nil, reversed
+			return long, short, spreadPct, nil, false, reversed
 		}
 		long = quote{price: s.BuyAsk, takerPct: s.Fees.BuyTakerFeePct}
 		short = quote{price: s.SellBid, takerPct: s.Fees.SellTakerFeePct}
 		spreadPct = s.SpreadPct
 	}
 	if !long.price.IsPositive() || !short.price.IsPositive() {
-		return long, short, spreadPct, nil, "the snapshot holds no quote"
+		return long, short, spreadPct, nil, false, "the snapshot holds no quote"
 	}
-	return long, short, spreadPct, funding, ""
+	return long, short, spreadPct, funding, untyped, ""
 }
 
 // noSnapshotNote says why a snapshot holds no opportunity, as far as it knows.
@@ -98,7 +134,7 @@ func openings(in Input, fills []domain.Fill) map[string]opening {
 // expected sets the snapshot beside what was filled.
 func expected(in Input, fills []domain.Fill, legs map[string]*legState) (*domain.ExpectedPnL, string) {
 	p := in.Position
-	long, short, spreadPct, funding, note := snapshotQuotes(p)
+	long, short, spreadPct, funding, untyped, note := snapshotQuotes(p)
 	if note != "" {
 		return nil, note
 	}
@@ -141,6 +177,9 @@ func expected(in Input, fills []domain.Fill, legs map[string]*legState) (*domain
 			out.FundingSettlements = longN + shortN
 		}
 		out.FundingRecorded = len(in.Funding)
+	}
+	if untyped {
+		return out, untypedNote
 	}
 	return out, ""
 }

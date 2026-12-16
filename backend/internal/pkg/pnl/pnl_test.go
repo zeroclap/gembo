@@ -317,6 +317,16 @@ func snapshot(t *testing.T, a domain.Arbitrage) json.RawMessage {
 	return b
 }
 
+// typed is the snapshot of a position made since offers were typed (issue #209).
+func typed(t *testing.T, o domain.Offer) json.RawMessage {
+	t.Helper()
+	b, err := json.Marshal(domain.OfferRecord{Offer: o})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func fundingSnapshot(t *testing.T) json.RawMessage {
 	return snapshot(t, domain.Arbitrage{
 		Type: domain.ArbitrageTypeFunding,
@@ -352,6 +362,10 @@ func TestExpectedAgainstFilled(t *testing.T) {
 	if e == nil {
 		t.Fatalf("no expected P&L: %s", got.ExpectedNote)
 	}
+	// The snapshot here is from before offers were typed, and is said to be.
+	if got.ExpectedNote != untypedNote {
+		t.Errorf("note = %q, want %q", got.ExpectedNote, untypedNote)
+	}
 	equal(t, "snapshot spread", e.EntrySpreadPct, "0.399")
 	equal(t, "filled spread", e.FilledEntrySpreadPct.Round(4), "0.3593") // 180 / 50100
 	equal(t, "long filled", e.Long.FilledPrice, "50010")
@@ -385,13 +399,23 @@ func TestExpectedFromASpreadSnapshotAndWhenThereIsNone(t *testing.T) {
 		SpreadPct: dec("0.995"),
 		Fees:      domain.SpreadArbitrageFees{BuyTakerFeePct: dec("0.1"), SellTakerFeePct: dec("0.2")},
 	}}
-	l.position.Snapshot = snapshot(t, spread)
-	got := l.compute()
-	if got.Expected == nil || got.Expected.Funding != nil {
-		t.Fatalf("expected = %+v note %q", got.Expected, got.ExpectedNote)
+	wrapped := snapshot(t, spread)
+	for name, tc := range map[string]struct {
+		snapshot json.RawMessage
+		note     string
+	}{
+		"untyped":          {snapshot(t, spread), untypedNote},
+		"a typed offer":    {typed(t, domain.Offer{Schema: domain.OfferSchemaV1, Arbitrage: &spread}), ""},
+		"untyped, wrapped": {typed(t, domain.Offer{Schema: domain.OfferSchemaLegacy, Legacy: wrapped}), untypedNote},
+	} {
+		l.position.Snapshot = tc.snapshot
+		got := l.compute()
+		if got.Expected == nil || got.Expected.Funding != nil || got.ExpectedNote != tc.note {
+			t.Fatalf("%s: expected = %+v note %q, want note %q", name, got.Expected, got.ExpectedNote, tc.note)
+		}
+		equal(t, "long slippage", got.Expected.Long.SlippagePct, "0")
+		equal(t, "expected fees", got.Expected.Fees, "0.302")
 	}
-	equal(t, "long slippage", got.Expected.Long.SlippagePct, "0")
-	equal(t, "expected fees", got.Expected.Fees, "0.302")
 
 	for note, snap := range map[string]json.RawMessage{
 		"no opportunity snapshot was taken at open": nil,
@@ -401,6 +425,7 @@ func TestExpectedFromASpreadSnapshotAndWhenThereIsNone(t *testing.T) {
 		"the snapshot holds no quote": snapshot(t, domain.Arbitrage{Spread: &domain.SpreadArbitrage{
 			BuyExchangeID: "bybit", SellExchangeID: "okx",
 		}}),
+		"the snapshot is of offer schema 2, which this version does not read": typed(t, domain.Offer{Schema: 2, Arbitrage: &spread}),
 	} {
 		l.position.Snapshot = snap
 		if got := l.compute(); got.Expected != nil || got.ExpectedNote != note {
@@ -416,10 +441,13 @@ func TestExpectedSaysWhyThereIsNoSnapshot(t *testing.T) {
 		snapshot json.RawMessage
 		note     string
 	}{
-		"nothing stored":     {nil, "no opportunity snapshot was taken at open"},
-		"an empty object":    {json.RawMessage(`{}`), "no opportunity snapshot was taken at open"},
-		"gone":               {domain.AbsentOffer(domain.OfferGone), "no opportunity was listed for the pair when the position was created"},
-		"the lookup failed":  {domain.AbsentOffer(domain.OfferLookupFailed), "the opportunity could not be read when the position was created"},
+		"nothing stored":  {nil, "no opportunity snapshot was taken at open"},
+		"an empty object": {json.RawMessage(`{}`), "no opportunity snapshot was taken at open"},
+		"gone": {typed(t, domain.Offer{Schema: domain.OfferSchemaV1, Absent: domain.OfferGone}),
+			"no opportunity was listed for the pair when the position was created"},
+		"the lookup failed": {typed(t, domain.Offer{Schema: domain.OfferSchemaV1, Absent: domain.OfferLookupFailed}),
+			"the opportunity could not be read when the position was created"},
+		"gone, from before":  {json.RawMessage(`{"absent":"gone"}`), "no opportunity was listed for the pair when the position was created"},
 		"a reason not known": {json.RawMessage(`{"absent":"later_reason"}`), "no opportunity snapshot was taken at open"},
 		"not an object":      {json.RawMessage(`"gone"`), "no opportunity snapshot was taken at open"},
 	} {

@@ -17,7 +17,7 @@ import (
 
 const positionsUsage = `Usage:
   gembo positions preflight [flags]   check an open against both venues' limits; sends nothing
-  gembo positions open [flags]        preflight, ask, then create a position for position-manager to open
+  gembo positions open [REF] [flags]  preflight, ask, then create a position for position-manager to open
   gembo positions list [flags]        list positions
   gembo positions show ID             one position and its orders
   gembo positions funding ID          each funding payment of a position, with the sums
@@ -63,6 +63,7 @@ func (a *app) positions(ctx context.Context, args []string) error {
 // openFlags are the flags that describe an open. preflight reads the first
 // part; open adds the credentials and the exit and price limits.
 type openFlags struct {
+	ref                       string // names the trade in place of symbol, long and short
 	symbol, long, short       string
 	sizeType, size, portion   string
 	leverage                  int
@@ -74,8 +75,10 @@ type openFlags struct {
 	target, stopLoss    string
 	maxHold             time.Duration
 
-	// The least edge to open at, nil when not given.
+	// The least edge to open at, and the oldest quotes to open on, nil when not
+	// given.
 	minNetAPR, minNetSpread *decimal.Decimal
+	maxOfferAge             *time.Duration
 
 	yes bool
 }
@@ -104,7 +107,8 @@ func (o *openFlags) register(fs *flag.FlagSet, forOpen bool) {
 	fs.DurationVar(&o.maxHold, "max-hold", 0, "a spread position: close after this long, like 4h; 0 has no limit")
 	fs.Func("min-net-apr", "a funding position: create nothing unless the net APR after fees is still at least this, in percent", decimalFlag(&o.minNetAPR))
 	fs.Func("min-net-spread", "a spread position: create nothing unless the net spread is still at least this, in percent", decimalFlag(&o.minNetSpread))
-	fs.BoolVar(&o.yes, "yes", false, "do not ask for confirmation; -min-net-apr and -min-net-spread still apply")
+	fs.Func("max-offer-age", "create nothing unless the older quote behind the API's read of the opportunity is at most this old, like 5s", ageFlag(&o.maxOfferAge))
+	fs.BoolVar(&o.yes, "yes", false, "do not ask for confirmation; -min-net-apr, -min-net-spread and -max-offer-age still apply")
 }
 
 // check refuses what cannot be a request, before anything is asked of the API.
@@ -113,12 +117,15 @@ func (o *openFlags) check(forOpen bool) error {
 	o.long = strings.ToLower(strings.TrimSpace(o.long))
 	o.short = strings.ToLower(strings.TrimSpace(o.short))
 	o.symbol = strings.TrimSpace(o.symbol)
+	byLegs := o.ref == "" // the trade is named by -symbol, -long and -short
 	switch {
-	case o.symbol == "":
+	case !byLegs && (o.symbol != "" || o.long != "" || o.short != ""):
+		return usagef("give a REF, or -symbol, -long and -short: not both")
+	case byLegs && o.symbol == "":
 		return usagef("-symbol is required")
-	case o.long == "" || o.short == "":
+	case byLegs && (o.long == "" || o.short == ""):
 		return usagef("-long and -short are required")
-	case o.long == o.short:
+	case byLegs && o.long == o.short:
 		return usagef("-long and -short must be different exchanges")
 	case o.size == "":
 		return usagef("-size is required")
@@ -211,10 +218,26 @@ type createRequest struct {
 	TargetSpreadPct   string `json:"target_spread_pct,omitempty"`
 	StopLossSpreadPct string `json:"stop_loss_spread_pct,omitempty"`
 	MaxHoldDuration   int64  `json:"max_hold_duration,omitempty"`
+
+	// The offer that was shown, and what the API holds its own read of it
+	// against.
+	Offer         *createOffer `json:"offer,omitempty"`
+	MinNetAPR     string       `json:"min_net_apr,omitempty"`
+	MinNetSpread  string       `json:"min_net_spread,omitempty"`
+	MaxOfferAgeMs int64        `json:"max_offer_age_ms,omitempty"`
 }
 
-func (o *openFlags) createRequest(longCred, shortCred string) createRequest {
-	return createRequest{
+// createOffer is the opportunity as it was shown, sent back with the open.
+type createOffer struct {
+	Key     string          `json:"key"`
+	Version string          `json:"version"`
+	Shown   json.RawMessage `json:"shown"`
+}
+
+// createRequest is the create that open sends; shown is the edge the operator
+// was asked about.
+func (o *openFlags) createRequest(longCred, shortCred string, shown edge) createRequest {
+	req := createRequest{
 		Symbol: o.symbol, LongExchangeID: o.long, LongCredentialID: longCred,
 		ShortExchangeID: o.short, ShortCredentialID: shortCred,
 		SizeType: o.sizeType, RequestedSize: o.size, PortionSize: o.portion,
@@ -222,7 +245,18 @@ func (o *openFlags) createRequest(longCred, shortCred string) createRequest {
 		Leverage: o.leverage, MarginCapital: o.marginCapital,
 		TargetSpreadPct: o.target, StopLossSpreadPct: o.stopLoss,
 		MaxHoldDuration: int64(o.maxHold / time.Second),
+		Offer:           shown.offer(),
 	}
+	if o.minNetAPR != nil {
+		req.MinNetAPR = o.minNetAPR.String()
+	}
+	if o.minNetSpread != nil {
+		req.MinNetSpread = o.minNetSpread.String()
+	}
+	if o.maxOfferAge != nil {
+		req.MaxOfferAgeMs = o.maxOfferAge.Milliseconds()
+	}
+	return req
 }
 
 type preflightLeg struct {
@@ -456,28 +490,53 @@ question: for a funding position the net rate, APR, net APR after fees, open
 spread and next payment; for a spread position the spread, the round-trip fees
 and the net spread.
 
+The trade is named by -symbol, -long and -short, or by the REF that
+opportunities shows beside it. A REF is looked up among the funding
+opportunities, or the spread ones when -target-spread or -stop-loss-spread is
+given.
+
 -min-net-apr, or -min-net-spread for a spread position, creates nothing and exits
 1 when the edge is lower than that, or there is no opportunity for the pair. It
-is read again after you answer, just before the position is created. The check
-is this command's and not the API's: the edge can still change on the way there.
+is read again after you answer, just before the position is created, and the API
+is sent the minimum too: it reads the opportunity itself when it receives the
+request and creates nothing when the edge is lower by then, or gone.
+-max-offer-age does the same for the age of the older quote behind the API's
+read. The API keeps what it read on the position, and what you were shown when
+that had changed. The edge can still move before position-manager's orders fill.
 `
 
 func (a *app) open(ctx context.Context, args []string) error {
 	var o openFlags
-	fs := a.flags("positions open", "gembo positions open [flags]", openDescription)
+	fs := a.flags("positions open", "gembo positions open [REF] [flags]", openDescription)
 	o.register(fs, true)
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
 	}
+	// The REF may stand before the flags, after them or among them.
 	if len(rest) > 0 {
-		return usagef("positions open takes flags only, not %q", rest[0])
+		ref, ok := parseRef(rest[0])
+		if !ok {
+			return usagef("positions open takes a REF of %d characters, as opportunities shows it, and flags: not %q", refLen, rest[0])
+		}
+		o.ref = ref
+		if rest, err = a.parse(fs, rest[1:]); err != nil {
+			return err
+		}
+		if len(rest) > 0 {
+			return usagef("positions open takes one REF and flags, not also %q", rest[0])
+		}
 	}
 	if err := o.check(true); err != nil {
 		return err
 	}
 	if err := a.needYesForJSON(o.yes); err != nil {
 		return err
+	}
+	if o.ref != "" {
+		if err := a.resolveRef(ctx, &o); err != nil {
+			return err
+		}
 	}
 
 	raw, err := a.call(ctx, http.MethodGet, "/v1/account/credentials", nil, nil)
@@ -554,9 +613,9 @@ func (a *app) open(ctx context.Context, args []string) error {
 		}
 	}
 
-	posRaw, err := a.call(ctx, http.MethodPost, "/v1/positions", nil, o.createRequest(longCred.ID, shortCred.ID))
+	posRaw, err := a.call(ctx, http.MethodPost, "/v1/positions", nil, o.createRequest(longCred.ID, shortCred.ID, opp))
 	if err != nil {
-		return err
+		return nothingCreated(err)
 	}
 	if a.asJSON {
 		return result(posRaw)

@@ -14,6 +14,14 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
+// identified is an opportunity as the worker writes it, with its key and version.
+func identified(a domain.Arbitrage) domain.Arbitrage {
+	if err := a.Identify(); err != nil {
+		panic(err)
+	}
+	return a
+}
+
 // contractFundingOpp is a funding opportunity with the quotes made quoteAge ago.
 func contractFundingOpp(symbol, longEx, shortEx, apr, netAPR, openSpread string, quoteAge time.Duration) domain.Arbitrage {
 	now := time.Now().UTC()
@@ -24,7 +32,7 @@ func contractFundingOpp(symbol, longEx, shortEx, apr, netAPR, openSpread string,
 			Bid: dec(bid), Ask: dec(ask), MarkPrice: dec(ask), TakerFeePct: dec("0.055"), Quote: quote, FundingFetchedAt: now.Add(-20 * time.Second),
 		}
 	}
-	return domain.Arbitrage{
+	return identified(domain.Arbitrage{
 		Type: domain.ArbitrageTypeFunding, Symbol: symbol, ExchangeA: longEx, ExchangeB: shortEx, UpdatedAt: now,
 		Funding: &domain.FundingArbitrage{
 			Long: leg(longEx, "0.00005", "61000.1", "61000.5"), Short: leg(shortEx, "0.00015", "61020", "61020.4"),
@@ -32,20 +40,20 @@ func contractFundingOpp(symbol, longEx, shortEx, apr, netAPR, openSpread string,
 			Fees:        domain.ArbitrageFees{OpenFeesPct: dec("0.105"), CloseFeesPct: dec("0.105"), RoundTripFeesPct: dec("0.21"), NetAPRAfterFees: dec(netAPR)},
 			NextPayment: domain.NextPaymentInfo{ExchangeID: "both", Side: domain.PositionSideLong, Rate: dec("0.0001"), PaymentPct: dec("0.0001"), At: now.Add(3 * time.Hour), TimeUntilSecs: 10800},
 		},
-	}
+	})
 }
 
 func contractSpreadOpp(symbol, buyEx, sellEx, spread, net string, quoteAge time.Duration) domain.Arbitrage {
 	now := time.Now().UTC()
 	quote := domain.QuoteTimes{SourceTime: now.Add(-quoteAge), ReceivedAt: now.Add(-quoteAge)}
-	return domain.Arbitrage{
+	return identified(domain.Arbitrage{
 		Type: domain.ArbitrageTypeSpread, Symbol: symbol, ExchangeA: buyEx, ExchangeB: sellEx, UpdatedAt: now,
 		Spread: &domain.SpreadArbitrage{
 			BuyExchangeID: buyEx, SellExchangeID: sellEx, BuyAsk: dec("61000.5"), SellBid: dec("61190"), BuyQuote: quote, SellQuote: quote,
 			SpreadPct: dec(spread), NetSpreadPct: dec(net),
 			Fees: domain.SpreadArbitrageFees{BuyTakerFeePct: dec("0.055"), SellTakerFeePct: dec("0.05"), OpenFeesPct: dec("0.105"), CloseFeesPct: dec("0.105"), RoundTripFeesPct: dec("0.21")},
 		},
-	}
+	})
 }
 
 func TestGemboCLIOpportunitiesAgainstTheRealRoutes(t *testing.T) {

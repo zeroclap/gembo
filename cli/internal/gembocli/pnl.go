@@ -154,6 +154,9 @@ func (r positionPnL) renderExpected(out *bytes.Buffer) {
 		return
 	}
 	fmt.Fprintln(out, "Expected at open, against what was filled:")
+	if r.ExpectedNote != "" {
+		fmt.Fprintf(out, "  note            %s\n", clean(r.ExpectedNote))
+	}
 	fmt.Fprintf(out, "  entry spread    expected %s%%, filled %s%%\n", e.EntrySpreadPct, e.FilledEntrySpreadPct)
 	for _, leg := range []struct {
 		name string

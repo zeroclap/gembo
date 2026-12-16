@@ -94,10 +94,15 @@ func TestOpenGoesOnWhenTheEdgeIsAtLeastTheMinimum(t *testing.T) {
 		if len(createCalls(f)) != 1 {
 			t.Errorf("gembo %v: create calls = %d, want 1", args, len(createCalls(f)))
 		}
-		// The minimum is the CLI's, and no part of what the API is sent.
+		// The API is sent the minimum too, to hold against its own read.
 		body := decodeBody(t, createCalls(f)[0])
-		if body["min_net_apr"] != nil || body["min_net_spread"] != nil {
-			t.Errorf("create request = %v", body)
+		sent := body["min_net_apr"]
+		if body["min_net_spread"] != nil {
+			sent = body["min_net_spread"]
+		}
+		flag := len(args) - 1
+		if sent != args[flag] {
+			t.Errorf("gembo %v: create request = %v, want the minimum %s", args, body, args[flag])
 		}
 	}
 }

@@ -165,6 +165,12 @@ An open may carry `max_impact_pct` (`slippage_pct` is the older name of the same
 - A new path that opens a position calls the check, and gets `depthChecked: true` in `orderPaths` (`order_guard_test.go`), which runs every path with a thin book.
 - Each open order keeps the quoted price and the predicted average fill of the book read before it; `internal/pkg/pnl` sets them beside the fills.
 
+### Offer identity
+
+An opportunity has a key (`domain.OpportunityKey`: strategy, symbol, direction) and a version, a hash of its terms (`Arbitrage.ContentVersion`; issue #209). The calculators set both with `Identify` before an opportunity is written; whoever else writes one does the same. `TestContentVersionIsPinned` pins the hash of a fixed opportunity: a change to `domain.Arbitrage` or what it holds that alters it bumps the `v1:` scheme, and a field that changes on a recompute without the terms changing is left out of the hash.
+
+`POST /v1/positions` reads the offer itself with one keyed read and stores a typed `domain.OfferRecord` in `positions.snapshot`. `min_net_apr`, `min_net_spread` and `max_offer_age_ms` are held against that read, never against what the client echoes, and only they refuse: without them a missing or unreadable offer is stored as absent and the create goes on (`internal/service/api/offer.go`). The client's `shown` is kept, labelled, only when its version differs. `gembo` names a row by a `REF`, which it resolves itself; the API only ever receives the key.
+
 ### Order guard
 
 Every order and margin call passes `internal/pkg/orderguard` before anything is sent (issue #66); its package doc says what each rule does and what the caps measure.

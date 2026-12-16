@@ -152,9 +152,10 @@ type Position struct {
 	ShortCloseFees decimal.Decimal `json:"short_close_fees"`
 
 	// Snapshot of the opportunity at position open time, of the position's own
-	// strategy and direction: an Arbitrage as the API read it when it created the
-	// position, or {"absent": "gone" | "lookup_failed"} when there was none to keep
-	// (OfferAbsence, issue #207). Positions made before that may hold {}.
+	// strategy and direction: an OfferRecord, holding the Arbitrage as the API
+	// read it when it created the position, or why there was none (issue #209).
+	// Positions made before that hold the Arbitrage itself, {"absent": "..."}
+	// (issue #207) or {}.
 	Snapshot json.RawMessage `json:"snapshot"`
 
 	// Live state updated by the position reactor via collector events.

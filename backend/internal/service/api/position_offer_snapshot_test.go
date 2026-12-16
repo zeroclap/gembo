@@ -1,7 +1,8 @@
 package api
 
-// What a new position keeps of the opportunity it was opened on (issue #207): the
-// one of its own strategy and direction, read once by its key, and never `{}`.
+// What a new position keeps of the opportunity it was opened on (issues #207 and
+// #209): the one of its own strategy and direction, read once by its key, typed,
+// and never `{}`.
 
 import (
 	"context"
@@ -9,7 +10,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -92,14 +92,14 @@ func TestCreateKeepsTheOfferOfItsOwnStrategyAndDirection(t *testing.T) {
 	spreadBack := contractSpreadOpp(sizedBTC, "okx", "bybit", "0.31", "0.1", time.Second)
 
 	const (
-		gone   = `{"absent":"gone"}`
-		failed = `{"absent":"lookup_failed"}`
+		gone   = domain.OfferGone
+		failed = domain.OfferLookupFailed
 	)
 	for name, tc := range map[string]struct {
 		spread  bool
 		failing []domain.ArbitrageType
 		arbs    []domain.Arbitrage
-		want    string // the absence stored; "" = the opportunity of the position's own strategy
+		want    domain.OfferAbsence // "" = the opportunity of the position's own strategy
 	}{
 		"funding, listed":                      {false, nil, []domain.Arbitrage{funding, spread}, ""},
 		"funding, not listed":                  {false, nil, nil, gone},
@@ -128,15 +128,19 @@ func TestCreateKeepsTheOfferOfItsOwnStrategyAndDirection(t *testing.T) {
 				t.Errorf("keyed reads %v, scans %d; want one keyed read of %s and no scan", os.gets, os.lists, kind)
 			}
 
+			offer := storedOffer(t, p)
+			if want := domain.OpportunityKey(kind, sizedBTC, "bybit", "okx"); offer.Schema != domain.OfferSchemaV1 || offer.Key != want || offer.ReadAt.IsZero() {
+				t.Errorf("snapshot = %s, want schema 1 of %s, with when it was read", p.Snapshot, want)
+			}
 			if tc.want != "" {
-				if !jsonEqual(p.Snapshot, tc.want) {
-					t.Fatalf("snapshot = %s, want %s", p.Snapshot, tc.want)
+				if offer.Absent != tc.want || offer.Arbitrage != nil {
+					t.Fatalf("snapshot = %s, want absent %s", p.Snapshot, tc.want)
 				}
 				return
 			}
-			var got domain.Arbitrage
-			if err := json.Unmarshal(p.Snapshot, &got); err != nil || got.Type != kind {
-				t.Fatalf("snapshot = %s (%v), want the %s opportunity", p.Snapshot, err, kind)
+			got := offer.Arbitrage
+			if got == nil || got.Type != kind || offer.Absent != "" {
+				t.Fatalf("snapshot = %s, want the %s opportunity", p.Snapshot, kind)
 			}
 			if long, short := got.Direction(); long != "bybit" || short != "okx" {
 				t.Errorf("snapshot is of %s long, %s short; want bybit long, okx short", long, short)
@@ -160,18 +164,19 @@ func TestSpreadCreateNeverReadsOrStoresAFundingOffer(t *testing.T) {
 					t.Errorf("a spread create read a funding offer: %v", os.gets)
 				}
 			}
-			var got domain.Arbitrage
-			if err := json.Unmarshal(p.Snapshot, &got); err != nil || got.Funding != nil {
-				t.Errorf("a spread position kept a funding offer: %s (%v)", p.Snapshot, err)
+			if got := storedOffer(t, p).Arbitrage; got != nil && got.Funding != nil {
+				t.Errorf("a spread position kept a funding offer: %s", p.Snapshot)
 			}
 		})
 	}
 }
 
-func jsonEqual(got json.RawMessage, want string) bool {
-	var a, b any
-	if json.Unmarshal(got, &a) != nil || json.Unmarshal([]byte(want), &b) != nil {
-		return false
+// storedOffer reads what a created position keeps of its offer.
+func storedOffer(t *testing.T, p *domain.Position) domain.OfferRecord {
+	t.Helper()
+	var record domain.OfferRecord
+	if err := json.Unmarshal(p.Snapshot, &record); err != nil {
+		t.Fatalf("snapshot = %s: %v", p.Snapshot, err)
 	}
-	return reflect.DeepEqual(a, b)
+	return record
 }

@@ -5,7 +5,6 @@ package api
 // the opposite trade (issue #139).
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -89,15 +88,15 @@ func TestSpreadPositionSnapshotsOnlyItsOwnDirection(t *testing.T) {
 				t.Fatalf("status %d, %d positions: %s", rec.Code, len(ps.positions), rec.Body.String())
 			}
 			for _, p := range ps.positions {
+				offer := storedOffer(t, p)
 				if !tc.kept {
-					if string(p.Snapshot) != `{"absent":"gone"}` {
+					if offer.Absent != domain.OfferGone || offer.Arbitrage != nil {
 						t.Errorf("snapshot = %s, want the opportunity to be marked gone", p.Snapshot)
 					}
 					continue
 				}
-				var got domain.Arbitrage
-				if err := json.Unmarshal(p.Snapshot, &got); err != nil || got.Spread == nil || got.Spread.BuyExchangeID != "bybit" {
-					t.Errorf("snapshot = %s (%v), want the opportunity to buy on bybit", p.Snapshot, err)
+				if got := offer.Arbitrage; got == nil || got.Spread == nil || got.Spread.BuyExchangeID != "bybit" {
+					t.Errorf("snapshot = %s, want the opportunity to buy on bybit", p.Snapshot)
 				}
 			}
 		})

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -178,6 +179,19 @@ func TestRecompute_GenuinePairIsStillProduced(t *testing.T) {
 	}
 	if got := sortedKeys(sst.spreads); !slices.Equal(got, want) {
 		t.Errorf("spread pairs = %v, want %v", got, want)
+	}
+
+	// Both are written with the key and version of what they hold (issue #209).
+	written := slices.Collect(maps.Values(fst.arbitrages))
+	written = append(written, slices.Collect(maps.Values(sst.spreads))...)
+	for _, a := range written {
+		version, err := a.ContentVersion()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.OfferKey == "" || a.OfferKey != a.Key() || a.Version != version {
+			t.Errorf("%s: key %q version %q, want %q and %q", a.Type, a.OfferKey, a.Version, a.Key(), version)
+		}
 	}
 }
 

@@ -29,6 +29,9 @@ type ErrorDetail struct {
 	Message  string `json:"message"`
 	Exchange string `json:"exchange,omitempty"`
 	Field    string `json:"field,omitempty"`
+	// What the API read and what the request requires of it, for a refused offer.
+	Have string `json:"have,omitempty"`
+	Want string `json:"want,omitempty"`
 }
 
 // APIError is an answer of the API that is not a success.
