@@ -308,6 +308,8 @@ CCXT's Go client does not recover a broken connection reliably and races on its 
 
 A CCXT version bump is accepted only under the rule in `backend/cmd/reconnect-check/README.md`.
 
+How often a venue's quotes move and how long they take to arrive is measured with `exchange-probe -cadence` (issue #254), through the registry's adapters, so it covers any registered venue (`backend/cmd/exchange-probe/README.md`). The same is logged by the running collector and worker, and the benches `BenchmarkRecompute` and `BenchmarkCollectorWrite` put a cost on more venues and higher message rates (`backend/internal/service/arbitrage-worker/README.md`); epic #240 measures its changes against them.
+
 ### Position feed (issue #68)
 
 The private position streams of Bybit, Binance and OKX follow the same rules, with differences that come from what they are:

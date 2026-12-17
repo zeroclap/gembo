@@ -50,6 +50,8 @@ func main() {
 		egressURL     string
 		withDepth     bool
 		depthOpts     depthOptions
+		withCadence   bool
+		cadenceOpts   cadenceOptions
 	)
 
 	flag.StringVar(&cfgPath, "config", os.Getenv("CONFIG_PATH"), "path to config file")
@@ -70,10 +72,17 @@ func main() {
 	flag.StringVar(&depthOpts.email, "email", "", "with -depth-top: who signs in to the API")
 	flag.IntVar(&depthOpts.levels, "depth-levels", 50, "with -depth: levels asked for on each side")
 	flag.IntVar(&depthOpts.reads, "depth-reads", 5, "with -depth: timed reads of each book")
+	flag.BoolVar(&withCadence, "cadence", false, "instead of the checks: listen to each venue's tickers through its adapter and print messages per second, the gap between bid/ask changes and exchange time to receipt (public, no keys); -symbols names the symbols, otherwise every USDT perpetual is read and the busiest are printed")
+	flag.DurationVar(&cadenceOpts.duration, "duration", time.Minute, "with -cadence: how long to listen, from each venue's first ticker")
+	flag.IntVar(&cadenceOpts.top, "cadence-top", 5, "with -cadence and no -symbols: how many symbols to print for each venue")
 	flag.Parse()
 	withDepth = withDepth || depthOpts.top > 0
 	if withDepth && (withWS || withPrivate) {
 		fmt.Fprintln(os.Stderr, "-depth reads public order books only: it does not go with -ws or -private")
+		os.Exit(1)
+	}
+	if withCadence && (withWS || withPrivate || withDepth) {
+		fmt.Fprintln(os.Stderr, "-cadence reads public tickers only: it does not go with -ws, -private or -depth")
 		os.Exit(1)
 	}
 
@@ -120,6 +129,22 @@ func main() {
 	var fundingSymbols []string
 	if flagWasSet(flag.CommandLine, "symbols") {
 		fundingSymbols = symbols
+	}
+
+	if withCadence {
+		// With no -symbols the venue's whole market list is read: the default
+		// symbol is for the checks.
+		if flagWasSet(flag.CommandLine, "symbols") {
+			cadenceOpts.symbols = symbols
+		}
+		cadenceOpts.venues = wantedExchanges
+		cadenceOpts.timeout = timeout
+		cadenceOpts.filter = cfg.MarketFilter.ToDomain()
+		if err := runCadenceMode(cadenceOpts, cfg, logger); err != nil {
+			fmt.Fprintf(os.Stderr, "cadence: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	if withDepth {
@@ -178,6 +203,14 @@ func runDepthMode(o depthOptions, exchanges []config.ExchangeCfg, logger *slog.L
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return runDepth(ctx, os.Stdout, o, exchanges, logger, os.Stdin)
+}
+
+// runCadenceMode runs the cadence mode on the terminal's streams, until it is
+// done or interrupted.
+func runCadenceMode(o cadenceOptions, cfg *config.Config, logger *slog.Logger) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return runCadence(ctx, os.Stdout, o, cfg, logger)
 }
 
 func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, withPrivate bool) (base.Exchange, error) {

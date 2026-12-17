@@ -13,6 +13,62 @@ with `-private` balances and positions, through a client that can send no order.
 With `-symbols`, the funding check fails unless every symbol has a funding row.
 `-help` lists the flags.
 
+## Quote cadence (`-cadence`, issue #254)
+
+Instead of the checks, `-cadence` listens to each venue's tickers through
+Gembo's own adapters, as `market-data-collector` does, and says how often the
+venue's quotes move and how long they take to arrive. It needs no keys and sends
+nothing. It reads whatever venue is registered (`exchanges.BuildPublicRegistry`),
+so a venue added to Gembo is measured with no change to the probe; it replaces
+the throwaway script of the #166 spike.
+
+```bash
+go run ./cmd/exchange-probe -cadence -exchanges bybit,okx,binance,gate -duration 60s
+```
+
+```bash
+go run ./cmd/exchange-probe -cadence -exchanges okx -symbols BTC/USDT:USDT,ETH/USDT:USDT -duration 2m
+```
+
+Every venue is listened to at once, and each one's `-duration` starts at its first
+ticker, so that connecting is not part of it. A venue that sends nothing within
+`-timeout` (default 15 s) is reported as not measured, and the run fails.
+
+**Which symbols.** With `-symbols`, those, in that order; a symbol a venue does not
+list fails that venue. Without it, every market that passes the config's
+`market_filter` (USDT perpetuals) is subscribed, as the collector subscribes
+them, and the `-cadence-top` (default 5) with the most 24 h turnover are printed.
+Reading everything is deliberate: a venue's cadence under the load Gembo really
+puts on it is the one that matters, and the venue's total is a number worth
+having. The turnover is the venue's 24 h volume at the last price. A venue states
+volume in coins or in contracts, so it ranks the symbols of one venue and is not
+a number to compare between venues: name the symbols to do that.
+
+**How to read the output.** One table per venue, then:
+
+- *messages and msg/s*: everything the venue's stream hands the adapter's
+  channel for these symbols, a repeated quote and a price-only update included.
+  The line above the table is the venue's total.
+- *changes*: how many times the symbol's bid or ask differed from the quote
+  before it. A size that moved alone is not a change. The first quote of a symbol
+  is only remembered: it is where the venue stood when we joined.
+- *gap p50, p95*: the time between one change and the next, by when the adapter
+  received each. This is the cadence of the quotes, not of the messages: a venue
+  that repeats its quote ten times a second and moves it once a second has a gap
+  of a second. `-` means the symbol changed fewer than twice, so it has no gap. A
+  quiet symbol has an honest long gap; a venue whose liquid contracts have long
+  gaps is slow.
+- *exchange→received p50, p95*: the venue's own time on a quote to the moment the
+  adapter received it, for messages that brought a quote (the collector's
+  `exchange_to_collector` stage). It compares the venue's clock with this host's,
+  so it carries the difference between them, and can be negative when the venue's
+  clock is ahead. Some venues' times are coarse (Gate's is cut to the second), so
+  read a figure of a second or more as the venue's, not Gembo's.
+
+What the numbers hold depends on what the adapter does: Binance's book is read
+from CCXT's cache every 100 ms, so its gaps and ages include that wait. A figure
+is Gembo's view of the venue, which is what a recompute acts on.
+
 ## Order books (`-depth`, issue #175)
 
 Instead of the checks, `-depth` reads order books from public endpoints and
