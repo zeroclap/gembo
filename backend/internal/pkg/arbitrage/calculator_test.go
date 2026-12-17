@@ -10,6 +10,8 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store"
+	"github.com/zeroclap/gembo/internal/store/storetest"
 )
 
 // mockStore is a minimal in-memory implementation of store.Store for testing
@@ -68,14 +70,14 @@ func (m *mockStore) SetArbitrage(_ context.Context, a domain.Arbitrage) error {
 	return nil
 }
 
-func (m *mockStore) ListArbitrage(_ context.Context) ([]domain.Arbitrage, error) {
+func (m *mockStore) ListArbitrage(_ context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]domain.Arbitrage, 0, len(m.arbitrages))
 	for _, a := range m.arbitrages {
 		out = append(out, a)
 	}
-	return out, nil
+	return storetest.SelectArbitrage(out, q), nil
 }
 
 func (m *mockStore) GetArbitrage(_ context.Context, _ domain.ArbitrageType, symbol, exchangeA, exchangeB string) (*domain.Arbitrage, error) {

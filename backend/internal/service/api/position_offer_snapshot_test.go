@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store"
 )
 
 // offerStore serves a test's opportunities as the Redis store does, and records
@@ -40,11 +41,11 @@ func (s *offerStore) GetArbitrage(ctx context.Context, kind domain.ArbitrageType
 	return s.marketDataStore.GetArbitrage(ctx, kind, symbol, a, b)
 }
 
-func (s *offerStore) ListArbitrage(ctx context.Context) ([]domain.Arbitrage, error) {
+func (s *offerStore) ListArbitrage(ctx context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
 	s.mu.Lock()
 	s.lists++
 	s.mu.Unlock()
-	return s.marketDataStore.ListArbitrage(ctx)
+	return s.marketDataStore.ListArbitrage(ctx, q)
 }
 
 // createWithOffers posts a create of bybit (long) and okx (short) for 0.01 BTC to

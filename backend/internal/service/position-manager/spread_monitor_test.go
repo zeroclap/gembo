@@ -128,8 +128,8 @@ func (m *mockMarketStore) GetArbitrage(_ context.Context, kind domain.ArbitrageT
 	}
 	return &offer, nil
 }
-func (m *mockMarketStore) ListArbitrage(context.Context) ([]domain.Arbitrage, error) {
-	return nil, nil
+func (m *mockMarketStore) ListArbitrage(context.Context, store.ArbitrageQuery) (store.ArbitragePage, error) {
+	return store.ArbitragePage{}, nil
 }
 func (m *mockMarketStore) RemoveArbitrage(context.Context, domain.ArbitrageType, string, string, string) error {
 	return nil

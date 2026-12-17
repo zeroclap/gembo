@@ -673,17 +673,22 @@ gembo opportunities funding -short -sort paid7d -max-against-7d 3
 gembo opportunities funding -short -min-top-usd 500
 ```
 
-The opportunities the arbitrage worker has computed (issue #132), as the API
-ranks them. The only query the list routes take is `symbol`, spelled as in the
-reply, which `positions open` and `opportunities simulate` send to read the few
-rows of one pair. Every filter and order is applied here and applies to `-json`
-too, so a list reads every row.
+The opportunities the arbitrage worker has computed (issue #132), ranked as the
+API ranks its list. The list routes take two kinds of query. `symbol`, spelled as
+in the reply, is what `positions open` and `opportunities simulate` send to read
+the few rows of one pair. `limit` (and `after`, the cursor of the page before)
+is how a command that needs every row reads them. Every filter and order is
+applied here and applies to `-json` too, so a list reads every row.
 
-- **The whole list is the largest reply the API gives** (issue #203): a row of
-  about 2.3 KB for every pair of venues of every symbol, 7.8 MB for four venues.
-  `gembo` reads up to 64 MiB of it, where any other reply may hold 8 MiB. Past
-  that it fails with the size it stopped at, and `-symbol` does not help, since
-  it is applied here; the list would need the API to cut it.
+- **The whole list is read a page at a time** (issues #203 and #231): it holds a
+  row of about 2.3 KB for every pair of venues of every symbol, 7.8 MB for four
+  venues, and grows with the square of the venues. `opportunities funding`,
+  `opportunities spread` and a `REF` ask for 500 rows at a time and rank what
+  comes back, so no reply is larger than any other and a list of any size can be
+  read. It costs the same bytes as the whole list would, once for each `-watch`
+  tick; `-symbol` does not make it smaller, since it is applied here. A page
+  cannot end the list: the command stops with an error when the API sends the
+  same cursor twice, or more than 10,000 pages.
 - **Every row has a `REF`** (issue #209), 6 characters that name it in the next
   command: `positions open REF` needs no symbol or venues. It is a hash of the
   strategy, the symbol and the two legs, so it is the same on every machine and
@@ -709,7 +714,8 @@ too, so a list reads every row.
   `-max-against-7d N` and `-complete-only` (the history covers the last 7 days).
   A row that does not have the value is not taken as 0: it fails the filter.
   `-sort paid7d` puts the most paid over 7 days first and such rows last;
-  `-sort apr`, the default, is the API's order. The sort comes before `-limit`.
+  `-sort apr`, the default, is the API's order (highest APR first, or for spreads
+  highest net spread first). The sort comes before `-limit`.
   Neither changes what the API ranks or recommends.
 - **A pair whose two rates are equal now has an APR of `0%`**, and its long leg
   is only the exchange first in the alphabet, so the sign of what it paid says

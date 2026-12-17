@@ -10,6 +10,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -386,32 +387,34 @@ func (s *Store) GetArbitrage(ctx context.Context, arbType domain.ArbitrageType, 
 	return &a, nil
 }
 
-// ListArbitrage returns all stored arbitrage opportunities across all strategy types.
-func (s *Store) ListArbitrage(ctx context.Context) ([]domain.Arbitrage, error) {
+// ListArbitrage returns the stored opportunities of one strategy that the query
+// reads (store.ArbitrageQuery). The set of pairs names every row (symbol, type
+// and exchanges), so the query chooses its members first and only their keys are
+// read and unmarshalled: a symbol's six rows or a page of them, not the store.
+func (s *Store) ListArbitrage(ctx context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
+	var page store.ArbitragePage
 	members, err := s.client.SMembers(ctx, rediskey.ArbitragePairs()).Result()
 	if err != nil {
-		return nil, fmt.Errorf("list arbitrage pairs: %w", err)
+		return page, fmt.Errorf("list arbitrage pairs: %w", err)
 	}
+	members, page.Next = q.Pick(members)
 	if len(members) == 0 {
-		return nil, nil
+		return page, nil
 	}
 
 	keys := make([]string, len(members))
 	for i, m := range members {
-		// m is "symbol|type|exchangeA|exchangeB"
+		// m is "symbol|type|exchangeA|exchangeB", which Pick has checked.
 		parts := strings.SplitN(m, "|", 4)
-		if len(parts) != 4 {
-			continue
-		}
 		keys[i] = rediskey.ArbitragePair(parts[1], parts[0], parts[2], parts[3])
 	}
 
 	vals, err := s.client.MGet(ctx, keys...).Result()
 	if err != nil {
-		return nil, fmt.Errorf("mget arbitrage: %w", err)
+		return page, fmt.Errorf("mget arbitrage: %w", err)
 	}
 
-	arbs := make([]domain.Arbitrage, 0, len(vals))
+	page.Rows = make([]domain.Arbitrage, 0, len(vals))
 	for i, v := range vals {
 		if v == nil {
 			// Expired, clean up stale member.
@@ -424,11 +427,11 @@ func (s *Store) ListArbitrage(ctx context.Context) ([]domain.Arbitrage, error) {
 		}
 		var a domain.Arbitrage
 		if err := json.Unmarshal([]byte(raw), &a); err != nil {
-			return nil, fmt.Errorf("unmarshal arbitrage %s: %w", members[i], err)
+			return page, fmt.Errorf("unmarshal arbitrage %s: %w", members[i], err)
 		}
-		arbs = append(arbs, a)
+		page.Rows = append(page.Rows, a)
 	}
-	return arbs, nil
+	return page, nil
 }
 
 // RemoveArbitrage removes a specific arbitrage pair by type, symbol and exchanges.

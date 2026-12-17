@@ -12,6 +12,9 @@ type response struct {
 	Data  interface{}   `json:"data"`
 	Error *errorPayload `json:"error"`
 	TS    string        `json:"ts"`
+	// Next is where the page after this one starts, for a route that is read by
+	// pages; empty (and left out) on the last page and on every other route.
+	Next string `json:"next,omitempty"`
 }
 
 // errorPayload carries a machine-readable code and human message. Details, when
@@ -35,6 +38,16 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 // writeOK writes a successful response envelope.
 func writeOK(w http.ResponseWriter, data interface{}) {
 	writeData(w, http.StatusOK, data)
+}
+
+// writePage writes a successful response envelope for one page of a read by
+// pages. next is the cursor of the page after it, empty on the last.
+func writePage(w http.ResponseWriter, data interface{}, next string) {
+	writeJSON(w, http.StatusOK, response{
+		Data: data,
+		TS:   time.Now().UTC().Format(time.RFC3339),
+		Next: next,
+	})
 }
 
 // writeAccepted answers a request that another process will carry out.
