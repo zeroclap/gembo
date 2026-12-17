@@ -169,7 +169,7 @@ ENTRYPOINT ["/private-reconnect-check"]
 # Runs as the live e2e job on the non-US egress runner (issue #7). It starts
 # its own throwaway Redis, so the image carries redis-server. No exchange or
 # account credentials, no Postgres, no production access: public endpoints only.
-FROM alpine:3.21 AS e2e-public
+FROM alpine:3.24 AS e2e-public
 RUN apk add --no-cache redis ca-certificates && adduser -D -u 10001 e2e
 COPY --from=build-e2e-public /out/ /usr/local/bin/
 COPY configs/config.yaml /configs/config.yaml
@@ -196,7 +196,7 @@ ENTRYPOINT ["/usr/local/bin/private-integration"]
 # The test accounts' keys arrive as environment variables when it runs; the image
 # holds none. The processes it starts never see them: the run stores them
 # through the API, as an operator would.
-FROM alpine:3.21 AS e2e-private
+FROM alpine:3.24 AS e2e-private
 RUN apk add --no-cache redis postgresql17 ca-certificates && adduser -D -u 10001 e2e
 COPY --from=build-e2e-private /out/ /usr/local/bin/
 COPY --from=build-gembo /out/gembo /usr/local/bin/gembo
