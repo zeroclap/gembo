@@ -67,6 +67,17 @@ type FundingArbitrage struct {
 	// Spread.
 	OpenSpread decimal.Decimal `json:"open_spread"` // (short_bid - long_ask) / midpoint * 100
 
+	// What closing right now would cost (issue #236), at the same two quotes as
+	// OpenSpread. ExitSpread is the measure of ExitSpreadPct, in percent,
+	// (short_ask - long_bid) / midpoint * 100, where positive is a cost: the unit
+	// a spread position's target and stop-loss are set in. BookRoundTripPct is
+	// open_spread - exit_spread, so never positive: what opening and closing at
+	// once loses to the two books' widths, before fees. Both are null for an
+	// opportunity stored before they were served. Ranking and Recommended do
+	// not look at them.
+	ExitSpread       decimal.NullDecimal `json:"exit_spread"`
+	BookRoundTripPct decimal.NullDecimal `json:"book_round_trip_pct"`
+
 	// What can be traded on both legs at the quoted prices, in USD (issue
 	// #174): the smaller of the two legs' values at the best price, going in
 	// (long at its ask, short at its bid) and coming out (long at its bid, short

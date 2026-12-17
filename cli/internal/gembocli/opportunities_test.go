@@ -382,6 +382,9 @@ func TestOpportunitiesRefusesAWrongCommandLineBeforeAnythingIsSent(t *testing.T)
 		"a top minimum, not a number":    {"funding", "-min-top-usd", "10k"},
 		"an unknown sort":                {"funding", "-sort", "paid24h"},
 		"sort is for funding":            {"spread", "-sort", "apr"},
+		"no sort by book RT on spread":   {"spread", "-sort", "book-rt"},
+		"a book RT minimum, no number":   {"funding", "-min-book-rt", "cheap"},
+		"a spread book RT minimum, same": {"spread", "-min-book-rt", "x"},
 		"complete-only is for funding":   {"spread", "-complete-only"},
 	} {
 		t.Run(name, func(t *testing.T) {

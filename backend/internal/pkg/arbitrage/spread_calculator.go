@@ -186,6 +186,11 @@ func (c *SpreadCalculator) computeSpreadPair(
 
 	netSpreadPct := spreadPct.Sub(roundTripFeesPct)
 
+	// What closing now would cost, at the same two quotes (issue #236): selling
+	// the buy venue's contract at its bid and buying back the sell venue's at its
+	// ask, as a spread position's exit is measured.
+	exitSpreadPct := domain.ExitSpreadOf(buyTicker.Bid, sellTicker.Ask)
+
 	// The buy exchange is the long leg.
 	entryTop, exitTop := topOfBook(buyTicker, sellTicker)
 
@@ -199,15 +204,21 @@ func (c *SpreadCalculator) computeSpreadPair(
 			SellExchangeID: sellExID,
 			BuyAsk:         buyAsk,
 			SellBid:        sellBid,
+			BuyBid:         buyTicker.Bid,
+			SellAsk:        sellTicker.Ask,
 			BuyQuote:       buyQuote,
 			SellQuote:      sellQuote,
 			MidPrice:       midPrice,
 			SpreadPct:      spreadPct,
 			SpreadAbs:      spreadAbs,
-			EntryTopUSD:    entryTop,
-			ExitTopUSD:     exitTop,
-			BuyVolume24h:   buyVolume,
-			SellVolume24h:  sellVolume,
+
+			ExitSpreadPct:    exitSpreadPct,
+			BookRoundTripPct: domain.BookRoundTrip(spreadPct, exitSpreadPct),
+
+			EntryTopUSD:   entryTop,
+			ExitTopUSD:    exitTop,
+			BuyVolume24h:  buyVolume,
+			SellVolume24h: sellVolume,
 			Fees: domain.SpreadArbitrageFees{
 				BuyTakerFeePct:   buyTakerPct,
 				SellTakerFeePct:  sellTakerPct,

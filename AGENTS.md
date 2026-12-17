@@ -178,9 +178,17 @@ The list routes (`GET /v1/arbitrage/funding` and `/spread`) read through one `st
 
 ### Offer identity
 
-An opportunity has a key (`domain.OpportunityKey`: strategy, symbol, direction) and a version, a hash of its terms (`Arbitrage.ContentVersion`; issue #209). The calculators set both with `Identify` before an opportunity is written; whoever else writes one does the same. `TestContentVersionIsPinned` pins the hash of a fixed opportunity: a change to `domain.Arbitrage` or what it holds that alters it bumps the `v1:` scheme, and a field that changes on a recompute without the terms changing is left out of the hash.
+An opportunity has a key (`domain.OpportunityKey`: strategy, symbol, direction) and a version, a hash of its terms (`Arbitrage.ContentVersion`; issue #209). The calculators set both with `Identify` before an opportunity is written; whoever else writes one does the same. `TestContentVersionIsPinned` pins the hash of a fixed opportunity: a change to `domain.Arbitrage` or what it holds that alters it bumps the scheme (`v1:` became `v2:` with the exit spread, issue #236), and a field that changes on a recompute without the terms changing is left out of the hash.
 
 A create reads the offer itself with one keyed read and stores it, typed, on the position's deal (`deals.offer_at_create`, with `offer_shown` and `offer_drift`). A position keeps no copy of its offer (issue #213): whatever compares with it, `internal/pkg/pnl` included, is given the deal's. `min_net_apr`, `min_net_spread` and `max_offer_age_ms` are held against that read, never against what the client echoes, and only they refuse: without them a missing or unreadable offer is stored as absent and the create goes on (`internal/service/api/offer.go`). The client's `shown` is kept, labelled, only when its version differs. `gembo` names a row by a `REF`, which it resolves itself; the API only ever receives the key.
+
+### Exit spread and book round trip
+
+Both kinds of opportunity serve what closing right now would cost, next to the entry spread (issue #236; epic #228, from the spike #160).
+
+- `exit_spread` (funding) and `exit_spread_pct` (spread) are `domain.ExitSpreadPct`'s measure, positive a cost, the unit a spread position's target and stop-loss are set in. `book_round_trip_pct` is the entry less the exit, so never above 0: what opening and closing at once loses to the two books' widths, before fees. "Round trip" alone is the round-trip fees. The API serves the book round trip so that no client derives it.
+- The formula is written once, `domain.ExitSpreadOf`, which `ExitSpreadPct` and both calculators call, so that an opportunity and the spread monitor cannot disagree. `domain.BookRoundTrip` is the one subtraction. All four are `NullDecimal`: an offer stored before they were served reads null, never 0, and a client shows `—`.
+- They are shown and nothing more: ranking, `recommended`, `net_spread_pct`, `net_apr_after_fees`, the simulations and every deal bound are as they were (`TestOpportunityListsAreNotRankedOrRecommendedByTheExitSpread`, `TestExitFiguresAreInNoBoundAndNoNetEdge`). There is no net figure that includes the exit.
 
 ### Deals and the event timeline
 
