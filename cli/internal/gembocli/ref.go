@@ -65,7 +65,7 @@ func withRef(rows []opportunityRow, ref string) []opportunityRow {
 // opportunity its REF names, among those of the strategy the flags make.
 func (a *app) resolveRef(ctx context.Context, o *openFlags) error {
 	kind := o.kind()
-	rows, _, err := a.readRows(ctx, kind)
+	rows, _, err := a.readRows(ctx, kind, "")
 	if err != nil {
 		return fmt.Errorf("find REF %s: %w", o.ref, err)
 	}
@@ -94,7 +94,7 @@ func (a *app) noSuchRef(ctx context.Context, kind, ref string) error {
 		other, hint = kindFunding, "leave out -target-spread and -stop-loss-spread to open it"
 	}
 	// The other list only makes the message better: a failed read changes nothing.
-	if rows, _, err := a.readRows(ctx, other); err == nil && len(withRef(rows, ref)) > 0 {
+	if rows, _, err := a.readRows(ctx, other, ""); err == nil && len(withRef(rows, ref)) > 0 {
 		return fmt.Errorf("REF %s is a %s opportunity: %s", ref, other, hint)
 	}
 	return fmt.Errorf("no %s opportunity has REF %s now: %s lists them", kind, ref, a.command("opportunities "+kind))

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -117,7 +116,8 @@ REF names a row for positions open, which also needs -target-spread or
 `
 
 // opportunityFilter is what the operator asked to see. The API takes no query
-// for any of it, so every row is filtered here.
+// for any of it (its one is the exact symbol of a lookup, see readRows), so
+// every row is filtered here.
 type opportunityFilter struct {
 	exchange, symbol string
 	maxAge           time.Duration
@@ -343,7 +343,7 @@ type opportunityView struct {
 }
 
 func (a *app) readOpportunities(ctx context.Context, kind string, f opportunityFilter, view opportunityView) (reading, error) {
-	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/arbitrage/"+kind, nil, nil)
+	raw, now, err := a.readOpportunityList(ctx, kind, "")
 	if err != nil {
 		return reading{}, err
 	}

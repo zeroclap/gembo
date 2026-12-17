@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -39,7 +40,7 @@ type pairOpportunity struct {
 // direction that pays, so the direction is part of what is looked for.
 func (a *app) readPairOpportunity(ctx context.Context, pair pairRef) (pairOpportunity, error) {
 	out := pairOpportunity{pair: pair}
-	rows, at, err := a.readRows(ctx, pair.kind)
+	rows, at, err := a.readRows(ctx, pair.kind, pair.symbol)
 	if err != nil {
 		return out, err
 	}
@@ -58,11 +59,24 @@ func (a *app) readPairOpportunity(ctx context.Context, pair pairRef) (pairOpport
 	return out, nil
 }
 
-// readRows reads the opportunities of one strategy, and the API's time of the
-// reading. A row without the body of its kind says nothing about a trade, and is
-// left out.
-func (a *app) readRows(ctx context.Context, kind string) ([]opportunityRow, time.Time, error) {
-	raw, at, err := a.callAt(ctx, http.MethodGet, "/v1/arbitrage/"+kind, nil, nil)
+// readOpportunityList reads the API's opportunities of one strategy and its time
+// of the reading: those of one symbol, spelled as the API spells it, or every
+// one when symbol is empty. The whole list is the largest reply there is, so it
+// has a bound of its own (issue #203); a command that wants one pair names its
+// symbol, and gets a few rows whatever the markets grow to.
+func (a *app) readOpportunityList(ctx context.Context, kind, symbol string) (json.RawMessage, time.Time, error) {
+	var query url.Values
+	if symbol != "" {
+		query = url.Values{"symbol": {symbol}}
+	}
+	return a.callAtMost(ctx, maxListBytes, http.MethodGet, "/v1/arbitrage/"+kind, query, nil)
+}
+
+// readRows reads the opportunities of one strategy, those of one symbol when
+// symbol is not empty, and the API's time of the reading. A row without the body
+// of its kind says nothing about a trade, and is left out.
+func (a *app) readRows(ctx context.Context, kind, symbol string) ([]opportunityRow, time.Time, error) {
+	raw, at, err := a.readOpportunityList(ctx, kind, symbol)
 	if err != nil {
 		return nil, at, err
 	}
