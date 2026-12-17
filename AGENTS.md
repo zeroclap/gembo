@@ -10,7 +10,7 @@ Gembo is a cryptocurrency exchange monitoring platform. Monorepo with three comp
 
 Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only) and watches positions via WebSocket. Neither it nor `position-manager` needs a restart when a credential changes (issue #148): the collector reads the table every few seconds, and `position-manager` reads a credential each time it takes a client for it. Do not cache a client past a change of its key.
 
-> **Status: this repo is pre-production and under active reconciliation; see the [PRD](backend/docs/high-level.prd.md) and the open epics in [GitHub issues](https://github.com/zeroclap/gembo/issues).** Nothing here authorizes execution, production deployment, or private-account access beyond what the owner has approved issue by issue.
+> **Status: this repo is pre-production and under active reconciliation; see the open epics in [GitHub issues](https://github.com/zeroclap/gembo/issues).** Nothing here authorizes execution, production deployment, or private-account access beyond what the owner has approved issue by issue.
 
 ### Owner operating constraints (binding)
 
