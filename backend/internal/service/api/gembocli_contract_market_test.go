@@ -220,7 +220,9 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 			"A what-if: nothing was sent or created.", "size         976: 0.016 base, 16 contracts",
 			"books        0.016 base walked in each leg's book", "bybit long   in 0.0016% at 61001, out 0.0016% at 60999",
 			"spread       at this size in -0.0033%, out -0.0033%",
-			"of it      the books add 0 to go in and 0.032 to come out",
+			// Both books are around 61000, so the whole impact is charged both ways
+			// and no gap between them.
+			"of it      the books add 0.032 to go in and 0.032 to come out",
 			"Held for 30h", "funding: bybit (long)", "okx (short)", "Expected net over the hold:")
 	})
 
@@ -245,7 +247,7 @@ func TestGemboCLISimulateAgainstTheRealRoutes(t *testing.T) {
 			"funding_8h", "funding_hold", "hold_hours", "breakeven_hours", "next_pnl", "open_spread_pct", "clean_loop", "hold_simulation",
 			"funding_range_24h")
 		legs := hasKeys(t, "depth", got["depth"], "quantity", "long", "short", "entry_spread_pct", "exit_spread_pct")
-		leg := hasKeys(t, "leg", legs["long"], "exchange_id", "in", "out", "book_time", "age_ms")
+		leg := hasKeys(t, "leg", legs["long"], "exchange_id", "mid", "in", "out", "book_time", "age_ms")
 		hasKeys(t, "fill", leg["in"], "avg_price", "worst_price", "impact_pct", "beyond_best_pct", "exhausted", "impact_over_pct")
 		// There is no price history, so no range of the spread is served.
 		if v, ok := got["spread_range_24h"]; ok {

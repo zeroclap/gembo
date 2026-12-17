@@ -98,18 +98,40 @@ func nothingToFill() bookPcts {
 	return bookPcts{zero, zero}
 }
 
+// adverseGapPct is how far the long leg's book lies above the short leg's, in
+// percent of the middle of their two middles (the way the opportunities state a
+// spread): the long leg buys above where the short leg sells, before either book
+// is walked. It is zero when the long venue is the cheaper. A gap in the trade's
+// favour is never counted, as nowhere else in a simulation: how often it is
+// still there at the exit has not been measured, and counting it would pay for
+// the half bid-ask widths of the entry (issue #202). It is null when a middle is
+// not positive, which no walk of a book gives.
+func adverseGapPct(longMid, shortMid decimal.Decimal) decimal.NullDecimal {
+	if !longMid.IsPositive() || !shortMid.IsPositive() {
+		return decimal.NullDecimal{}
+	}
+	gap := longMid.Sub(shortMid)
+	if !gap.IsPositive() {
+		return decimal.NewNullDecimal(decimal.Zero)
+	}
+	return decimal.NewNullDecimal(gap.Div(longMid.Add(shortMid).Div(dec2)).Mul(dec100))
+}
+
 // Simulate computes the P&L simulation for a given arbitrage opportunity
 // and position sizing parameters. This is a pure function — it does not
 // touch the store, so it leaves FundingRange24h, which comes from the stored
 // funding history, to the caller.
 //
 // depth is both legs' books walked at SimulatedQuantity, nil when they could not
-// be used. What it adds to the costs is what they do not count already: going
-// in, the adverse open spread is at the best prices, so only what a fill loses
-// beyond them; coming out, nothing else counts the prices, so the whole impact
-// from the middle of each book. req.SlippagePct is charged on top, each way.
-// Without the figures a way needs, its cost, the total, the break-even and the
-// two loops are left unknown.
+// be used. A way costs the whole impact of each leg, the distance from the
+// middle of its book to its average fill. Going in, the gap between the two
+// books' middles is charged as well when it is against the trade (see
+// adverseGapPct). It comes from the books that were walked, not from the
+// opportunity's quotes, so the opportunity's open spread is not used. The books
+// already hold the half bid-ask widths, so no spread is charged besides the gap
+// (issue #202). req.SlippagePct is charged on top, each way. Without the
+// figures a way needs, its cost, the total, the break-even and the two loops are
+// left unknown.
 func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, depth *domain.PairDepth, now time.Time) domain.SimulationResult {
 	baseQty, contracts, actualSize := resolvePositionSize(arb, req)
 
@@ -118,25 +140,28 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, depth *
 	capital := size
 
 	var entryBook, exitBook bookPcts
+	gapCostPct := decimal.Zero
 	switch {
 	case size.IsZero():
 		entryBook, exitBook = nothingToFill(), nothingToFill()
 	case depth != nil:
-		entryBook = bookPcts{depth.Long.In.BeyondBestPct, depth.Short.In.BeyondBestPct}
+		entryBook = bookPcts{depth.Long.In.ImpactPct, depth.Short.In.ImpactPct}
 		exitBook = bookPcts{depth.Long.Out.ImpactPct, depth.Short.Out.ImpactPct}
+		if gap := adverseGapPct(depth.Long.Mid, depth.Short.Mid); gap.Valid {
+			gapCostPct = gap.Decimal
+		} else {
+			// Books with no middle say nothing of the gap: the way in is unknown,
+			// never taken as a gap of zero.
+			entryBook = bookPcts{}
+		}
 	}
 
 	// Per-leg fee percentages (already in percent, e.g. 0.055).
 	longFeePct := arb.Long.TakerFeePct
 	shortFeePct := arb.Short.TakerFeePct
 
-	// Entry cost: open spread loss + open fees + slippage on entry.
-	openSpreadPct := arb.OpenSpread // already in percent
-	spreadCostPct := decimal.Zero
-	if openSpreadPct.IsNegative() {
-		spreadCostPct = openSpreadPct.Neg() // adverse spread only
-	}
-	spreadCost := spreadCostPct.Div(dec100).Mul(size)
+	// Entry cost: the gap against the trade + open fees + the books + slippage.
+	gapCost := gapCostPct.Div(dec100).Mul(size)
 
 	openFeesPct := arb.Fees.OpenFeesPct // already in percent
 	openFees := openFeesPct.Div(dec100).Mul(size)
@@ -150,7 +175,7 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, depth *
 	exitDepthCost := exitBook.cost(size)
 	var entryCost, exitCost, totalCost decimal.NullDecimal
 	if entryDepthCost.Valid {
-		entryCost = decimal.NewNullDecimal(spreadCost.Add(openFees).Add(allowance).Add(entryDepthCost.Decimal))
+		entryCost = decimal.NewNullDecimal(gapCost.Add(openFees).Add(allowance).Add(entryDepthCost.Decimal))
 	}
 	if exitDepthCost.Valid {
 		exitCost = decimal.NewNullDecimal(closeFees.Add(allowance).Add(exitDepthCost.Decimal))
@@ -175,7 +200,7 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, depth *
 		longFeePct:      longFeePct,
 		shortFeePct:     shortFeePct,
 		halfSlippagePct: halfSlippage,
-		spreadCostPct:   spreadCostPct,
+		gapCostPct:      gapCostPct,
 		entryBook:       entryBook,
 		exitBook:        exitBook,
 		size:            size,
@@ -290,14 +315,14 @@ type feeBreakdown struct {
 	longFeePct      decimal.Decimal // long leg taker fee (percent, e.g. 0.055)
 	shortFeePct     decimal.Decimal // short leg taker fee (percent)
 	halfSlippagePct decimal.Decimal // half the user-specified slippage (percent)
-	spreadCostPct   decimal.Decimal // adverse spread cost (percent, 0 if favorable)
-	entryBook       bookPcts        // what walking the books adds going in
+	gapCostPct      decimal.Decimal // the gap between the books' middles when against the trade (percent, 0 if not)
+	entryBook       bookPcts        // the impact of the books going in
 	exitBook        bookPcts        // and coming out
 	size            decimal.Decimal
 }
 
 // buildFeeSubRows creates per-exchange sub-details for an open or close fee row.
-// For open: long fee = takerFee + halfSlippage + book + spread, short fee = takerFee + halfSlippage + book.
+// For open: long fee = takerFee + halfSlippage + book + gap, short fee = takerFee + halfSlippage + book.
 // For close: both legs = takerFee + halfSlippage + book. The costs are known.
 func buildFeeEvents(kind domain.SimulationRowKind, fd feeBreakdown) []domain.SimulationEvent {
 	book := fd.entryBook
@@ -308,7 +333,7 @@ func buildFeeEvents(kind domain.SimulationRowKind, fd feeBreakdown) []domain.Sim
 	// Long leg cost %.
 	longPct := fd.longFeePct.Add(fd.halfSlippagePct).Add(book.long.Decimal)
 	if kind == domain.RowKindOpen {
-		longPct = longPct.Add(fd.spreadCostPct) // spread attributed to long (open only)
+		longPct = longPct.Add(fd.gapCostPct) // the gap is attributed to long (open only)
 	}
 	longPctNeg := longPct.Div(dec100).Neg()
 	longUsd := longPctNeg.Mul(fd.size)

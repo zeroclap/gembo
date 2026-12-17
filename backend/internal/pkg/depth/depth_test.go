@@ -203,6 +203,10 @@ func TestWalkPair(t *testing.T) {
 	if !same(w.EntrySpreadPct, "6.666667") || !same(w.ExitSpreadPct, "-12.380952") {
 		t.Errorf("entry %s exit %s", show(w.EntrySpreadPct), show(w.ExitSpreadPct))
 	}
+	// The middle of each book's best bid and ask, which the impacts are from.
+	if !w.LongMid.Equal(dec("100")) || !w.ShortMid.Equal(dec("110")) {
+		t.Errorf("mids %s and %s, want 100 and 110", w.LongMid, w.ShortMid)
+	}
 }
 
 // An exhausted leg takes its spread with it, and only its own.
