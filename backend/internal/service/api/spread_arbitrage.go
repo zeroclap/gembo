@@ -12,22 +12,23 @@ import (
 )
 
 // handleListSpreadArbitrage returns the pre-computed spread arbitrage
-// opportunities, sorted by net spread percentage descending: all of them, or
-// those of the symbol the request names.
+// opportunities, sorted by net spread percentage descending: all of them, those
+// of the symbol the request names, or a page of them (see listOpportunities).
 func (h *Handler) handleListSpreadArbitrage(w http.ResponseWriter, r *http.Request) {
-	arbs, ok := h.listOpportunities(w, r, domain.ArbitrageTypeSpread)
+	read, ok := h.listOpportunities(w, r, domain.ArbitrageTypeSpread)
 	if !ok {
 		return
 	}
 
-	sort.Slice(arbs, func(i, j int) bool {
-		if arbs[i].Spread == nil || arbs[j].Spread == nil {
-			return false
-		}
-		return arbs[i].Spread.NetSpreadPct.GreaterThan(arbs[j].Spread.NetSpreadPct)
-	})
+	// A page is not ranked, and a tie keeps the order of the pairs.
+	if !read.paged {
+		sort.SliceStable(read.rows, func(i, j int) bool {
+			a, b := read.rows[i].Spread, read.rows[j].Spread
+			return a != nil && b != nil && a.NetSpreadPct.GreaterThan(b.NetSpreadPct)
+		})
+	}
 
-	writeOK(w, arbs)
+	read.write(w)
 }
 
 // spreadSimulateRequest is the JSON body for POST /v1/arbitrage/spread/simulate.

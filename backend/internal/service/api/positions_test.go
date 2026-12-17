@@ -17,6 +17,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/store"
+	"github.com/zeroclap/gembo/internal/store/storetest"
 )
 
 // ---------------------------------------------------------------------------
@@ -441,8 +442,8 @@ func (m *mockStore) ListBalances(_ context.Context, userID, exchangeID string) (
 	return out, nil
 }
 func (m *mockStore) SetArbitrage(_ context.Context, _ domain.Arbitrage) error { return nil }
-func (m *mockStore) ListArbitrage(_ context.Context) ([]domain.Arbitrage, error) {
-	return m.arbitrages, nil
+func (m *mockStore) ListArbitrage(_ context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
+	return storetest.SelectArbitrage(m.arbitrages, q), nil
 }
 func (m *mockStore) GetArbitrage(_ context.Context, _ domain.ArbitrageType, _, _, _ string) (*domain.Arbitrage, error) {
 	return nil, nil

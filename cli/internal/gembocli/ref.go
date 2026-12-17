@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base32"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -50,26 +51,53 @@ func (r opportunityRow) ref() string {
 	return noValue
 }
 
-// withRef are the rows of the trades that a REF names, one for each key.
-func withRef(rows []opportunityRow, ref string) []opportunityRow {
-	var out []opportunityRow
-	for _, r := range rows {
-		if refOf(r.arb.Key) == ref && !slices.ContainsFunc(out, func(o opportunityRow) bool { return o.arb.Key == r.arb.Key }) {
-			out = append(out, r)
-		}
+// addIfRef adds a row to those a REF names, unless the REF does not name it or
+// the trade is there already: a REF names a trade once, however many rows of it
+// the API holds.
+func addIfRef(named []opportunityRow, row opportunityRow, ref string) []opportunityRow {
+	if refOf(row.arb.Key) != ref || slices.ContainsFunc(named, func(o opportunityRow) bool { return o.arb.Key == row.arb.Key }) {
+		return named
 	}
-	return out
+	return append(named, row)
+}
+
+// findRef reads every opportunity of a strategy, a page at a time, and returns
+// those the REF names. A REF is a hash of the key that only this program
+// computes, so that finding its row means looking at all of them; only the rows
+// it names are kept.
+func (a *app) findRef(ctx context.Context, kind, ref string) ([]opportunityRow, error) {
+	var named []opportunityRow
+	_, err := a.eachOpportunity(ctx, kind, func(raw json.RawMessage) error {
+		// The key says whether the row is the one, so the rest of it is read only
+		// then, and not for every row there is.
+		var k struct {
+			Key string `json:"key"`
+		}
+		if err := json.Unmarshal(raw, &k); err != nil {
+			return fmt.Errorf("read %s opportunities: %w", kind, err)
+		}
+		if refOf(k.Key) != ref {
+			return nil
+		}
+		row, ok, err := parseOpportunityRow(kind, raw)
+		if err != nil || !ok {
+			return err
+		}
+		named = addIfRef(named, row, ref)
+		return nil
+	})
+	return named, err
 }
 
 // resolveRef fills the symbol and the two exchanges of an open from the
 // opportunity its REF names, among those of the strategy the flags make.
 func (a *app) resolveRef(ctx context.Context, o *openFlags) error {
 	kind := o.kind()
-	rows, _, err := a.readRows(ctx, kind, "")
+	matches, err := a.findRef(ctx, kind, o.ref)
 	if err != nil {
 		return fmt.Errorf("find REF %s: %w", o.ref, err)
 	}
-	switch matches := withRef(rows, o.ref); len(matches) {
+	switch len(matches) {
 	case 1:
 		o.symbol = matches[0].arb.Symbol
 		o.long, o.short = matches[0].legs()
@@ -94,7 +122,7 @@ func (a *app) noSuchRef(ctx context.Context, kind, ref string) error {
 		other, hint = kindFunding, "leave out -target-spread and -stop-loss-spread to open it"
 	}
 	// The other list only makes the message better: a failed read changes nothing.
-	if rows, _, err := a.readRows(ctx, other, ""); err == nil && len(withRef(rows, ref)) > 0 {
+	if rows, err := a.findRef(ctx, other, ref); err == nil && len(rows) > 0 {
 		return fmt.Errorf("REF %s is a %s opportunity: %s", ref, other, hint)
 	}
 	return fmt.Errorf("no %s opportunity has REF %s now: %s lists them", kind, ref, a.command("opportunities "+kind))

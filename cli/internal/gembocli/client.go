@@ -19,12 +19,6 @@ const (
 	// maxResponseBytes bounds what one reply may hold, so that a wrong address
 	// that answers with something endless cannot fill the terminal or memory.
 	maxResponseBytes = 8 << 20
-	// maxListBytes is the bound for a list of opportunities, the one reply that
-	// grows with the markets: a row for every pair of venues of every symbol, about
-	// 2.3 KB each, so that four venues came to 7.8 MB in December 2026 and a fifth
-	// would not fit under maxResponseBytes (issue #203). It is 8 times that, and
-	// still a bound. A client that wants one pair asks for its symbol instead.
-	maxListBytes = 64 << 20
 	// maxErrorBody is how much of a reply that is not the API's envelope is quoted.
 	maxErrorBody = 200
 )
@@ -136,6 +130,19 @@ type envelope struct {
 		Details []ErrorDetail `json:"details"`
 	} `json:"error"`
 	TS string `json:"ts"`
+	// Next is where the page after this one starts, on a route that is read by
+	// pages; it is empty on the last page and on every other route.
+	Next string `json:"next"`
+}
+
+// apiReply is what the API answered with when it succeeded.
+type apiReply struct {
+	data json.RawMessage
+	// at is the API's time of the reply, by its own clock: zero when the reply
+	// states none.
+	at time.Time
+	// next is the cursor of the next page of a read by pages, empty on the last.
+	next string
 }
 
 // call sends one request and returns the data of the reply's envelope. in, when
@@ -149,18 +156,22 @@ func (c *apiClient) call(ctx context.Context, method, path string, query url.Val
 // callAt is call with the time the API gave its reply, by its own clock. The
 // time is zero when the reply states none.
 func (c *apiClient) callAt(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
-	return c.callAtMost(ctx, maxResponseBytes, method, path, query, in)
+	r, err := c.callReply(ctx, method, path, query, in)
+	return r.data, r.at, err
 }
 
-// callAtMost is callAt for a reply that may hold up to limit bytes, where the
-// route is known to give more than maxResponseBytes.
-func (c *apiClient) callAtMost(ctx context.Context, limit int64, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
-	var none time.Time
+// callReply is call with all that a successful reply holds: the time the API
+// gave it, and the cursor of the next page when the route is read by pages. No
+// reply may hold more than maxResponseBytes, a list of opportunities included:
+// it is read a page at a time.
+func (c *apiClient) callReply(ctx context.Context, method, path string, query url.Values, in any) (apiReply, error) {
+	const limit = maxResponseBytes
+	var none apiReply
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return nil, none, fmt.Errorf("encode %s %s body: %w", method, path, err)
+			return none, fmt.Errorf("encode %s %s body: %w", method, path, err)
 		}
 		body = bytes.NewReader(b)
 	}
@@ -171,13 +182,13 @@ func (c *apiClient) callAtMost(ctx context.Context, limit int64, method, path st
 	escaped := c.base.EscapedPath() + path
 	decoded, err := url.PathUnescape(escaped)
 	if err != nil {
-		return nil, none, fmt.Errorf("build %s %s request: %w", method, path, err)
+		return none, fmt.Errorf("build %s %s request: %w", method, path, err)
 	}
 	u.Path, u.RawPath = decoded, escaped
 	u.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return nil, none, fmt.Errorf("build %s %s request: %w", method, path, err)
+		return none, fmt.Errorf("build %s %s request: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
@@ -189,15 +200,15 @@ func (c *apiClient) callAtMost(ctx context.Context, limit int64, method, path st
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, none, fmt.Errorf("send %s %s: %w", method, path, err)
+		return none, fmt.Errorf("send %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, none, fmt.Errorf("read %s %s reply: %w", method, path, err)
+		return none, fmt.Errorf("read %s %s reply: %w", method, path, err)
 	}
 	if int64(len(raw)) > limit {
-		return nil, none, fmt.Errorf("read %s %s reply: more than %d bytes", method, path, limit)
+		return none, fmt.Errorf("read %s %s reply: more than %d bytes", method, path, limit)
 	}
 
 	var env envelope
@@ -205,22 +216,22 @@ func (c *apiClient) callAtMost(ctx context.Context, limit int64, method, path st
 	success := resp.StatusCode >= 200 && resp.StatusCode < 300
 	switch {
 	case parsed && env.Error != nil:
-		return nil, none, &APIError{Status: resp.StatusCode, Code: env.Error.Code, Message: env.Error.Message, Details: env.Error.Details}
+		return none, &APIError{Status: resp.StatusCode, Code: env.Error.Code, Message: env.Error.Message, Details: env.Error.Details}
 	case !success:
 		// Not the API's own answer: a proxy, or another service at that address.
-		return nil, none, &APIError{Status: resp.StatusCode, Code: fmt.Sprintf("http_%d", resp.StatusCode), Message: quote(raw)}
+		return none, &APIError{Status: resp.StatusCode, Code: fmt.Sprintf("http_%d", resp.StatusCode), Message: quote(raw)}
 	case method == http.MethodDelete && resp.StatusCode == http.StatusNoContent:
-		return nil, none, nil
+		return none, nil
 	case !parsed:
-		return nil, none, fmt.Errorf("%s %s: the reply is not the API's {data, error, ts} envelope: %s", method, path, quote(raw))
+		return none, fmt.Errorf("%s %s: the reply is not the API's {data, error, ts} envelope: %s", method, path, quote(raw))
 	}
 	at, err := time.Parse(time.RFC3339, env.TS)
 	if err != nil {
 		// No command needs the time to go ahead; one that needs it to say how
 		// old something is says that it cannot.
-		at = none
+		at = time.Time{}
 	}
-	return env.Data, at, nil
+	return apiReply{data: env.Data, at: at, next: env.Next}, nil
 }
 
 // login trades an email and password for a token and keeps it.
