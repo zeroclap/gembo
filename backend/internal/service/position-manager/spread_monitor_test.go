@@ -97,11 +97,15 @@ func (m *mockMarketStore) GetMarket(_ context.Context, exchangeID, symbol string
 func (m *mockMarketStore) ListMarkets(context.Context, string) ([]domain.Market, error) {
 	return nil, nil
 }
-func (m *mockMarketStore) SetTicker(context.Context, domain.Ticker) error { return nil }
+func (m *mockMarketStore) SetTicker(context.Context, domain.Ticker) error    { return nil }
+func (m *mockMarketStore) SetTickers(context.Context, []domain.Ticker) error { return nil }
 func (m *mockMarketStore) ListTickers(context.Context, string) ([]domain.Ticker, error) {
 	return nil, nil
 }
 func (m *mockMarketStore) SetFundingRate(context.Context, domain.FundingRate) error { return nil }
+func (m *mockMarketStore) SetFundingRates(context.Context, []domain.FundingRate) error {
+	return nil
+}
 func (m *mockMarketStore) GetFundingRate(context.Context, string, string) (*domain.FundingRate, error) {
 	return nil, nil
 }

@@ -48,6 +48,17 @@ func TickerPubSub(exchangeID string) string {
 	return fmt.Sprintf("%s:%s:ticker:updates", prefix, exchangeID)
 }
 
+// TickerSymbolPubSub returns the Pub/Sub channel name for the updates of one
+// symbol's ticker on an exchange (issue #248). Each ticker is published on it as
+// well as on TickerPubSub, so that a reader of a few symbols (the spread monitor)
+// need not decode every symbol of the venue. The symbol is the last segment, so
+// the pattern of TickerPubSub, which ends in "ticker:updates", does not match it.
+//
+//	gembo:<exchange>:ticker:updates:<symbol>
+func TickerSymbolPubSub(exchangeID, symbol string) string {
+	return fmt.Sprintf("%s:%s:ticker:updates:%s", prefix, exchangeID, symbol)
+}
+
 // FundingRate returns the hash key for a single funding rate.
 //
 //	gembo:<exchange>:funding:<symbol>

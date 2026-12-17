@@ -18,33 +18,46 @@ func WithLatencyLog(interval time.Duration) Option {
 	}
 }
 
-// recordTicker records the stages of one ticker update: handling started at
-// start and its Redis write ended at written.
-func (c *Collector) recordTicker(t domain.Ticker, start, written time.Time) {
+// recordArrival records how long a quote took to reach the adapter, for every
+// update the adapter sends: an update that is replaced before it is stored still
+// says how late the venue's quotes are.
+func (c *Collector) recordArrival(t domain.Ticker) {
 	// A price update of a venue with separate streams repeats the quote it
 	// already holds, so only an update that brought a quote says how long one
 	// took to arrive.
 	if !t.SourceTime.IsZero() && t.QuoteReceivedAt.Equal(t.ReceivedAt) {
 		c.timings.Add("exchange_to_collector", t.ExchangeID, t.QuoteReceivedAt.Sub(t.SourceTime))
 	}
+}
+
+// recordStored records the stages of one stored ticker: its batch was taken at
+// start, which is when the collector began to handle it, and its Redis write
+// ended at written. The batch is one pipeline, so every ticker in it waited for
+// the whole write.
+func (c *Collector) recordStored(t domain.Ticker, start, written time.Time) {
 	c.timings.Add("collector_queue", t.ExchangeID, start.Sub(t.ReceivedAt))
 	c.timings.Add("redis_write", t.ExchangeID, written.Sub(start))
 }
 
-// recordBacklog records how many updates of exchangeID still wait on the
-// adapter's channel behind the one the collector has just taken off it
-// (issue #254). The channel holds 256, and an adapter that finds it full waits
-// for the collector, so a backlog that reaches that is a venue's stream held up
-// behind quotes that are already out of date.
+// recordBacklog records how many updates of exchangeID were waiting to be stored
+// when the writer took them, one reading for each batch (issue #254, #248). The
+// adapter's channel is always drained, so what waits is at most one update of
+// each symbol: a reading near the venue's number of symbols means every write
+// finds everything changed, and the writer is not keeping up with the venue.
 func (c *Collector) recordBacklog(exchangeID string, waiting int) {
 	c.timings.AddLevel("collector_backlog", exchangeID, waiting)
 }
 
-// reportSuperseded adds, for every exchange, the updates the collector dropped
-// since the last report because a newer one of the same symbol had arrived. It
-// drops none yet (issue #248), so each exchange reports 0; the line is there so
-// that the day one is dropped, it shows, and so that the number is already in
-// the baseline.
+// recordSuperseded counts the updates of exchangeID that a newer update of the
+// same symbol replaced before they were stored, tickers and funding rates both.
+// A batch that replaced none counts 0, so that the line is there.
+func (c *Collector) recordSuperseded(exchangeID string, n int) {
+	c.timings.Count("superseded", exchangeID, n, time.Now())
+}
+
+// reportSuperseded makes every exchange report the line, 0 for one that dropped
+// nothing since the last report: a venue that sent no update in the interval
+// would otherwise be left out, and look the same as one that is not measured.
 func (c *Collector) reportSuperseded(now time.Time) {
 	if c.registry == nil {
 		return
