@@ -1,0 +1,2 @@
+# Only entry.sh is copied into the image.
+.env
