@@ -127,8 +127,7 @@ job runs one venue per execution (`e2e-live.yml`). The `e2e-public` image carrie
 the worker so that it can be started from it.
 
 The run polls the opportunities of the required symbols for `-window` (default
-10 s replay, 60 s live; the worker computes two seconds after an update), judging
-every row it reads, then reads both lists whole, by pages as `gembo` does, and
+10 s replay, 60 s live) every 100 ms, judging every row it reads, then reads both lists whole, by pages as `gembo` does, and
 judges every row of them and the set. The definitions are written out in the e2e,
 as for the venue checks, and not taken from the domain code that makes the
 figures.
@@ -141,6 +140,28 @@ figures.
 | exit spread | `exit_spread` or `exit_spread_pct` is served and is what its quotes give: (short ask − long bid) over their midpoint. For a spread opportunity the long leg is the buy one and the quotes are `buy_bid`, `buy_ask`, `sell_bid` and `sell_ask` |
 | exit > entry | The exit spread is strictly above the entry spread: closing cannot cost less than opening |
 | book round trip | `book_round_trip` is served and is exactly the entry less the exit, so it is below zero |
+| quote lag | **Replay only.** At each poll, the older of each row's two quotes is no more than `-max-quote-lag` (default 500 ms) behind the collector, at the 95th percentile of the readings (`quote_lag`). A row that carries a quote that new reflects every change older than that, so a change that took longer to be served shows as a lag above it. See below. |
+
+**Quote lag** (issue #249) is how the run holds the worker to the time a change of
+a quote takes to reach an opportunity. A replay re-emits the same bid and ask with
+new times, so nothing in it would ever change an opportunity: with
+`GEMBO_E2E_REPLAY_DRIFT=<symbols>` (set by the run to the required symbols; the
+replay build only) the replay moves each of those quotes up by the width of its
+book on every other emission and puts it back on the one between, every 200 ms.
+The collector stamps each quote with the time it has it (`quote.received_at`),
+and the run reads, at every poll, how long before that was the older quote of each
+row it reads. It requires at least 20 changes of a quote to have been seen (a
+check of quotes that do not move says nothing, `quote_lag_unmeasured`) and the
+95th percentile of the readings to be within the limit. It measures the lag of
+what is served at every poll rather than the age of each quote when it first
+appears, because a worker that holds a symbol back (`min_symbol_interval`) still
+serves fresh quotes, only rarely, and the second would not see it. A live run does
+not check it: its quotes change as the venues please, and asking for it with
+`-mode live` is an error; `-max-quote-lag 0` turns it off in replay. The evidence
+block has a line for it: readings, changes, p50, p95, max and the limit.
+`TestReplayOpportunitiesFailASlowWorker` starts the real worker with
+`ARBITRAGE_MIN_SYMBOL_INTERVAL=2s` and requires the run to fail on `quote_lag`
+alone.
 
 A fixture cannot make a row break exit > entry or the rebuilds: a crossed or
 locked book is refused before a pair is built, so no row is made of it. What a
@@ -236,7 +257,7 @@ stores and serves nothing.
 | Command | What it covers |
 |---|---|
 | `go test ./cmd/e2e-public/... ./internal/e2epublic/... ./internal/exchanges/...` | Rules, evidence, readback, flags, and an in-process pipeline: the replay adapter feeds the real API handler, including every doctored fixture below. Part of `make test`. |
-| `make test-e2e` | The same scenarios on real processes (real Redis, collector, API), and the opportunities run on real processes with the worker: all recordings together must pass, a doctored recording of each venue must fail with `opportunity_missing`, and a worker that exits is a finding. Builds its own binaries; needs `redis-server`. |
+| `make test-e2e` | The same scenarios on real processes (real Redis, collector, API), and the opportunities run on real processes with the worker: all recordings together must pass, a doctored recording of each venue must fail with `opportunity_missing`, a worker that exits is a finding, and a worker held to a recompute of each symbol every 2 s fails the quote lag check. Builds its own binaries; needs `redis-server`. |
 
 `go test ./internal/e2epublic/...` also runs the opportunities in process, with
 the real calculators over every recording and the real API handler

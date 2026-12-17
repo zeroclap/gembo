@@ -7,6 +7,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // GatherOpportunities observes the API for the spec's window and then reads both
@@ -40,6 +42,37 @@ func GatherOpportunities(ctx context.Context, spec OpportunitySpec, api *APIClie
 		return err != nil
 	}
 
+	// The newest quote each side of each row has been seen with.
+	type side struct {
+		kind                   domain.ArbitrageType
+		symbol, pair, exchange string
+	}
+	seenQuote := map[side]time.Time{}
+	// observeQuotes takes one reading of how far behind the collector a row read
+	// at readAt was, and counts the quotes that are newer than the row had before.
+	observeQuotes := func(op domain.Arbitrage, readAt time.Time) {
+		quotes := quoteTimesOf(op)
+		if len(quotes) == 0 {
+			return
+		}
+		oldest := quotes[0].times.ReceivedAt
+		for _, q := range quotes {
+			if q.times.ReceivedAt.Before(oldest) {
+				oldest = q.times.ReceivedAt
+			}
+			k := side{op.Type, op.Symbol, op.ExchangeA + "|" + op.ExchangeB, q.exchange}
+			if prev, seen := seenQuote[k]; seen && q.times.ReceivedAt.After(prev) {
+				d.QuoteChanges++
+			}
+			if prev := seenQuote[k]; q.times.ReceivedAt.After(prev) {
+				seenQuote[k] = q.times.ReceivedAt
+			}
+		}
+		if !oldest.IsZero() {
+			d.QuoteLags = append(d.QuoteLags, readAt.Sub(oldest))
+		}
+	}
+
 	deadline := started.Add(spec.Window)
 	tick := time.NewTicker(spec.PollInterval)
 	defer tick.Stop()
@@ -56,11 +89,13 @@ func GatherOpportunities(ctx context.Context, spec OpportunitySpec, api *APIClie
 		for _, sym := range spec.Symbols {
 			for _, kind := range opportunityKinds {
 				rows, err := api.Opportunities(ctx, kind, sym)
+				readAt := time.Now()
 				if err != nil {
 					apiError(err)
 					continue
 				}
 				for _, op := range rows {
+					observeQuotes(op, readAt)
 					for _, v := range CheckOpportunity(op) {
 						d.Faults = append(d.Faults, OpportunityFault{Kind: op.Type, Violation: v})
 					}
@@ -110,6 +145,10 @@ func RunOpportunities(ctx context.Context, rc OpportunityRunConfig) (Opportunity
 	rc.Stack.Exchange, rc.Stack.Exchanges = "", rc.Spec.Exchanges
 	rc.Stack.Policy = rc.Spec.Policy()
 	rc.Stack.Worker = true
+	if rc.Spec.MaxQuoteLag > 0 && rc.Stack.Mode == ModeReplay {
+		// A replay that does not change a quote cannot show how long a change takes.
+		rc.Stack.Drift = rc.Spec.Symbols
+	}
 
 	progress := func(format string, args ...any) { _, _ = fmt.Fprintf(out, format+"\n", args...) }
 

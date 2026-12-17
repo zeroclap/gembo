@@ -34,6 +34,9 @@ type miniFleet struct {
 func fleetSpec(exchanges []string) OpportunitySpec {
 	s := DefaultOpportunitySpec(exchanges)
 	s.Window, s.PollInterval = 1500*time.Millisecond, 100*time.Millisecond
+	// The replay of this fleet does not move a quote, so there are no changes to
+	// follow.
+	s.MaxQuoteLag = 0
 	return s
 }
 

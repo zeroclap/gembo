@@ -139,8 +139,11 @@ func TestOpportunitiesDefaultToEveryRecordedExchangeInReplay(t *testing.T) {
 			t.Errorf("%s has no recording at %s: %v", id, o.fixturesDirs[id], err)
 		}
 	}
-	if o.oppSpec.Window != 10*time.Second || o.oppSpec.PollInterval != time.Second {
-		t.Errorf("window/poll = %s/%s, want 10s/1s: the lists are not polled five times a second", o.oppSpec.Window, o.oppSpec.PollInterval)
+	if o.oppSpec.Window != 10*time.Second || o.oppSpec.PollInterval != 100*time.Millisecond {
+		t.Errorf("window/poll = %s/%s, want 10s/100ms: a change of a quote is followed to the poll that reads it", o.oppSpec.Window, o.oppSpec.PollInterval)
+	}
+	if o.oppSpec.MaxQuoteLag != 500*time.Millisecond || o.oppSpec.MinQuoteChanges <= 0 {
+		t.Errorf("quote lag = %s over %d changes, want the 500ms limit of a replay", o.oppSpec.MaxQuoteLag, o.oppSpec.MinQuoteChanges)
 	}
 	if got := strings.Join(o.oppSpec.Symbols, ","); got != "BTC/USDT:USDT,ETH/USDT:USDT" {
 		t.Errorf("symbols = %s", got)
@@ -222,5 +225,40 @@ func TestOpportunitiesWithoutTheWorkerBuiltExitTwo(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "make e2e-public-build") {
 		t.Errorf("stderr should say how to build the binaries: %s", stderr.String())
+	}
+}
+
+// How far behind the collector the quotes are is asked of a replay, which is made to change
+// the quotes; live quotes change as the venues please.
+func TestQuoteLagIsCheckedInReplayOnly(t *testing.T) {
+	replay, err := parseFlags([]string{"-opportunities", "-exchanges", "bybit,okx", "-mode", "replay"}, &bytes.Buffer{})
+	if err != nil || replay.oppSpec.MaxQuoteLag != 500*time.Millisecond {
+		t.Fatalf("replay: err = %v, limit = %s, want 500ms", err, replay.oppSpec.MaxQuoteLag)
+	}
+	live, err := parseFlags([]string{"-opportunities", "-exchanges", "bybit,okx"}, &bytes.Buffer{})
+	if err != nil || live.oppSpec.MaxQuoteLag != 0 {
+		t.Fatalf("live: err = %v, limit = %s, want none", err, live.oppSpec.MaxQuoteLag)
+	}
+	off, err := parseFlags([]string{"-opportunities", "-exchanges", "bybit,okx", "-mode", "replay", "-max-quote-lag", "0"}, &bytes.Buffer{})
+	if err != nil || off.oppSpec.MaxQuoteLag != 0 {
+		t.Fatalf("replay with 0: err = %v, limit = %s, want none", err, off.oppSpec.MaxQuoteLag)
+	}
+	wide, err := parseFlags([]string{"-opportunities", "-exchanges", "bybit,okx", "-mode", "replay", "-max-quote-lag", "2s", "-poll", "1s"}, &bytes.Buffer{})
+	if err != nil || wide.oppSpec.MaxQuoteLag != 2*time.Second || wide.oppSpec.PollInterval != time.Second {
+		t.Fatalf("replay with 2s: err = %v, spec = %+v", err, wide.oppSpec)
+	}
+
+	bad := map[string][]string{
+		"a live run asked for it":      {"-opportunities", "-exchanges", "bybit,okx", "-max-quote-lag", "1s"},
+		"a run of one exchange":        {"-max-quote-lag", "1s"},
+		"a poll too slow to tell":      {"-opportunities", "-exchanges", "bybit,okx", "-mode", "replay", "-poll", "1s"},
+		"a limit that is not positive": {"-opportunities", "-exchanges", "bybit,okx", "-mode", "replay", "-max-quote-lag", "-1s"},
+	}
+	for name, args := range bad {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseFlags(args, &bytes.Buffer{}); err == nil {
+				t.Fatal("want error")
+			}
+		})
 	}
 }

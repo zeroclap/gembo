@@ -3,6 +3,7 @@ package e2epublic
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -25,6 +26,11 @@ var (
 	spreadTolerance = decimal.RequireFromString("0.000000001")
 )
 
+// DefaultMaxQuoteLag is how far behind the collector the quotes in a served
+// opportunity may be: Gembo's own share of the delay, which the target of issue
+// #249 puts at 500 ms for the 95th percentile.
+const DefaultMaxQuoteLag = 500 * time.Millisecond
+
 // Kinds of opportunity, as the API names them in its routes.
 var opportunityKinds = []domain.ArbitrageType{domain.ArbitrageTypeFunding, domain.ArbitrageTypeSpread}
 
@@ -37,11 +43,22 @@ type OpportunitySpec struct {
 	Exchanges []string
 	// Symbols are the instruments every pair must have an opportunity for.
 	Symbols []string
-	// Window is how long the API is observed once it is up: the worker waits a
-	// couple of seconds after an update before it computes, so it must be
-	// longer than that.
+	// Window is how long the API is observed once it is up.
 	Window       time.Duration
 	PollInterval time.Duration
+	// MaxQuoteLag is how far behind the collector the quotes of a served
+	// opportunity may be, by the 95th percentile of the readings: at each poll,
+	// for each row read, the time since the collector had the older of the row's
+	// two quotes (QuoteTimes.ReceivedAt), which is how long the newest change it
+	// does not carry has been waiting at least (issue #249). A row that carries a
+	// quote no older than the limit reflects every change that is older than it,
+	// so a change that took longer than the limit to be served is seen as a lag
+	// above it. Zero does not check it, as in a run on live data, where the
+	// quotes change as they please. A run that checks it has the replay move the
+	// required symbols' quotes on every emission, and needs MinQuoteChanges of
+	// them to have been seen: a check of quotes that do not change says nothing.
+	MaxQuoteLag     time.Duration
+	MinQuoteChanges int
 	// The quote-quality thresholds the processes under test are started with.
 	MaxTickerAge  time.Duration
 	MaxFundingAge time.Duration
@@ -53,13 +70,15 @@ type OpportunitySpec struct {
 func DefaultOpportunitySpec(exchanges []string) OpportunitySpec {
 	p := domain.DefaultQualityPolicy()
 	return OpportunitySpec{
-		Exchanges:     slices.Clone(exchanges),
-		Symbols:       slices.Clone(DefaultSymbols),
-		Window:        10 * time.Second,
-		PollInterval:  time.Second,
-		MaxTickerAge:  p.MaxTickerAge,
-		MaxFundingAge: p.MaxFundingAge,
-		MaxFutureSkew: p.MaxFutureSkew,
+		Exchanges:       slices.Clone(exchanges),
+		Symbols:         slices.Clone(DefaultSymbols),
+		Window:          10 * time.Second,
+		PollInterval:    100 * time.Millisecond,
+		MaxQuoteLag:     DefaultMaxQuoteLag,
+		MinQuoteChanges: 20,
+		MaxTickerAge:    p.MaxTickerAge,
+		MaxFundingAge:   p.MaxFundingAge,
+		MaxFutureSkew:   p.MaxFutureSkew,
 	}
 }
 
@@ -83,6 +102,12 @@ func (s OpportunitySpec) Validate() error {
 		return fmt.Errorf("spec: max ticker/funding age must be positive, got %s/%s", s.MaxTickerAge, s.MaxFundingAge)
 	case s.MaxFutureSkew < 0:
 		return fmt.Errorf("spec: max future skew must not be negative, got %s", s.MaxFutureSkew)
+	case s.MaxQuoteLag < 0:
+		return fmt.Errorf("spec: max quote lag must not be negative, got %s", s.MaxQuoteLag)
+	case s.MaxQuoteLag > 0 && s.MinQuoteChanges <= 0:
+		return fmt.Errorf("spec: a check of the quote lag needs the number of changes it must have seen, got %d", s.MinQuoteChanges)
+	case s.MaxQuoteLag > 0 && s.PollInterval > s.MaxQuoteLag/2:
+		return fmt.Errorf("spec: polling every %s cannot tell a lag of %s from one twice as long", s.PollInterval, s.MaxQuoteLag)
 	}
 	seen := map[string]bool{}
 	for _, ex := range s.Exchanges {
@@ -196,6 +221,23 @@ func spreadOf(a, b decimal.Decimal) (decimal.Decimal, bool) {
 	return a.Sub(b).Div(mid).Mul(hundred), true
 }
 
+// venueQuote is the times of the quote one venue's leg of an opportunity holds.
+type venueQuote struct {
+	exchange string
+	times    domain.QuoteTimes
+}
+
+// quoteTimesOf returns the times of the two quotes an opportunity was built on.
+func quoteTimesOf(op domain.Arbitrage) []venueQuote {
+	switch {
+	case op.Type == domain.ArbitrageTypeFunding && op.Funding != nil:
+		return []venueQuote{{op.Funding.Long.ExchangeID, op.Funding.Long.Quote}, {op.Funding.Short.ExchangeID, op.Funding.Short.Quote}}
+	case op.Type == domain.ArbitrageTypeSpread && op.Spread != nil:
+		return []venueQuote{{op.Spread.BuyExchangeID, op.Spread.BuyQuote}, {op.Spread.SellExchangeID, op.Spread.SellQuote}}
+	}
+	return nil
+}
+
 // CheckOpportunity judges one opportunity as the API serves it, from its own
 // quotes: it is of the pair it names, its legs hold valid books, its entry and
 // exit spreads are what those books give, the exit spread is wider than the
@@ -272,6 +314,13 @@ type OpportunityData struct {
 	Faults []OpportunityFault
 	// Polls is how many readings of the required symbols the window held.
 	Polls int
+	// QuoteLags are the readings of how far behind the collector a row's older
+	// quote was, one for each row read at each poll of a required symbol.
+	// QuoteChanges is how many times a row was seen with a newer quote than the
+	// one it had before: how often the quotes moved, which a run that checks the
+	// lag needs to have been often.
+	QuoteChanges int
+	QuoteLags    []time.Duration
 	// ListErr says why Rows could not be read, if they could not.
 	ListErr string
 	// Extra holds violations found while gathering: an exited process, a failed
@@ -319,8 +368,21 @@ type OpportunityReport struct {
 	Rows       int // rows of both lists checked at the end
 	Polls      int
 
+	// QuoteLag describes how far behind the collector the quotes of the rows read
+	// were; zero when the run did not look.
+	QuoteLag QuoteLagEvidence
+	// QuoteChanges is how many changes of a quote the polls saw.
+	QuoteChanges int
+
 	// LogTail is the end of the process logs, kept on failure.
 	LogTail string
+}
+
+// QuoteLagEvidence is the distribution of how far behind the collector the quotes
+// of the rows read were.
+type QuoteLagEvidence struct {
+	Samples       int
+	P50, P95, Max time.Duration
 }
 
 // Passed reports whether no check failed.
@@ -361,12 +423,37 @@ func EvaluateOpportunities(spec OpportunitySpec, d OpportunityData) OpportunityR
 	}
 	all = append(all, d.Extra...)
 
+	rep.QuoteLag, rep.QuoteChanges = quoteLagOf(d.QuoteLags), d.QuoteChanges
+	if spec.MaxQuoteLag > 0 && judgeable {
+		switch q := rep.QuoteLag; {
+		case d.QuoteChanges < spec.MinQuoteChanges:
+			all = append(all, violation(AreaOpportunities, "", KindQuoteLagUnmeasured,
+				"%d changes of a quote were seen in the rows of %s, the check needs %d: the quotes did not change, or no row carried them",
+				d.QuoteChanges, strings.Join(spec.Symbols, ", "), spec.MinQuoteChanges))
+		case q.P95 > spec.MaxQuoteLag:
+			all = append(all, violation(AreaOpportunities, "", KindQuoteLag,
+				"the quotes of the rows read were %s behind the collector at the 95th percentile (median %s, longest %s, %d readings), the limit is %s",
+				q.P95, q.P50, q.Max, q.Samples, spec.MaxQuoteLag))
+		}
+	}
+
 	rep.Evidence = evidenceOf(spec, expected, served)
 	for i, ev := range rep.Evidence {
 		rep.Evidence[i].OK = judgeable && !bad[slot{ev.Symbol, ev.Kind}]
 	}
 	rep.Violations = mergeViolations(all)
 	return rep
+}
+
+// quoteLagOf summarises the readings of how far behind the quotes were.
+func quoteLagOf(lags []time.Duration) QuoteLagEvidence {
+	if len(lags) == 0 {
+		return QuoteLagEvidence{}
+	}
+	sorted := slices.Clone(lags)
+	slices.Sort(sorted)
+	at := func(p int) time.Duration { return sorted[(len(sorted)-1)*p/100] }
+	return QuoteLagEvidence{Samples: len(sorted), P50: at(50), P95: at(95), Max: sorted[len(sorted)-1]}
 }
 
 // evidenceOf counts, for each required symbol and kind, the pairs served.

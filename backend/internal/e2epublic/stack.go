@@ -73,6 +73,13 @@ type StackConfig struct {
 	// of one exchange has no pair for it to find, so only a run of several has
 	// a use for it.
 	Worker bool
+	// Drift names the symbols whose quote the replay collector moves on every
+	// emission (replay mode only), so that a change of a quote can be followed to
+	// the opportunity that carries it (issue #249). Nothing else is moved.
+	Drift []string
+	// WorkerEnv is added to the worker's environment, for a test that holds it to
+	// a setting the product does not default to.
+	WorkerEnv []string
 	// RedisServer is the redis-server executable (default "redis-server").
 	RedisServer string
 	// Policy is passed to the API so its flags use the spec's thresholds.
@@ -301,6 +308,9 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	collectorEnv := env
 	if cfg.Mode == ModeReplay {
 		collectorEnv = append(append([]string(nil), env...), replaySettings...)
+		if len(cfg.Drift) > 0 {
+			collectorEnv = append(collectorEnv, replay.DriftEnv+"="+strings.Join(cfg.Drift, ","))
+		}
 	}
 	collectorProc, err := startProc("market-data-collector", collectorPath, nil, collectorEnv, dir)
 	if err != nil {
@@ -313,7 +323,8 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	}
 	s.add(apiProc)
 	if cfg.Worker {
-		workerProc, err := startProc(workerBinary, workerPath, nil, env, dir)
+		workerEnv := append(append([]string(nil), env...), cfg.WorkerEnv...)
+		workerProc, err := startProc(workerBinary, workerPath, nil, workerEnv, dir)
 		if err != nil {
 			return fail(err)
 		}

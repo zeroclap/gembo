@@ -120,14 +120,16 @@ func DefaultIdentityRules() IdentityRules { return NewIdentityRules(defaultDenie
 // Tradable reports whether one contract is an ordinary trading one. When it is
 // not, it returns the reason and a sentence naming the contract.
 func (r IdentityRules) Tradable(m domain.Market) (UnverifiedReason, string) {
+	if m.TradingStatus == domain.TradingStatusTrading {
+		// Most contracts, on every recompute of their symbol: no sentence to make.
+		return PairVerified, ""
+	}
 	name := fmt.Sprintf("%s %s", m.ExchangeID, nativeOrSymbol(m))
 	venueStatus := ""
 	if m.NativeStatus != "" {
 		venueStatus = fmt.Sprintf(" (venue status %s)", m.NativeStatus)
 	}
 	switch m.TradingStatus {
-	case domain.TradingStatusTrading:
-		return PairVerified, ""
 	case domain.TradingStatusPreMarket:
 		return ReasonPreMarket, fmt.Sprintf("%s is a pre-market contract%s: kept out of opportunities until a pre-market pair can be verified", name, venueStatus)
 	case domain.TradingStatusNotTrading:
@@ -211,22 +213,23 @@ func newPairGate(rules IdentityRules) *pairGate {
 	}
 }
 
+// verifyPair says whether the pair of venues may produce an opportunity for
+// symbol. A contract with no market metadata is unknown, and so not verified. The
+// markets are returned for the caller that counts what it rejects.
+func verifyPair(rules IdentityRules, symbol, exA, exB string, dataA, dataB *exchangeData) (reason UnverifiedReason, detail string, mA, mB domain.Market) {
+	mA, okA := dataA.markets[symbol]
+	mB, okB := dataB.markets[symbol]
+	if !okA || !okB {
+		return ReasonNoMarket, fmt.Sprintf("%s or %s has no market metadata", exA, exB), mA, mB
+	}
+	reason, detail = rules.Verify(mA, mB)
+	return reason, detail, mA, mB
+}
+
 // allow reports whether the pair of venues may produce an opportunity for
 // symbol, and counts it when not.
 func (g *pairGate) allow(symbol, exA, exB string, dataA, dataB *exchangeData) bool {
-	mA, okA := dataA.markets[symbol]
-	mB, okB := dataB.markets[symbol]
-	var (
-		reason UnverifiedReason
-		detail string
-	)
-	switch {
-	case !okA || !okB:
-		reason = ReasonNoMarket
-		detail = fmt.Sprintf("%s or %s has no market metadata", exA, exB)
-	default:
-		reason, detail = g.rules.Verify(mA, mB)
-	}
+	reason, detail, mA, mB := verifyPair(g.rules, symbol, exA, exB, dataA, dataB)
 	if reason == PairVerified {
 		return true
 	}
@@ -247,6 +250,21 @@ func (g *pairGate) allow(symbol, exA, exB string, dataA, dataB *exchangeData) bo
 		g.example[reason] = fmt.Sprintf("%s: %s", symbol, detail)
 	}
 	return false
+}
+
+// Pass is what a run of Compute over many symbols leaves out for want of a
+// verified instrument, counted so that the run reports it once. Compute given no
+// Pass leaves out the same pairs and counts nothing, which is what a recompute of
+// one symbol does: it would count the same pair again each time it ran.
+type Pass struct{ gate *pairGate }
+
+// allowPair decides a pair, counting a rejection when there is a pass.
+func allowPair(rules IdentityRules, pass *Pass, symbol, exA, exB string, dataA, dataB *exchangeData) bool {
+	if pass != nil {
+		return pass.gate.allow(symbol, exA, exB, dataA, dataB)
+	}
+	reason, _, _, _ := verifyPair(rules, symbol, exA, exB, dataA, dataB)
+	return reason == PairVerified
 }
 
 // dropLeg counts one pair lost to a contract's state on one venue.

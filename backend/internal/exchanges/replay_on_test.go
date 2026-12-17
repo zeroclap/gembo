@@ -170,3 +170,32 @@ func TestReplayBuildFailsClosedOnABadRecordingOfOneVenue(t *testing.T) {
 		t.Fatalf("registry ids = %v, want only bybit: okx has nothing to replay and must not go live", ids)
 	}
 }
+
+// A run that measures how long a quote change takes to be served asks the replay
+// to move named symbols (issue #249); without the variable nothing moves.
+func TestReplayBuildDriftsOnlyTheSymbolsItIsGiven(t *testing.T) {
+	t.Setenv(ReplayDirEnv, "bybit/testdata/fixtures")
+	bid := func(drift string) (first, second string) {
+		t.Setenv(replay.DriftEnv, drift)
+		reg := BuildPublicRegistry(testCfg(), discardLogger())
+		ex, _ := reg.Get("bybit")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		ch, err := ex.Tickers(ctx, []string{"BTC/USDT:USDT"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, b := <-ch, <-ch
+		return a.Bid.String(), b.Bid.String()
+	}
+
+	if a, b := bid(""); a != b {
+		t.Errorf("with no drift the quote moved: %s then %s", a, b)
+	}
+	if a, b := bid(" ,BTC/USDT:USDT, "); a == b {
+		t.Errorf("with BTC named the quote stayed at %s", a)
+	}
+	if a, b := bid("ETH/USDT:USDT"); a != b {
+		t.Errorf("a quote of a symbol that is not named moved: %s then %s", a, b)
+	}
+}

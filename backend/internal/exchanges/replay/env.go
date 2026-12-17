@@ -14,3 +14,9 @@ const DirEnv = "GEMBO_E2E_REPLAY_DIR"
 func DirEnvFor(exchangeID string) string {
 	return DirEnv + "_" + strings.ToUpper(exchangeID)
 }
+
+// DriftEnv names the variable that lists, comma-separated, the symbols whose
+// quote a replay collector moves on every emission (WithDrift, issue #249). The
+// e2e-public harness sets it for a run that measures how long a change of a quote
+// takes to reach an opportunity; nothing else does, so a replay is as recorded.
+const DriftEnv = "GEMBO_E2E_REPLAY_DRIFT"

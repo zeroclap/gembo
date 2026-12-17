@@ -1,14 +1,17 @@
 package arbitrageworker
 
 // BenchmarkRecompute is what one full recompute costs as venues are added
-// (issue #254, task 1 of #240). It runs the worker's calculators, behind the
-// worker's own Timings, over a real Redis holding synthetic markets, tickers
-// and funding rates of benchSymbols symbols listed on every venue.
+// (issue #254, task 1 of #240): the worker reads the snapshot of a real Redis
+// holding synthetic markets, tickers and funding rates of benchSymbols symbols
+// listed on every venue, and recomputes every symbol from it, as it does at its
+// start and every minute. Before issue #249 it was the whole work of every
+// recompute; now it is the exception, and BenchmarkRecomputeOneUpdate is the cost
+// of what the worker does for each change.
 //
 //	go test ./internal/service/arbitrage-worker -run '^$' -bench Recompute -benchtime 1x
 //
-// It skips when nothing answers on localhost:6379. It uses database 12 and
-// empties it.
+// They skip when nothing answers on localhost:6379. They use database 12 and
+// empty it.
 //
 // A symbol on V venues has V(V-1)/2 pairs and each pair has one funding and one
 // spread opportunity, so the rows written grow with the square of the venues:
@@ -29,6 +32,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"testing"
 	"time"
 
@@ -142,30 +146,30 @@ func (w *benchWorld) rows() int {
 	return len(w.symbols) * len(w.venues) * (len(w.venues) - 1) / 2 * 2
 }
 
-// recompute is one cycle of the worker, wired as cmd/arbitrage-worker wires it:
-// both calculators on Timings, the funding one with the paid history (which, not
-// loaded, answers that each pair is not yet backfilled, as it does at start).
-func (w *benchWorld) recompute(ctx context.Context, tm *Timings, calc *arbitrage.Calculator, spread *arbitrage.SpreadCalculator) error {
-	start := time.Now()
-	if err := calc.Recompute(ctx, w.venues); err != nil {
-		return err
-	}
-	tm.phase("funding", start)
-	spreadStart := time.Now()
-	if err := spread.Recompute(ctx, w.venues); err != nil {
-		return err
-	}
-	tm.phase("spread", spreadStart)
-	return nil
-}
-
-func (w *benchWorld) calculators(rc *goredis.Client) (*Timings, *arbitrage.Calculator, *arbitrage.SpreadCalculator) {
+// worker is the worker wired as cmd/arbitrage-worker wires it: on Timings, the
+// funding calculator with the paid history (which, not loaded, answers that each
+// pair is not yet backfilled, as it does at start), with no limit between two
+// recomputes of a symbol.
+func (w *benchWorld) worker(rc *goredis.Client) (*Worker, *Timings) {
 	log := slog.New(slog.DiscardHandler)
 	tm := NewTimings(w.st, time.Minute)
 	history := NewFundingHistory(rc, w.st, w.venues, log)
-	return tm,
+	return New(rc, w.st,
 		arbitrage.NewCalculator(tm, log, arbitrage.WithFundingHistory(history)),
-		arbitrage.NewSpreadCalculator(tm, log)
+		arbitrage.NewSpreadCalculator(tm, log),
+		w.venues, log, WithTimings(tm), WithMinSymbolInterval(0)), tm
+}
+
+// recompute is what a reload does: read the snapshot and recompute every symbol
+// from it. It runs them as one pass, which is how its stages are measured.
+func (wk *Worker) recompute(ctx context.Context) {
+	wk.reload(ctx)
+	start := time.Now()
+	n := len(wk.dirty)
+	for symbol, e := range maps.Clone(wk.dirty) {
+		wk.recomputeSymbol(ctx, symbol, e)
+	}
+	wk.timings.passDone(start, n)
 }
 
 func BenchmarkRecompute(b *testing.B) {
@@ -173,7 +177,7 @@ func BenchmarkRecompute(b *testing.B) {
 		b.Run(fmt.Sprintf("venues=%d", venues), func(b *testing.B) {
 			rc := benchRedis(b)
 			w := newBenchWorld(b, rc, venues, benchSymbols)
-			tm, calc, spread := w.calculators(rc)
+			wk, tm := w.worker(rc)
 			ctx := context.Background()
 
 			var rows int
@@ -187,9 +191,7 @@ func BenchmarkRecompute(b *testing.B) {
 				tm.set.FlushCounts()
 				b.StartTimer()
 
-				if err := w.recompute(ctx, tm, calc, spread); err != nil {
-					b.Fatal(err)
-				}
+				wk.recompute(ctx)
 
 				b.StopTimer()
 				for _, m := range tm.set.Flush() {
@@ -215,7 +217,7 @@ func BenchmarkRecompute(b *testing.B) {
 				return float64(d.Microseconds()) / 1000 / float64(b.N)
 			}
 			b.ReportMetric(float64(rows)/float64(b.N), "rows/op")
-			b.ReportMetric(ms("funding_load", "spread_load"), "load_ms/op")
+			b.ReportMetric(ms("snapshot_load"), "load_ms/op")
 			b.ReportMetric(ms("funding_compute", "spread_compute"), "compute_ms/op")
 			b.ReportMetric(ms("funding_write", "spread_write"), "write_ms/op")
 		})
@@ -228,11 +230,9 @@ func BenchmarkRecompute(b *testing.B) {
 func TestTheBenchWorldWritesOneRowPerPairAndStrategy(t *testing.T) {
 	rc := benchRedis(t)
 	w := newBenchWorld(t, rc, 4, 20)
-	tm, calc, spread := w.calculators(rc)
+	wk, tm := w.worker(rc)
 
-	if err := w.recompute(context.Background(), tm, calc, spread); err != nil {
-		t.Fatal(err)
-	}
+	wk.recompute(context.Background())
 
 	rows := 0
 	for _, c := range tm.set.FlushCounts() {
@@ -247,9 +247,76 @@ func TestTheBenchWorldWritesOneRowPerPairAndStrategy(t *testing.T) {
 	for _, m := range tm.set.Flush() {
 		phases[m.Stage] = true
 	}
-	for _, stage := range []string{"funding_load", "funding_compute", "funding_write", "spread_load", "spread_compute", "spread_write"} {
+	for _, stage := range []string{"snapshot_load", "funding_compute", "funding_write", "spread_compute", "spread_write", "pass_total"} {
 		if !phases[stage] {
 			t.Errorf("no %s measured: the bench would report it as 0", stage)
 		}
+	}
+}
+
+// BenchmarkRecomputeOneUpdate is what the worker does for one change of one
+// venue's quote, as venues are added: it applies the message and recomputes the
+// pairs of that venue, which are V-1 of the symbol's V(V-1)/2, each with a
+// funding and a spread opportunity. Unlike a full recompute it does not grow with
+// the square of the venues, nor with the number of symbols.
+//
+//	go test ./internal/service/arbitrage-worker -run '^$' -bench RecomputeOneUpdate
+//
+// It reports rows/op (2(V-1)) and compute_ms/op and write_ms/op, which are the
+// time of one update's recompute apart from the message, which the time of the
+// whole operation includes.
+func BenchmarkRecomputeOneUpdate(b *testing.B) {
+	for _, venues := range []int{4, 8, 12} {
+		b.Run(fmt.Sprintf("venues=%d", venues), func(b *testing.B) {
+			rc := benchRedis(b)
+			w := newBenchWorld(b, rc, venues, benchSymbols)
+			wk, tm := w.worker(rc)
+			ctx := context.Background()
+			wk.recompute(ctx)
+			tm.set.Flush()
+			tm.set.FlushCounts()
+
+			var rows int
+			phase := map[string]time.Duration{}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				b.StopTimer()
+				venue, symbol := w.venues[i%venues], w.symbols[i%len(w.symbols)]
+				held, _ := wk.inputs.Ticker(venue, symbol)
+				held.Bid = held.Bid.Add(decimal.RequireFromString("0.0001"))
+				msg := tickerMsg(held)
+				b.StartTimer()
+
+				wk.apply(msg, time.Now())
+				wk.computeDue(ctx)
+
+				b.StopTimer()
+				for _, m := range tm.set.Flush() {
+					phase[m.Stage] += m.Max
+				}
+				for _, c := range tm.set.FlushCounts() {
+					if c.Stage == "opportunity_writes" {
+						rows += c.Total
+					}
+				}
+				b.StartTimer()
+			}
+			b.StopTimer()
+
+			if want := 2 * (venues - 1) * b.N; rows != want {
+				b.Fatalf("an update wrote %d rows in all, want %d (the pairs of one venue, 2 strategies)", rows, want)
+			}
+			ms := func(stages ...string) float64 {
+				var d time.Duration
+				for _, s := range stages {
+					d += phase[s]
+				}
+				return float64(d.Microseconds()) / 1000 / float64(b.N)
+			}
+			b.ReportMetric(float64(rows)/float64(b.N), "rows/op")
+			b.ReportMetric(ms("funding_compute", "spread_compute"), "compute_ms/op")
+			b.ReportMetric(ms("funding_write", "spread_write"), "write_ms/op")
+		})
 	}
 }

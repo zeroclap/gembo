@@ -148,3 +148,46 @@ func TestQuoteQualityConfig(t *testing.T) {
 		}
 	})
 }
+
+func TestArbitrageWorkerConfig(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		cfg := defaults()
+		if got := cfg.ArbitrageWorker.MinInterval(); got != 100*time.Millisecond {
+			t.Errorf("min_symbol_interval = %v, want 100ms", got)
+		}
+	})
+
+	t.Run("env override", func(t *testing.T) {
+		setenv(t, map[string]string{"ARBITRAGE_MIN_SYMBOL_INTERVAL": "250ms"})
+		cfg := defaults()
+		applyEnv(&cfg)
+		if got := cfg.ArbitrageWorker.MinInterval(); got != 250*time.Millisecond {
+			t.Errorf("min_symbol_interval = %v, want 250ms", got)
+		}
+	})
+
+	t.Run("an unreadable value is ignored", func(t *testing.T) {
+		setenv(t, map[string]string{"ARBITRAGE_MIN_SYMBOL_INTERVAL": "bogus"})
+		cfg := defaults()
+		applyEnv(&cfg)
+		if got := cfg.ArbitrageWorker.MinInterval(); got != DefaultMinSymbolInterval {
+			t.Errorf("min_symbol_interval = %v, want the default", got)
+		}
+	})
+
+	t.Run("a value that is not positive is the default", func(t *testing.T) {
+		if got := (ArbitrageWorkerConfig{MinSymbolInterval: -time.Second}).MinInterval(); got != DefaultMinSymbolInterval {
+			t.Errorf("min_symbol_interval = %v, want the default", got)
+		}
+	})
+
+	t.Run("the committed config sets the default", func(t *testing.T) {
+		cfg, err := Load("../../configs/config.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.ArbitrageWorker.MinSymbolInterval; got != DefaultMinSymbolInterval {
+			t.Errorf("configs/config.yaml sets min_symbol_interval to %v, want %v", got, DefaultMinSymbolInterval)
+		}
+	})
+}
