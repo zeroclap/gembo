@@ -14,6 +14,15 @@ go run ./cmd/e2e-public -h                  # flags, checks, exit codes
 It needs `redis-server` (7+) in `PATH`. It needs no exchange or account
 credentials, no Postgres, and no `.env`.
 
+An opportunity pairs a symbol on two venues, so the opportunities that
+`arbitrage-worker` builds and the API serves are checked by a run of their own,
+over several venues at once (issue #238, see [Opportunities](#opportunities)):
+
+```bash
+make e2e-public-opportunities               # replay: every venue that has a recording, together
+make e2e-public-replay-all                  # every venue on its own, then all of them together
+```
+
 ## What it does
 
 1. Starts a throwaway `redis-server` plus the real `market-data-collector` and
@@ -100,6 +109,53 @@ the live job, and the step fails if the block never becomes whole (issue #45).
 The lag and age distributions are what `quote_quality.max_ticker_age` (10 s) is
 judged by; `internal/domain/quote_quality.go` says why that value.
 
+## Opportunities
+
+`e2e-public -opportunities` (`make e2e-public-opportunities`) starts the stack
+with **several exchanges and `arbitrage-worker`** and checks what the API serves
+in `GET /v1/arbitrage/funding` and `/spread`. It is a run of its own because one
+venue's stack has no pair to build an opportunity from: the worker pairs a symbol
+only when two venues have it. The venue runs above, their windows and their
+doctored-fixture tests are unchanged.
+
+In replay it runs every exchange that has a recording (`-exchanges a,b,c`
+narrows it), each replayed from its own recording through
+`GEMBO_E2E_REPLAY_DIR_<ID>` (the replay build only; a venue with none is not
+served, and never served live). In live the exchanges must be named, and the run
+needs the same non-US egress as a venue's. Nothing in CI runs it live: the live
+job runs one venue per execution (`e2e-live.yml`). The `e2e-public` image carries
+the worker so that it can be started from it.
+
+The run polls the opportunities of the required symbols for `-window` (default
+10 s replay, 60 s live; the worker computes two seconds after an update), judging
+every row it reads, then reads both lists whole, by pages as `gembo` does, and
+judges every row of them and the set. The definitions are written out in the e2e,
+as for the venue checks, and not taken from the domain code that makes the
+figures.
+
+| Check | Requirement |
+|---|---|
+| pairs | For each required symbol (BTC and ETH) and each kind, **every pair of the run's exchanges has a row**. A pair that has none is `opportunity_missing`, naming it. When a process has died or a list could not be read, that is the finding and the pairs are not listed under it |
+| legs | Both legs of a row hold a valid book (0 < bid < ask), are on the pair's two venues, and the venues are in the store's order (`exchange_a` before `exchange_b`) |
+| entry spread | `open_spread` (funding) or `spread_pct` (spread) is what its quotes give: (short bid − long ask) over their midpoint, in percent, within 1e-9 |
+| exit spread | `exit_spread` or `exit_spread_pct` is served and is what its quotes give: (short ask − long bid) over their midpoint. For a spread opportunity the long leg is the buy one and the quotes are `buy_bid`, `buy_ask`, `sell_bid` and `sell_ask` |
+| exit > entry | The exit spread is strictly above the entry spread: closing cannot cost less than opening |
+| book round trip | `book_round_trip` is served and is exactly the entry less the exit, so it is below zero |
+
+A fixture cannot make a row break exit > entry or the rebuilds: a crossed or
+locked book is refused before a pair is built, so no row is made of it. What a
+doctored recording can do is take a venue's pairs away, and that is what the
+doctored-fixture tests below show, one venue and one reason each (a stale feed, a
+zero bid, BTC missing, an unknown funding interval). The figure checks are shown
+to fail on the replies themselves: a proxy in front of the real API handler
+edits one figure on the way (`TestAWrongFigureOnTheWayFailsTheRun`), and the
+checks are tested as pure functions on rows built by hand.
+
+It does not check fees, APRs, funding history, depth or the order of the list.
+The evidence block is the same as a venue's (`=== e2e-public evidence ===` to the
+closing line), with one line for each required symbol and kind: the pairs served
+of those expected and the range of their book round trips.
+
 ## Modes
 
 **live** runs against the real exchange network. Bybit and Binance block US IPs,
@@ -164,7 +220,7 @@ stores and serves nothing.
 
 ## Credential safety
 
-* The collector, API and Redis get a from-scratch environment: only `PATH`,
+* The collector, API, worker and Redis get a from-scratch environment: only `PATH`,
   `HOME`, `TMPDIR`, locale and proxy/CA variables are inherited. Exchange keys,
   `DATABASE_URL`, `AUTH_JWT_SECRET`, `REDIS_*` and anything else in the
   operator's shell never reach them (`TestChildEnvInheritsNoCredentials`).
@@ -180,7 +236,11 @@ stores and serves nothing.
 | Command | What it covers |
 |---|---|
 | `go test ./cmd/e2e-public/... ./internal/e2epublic/... ./internal/exchanges/...` | Rules, evidence, readback, flags, and an in-process pipeline: the replay adapter feeds the real API handler, including every doctored fixture below. Part of `make test`. |
-| `make test-e2e` | The same scenarios on real processes (real Redis, collector, API). Builds its own binaries; needs `redis-server`. |
+| `make test-e2e` | The same scenarios on real processes (real Redis, collector, API), and the opportunities run on real processes with the worker: all recordings together must pass, a doctored recording of each venue must fail with `opportunity_missing`, and a worker that exits is a finding. Builds its own binaries; needs `redis-server`. |
+
+`go test ./internal/e2epublic/...` also runs the opportunities in process, with
+the real calculators over every recording and the real API handler
+(`opportunities_pipeline_test.go`).
 
 The evidence block and the script that checks it for the live job
 (`.github/scripts/check-e2e-evidence.sh`) are tested together
@@ -234,7 +294,8 @@ so.
 ## CI
 
 * `ci.yml` (`e2e-replay`) runs `make e2e-public-replay-all` (every venue with a
-  recording) and `make test-e2e` on a hosted runner, on every push to `main` and
+  recording, then all of them together for their opportunities) and
+  `make test-e2e` on a hosted runner, on every push to `main` and
   on every PR that changes `backend/` or `.github/`. It also compiles the
   `integration`-tagged tests, which nothing else builds.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
@@ -247,8 +308,10 @@ so.
 
 ## Not covered
 
-Venues without integration tests (HTX, Aster, KuCoin), arbitrage-worker
-correctness, and anything private or account-related. Bybit, OKX, Gate and
+Venues without integration tests (HTX, Aster, KuCoin), what the worker computes
+other than the opportunities' spreads and book round trip (fees, APRs, funding
+history, depth, ranking), a live run of the opportunities in CI, and anything
+private or account-related. Bybit, OKX, Gate and
 Binance have recorded fixtures. The OKX leg of the live job has run and passed
 (issue #28). Replay serves only complete quotes, so a passing
 replay says nothing about the zero or stale quotes a live venue can serve (issue

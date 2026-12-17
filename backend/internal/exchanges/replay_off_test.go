@@ -15,6 +15,7 @@ import (
 // configuration may make it serve recorded data instead of live data.
 func TestProductionBuildIgnoresReplayEnv(t *testing.T) {
 	t.Setenv("GEMBO_E2E_REPLAY_DIR", "bybit/testdata/fixtures")
+	t.Setenv("GEMBO_E2E_REPLAY_DIR_BYBIT", "bybit/testdata/fixtures") // a venue's own recording, issue #238
 
 	cfg := &config.Config{Exchanges: []config.ExchangeCfg{{ID: "bybit", Enabled: true}}}
 	reg := BuildPublicRegistry(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))

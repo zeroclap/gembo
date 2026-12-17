@@ -3,6 +3,8 @@ package e2epublic
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -174,6 +176,113 @@ func TestStartStackRejectsUnusableConfig(t *testing.T) {
 	}{
 		{"unknown mode", StackConfig{Mode: "dryrun"}, "unknown mode"},
 		{"binaries not built", StackConfig{Mode: ModeLive, BinDir: t.TempDir(), ConfigPath: "x"}, "make e2e-public-build"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := StartStack(ctx, tt.cfg)
+			if err == nil {
+				s.Stop()
+				t.Fatal("want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want it to mention %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// A run of several exchanges starts the processes on all of them, and a run of
+// one is as it was.
+func TestChildEnvNamesEveryExchange(t *testing.T) {
+	policy := DefaultSpec("bybit").Policy()
+	tests := []struct {
+		name string
+		cfg  StackConfig
+		want string
+	}{
+		{"one", StackConfig{Exchange: "bybit", Policy: policy}, "bybit"},
+		{"several, in the order given", StackConfig{Exchanges: []string{"okx", "bybit", "gate"}, Policy: policy}, "okx,bybit,gate"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := ChildEnv(nil, tt.cfg, "127.0.0.1:7000", "127.0.0.1", 7001, 7002, "s", "k", "/c.yaml")
+			var got string
+			for _, kv := range env {
+				if v, ok := strings.CutPrefix(kv, "EXCHANGES="); ok {
+					got = v
+				}
+			}
+			if got != tt.want {
+				t.Errorf("EXCHANGES = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReplayEnvPointsEachExchangeAtItsRecording(t *testing.T) {
+	root := t.TempDir()
+	dirs := map[string]string{}
+	for _, id := range []string{"bybit", "okx"} {
+		dirs[id] = filepath.Join(root, id)
+		if err := os.Mkdir(dirs[id], 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("one recording for the one exchange", func(t *testing.T) {
+		env, err := replayEnv(StackConfig{Exchange: "bybit", FixturesDir: dirs["bybit"]})
+		if err != nil || len(env) != 1 || env[0] != "GEMBO_E2E_REPLAY_DIR="+dirs["bybit"] {
+			t.Fatalf("env = %v, %v", env, err)
+		}
+	})
+
+	t.Run("one for each of several", func(t *testing.T) {
+		env, err := replayEnv(StackConfig{Exchanges: []string{"okx", "bybit"}, FixturesDirs: dirs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"GEMBO_E2E_REPLAY_DIR_OKX=" + dirs["okx"], "GEMBO_E2E_REPLAY_DIR_BYBIT=" + dirs["bybit"]}
+		if strings.Join(env, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("env = %v, want %v", env, want)
+		}
+	})
+
+	t.Run("a relative directory is made absolute", func(t *testing.T) {
+		t.Chdir(root)
+		env, err := replayEnv(StackConfig{Exchanges: []string{"bybit", "okx"}, FixturesDirs: map[string]string{"bybit": "bybit", "okx": "okx"}})
+		if err != nil || !strings.HasSuffix(env[0], dirs["bybit"]) || !strings.HasPrefix(env[0], "GEMBO_E2E_REPLAY_DIR_BYBIT=/") {
+			t.Fatalf("env = %v, %v", env, err)
+		}
+	})
+
+	for name, cfg := range map[string]StackConfig{
+		"an exchange without a recording": {Exchanges: []string{"bybit", "gate"}, FixturesDirs: dirs},
+		"a recording that is not there":   {Exchanges: []string{"bybit", "okx"}, FixturesDirs: map[string]string{"bybit": dirs["bybit"], "okx": filepath.Join(root, "nowhere")}},
+		"a single recording that is not":  {Exchange: "bybit", FixturesDir: filepath.Join(root, "nowhere")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if env, err := replayEnv(cfg); err == nil {
+				t.Fatalf("want an error, got %v", env)
+			}
+		})
+	}
+}
+
+func TestStartStackRejectsAnUnusableRunOfSeveral(t *testing.T) {
+	ctx := context.Background()
+	bins := t.TempDir()
+	for _, name := range []string{apiBinary, collectorBinary, collectorReplayBinary} {
+		if err := os.WriteFile(filepath.Join(bins, name), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name string
+		cfg  StackConfig
+		want string
+	}{
+		{"both a single exchange and several", StackConfig{Mode: ModeReplay, Exchange: "bybit", Exchanges: []string{"bybit", "okx"}}, "not both"},
+		{"the worker is not built", StackConfig{Mode: ModeReplay, Exchanges: []string{"bybit", "okx"}, BinDir: bins, Worker: true}, "arbitrage-worker"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

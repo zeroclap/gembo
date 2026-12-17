@@ -14,6 +14,9 @@ const (
 	AreaHistory  = "history"
 	AreaReadback = "readback"
 	AreaStack    = "stack"
+	// AreaOpportunities is what arbitrage-worker built from several venues'
+	// data and the API serves (issue #238).
+	AreaOpportunities = "opportunities"
 )
 
 // Violation kinds. A kind is a stable short code; Detail carries one example.
@@ -63,6 +66,17 @@ const (
 
 	KindReadbackMismatch    = "readback_mismatch"
 	KindReadbackUnavailable = "readback_unavailable"
+
+	// Of the opportunities of a run of several venues (issue #238).
+	KindOpportunityMissing   = "opportunity_missing"
+	KindOpportunityMalformed = "opportunity_malformed"
+	KindOpportunityQuote     = "opportunity_quote_invalid"
+	KindEntrySpread          = "entry_spread_mismatch"
+	KindExitSpreadMissing    = "exit_spread_missing"
+	KindExitSpread           = "exit_spread_mismatch"
+	KindExitNotWider         = "exit_not_wider_than_entry"
+	KindBookRTMissing        = "book_round_trip_missing"
+	KindBookRT               = "book_round_trip_mismatch"
 
 	KindAPIError      = "api_error"
 	KindProcessExited = "process_exited"

@@ -43,16 +43,21 @@ type APIClient struct {
 	base  string
 	token string
 	http  *http.Client
+	// pageSize is how many opportunities one request asks for; a test makes it
+	// small to read in pages.
+	pageSize int
 }
 
 // NewAPIClient returns a client for the API at baseURL (e.g. http://127.0.0.1:8080).
 func NewAPIClient(baseURL, token string) *APIClient {
-	return &APIClient{base: baseURL, token: token, http: &http.Client{Timeout: 5 * time.Second}}
+	return &APIClient{base: baseURL, token: token, http: &http.Client{Timeout: 5 * time.Second}, pageSize: opportunityPage}
 }
 
 // envelope is the API's {data, error, ts} response wrapper.
 type envelope struct {
-	Data  json.RawMessage `json:"data"`
+	Data json.RawMessage `json:"data"`
+	// Next is where the page after this one starts, on a route that pages.
+	Next  string `json:"next"`
 	Error *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
@@ -60,41 +65,48 @@ type envelope struct {
 }
 
 func (c *APIClient) get(ctx context.Context, path string, out any) error {
+	_, err := c.getPage(ctx, path, out)
+	return err
+}
+
+// getPage is get for a route that pages: it also returns where the next page
+// starts, empty after the last.
+func (c *APIClient) getPage(ctx context.Context, path string, out any) (next string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
-		return fmt.Errorf("e2e build request %s: %w", path, err)
+		return "", fmt.Errorf("e2e build request %s: %w", path, err)
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("e2e GET %s: %w", path, err)
+		return "", fmt.Errorf("e2e GET %s: %w", path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
-		return fmt.Errorf("e2e read %s: %w", path, err)
+		return "", fmt.Errorf("e2e read %s: %w", path, err)
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return ErrNotFound
+		return "", ErrNotFound
 	}
 	var env envelope
 	if err := json.Unmarshal(body, &env); err != nil {
-		return fmt.Errorf("e2e GET %s: status %d, undecodable body: %w", path, resp.StatusCode, err)
+		return "", fmt.Errorf("e2e GET %s: status %d, undecodable body: %w", path, resp.StatusCode, err)
 	}
 	if resp.StatusCode != http.StatusOK || env.Error != nil {
 		msg := ""
 		if env.Error != nil {
 			msg = env.Error.Code + ": " + env.Error.Message
 		}
-		return fmt.Errorf("e2e GET %s: status %d %s", path, resp.StatusCode, msg)
+		return "", fmt.Errorf("e2e GET %s: status %d %s", path, resp.StatusCode, msg)
 	}
 	if err := json.Unmarshal(env.Data, out); err != nil {
-		return fmt.Errorf("e2e decode %s: %w", path, err)
+		return "", fmt.Errorf("e2e decode %s: %w", path, err)
 	}
-	return nil
+	return env.Next, nil
 }
 
 // Health reports whether the API answers its unauthenticated health route.
@@ -176,4 +188,36 @@ func (c *APIClient) FundingRates(ctx context.Context, exchange string) ([]Fundin
 	var out []FundingView
 	err := c.get(ctx, "/v1/exchanges/"+url.PathEscape(exchange)+"/funding-rates", &out)
 	return out, err
+}
+
+// opportunityPage is how many rows one request asks for: the most the API
+// gives (maxOpportunityPage), so that a list is read in few requests and none
+// of them is over what a client may read.
+const opportunityPage = 1000
+
+// Opportunities lists the opportunities of one kind (domain.ArbitrageTypeFunding
+// or ArbitrageTypeSpread), by pages as `gembo` reads them, so that a list of any
+// size can be read. symbol, when set, limits it to that symbol's rows.
+func (c *APIClient) Opportunities(ctx context.Context, kind domain.ArbitrageType, symbol string) ([]domain.Arbitrage, error) {
+	var all []domain.Arbitrage
+	after := ""
+	for {
+		q := url.Values{"limit": {strconv.Itoa(c.pageSize)}}
+		if symbol != "" {
+			q.Set("symbol", symbol)
+		}
+		if after != "" {
+			q.Set("after", after)
+		}
+		var rows []domain.Arbitrage
+		next, err := c.getPage(ctx, "/v1/arbitrage/"+url.PathEscape(string(kind))+"?"+q.Encode(), &rows)
+		if err != nil {
+			return all, err
+		}
+		all = append(all, rows...)
+		if next == "" {
+			return all, nil
+		}
+		after = next
+	}
 }

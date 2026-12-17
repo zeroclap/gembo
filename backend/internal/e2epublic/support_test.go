@@ -21,6 +21,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges/replay"
 	serviceapi "github.com/zeroclap/gembo/internal/service/api"
 	"github.com/zeroclap/gembo/internal/store"
+	"github.com/zeroclap/gembo/internal/store/storetest"
 )
 
 // baseFixtures is a frozen copy of a Bybit recording, for tests that depend on
@@ -40,6 +41,9 @@ type memStore struct {
 
 	history       map[string]StoredObs
 	historyStatus *domain.FundingHistoryStatus
+
+	// arbitrage holds what the calculators store, by pair (issue #238).
+	arbitrage map[string]domain.Arbitrage
 }
 
 // memDenylist is a store.TokenDenylist in memory, for the real API handler the
@@ -79,10 +83,28 @@ func (d *memDenylist) Lookup(_ context.Context, tokenID, userID string) (store.T
 
 func newMemStore() *memStore {
 	return &memStore{
-		markets: map[string]domain.Market{},
-		tickers: map[string]domain.Ticker{},
-		funding: map[string]domain.FundingRate{},
+		markets:   map[string]domain.Market{},
+		tickers:   map[string]domain.Ticker{},
+		funding:   map[string]domain.FundingRate{},
+		arbitrage: map[string]domain.Arbitrage{},
 	}
+}
+
+func (s *memStore) SetArbitrage(_ context.Context, a domain.Arbitrage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.arbitrage[store.ArbitrageMember(a.Type, a.Symbol, a.ExchangeA, a.ExchangeB)] = a
+	return nil
+}
+
+func (s *memStore) ListArbitrage(_ context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows := make([]domain.Arbitrage, 0, len(s.arbitrage))
+	for _, a := range s.arbitrage {
+		rows = append(rows, a)
+	}
+	return storetest.SelectArbitrage(rows, q), nil
 }
 
 func key(ex, sym string) string { return ex + "|" + sym }

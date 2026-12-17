@@ -13,6 +13,11 @@
 //   - check.go, evaluate.go, report.go: pure rules over observations.
 //   - api.go, observe.go: read the API and the store, and cross-check them.
 //   - stack.go, run.go: start and stop the processes, tie it all together.
+//
+// A run of several venues with arbitrage-worker beside the collector checks the
+// opportunities the API serves (issue #238): opportunities.go holds its rules,
+// opportunities_run.go reads the API and runs it, and opportunities_report.go
+// prints its evidence in the same block as a venue's.
 package e2epublic
 
 import (

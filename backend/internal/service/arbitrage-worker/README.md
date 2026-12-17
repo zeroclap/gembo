@@ -4,6 +4,14 @@ Waits for ticker and funding updates, then recomputes every funding and spread
 opportunity (`worker.go`). The first update starts a 2 s timer; updates that
 arrive meanwhile join the same recompute.
 
+## Checked by e2e-public
+
+`e2e-public -opportunities` runs this worker beside a collector and the API on
+several venues' recordings (or live data) and checks the opportunities the API
+serves: every pair of venues has one of each kind for BTC and ETH, and each row's
+entry spread, exit spread and book round trip rebuild from its own quotes
+(`backend/cmd/e2e-public/README.md`, issue #238).
+
 ## What a pair paid
 
 Each funding opportunity carries `history`: what the pair actually paid over the

@@ -185,3 +185,61 @@ func TestEvidenceBlockHasNoBareJSONLine(t *testing.T) {
 		t.Errorf("the block holds %d of the 2 log lines", found)
 	}
 }
+
+// A run of several venues prints the same block, so that what reads one reads
+// the other (issue #238): the same header and closing line, the closing line's
+// count right, a whole block accepted and one that lost a line not, and no log
+// line that Cloud Logging would take for a structured payload.
+func TestOpportunityEvidenceBlockIsReadByTheSameScript(t *testing.T) {
+	spec := testOpportunitySpec()
+	pass := EvaluateOpportunities(spec, OpportunityData{Rows: servedBy(spec), Polls: 7})
+	pass.Mode, pass.Commit = ModeReplay, "abc1234"
+
+	missing := servedBy(spec)[1:]
+	fail := EvaluateOpportunities(spec, OpportunityData{Rows: missing})
+	fail.Mode = ModeLive
+	fail.LogTail = "--- arbitrage-worker (last 2 lines) ---\n{\"level\":\"INFO\",\"msg\":\"started\"}\n\n   indented\n"
+
+	for name, rep := range map[string]OpportunityReport{"passing run": pass, "failing run": fail} {
+		var buf bytes.Buffer
+		rep.WriteSummary(&buf)
+		lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+
+		if lines[0] != EvidenceHeader {
+			t.Errorf("%s: first line = %q, want %q", name, lines[0], EvidenceHeader)
+		}
+		var n int
+		if _, err := fmt.Sscanf(lines[len(lines)-1], EvidenceEndFormat, &n); err != nil {
+			t.Fatalf("%s: the last line is %q: %v", name, lines[len(lines)-1], err)
+		}
+		nonBlank := 0
+		for _, l := range lines[:len(lines)-1] {
+			if strings.TrimSpace(l) != "" {
+				nonBlank++
+			}
+			if strings.HasPrefix(strings.TrimSpace(l), "{") {
+				t.Errorf("%s: %q would be read as a structured payload", name, l)
+			}
+		}
+		if n != nonBlank {
+			t.Errorf("%s: closing line says %d lines, the block has %d non-blank ones", name, n, nonBlank)
+		}
+
+		whole := cloudLogging(buf.String())
+		if ok, out := runCheck(t, strings.Join(whole, "\n")+"\n"); !ok {
+			t.Fatalf("%s: a whole block was rejected: %s", name, out)
+		}
+		partial := append(append([]string{}, whole[:5]...), whole[6:]...)
+		if ok, _ := runCheck(t, strings.Join(partial, "\n")+"\n"); ok {
+			t.Errorf("%s: a block lacking a line was accepted", name)
+		}
+	}
+
+	var out bytes.Buffer
+	fail.WriteSummary(&out)
+	for _, want := range []string{"opportunity_missing", "pairs=2/3", "needs non-US egress", "process logs:", "  | "} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("a failing summary lacks %q:\n%s", want, out.String())
+		}
+	}
+}

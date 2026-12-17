@@ -218,7 +218,7 @@ func evaluateFunding(spec Spec, symbol string, obs []FundingObs, misses int) (Fu
 	return ev, vs
 }
 
-var areaOrder = map[string]int{AreaStack: 0, AreaMarkets: 1, AreaTickers: 2, AreaFunding: 3, AreaHistory: 4, AreaReadback: 5}
+var areaOrder = map[string]int{AreaStack: 0, AreaMarkets: 1, AreaTickers: 2, AreaFunding: 3, AreaHistory: 4, AreaReadback: 5, AreaOpportunities: 6}
 
 // mergeViolations folds identical (area, symbol, kind) violations into one
 // carrying the first example and the total count, in a stable order.

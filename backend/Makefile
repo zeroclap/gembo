@@ -1,6 +1,6 @@
 .PHONY: bench-gate build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
-        tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-build clean \
+        tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-opportunities e2e-public-build clean \
         reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
         docker-build-private-reconnect-check docker-build-private-integration \
@@ -157,7 +157,10 @@ clean:
 #
 #   make e2e-public EXCHANGE=bybit              live: real exchange, needs non-US egress
 #   make e2e-public EXCHANGE=bybit MODE=replay  replay: recorded fixtures, no network
-#   make e2e-public-replay-all                  replay every venue that has a recording
+#   make e2e-public-replay-all                  replay every venue that has a recording,
+#                                               then all of them together (opportunities)
+#   make e2e-public-opportunities               the opportunities of several venues at once
+#                                               (issue #238); a replay unless MODE=live
 #
 # Both need redis-server in PATH and use no exchange or account credentials.
 # The replay collector is built with the e2ereplay tag into its own file, so
@@ -167,6 +170,7 @@ e2e-public-build:
 	@mkdir -p $(E2E_BIN)
 	go build -trimpath -ldflags="-s -w" -o $(E2E_BIN)/api ./cmd/api
 	go build -trimpath -ldflags="-s -w" -o $(E2E_BIN)/market-data-collector ./cmd/market-data-collector
+	go build -trimpath -ldflags="-s -w" -o $(E2E_BIN)/arbitrage-worker ./cmd/arbitrage-worker
 	go build -trimpath -tags e2ereplay -ldflags="-s -w" -o $(E2E_BIN)/market-data-collector-replay ./cmd/market-data-collector
 	go build -trimpath -ldflags="-s -w -X main.commit=$(COMMIT)" -o $(BIN_DIR)/e2e-public ./cmd/e2e-public
 
@@ -178,6 +182,8 @@ e2e-public: e2e-public-build
 # (ci.yml) when its recording is committed, with no edit here. A venue with
 # integration tests and no recording must be listed as pending in
 # internal/e2epublic/recordings_test.go.
+comma := ,
+space := $(empty) $(empty)
 E2E_REPLAY_EXCHANGES ?= $(sort $(patsubst internal/exchanges/%/testdata/fixtures/markets.json,%,$(wildcard internal/exchanges/*/testdata/fixtures/markets.json)))
 
 e2e-public-replay-all: e2e-public-build
@@ -185,6 +191,16 @@ e2e-public-replay-all: e2e-public-build
 		echo "=== e2e-public replay: $$ex"; \
 		./$(BIN_DIR)/e2e-public -exchange $$ex -mode replay -bin-dir $(E2E_BIN) $(E2E_ARGS); \
 	done
+	@$(if $(word 2,$(E2E_REPLAY_EXCHANGES)),echo "=== e2e-public replay: opportunities of $(E2E_REPLAY_EXCHANGES)" && ./$(BIN_DIR)/e2e-public -opportunities -exchanges "$(subst $(space),$(comma),$(E2E_REPLAY_EXCHANGES))" -mode replay -bin-dir $(E2E_BIN) $(E2E_ARGS),echo "=== e2e-public replay: opportunities skipped, they pair two exchanges at least")
+
+# The opportunities arbitrage-worker builds from several venues at once (issue
+# #238). It is a replay unless MODE=live is given (MODE otherwise defaults to
+# live, for a venue's run). EXCHANGES names the venues (comma-separated); in
+# replay it defaults to every venue with a recording, in live it is required and
+# the run needs non-US egress like a venue's.
+OPPORTUNITIES_MODE = $(if $(filter-out file default,$(origin MODE)),$(MODE),replay)
+e2e-public-opportunities: e2e-public-build
+	./$(BIN_DIR)/e2e-public -opportunities -mode $(OPPORTUNITIES_MODE) $(if $(EXCHANGES),-exchanges "$(EXCHANGES)") -bin-dir $(E2E_BIN) $(E2E_ARGS)
 
 # ---- e2e: private, real orders on the CI test accounts (issue #74) ------
 #
