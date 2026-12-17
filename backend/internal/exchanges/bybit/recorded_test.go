@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -260,5 +261,53 @@ func TestRecordedFundingHistoryOfAnAccountThatWasPaidNone(t *testing.T) {
 	payments, err := c.fetchFundingHistory(context.Background())
 	if err != nil || len(payments) != 0 {
 		t.Errorf("got %v, %v, want none", payments, err)
+	}
+}
+
+// A real liquidation (issue #221): a DOGE long on a throwaway account at 75x,
+// taken by Bybit on 2026-12-17. The venue lists it only under execType BustTrade,
+// as a takeover with no orderLinkId and the same ID for order and execution; the
+// list of ordinary trades, which is all CCXT asks for, holds the open alone.
+func TestRecordedLiquidation(t *testing.T) {
+	const doge = "DOGE/USDT:USDT"
+	c, v := privateClient(t)
+	v.Reply("GET api.bybit.com/v5/market/instruments-info", 200, privatetest.Encode(t, map[string]any{
+		"retCode": 0, "retMsg": "OK", "time": 1700000000000,
+		"result": map[string]any{
+			"category": "linear", "nextPageCursor": "",
+			"list": privatetest.RawMarkets(t, "testdata/private/liquidated_markets.json"),
+		},
+	}))
+	v.Handle(routeExecutions, func(r privatetest.Request) (int, string) {
+		switch r.Query.Get("execType") {
+		case "Trade":
+			return 200, privatetest.Recorded(t, "FetchTrades_liquidated_Trade__GET_v5_execution_list")
+		case "BustTrade":
+			return 200, privatetest.Recorded(t, "FetchTrades_liquidated_BustTrade__GET_v5_execution_list")
+		}
+		return 200, `{"retCode":0,"retMsg":"OK","result":{"nextPageCursor":"","category":"linear","list":[]},"retExtInfo":{},"time":1797496100000}`
+	})
+
+	trades, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: doge, Since: time.UnixMilli(1797495390143)})
+	if err != nil || len(trades) != 2 {
+		t.Fatalf("got %d trades, %v, want 2", len(trades), err)
+	}
+	var open, taken *base.Trade
+	for i := range trades {
+		if trades[i].Side == domain.OrderSideBuy {
+			open = &trades[i]
+		} else {
+			taken = &trades[i]
+		}
+	}
+	if open == nil || taken == nil {
+		t.Fatalf("trades: %+v", trades)
+	}
+	if open.Forced != "" {
+		t.Errorf("the open is marked %q", open.Forced)
+	}
+	if taken.Forced != domain.ForcedLiquidation || taken.ID != "9cd5199a-0df0-4db7-b5dd-bb765a8f3110" ||
+		taken.OrderID != taken.ID || taken.Price.String() != "0.0453" || taken.Amount.String() != "120" {
+		t.Errorf("the liquidation = %+v", taken)
 	}
 }

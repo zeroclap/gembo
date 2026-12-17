@@ -66,7 +66,7 @@ func TestPrivateFetchTrades(t *testing.T) {
 
 // Every trade of a symbol includes what Bybit closed itself, which CCXT asks for
 // only when told to, and says which trades those are (issue #221). The values are
-// the ones Bybit documents: no liquidation of an account has been recorded.
+// the ones Bybit documents; TestRecordedLiquidation reads a real liquidation.
 func TestPrivateFetchTradesMarksWhatTheVenueClosed(t *testing.T) {
 	c, v := privateClient(t)
 	start := time.Now().Add(-time.Hour).UnixMilli()

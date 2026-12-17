@@ -1,0 +1,30 @@
+[
+  {
+    "avgPrice": "0.046160",
+    "clientOrderId": "autoclose-2179751920225803378",
+    "closePosition": false,
+    "cumBase": "0",
+    "cumQuote": "5.585360",
+    "executedQty": "121",
+    "goodTillDate": 0,
+    "orderId": 107710358253,
+    "origQty": "121",
+    "origType": "LIMIT",
+    "pair": "DOGEUSDT",
+    "positionSide": "BOTH",
+    "price": "0.046420",
+    "priceMatch": "NONE",
+    "priceProtect": false,
+    "reduceOnly": true,
+    "selfTradePreventionMode": "NONE",
+    "side": "BUY",
+    "status": "FILLED",
+    "stopPrice": "0",
+    "symbol": "DOGEUSDT",
+    "time": 1797519202258,
+    "timeInForce": "IOC",
+    "type": "LIMIT",
+    "updateTime": 1797519202258,
+    "workingType": "CONTRACT_PRICE"
+  }
+]

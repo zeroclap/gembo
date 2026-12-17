@@ -195,7 +195,7 @@ func TestPrivateFetchTrades(t *testing.T) {
 
 // Binance's trade list does not say which orders it made itself, so every trade
 // of a symbol is read beside its force orders (issue #221). The rows are shaped
-// as Binance documents them: no liquidation of an account has been recorded.
+// as Binance documents them; TestRecordedLiquidation reads a real liquidation.
 func TestPrivateFetchTradesMarksWhatTheVenueClosed(t *testing.T) {
 	const trades, forced = "GET fapi.binance.com/fapi/v1/userTrades", "GET fapi.binance.com/fapi/v1/forceOrders"
 	c, v := privateClient(t)

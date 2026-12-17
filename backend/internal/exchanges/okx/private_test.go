@@ -159,8 +159,8 @@ func TestPrivateFetchTrades(t *testing.T) {
 }
 
 // OKX's fills say in their subType which ones it made itself (issue #221). The
-// values are the ones OKX documents: no liquidation of an account has been
-// recorded.
+// values are the ones OKX documents; TestRecordedLiquidation reads a real
+// liquidation.
 func TestPrivateFetchTradesMarksWhatTheVenueClosed(t *testing.T) {
 	c, v := privateClient(t)
 	now := strconv.FormatInt(time.Now().Add(-time.Hour).UnixMilli(), 10)

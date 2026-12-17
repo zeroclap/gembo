@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -264,5 +265,43 @@ func TestRecordedFundingHistoryOfAnAccountThatWasPaidNone(t *testing.T) {
 	payments, err := c.fetchFundingHistory(context.Background())
 	if err != nil || len(payments) != 0 {
 		t.Errorf("got %v, %v, want none", payments, err)
+	}
+}
+
+// A real liquidation (issue #221): a DOGE short on a main account at 75x, taken
+// by Binance on 2026-12-17. The trade list does not say so. The order is in
+// forceOrders as a reduce-only IOC limit named autoclose-..., which the trade's
+// order ID matches.
+func TestRecordedLiquidation(t *testing.T) {
+	const doge = "DOGE/USDT:USDT"
+	c, v := privateClient(t)
+	v.Reply("GET fapi.binance.com/fapi/v1/exchangeInfo", 200, privatetest.Encode(t, map[string]any{
+		"timezone": "UTC", "serverTime": 1700000000000,
+		"symbols": privatetest.RawMarkets(t, "testdata/private/liquidated_markets.json"),
+	}))
+	v.Recording("GET fapi.binance.com/fapi/v1/userTrades", "FetchTrades_liquidated__GET_fapi_v1_userTrades")
+	v.Handle("GET fapi.binance.com/fapi/v1/forceOrders", func(r privatetest.Request) (int, string) {
+		if r.Query.Get("autoCloseType") == "LIQUIDATION" {
+			return 200, privatetest.Recorded(t, "FetchTrades_liquidated__GET_fapi_v1_forceOrders")
+		}
+		return 200, "[]"
+	})
+
+	trades, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: doge, Since: time.UnixMilli(1797515221980)})
+	if err != nil || len(trades) != 2 {
+		t.Fatalf("got %d trades, %v, want 2", len(trades), err)
+	}
+	for _, tr := range trades {
+		switch tr.Side {
+		case domain.OrderSideSell:
+			if tr.Forced != "" {
+				t.Errorf("the open is marked %q", tr.Forced)
+			}
+		default:
+			if tr.Forced != domain.ForcedLiquidation || tr.ID != "3569607236" || tr.OrderID != "107710358253" ||
+				tr.Price.String() != "0.04616" || tr.Amount.String() != "121" {
+				t.Errorf("the liquidation = %+v", tr)
+			}
+		}
 	}
 }

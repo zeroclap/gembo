@@ -1,0 +1,45 @@
+{
+  "result": {
+    "category": "linear",
+    "list": [
+      {
+        "blockTradeId": "",
+        "closedSize": "120",
+        "createType": "CreateByTakeOver_PassThrough",
+        "execFee": "0.005436",
+        "execFeeV2": "0.005436",
+        "execId": "9cd5199a-0df0-4db7-b5dd-bb765a8f3110",
+        "execPrice": "0.0453",
+        "execQty": "120",
+        "execTime": "1797496063263",
+        "execType": "BustTrade",
+        "execValue": "5.436",
+        "extraFees": "",
+        "feeCurrency": "USDT",
+        "feeRate": "0.001",
+        "indexPrice": "",
+        "isMaker": false,
+        "leavesQty": "0",
+        "markIv": "",
+        "markPrice": "0.04565",
+        "marketUnit": "",
+        "orderId": "9cd5199a-0df0-4db7-b5dd-bb765a8f3110",
+        "orderLinkId": "",
+        "orderPrice": "0.04565",
+        "orderQty": "120",
+        "orderType": "Market",
+        "seq": 374599217103,
+        "side": "Sell",
+        "stopOrderType": "UNKNOWN",
+        "symbol": "DOGEUSDT",
+        "tradeIv": "",
+        "underlyingPrice": ""
+      }
+    ],
+    "nextPageCursor": ""
+  },
+  "retCode": 0,
+  "retExtInfo": {},
+  "retMsg": "OK",
+  "time": 1797496068501
+}
