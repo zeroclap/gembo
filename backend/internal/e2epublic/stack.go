@@ -19,6 +19,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/replay"
 	redistore "github.com/zeroclap/gembo/internal/store/redis"
 )
 
@@ -33,6 +34,7 @@ const (
 	apiBinary             = "api"
 	collectorBinary       = "market-data-collector"
 	collectorReplayBinary = "market-data-collector-replay" // built with -tags e2ereplay
+	workerBinary          = "arbitrage-worker"
 )
 
 // passthroughEnv is the only part of the operator's environment the processes
@@ -49,16 +51,28 @@ var passthroughEnv = []string{
 
 // StackConfig says what to start.
 type StackConfig struct {
-	Exchange string
-	Mode     string // ModeLive or ModeReplay
+	// Exchange is the one exchange of a run of a venue. A run of several, which
+	// is what an opportunity needs (issue #238), names them in Exchanges
+	// instead; naming both is an error.
+	Exchange  string
+	Exchanges []string
+	Mode      string // ModeLive or ModeReplay
 	// BinDir holds the built binaries: api, market-data-collector and, for
-	// replay, market-data-collector-replay.
+	// replay, market-data-collector-replay, and arbitrage-worker when Worker is
+	// set.
 	BinDir string
 	// ConfigPath is the gembo config.yaml the processes load (absolute or
 	// relative to the caller's working directory).
 	ConfigPath string
-	// FixturesDir is the replay fixture directory (replay mode only).
-	FixturesDir string
+	// FixturesDir is the replay fixture directory of a run of one exchange
+	// (replay mode only). A run of several gives each its own in FixturesDirs,
+	// by exchange id, which must then name every one of Exchanges.
+	FixturesDir  string
+	FixturesDirs map[string]string
+	// Worker starts arbitrage-worker beside the collector and the API. A stack
+	// of one exchange has no pair for it to find, so only a run of several has
+	// a use for it.
+	Worker bool
 	// RedisServer is the redis-server executable (default "redis-server").
 	RedisServer string
 	// Policy is passed to the API so its flags use the spec's thresholds.
@@ -82,7 +96,8 @@ func (e *ProcessExitError) Error() string {
 	return fmt.Sprintf("%s exited: %v", e.Name, e.Err)
 }
 
-// Stack is a running Redis + market-data-collector + api.
+// Stack is a running Redis + market-data-collector + api, and arbitrage-worker
+// when it was asked for.
 type Stack struct {
 	APIURL string
 	Token  string
@@ -90,6 +105,14 @@ type Stack struct {
 
 	dir   string
 	procs []*proc
+}
+
+// exchangeIDs returns the exchanges the stack serves, in the order given.
+func (c StackConfig) exchangeIDs() []string {
+	if len(c.Exchanges) > 0 {
+		return c.Exchanges
+	}
+	return []string{c.Exchange}
 }
 
 // filterEnv returns the passthrough variables present in parent.
@@ -116,7 +139,7 @@ func filterEnv(parent []string) []string {
 func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPort, pprofPort int, jwtSecret, credentialKey, configPath string) []string {
 	return append(filterEnv(parent),
 		"GEMBO_ENV=ci",
-		"EXCHANGES="+cfg.Exchange,
+		"EXCHANGES="+strings.Join(cfg.exchangeIDs(), ","),
 		"CONFIG_PATH="+configPath,
 		"REDIS_ADDR="+redisAddr,
 		"SERVER_HOST="+apiHost,
@@ -132,12 +155,47 @@ func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPo
 	)
 }
 
-// StartStack starts Redis, the collector and the API on loopback ports, with
-// an ephemeral random JWT secret and credential key, and waits until the API
-// answers. The caller must Stop it.
+// replayEnv returns the settings that point the replay collector at its
+// recordings, with every path made absolute because the processes run in
+// another working directory: one directory for every exchange, or one for each.
+func replayEnv(cfg StackConfig) ([]string, error) {
+	if len(cfg.FixturesDirs) == 0 {
+		fixtures, err := filepath.Abs(cfg.FixturesDir)
+		if err != nil {
+			return nil, fmt.Errorf("e2e start stack: fixtures path: %w", err)
+		}
+		if _, err := os.Stat(fixtures); err != nil {
+			return nil, fmt.Errorf("e2e start stack: fixtures: %w", err)
+		}
+		return []string{replay.DirEnv + "=" + fixtures}, nil
+	}
+	var env []string
+	for _, id := range cfg.exchangeIDs() {
+		dir, ok := cfg.FixturesDirs[id]
+		if !ok {
+			return nil, fmt.Errorf("e2e start stack: no fixture directory for %s", id)
+		}
+		fixtures, err := filepath.Abs(dir)
+		if err != nil {
+			return nil, fmt.Errorf("e2e start stack: fixtures path of %s: %w", id, err)
+		}
+		if _, err := os.Stat(fixtures); err != nil {
+			return nil, fmt.Errorf("e2e start stack: fixtures of %s: %w", id, err)
+		}
+		env = append(env, replay.DirEnvFor(id)+"="+fixtures)
+	}
+	return env, nil
+}
+
+// StartStack starts Redis, the collector, the API and, when asked, the worker
+// on loopback ports, with an ephemeral random JWT secret and credential key,
+// and waits until the API answers. The caller must Stop it.
 func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if cfg.Mode != ModeLive && cfg.Mode != ModeReplay {
 		return nil, fmt.Errorf("e2e start stack: unknown mode %q", cfg.Mode)
+	}
+	if cfg.Exchange != "" && len(cfg.Exchanges) > 0 {
+		return nil, errors.New("e2e start stack: name Exchange or Exchanges, not both")
 	}
 	if cfg.StartTimeout <= 0 {
 		cfg.StartTimeout = 60 * time.Second
@@ -159,7 +217,12 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		collector = collectorReplayBinary
 	}
 	collectorPath, apiPath := filepath.Join(binDir, collector), filepath.Join(binDir, apiBinary)
-	for _, p := range []string{collectorPath, apiPath} {
+	workerPath := filepath.Join(binDir, workerBinary)
+	binaries := []string{collectorPath, apiPath}
+	if cfg.Worker {
+		binaries = append(binaries, workerPath)
+	}
+	for _, p := range binaries {
 		if _, err := os.Stat(p); err != nil {
 			return nil, fmt.Errorf("e2e start stack: binary %s: %w (build it with `make e2e-public-build`)", p, err)
 		}
@@ -178,13 +241,10 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if _, err := os.Stat(configPath); err != nil {
 		return nil, fmt.Errorf("e2e start stack: config: %w", err)
 	}
-	var fixtures string
+	var replaySettings []string
 	if cfg.Mode == ModeReplay {
-		if fixtures, err = filepath.Abs(cfg.FixturesDir); err != nil {
-			return nil, fmt.Errorf("e2e start stack: fixtures path: %w", err)
-		}
-		if _, err := os.Stat(fixtures); err != nil {
-			return nil, fmt.Errorf("e2e start stack: fixtures: %w", err)
+		if replaySettings, err = replayEnv(cfg); err != nil {
+			return nil, err
 		}
 	}
 
@@ -240,7 +300,7 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	env := ChildEnv(cfg.ParentEnv, cfg, redisAddr, "127.0.0.1", apiPort, pprofPort, secret, credentialKey, configPath)
 	collectorEnv := env
 	if cfg.Mode == ModeReplay {
-		collectorEnv = append(append([]string(nil), env...), "GEMBO_E2E_REPLAY_DIR="+fixtures)
+		collectorEnv = append(append([]string(nil), env...), replaySettings...)
 	}
 	collectorProc, err := startProc("market-data-collector", collectorPath, nil, collectorEnv, dir)
 	if err != nil {
@@ -252,6 +312,13 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		return fail(err)
 	}
 	s.add(apiProc)
+	if cfg.Worker {
+		workerProc, err := startProc(workerBinary, workerPath, nil, env, dir)
+		if err != nil {
+			return fail(err)
+		}
+		s.add(workerProc)
+	}
 
 	s.APIURL = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(apiPort))
 	if s.Token, err = MintToken(secret, 2*time.Hour, time.Now()); err != nil {
@@ -292,7 +359,8 @@ func (s *Stack) Alive() error {
 	return nil
 }
 
-// LogTail returns the last n log lines of the collector and API, labelled.
+// LogTail returns the last n log lines of the collector, the API and the worker,
+// labelled.
 func (s *Stack) LogTail(n int) string {
 	var b strings.Builder
 	for _, p := range s.procs {

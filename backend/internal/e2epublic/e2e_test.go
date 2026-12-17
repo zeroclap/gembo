@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -45,6 +47,7 @@ func e2eBinaries(t *testing.T) string {
 			{apiBinary, "./cmd/api", ""},
 			{collectorBinary, "./cmd/market-data-collector", ""},
 			{collectorReplayBinary, "./cmd/market-data-collector", "e2ereplay"},
+			{workerBinary, "./cmd/arbitrage-worker", ""},
 		} {
 			args := []string{"build", "-o", filepath.Join(binDir, b.out)}
 			if b.tags != "" {
@@ -161,5 +164,134 @@ func TestReplayE2ECollectorCrashIsAFailure(t *testing.T) {
 
 	if rep.Passed() || !hasKind(rep.Violations, KindProcessExited) {
 		t.Fatalf("want %s, got %v", KindProcessExited, kinds(rep.Violations))
+	}
+}
+
+// ---- several venues and the worker (issue #238) -------------------------------
+
+// e2eOpportunitySpec is a run of the venues with a window that holds a couple of
+// the worker's recomputes, which it makes two seconds after an update.
+func e2eOpportunitySpec(exchanges []string) OpportunitySpec {
+	s := DefaultOpportunitySpec(exchanges)
+	s.Window = 7 * time.Second
+	return s
+}
+
+func e2eOpportunityRun(t *testing.T, bins string, dirs map[string]string, spec OpportunitySpec) OpportunityReport {
+	t.Helper()
+	if _, err := exec.LookPath("redis-server"); err != nil {
+		t.Fatalf("redis-server is required for the process-level e2e tests: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rep, err := RunOpportunities(ctx, OpportunityRunConfig{
+		Spec: spec,
+		Stack: StackConfig{
+			Mode:         ModeReplay,
+			BinDir:       bins,
+			ConfigPath:   "../../configs/config.yaml",
+			FixturesDirs: dirs,
+		},
+		Commit: "test",
+	})
+	if err != nil {
+		t.Fatalf("harness error: %v", err)
+	}
+	if testing.Verbose() || !rep.Passed() {
+		rep.WriteSummary(os.Stderr)
+	}
+	return rep
+}
+
+// Every recording together, through the real collector, worker, Redis and API:
+// a row for every pair of venues, each consistent with its own quotes.
+func TestReplayOpportunitiesPass(t *testing.T) {
+	ids, dirs := recordedVenues(t)
+
+	rep := e2eOpportunityRun(t, e2eBinaries(t), dirs, e2eOpportunitySpec(ids))
+
+	if !rep.Passed() {
+		t.Fatalf("the committed recordings must make passing opportunities, got %v", rep.Violations)
+	}
+	if want := len(rep.Spec.expectedOpportunities()); rep.Rows < want {
+		t.Errorf("%d rows read, want at least the %d that every pair of %v gives", rep.Rows, want, ids)
+	}
+	for _, ev := range rep.Evidence {
+		if !ev.OK || ev.Served != ev.Expected {
+			t.Errorf("%s %s: %d of %d pairs", ev.Symbol, ev.Kind, ev.Served, ev.Expected)
+		}
+	}
+}
+
+// A fixture cannot make a served row break exit > entry or the rebuild: a crossed
+// or locked book is refused before a pair is built. What a doctored recording can
+// do is take a venue's pairs away, and each of these does, for its own reason:
+// the feed is old, a bid is zero, BTC is not listed, the funding interval is
+// unknown. Each is a different venue, so that every venue's recording is shown to
+// reach the stack as that venue's.
+func TestReplayOpportunitiesFailDoctoredFixtures(t *testing.T) {
+	bins := e2eBinaries(t) // build once, before the parallel subtests start
+	ids, clean := recordedVenues(t)
+	slices.Sort(ids)
+	doctoring := []string{"stale-feed", "zero-bid", "missing-btc", "unknown-funding-interval"}
+
+	for i, victim := range ids {
+		name := doctoring[i%len(doctoring)]
+		t.Run(victim+"/"+name, func(t *testing.T) {
+			t.Parallel()
+			dirs := map[string]string{}
+			for id, dir := range clean {
+				dirs[id] = copyFixtureDir(t, dir)
+			}
+			for _, sc := range scenarios {
+				if sc.name == name {
+					sc.doctor(t, dirs[victim])
+				}
+			}
+
+			rep := e2eOpportunityRun(t, bins, dirs, e2eOpportunitySpec(ids))
+
+			if rep.Passed() {
+				t.Fatal("doctored fixtures must fail the opportunities run")
+			}
+			if got := kindsOf(rep.Violations); !slices.Equal(got, []string{KindOpportunityMissing}) {
+				t.Fatalf("kinds = %v, want only %s: %v", got, KindOpportunityMissing, rep.Violations)
+			}
+			for _, v := range rep.Violations {
+				if !strings.Contains(v.Detail, victim) {
+					t.Errorf("%+v does not name %s, the venue that was doctored", v, victim)
+				}
+			}
+			if rep.LogTail == "" {
+				t.Error("a failing run must keep the process logs as evidence")
+			}
+		})
+	}
+}
+
+// A worker that dies is a failing run with its log, never a pass: a worker that
+// is not running serves nothing, which is what a missing pair would say, but the
+// run must say why.
+func TestReplayOpportunitiesWorkerCrashIsAFailure(t *testing.T) {
+	real := e2eBinaries(t)
+	bins := t.TempDir()
+	for _, name := range []string{apiBinary, collectorBinary, collectorReplayBinary} {
+		if err := os.Symlink(filepath.Join(real, name), filepath.Join(bins, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "#!/bin/sh\necho 'worker: cannot start' >&2\nexit 3\n"
+	if err := os.WriteFile(filepath.Join(bins, workerBinary), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ids, dirs := recordedVenues(t)
+
+	rep := e2eOpportunityRun(t, bins, dirs, e2eOpportunitySpec(ids))
+
+	if rep.Passed() || !hasKind(rep.Violations, KindProcessExited) {
+		t.Fatalf("want %s, got %v", KindProcessExited, rep.Violations)
+	}
+	if !strings.Contains(rep.LogTail+rep.Violations[0].Detail, workerBinary) {
+		t.Errorf("the finding should name the worker: %v", rep.Violations)
 	}
 }

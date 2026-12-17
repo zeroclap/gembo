@@ -112,7 +112,8 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/gembo ./cmd/gembo
 
 # e2e-public (issue #7) runs the real collector and API with a throwaway Redis
-# against the live exchange, so it needs all three binaries. The replay
+# against the live exchange, so it needs those and its own binary. A run of several
+# exchanges (-opportunities, issue #238) also starts the worker. The replay
 # collector (build tag e2ereplay) is deliberately never built here: nothing in
 # any image can serve recorded data.
 FROM deps AS build-e2e-public
@@ -120,6 +121,7 @@ ARG COMMIT=unknown
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api && \
     go build -trimpath -ldflags="-s -w" -o /out/market-data-collector ./cmd/market-data-collector && \
+    go build -trimpath -ldflags="-s -w" -o /out/arbitrage-worker ./cmd/arbitrage-worker && \
     go build -trimpath -ldflags="-s -w -X main.commit=${COMMIT}" -o /out/e2e-public ./cmd/e2e-public
 
 # ---- runtime images ----

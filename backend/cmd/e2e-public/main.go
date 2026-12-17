@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -48,6 +49,21 @@ a bounded window, and checks what the API serves:
 It exits non-zero on missing, stale, invalid or unknown data and prints a short
 evidence summary either way.
 
+-opportunities is a run of its own, over several exchanges at once, with
+arbitrage-worker beside the collector and the API: an opportunity pairs two
+venues, so one venue's stack has none. It checks the opportunities the API
+serves (issue #238):
+
+  pairs     every pair of the exchanges has a funding and a spread opportunity
+            for each required symbol
+  spreads   each row's entry and exit spread rebuild from its own quotes, the
+            exit spread is wider than the entry, and the book round trip is the
+            entry less the exit
+  legs      each row's legs hold valid books and are the pair's venues
+
+In replay it runs every exchange that has a recording (override with -exchanges),
+each replayed from its own. In live, -exchanges is required.
+
 Modes:
   live    the real exchange network. Needs non-US egress for Bybit and Binance.
   replay  recorded fixtures (internal/exchanges/<exchange>/testdata/fixtures)
@@ -77,6 +93,42 @@ type options struct {
 	configPath  string
 	fixturesDir string
 	redisServer string
+
+	// opportunities is a run of several exchanges: oppSpec says what to require
+	// and fixturesDirs holds each exchange's recording (replay only).
+	opportunities bool
+	oppSpec       e2epublic.OpportunitySpec
+	fixturesDirs  map[string]string
+}
+
+// exchangesRoot holds each exchange's package, which holds its recording.
+var exchangesRoot = filepath.Join("internal", "exchanges")
+
+// fixturesOf is where an exchange's recording is.
+func fixturesOf(exchange string) string {
+	return filepath.Join(exchangesRoot, exchange, "testdata", "fixtures")
+}
+
+// recordedExchanges lists the exchanges that have a recording, which are the
+// ones a replay run of several covers by default.
+func recordedExchanges() []string {
+	files, _ := filepath.Glob(fixturesOf("*") + string(filepath.Separator) + "markets.json")
+	var ids []string
+	for _, f := range files {
+		ids = append(ids, filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f)))))
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func splitList(list string) []string {
+	var out []string
+	for _, s := range strings.Split(list, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func parseFlags(args []string, stderr io.Writer) (options, error) {
@@ -88,9 +140,10 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	}
 
 	var (
-		o       options
-		symbols string
-		window  time.Duration
+		o         options
+		symbols   string
+		exchanges string
+		window    time.Duration
 	)
 	def := e2epublic.DefaultSpec("bybit")
 	fs.StringVar(&def.Exchange, "exchange", "bybit", "exchange id to check")
@@ -105,6 +158,8 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.configPath, "config", "configs/config.yaml", "gembo config.yaml for the processes under test")
 	fs.StringVar(&o.fixturesDir, "fixtures", "", "replay fixture directory (default internal/exchanges/<exchange>/testdata/fixtures)")
 	fs.StringVar(&o.redisServer, "redis-server", "redis-server", "redis-server executable")
+	fs.BoolVar(&o.opportunities, "opportunities", false, "check the opportunities of several exchanges run together with arbitrage-worker, not one exchange's data")
+	fs.StringVar(&exchanges, "exchanges", "", "with -opportunities: the exchange ids to run together, comma-separated (default in replay: every exchange with a recording)")
 
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -125,17 +180,51 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 		}
 	}
 	def.Window = window
-	def.Symbols = nil
-	for _, s := range strings.Split(symbols, ",") {
-		if s = strings.TrimSpace(s); s != "" {
-			def.Symbols = append(def.Symbols, s)
-		}
+	def.Symbols = splitList(symbols)
+
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if o.opportunities {
+		return parseOpportunityFlags(o, def, exchanges, set)
+	}
+	if set["exchanges"] {
+		return o, errors.New("-exchanges needs -opportunities; a run of one exchange names it with -exchange")
 	}
 	if o.fixturesDir == "" {
 		o.fixturesDir = filepath.Join("internal", "exchanges", def.Exchange, "testdata", "fixtures")
 	}
 	o.spec = def
 	return o, o.spec.Validate()
+}
+
+// parseOpportunityFlags finishes the options of a run of several exchanges. set
+// names the flags the command line gave, because a flag of a run of one that is
+// given here would be ignored, which is never what its author meant.
+func parseOpportunityFlags(o options, def e2epublic.Spec, exchanges string, set map[string]bool) (options, error) {
+	for _, name := range []string{"exchange", "fixtures", "min-tickers"} {
+		if set[name] {
+			return o, fmt.Errorf("-%s is for a run of one exchange and does nothing with -opportunities; name the exchanges with -exchanges", name)
+		}
+	}
+	ids := splitList(exchanges)
+	if len(ids) == 0 && o.mode == e2epublic.ModeReplay {
+		ids = recordedExchanges()
+	}
+	if len(ids) == 0 {
+		return o, errors.New("-exchanges is required with -opportunities, for there is no recording to take them from")
+	}
+	spec := e2epublic.DefaultOpportunitySpec(ids)
+	spec.Symbols, spec.Window = def.Symbols, def.Window
+	spec.MaxTickerAge, spec.MaxFundingAge = def.MaxTickerAge, def.MaxFundingAge
+	if set["poll"] {
+		spec.PollInterval = def.PollInterval
+	}
+	o.oppSpec = spec
+	o.fixturesDirs = map[string]string{}
+	for _, id := range ids {
+		o.fixturesDirs[id] = fixturesOf(id)
+	}
+	return o, spec.Validate()
 }
 
 func realMain(args []string, stdout, stderr io.Writer) int {
@@ -151,6 +240,10 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	if o.opportunities {
+		return runOpportunities(ctx, o, stdout, stderr)
+	}
+
 	rep, err := e2epublic.Run(ctx, e2epublic.RunConfig{
 		Spec: o.spec,
 		Stack: e2epublic.StackConfig{
@@ -159,6 +252,32 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 			ConfigPath:  o.configPath,
 			FixturesDir: o.fixturesDir,
 			RedisServer: o.redisServer,
+		},
+		Commit: commit,
+		Out:    stderr,
+	})
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "e2e-public: %v\n", err)
+		return 2
+	}
+
+	rep.WriteSummary(stdout)
+	if !rep.Passed() {
+		return 1
+	}
+	return 0
+}
+
+// runOpportunities is the run of several exchanges.
+func runOpportunities(ctx context.Context, o options, stdout, stderr io.Writer) int {
+	rep, err := e2epublic.RunOpportunities(ctx, e2epublic.OpportunityRunConfig{
+		Spec: o.oppSpec,
+		Stack: e2epublic.StackConfig{
+			Mode:         o.mode,
+			BinDir:       o.binDir,
+			ConfigPath:   o.configPath,
+			FixturesDirs: o.fixturesDirs,
+			RedisServer:  o.redisServer,
 		},
 		Commit: commit,
 		Out:    stderr,

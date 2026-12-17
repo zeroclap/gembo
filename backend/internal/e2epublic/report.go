@@ -29,9 +29,13 @@ const logTailPrefix = "  | "
 // WriteSummary prints the short evidence summary: one block per check area,
 // then the verdict and, on failure, every violation with its count, then the
 // closing line that gives the block's length (EvidenceEndFormat).
-func (r Report) WriteSummary(w io.Writer) {
+func (r Report) WriteSummary(w io.Writer) { writeEvidenceBlock(w, r.writeBlock) }
+
+// writeEvidenceBlock prints the block that write makes and, after it, the line
+// that says how many non-blank lines the block holds (EvidenceEndFormat).
+func writeEvidenceBlock(w io.Writer, write func(io.Writer)) {
 	var block bytes.Buffer
-	r.writeBlock(&block)
+	write(&block)
 	lines := 0
 	for _, l := range strings.Split(block.String(), "\n") {
 		if strings.TrimSpace(l) != "" {
@@ -182,29 +186,36 @@ func (r Report) writeBlock(w io.Writer) {
 		}
 	}
 
+	writeVerdict(w, r.Violations, r.Mode, r.LogTail)
+}
+
+// writeVerdict prints the result and, on failure, each violation with its count,
+// a hint for a live run, and the end of the process logs.
+func writeVerdict(w io.Writer, violations []Violation, mode, logTail string) {
+	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format+"\n", args...) }
 	p("")
-	if r.Passed() {
+	if len(violations) == 0 {
 		p("RESULT: PASS")
 		return
 	}
-	p("RESULT: FAIL (%d distinct violations)", len(r.Violations))
-	for _, v := range r.Violations {
+	p("RESULT: FAIL (%d distinct violations)", len(violations))
+	for _, v := range violations {
 		scope := v.Area
 		if v.Symbol != "" {
 			scope += " " + v.Symbol
 		}
 		p("  - [%s] %s x%d: %s", scope, v.Kind, max(v.Count, 1), v.Detail)
 	}
-	if r.Mode == ModeLive {
+	if mode == ModeLive {
 		p("hint: live mode needs non-US egress (Bybit and Binance block US IPs); check with `exchange-probe -print-egress`")
 	}
-	if r.LogTail != "" {
+	if logTail != "" {
 		p("")
 		p("process logs:")
 		// The processes log JSON. Cloud Logging stores a bare JSON line as a
 		// structured payload, which the live job's text read would not return,
 		// so every line is marked as text.
-		for _, line := range strings.Split(strings.TrimRight(r.LogTail, "\n"), "\n") {
+		for _, line := range strings.Split(strings.TrimRight(logTail, "\n"), "\n") {
 			p("%s%s", logTailPrefix, line)
 		}
 	}
