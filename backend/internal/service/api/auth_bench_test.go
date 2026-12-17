@@ -17,7 +17,7 @@ import (
 )
 
 // BenchmarkAuthenticatedRequest is what the two reads that every authenticated
-// request makes cost (issue #112, ROADMAP constraint 6): the denylist in Redis
+// request makes cost (issue #112, operating constraint 6 in AGENTS.md): the denylist in Redis
 // and the user in PostgreSQL. All three variants run the real middleware and a
 // handler that does nothing else (GET /v1/exchanges on an empty registry):
 //

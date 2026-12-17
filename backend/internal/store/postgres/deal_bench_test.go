@@ -15,7 +15,7 @@ import (
 )
 
 // A position write sits right before an order is sent, so an event written with
-// it must cost little (issue #210, ROADMAP constraint 6): p50 and p95 of
+// it must cost little (issue #210, operating constraint 6 in AGENTS.md): p50 and p95 of
 // UpdatePosition with one event are to be within 1 ms of those without. The two
 // are measured turn and turn about on one database, so that what else the
 // machine does falls on both.

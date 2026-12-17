@@ -89,7 +89,7 @@ Estimates, not billing data.
 
 ## Setting it up
 
-Agents plan; the owner applies (`ROADMAP.md`, operating constraints). Run this
+Agents plan; the owner applies (`AGENTS.md`, operating constraints). Run this
 from `infra/ci-egress/`. Replace `PROJECT_ID` and `BILLING_ACCOUNT_ID` with real
 values throughout.
 
