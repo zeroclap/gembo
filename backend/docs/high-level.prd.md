@@ -4,7 +4,7 @@
 **Date:** 2026-12-17
 **Status:** Current. It replaces v0.1 (2026-03-20), a monitoring-only design that listed trading, a database and authentication as non-goals. All three are built.
 
-> **How to read this.** It says what Gembo must do, why, and where each part stands. How it is done lives next to the code: package docs, the READMEs of the binaries, and [`AGENTS.md`](../../AGENTS.md). Direction and the order of work are in [`ROADMAP.md`](../../ROADMAP.md). `#123` is an issue of this repository.
+> **How to read this.** It says what Gembo must do, why, and where each part stands. How it is done lives next to the code: package docs, the READMEs of the binaries, and [`AGENTS.md`](../../AGENTS.md). What is current, and the order of work, are the open epics ([#158](https://github.com/zeroclap/gembo/issues/158) now) and the [milestones](https://github.com/zeroclap/gembo/milestones). `#123` is an issue of this repository.
 >
 > Every requirement has one of these statuses:
 >
@@ -198,6 +198,8 @@ A venue's own screen shows one venue. Whether a pair is worth trading depends on
 
 ## 7. Success measures
 
+M1 to M5 are the repository's [milestones](https://github.com/zeroclap/gembo/milestones).
+
 | Stage | Measure |
 |---|---|
 | M1, M5 and #9: observation | The public e2e passes per venue, live and in replay, and what is served matches what the venue says. |
@@ -220,7 +222,7 @@ v0.1 described two things that were never built. They are **not planned**; the o
 
 ## 9. Proposals (open spikes, no decision)
 
-Each is a question the owner has asked, with findings or an outline in its issue. None is planned, none is on the roadmap's schedule, and nothing built depends on one. A proposal becomes a requirement only when the owner turns it into an epic.
+Each is a question the owner has asked, with findings or an outline in its issue. None is planned or scheduled, and nothing built depends on one. A proposal becomes a requirement only when the owner turns it into an epic.
 
 | Spike | Question | State |
 |---|---|---|
@@ -246,8 +248,8 @@ Each is a question the owner has asked, with findings or an outline in its issue
 
 | Topic | Where |
 |---|---|
-| Direction, milestones, order of work | [`ROADMAP.md`](../../ROADMAP.md) |
-| Rules for changing the code, per area | [`AGENTS.md`](../../AGENTS.md) |
+| Direction, milestones, order of work | the open epics and the [milestones](https://github.com/zeroclap/gembo/milestones), starting with [#158](https://github.com/zeroclap/gembo/issues/158) |
+| Owner operating constraints, and the rules for changing the code, per area | [`AGENTS.md`](../../AGENTS.md) |
 | Order guard | [`internal/pkg/orderguard/doc.go`](../internal/pkg/orderguard/doc.go) |
 | P&L, reconciliation, depth, funding history | the package docs of `internal/pkg/pnl`, `reconcile`, `depth` and `fundinghistory` |
 | Operator CLI | [`cli/cmd/gembo/README.md`](../../cli/cmd/gembo/README.md) |

@@ -5,7 +5,7 @@ Operator tool for cross-exchange crypto perpetual-futures arbitrage (funding-rat
 > [!WARNING]
 > **Pre-production.** Public market data and opportunities are verified for Bybit, Binance, OKX and Gate ([#9](https://github.com/zeroclap/gembo/issues/9)). Trading on Bybit, Binance and OKX has run only on dedicated CI test accounts ([#64](https://github.com/zeroclap/gembo/issues/64)); there is no production environment and no live position yet ([#158](https://github.com/zeroclap/gembo/issues/158)). `position-manager` sends **real market orders** when the [order guard](#order-guard) mode is `live`. As committed the mode is `off`, the only cap profile is the one for CI, and outside `GEMBO_ENV=dev` a binary refuses to start without its secrets. Two P&L questions about funding are open ([#158](https://github.com/zeroclap/gembo/issues/158)). Do not run it with real exchange credentials unless you mean to trade.
 
-**➡️ Direction and current priorities: [ROADMAP.md](ROADMAP.md)** (now: production setup, on demand, [#158](https://github.com/zeroclap/gembo/issues/158)). What the product is and does: [the PRD](backend/docs/high-level.prd.md). Work is tracked in [GitHub issues](https://github.com/zeroclap/gembo/issues) and [milestones](https://github.com/zeroclap/gembo/milestones).
+**➡️ Current priorities: production setup, on demand ([#158](https://github.com/zeroclap/gembo/issues/158)).** What the product is and does: [the PRD](backend/docs/high-level.prd.md). Work is tracked in [GitHub issues](https://github.com/zeroclap/gembo/issues) and [milestones](https://github.com/zeroclap/gembo/milestones).
 
 ## Monorepo structure
 
@@ -22,7 +22,7 @@ gembo/
 │   ├── cmd/gembo/      Entrypoint and README
 │   ├── internal/       The commands (gembocli)
 │   └── Makefile
-└── frontend/           Next.js dashboard (frozen: CLI-first, see ROADMAP.md)
+└── frontend/           Next.js dashboard (frozen: CLI-first, see AGENTS.md)
 ```
 
 ## Binaries (`backend/cmd/`)
