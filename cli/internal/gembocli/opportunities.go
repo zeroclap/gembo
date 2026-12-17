@@ -30,10 +30,12 @@ const (
 	kindSpread  = "spread"
 )
 
-// The orders of -sort: the API's own, and the most paid over 7 days first.
+// The orders of -sort: the API's own, the most paid over 7 days first, and the
+// cheapest book round trip first.
 const (
 	sortAPR    = "apr"
 	sortPaid7d = "paid7d"
+	sortBookRT = "book-rt"
 )
 
 func (a *app) opportunities(ctx context.Context, args []string) error {
@@ -79,8 +81,18 @@ Every row ends with the positions open command that enters it.
   net rate       the funding rate of the short leg less the long leg's, for 8
                  hours, in percent
   open spread    what the legs' quotes give up or gain on entry, in percent
+  book RT        what opening and closing at once loses to the two books'
+                 widths, before fees, in percent: the open spread less the exit
+                 spread. It is never above 0, and it is not the round-trip
+                 fees. ` + noValue + ` where the API does not know it
   next payment   the funding that falls due next, in percent of the size
 ` + topDescription + `
+The exit spread, shown in each row's block, is what closing now would cost at
+the same quotes, in percent, where positive is a cost: (short ask - long bid)
+over their midpoint, the unit a spread position's target and stop-loss are set
+in. -min-book-rt -0.3 hides a row that would lose more than 0.3% to the books
+alone, and a row with no book round trip.
+
 What was paid shows ` + noValue + ` where the stored history of either leg does not cover
 the time; -json says why. Such a row is not taken as 0: it fails
 -min-paid-apr-7d and -max-against-7d, and -sort paid7d puts it last. Paid is
@@ -105,9 +117,20 @@ a position with a -target-spread or -stop-loss-spread is a spread position, and
 one without is a funding position.
 
   spread       what selling at the bid and buying at the ask gives, in percent
+  exit         what closing now would cost at the same quotes, in percent,
+               where positive is a cost: selling the buy leg at its bid and
+               buying back the sell leg at its ask, over their midpoint. It is
+               the unit of -target-spread and -stop-loss-spread
+  book RT      what opening and closing at once loses to the two books'
+               widths, before fees: spread less exit. It is never above 0, and
+               it is not the round-trip fees
   fees         taker fees on both legs, to open and again to close, in percent
   net spread   spread less fees
 ` + topDescription + `
+exit and book RT show ` + noValue + ` where the API does not know them. -min-book-rt -0.3
+hides a row that would lose more than 0.3% to the books alone, and a row with
+no book round trip.
+
 A quote whose age cannot be told is hidden by -max-age: it is not taken as fresh.
 
 REF names a row for positions open, which also needs -target-spread or
@@ -128,6 +151,7 @@ type opportunityFilter struct {
 	minSpread        *decimal.Decimal
 	minNetSpread     *decimal.Decimal
 	minTopUSD        *decimal.Decimal // of the value to go in, on both kinds
+	minBookRT        *decimal.Decimal // of the book round trip, never above 0, on both kinds
 	// On what the pair paid; see paid.go.
 	minPaidAPR7d *decimal.Decimal
 	maxAgainst7d *int
@@ -169,6 +193,37 @@ func quoteAge(q QuoteTimes, now time.Time) (time.Duration, bool) {
 		return 0, false
 	}
 	return max(0, now.Sub(q.SourceTime)), true
+}
+
+// bookRoundTrip is what opening and closing at once loses to the books, in
+// percent, never positive. The API works it out with the exit spread (issue
+// #236) and gembo has no formula of its own; it is null when the API does not
+// know it.
+func (r opportunityRow) bookRoundTrip() decimal.NullDecimal {
+	switch {
+	case r.arb.Funding != nil:
+		return r.arb.Funding.BookRoundTripPct
+	case r.arb.Spread != nil:
+		return r.arb.Spread.BookRoundTripPct
+	}
+	return decimal.NullDecimal{}
+}
+
+// priceOrDash prints a price the API may not have served: an offer from before
+// the closing prices were (issue #236) has none, and no price is 0.
+func priceOrDash(d decimal.Decimal) string {
+	if d.IsZero() {
+		return noValue
+	}
+	return dec(d)
+}
+
+// nullPct prints a percent that may not be known.
+func nullPct(d decimal.NullDecimal) string {
+	if !d.Valid {
+		return noValue
+	}
+	return pct(d.Decimal)
 }
 
 // topUSD is what both legs can trade at the quoted prices, going in and coming
@@ -216,6 +271,11 @@ func (f opportunityFilter) keep(r opportunityRow, now time.Time) bool {
 			return false
 		}
 	}
+	if f.minBookRT != nil {
+		if rt := r.bookRoundTrip(); !rt.Valid || rt.Decimal.LessThan(*f.minBookRT) {
+			return false
+		}
+	}
 	if fu := r.arb.Funding; fu != nil {
 		switch {
 		case f.recommended && !fu.Recommended,
@@ -258,7 +318,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	var short bool
 	var limit int
 	var w watchFlags
-	var minAPR, minNetAPR, minSpread, minNetSpread, minPaidAPR7d, minTopUSD string
+	var minAPR, minNetAPR, minSpread, minNetSpread, minPaidAPR7d, minTopUSD, minBookRT string
 	var maxAgainst7d int
 	sortBy := sortAPR
 	description := fundingDescription
@@ -272,6 +332,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 	fs.IntVar(&limit, "limit", defaultOpportunityLimit, "show at most this many rows; 0 shows all (with -json, every row unless -limit is given)")
 	fs.BoolVar(&short, "short", false, "one line per row, without the legs")
 	fs.StringVar(&minTopUSD, "min-top-usd", "", "only rows where both legs can trade at least this many USD at the quoted prices going in")
+	fs.StringVar(&minBookRT, "min-book-rt", "", "only rows whose book round trip is at least this, in percent; it is never above 0, so -0.3 hides a row that loses more than 0.3% to the books")
 	w.register(fs)
 	if kind == kindFunding {
 		fs.BoolVar(&f.recommended, "recommended", false, "only rows the API recommends: a positive net funding rate and a non-negative open spread")
@@ -280,7 +341,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 		fs.StringVar(&minPaidAPR7d, "min-paid-apr-7d", "", "only rows that paid at least this APR over the last 7 days, in percent")
 		fs.IntVar(&maxAgainst7d, "max-against-7d", 0, "only rows that paid the wrong way in at most this many 8-hour periods of the last 7 days")
 		fs.BoolVar(&f.completeOnly, "complete-only", false, "only rows whose history covers the last 7 days")
-		fs.StringVar(&sortBy, "sort", sortAPR, "apr, the API's order, or paid7d, the most paid over the last 7 days first")
+		fs.StringVar(&sortBy, "sort", sortAPR, "apr, the API's order; paid7d, the most paid over the last 7 days first; or book-rt, the cheapest book round trip first")
 	} else {
 		fs.StringVar(&minSpread, "min-spread", "", "only rows with at least this spread, in percent")
 		fs.StringVar(&minNetSpread, "min-net-spread", "", "only rows with at least this net spread after fees, in percent")
@@ -308,8 +369,8 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 		}
 		f.maxAgainst7d = &maxAgainst7d
 	}
-	if sortBy != sortAPR && sortBy != sortPaid7d {
-		return usagef("-sort must be %s or %s, not %q", sortAPR, sortPaid7d, sortBy)
+	if sortBy != sortAPR && sortBy != sortPaid7d && sortBy != sortBookRT {
+		return usagef("-sort must be %s, %s or %s, not %q", sortAPR, sortPaid7d, sortBookRT, sortBy)
 	}
 	f.exchange, f.symbol = strings.ToLower(strings.TrimSpace(f.exchange)), strings.TrimSpace(f.symbol)
 	for _, n := range []struct {
@@ -320,6 +381,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 		{"min-spread", minSpread, &f.minSpread}, {"min-net-spread", minNetSpread, &f.minNetSpread},
 		{"min-paid-apr-7d", minPaidAPR7d, &f.minPaidAPR7d},
 		{"min-top-usd", minTopUSD, &f.minTopUSD},
+		{"min-book-rt", minBookRT, &f.minBookRT},
 	} {
 		d, err := optionalDecimal(n.name, n.value)
 		if err != nil {
@@ -328,7 +390,7 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 		*n.into = d
 	}
 
-	view := opportunityView{short: short, limit: limit, limitSet: limitSet, paidFirst: sortBy == sortPaid7d}
+	view := opportunityView{short: short, limit: limit, limitSet: limitSet, sort: sortBy}
 	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
 		return a.readOpportunities(ctx, kind, f, view)
 	})
@@ -337,10 +399,10 @@ func (a *app) opportunitiesList(ctx context.Context, kind string, args []string)
 // opportunityView is how much of the rows that pass the filter is shown, and in
 // what order.
 type opportunityView struct {
-	short     bool
-	limit     int
-	limitSet  bool
-	paidFirst bool // -sort paid7d; else the order of the API
+	short    bool
+	limit    int
+	limitSet bool
+	sort     string // -sort: sortAPR, the order of the API, or another
 }
 
 // rankOf is what a list of opportunities is ranked by, highest first: a funding
@@ -393,8 +455,11 @@ func (a *app) readOpportunities(ctx context.Context, kind string, f opportunityF
 	}
 	// Before the cut-off, so that -limit keeps the most paid. Stable: rows that
 	// paid the same stay as the API ranked them.
-	if view.paidFirst {
+	switch view.sort {
+	case sortPaid7d:
 		slices.SortStableFunc(matching, morePaidFirst)
+	case sortBookRT:
+		slices.SortStableFunc(matching, cheaperBookRoundTripFirst)
 	}
 	shown := matching
 	// The default cut-off is for a screen. A script that reads -json gets every
@@ -420,8 +485,10 @@ func (a *app) renderOpportunities(out *bytes.Buffer, kind string, shown []opport
 	switch {
 	case kind == kindSpread:
 		order = "highest net spread first"
-	case view.paidFirst:
+	case view.sort == sortPaid7d:
 		order = "most paid over 7 days first"
+	case view.sort == sortBookRT:
+		order = "cheapest book round trip first"
 	}
 	fmt.Fprintf(out, "%s opportunities on %s, as of %s (%s; ages are as of then)\n", strings.ToUpper(kind[:1])+kind[1:], a.target, ts(now), order)
 	if malformed > 0 {
@@ -454,6 +521,22 @@ func (a *app) renderOpportunities(out *bytes.Buffer, kind string, shown []opport
 	} else if matching < all {
 		fmt.Fprintf(out, "%d matching of %d in all\n", matching, all)
 	}
+}
+
+// cheaperBookRoundTripFirst orders rows by the book round trip, the one that
+// loses least first: the value closest to 0, since it is never positive. A row
+// that does not know comes after every row that does.
+func cheaperBookRoundTripFirst(a, b opportunityRow) int {
+	x, y := a.bookRoundTrip(), b.bookRoundTrip()
+	switch {
+	case x.Valid && y.Valid:
+		return y.Decimal.Cmp(x.Decimal)
+	case x.Valid:
+		return -1
+	case y.Valid:
+		return 1
+	}
+	return 0
 }
 
 // pct prints a number that is already in percent.
@@ -562,8 +645,9 @@ func (a *app) renderFundingBlock(out *bytes.Buffer, n int, r opportunityRow, now
 		rec = "  RECOMMENDED"
 	}
 	fmt.Fprintf(out, "\n%d. %s   long %s, short %s%s   REF %s\n", n, clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID), rec, r.ref())
-	fmt.Fprintf(out, "   APR %s, net APR after fees %s (round trip %s); net rate %s per 8h; open spread %s\n",
-		pct(f.APR), pct(f.Fees.NetAPRAfterFees), pct(f.Fees.RoundTripFeesPct), fractionPct(f.NetRate8h), pct(f.OpenSpread))
+	fmt.Fprintf(out, "   APR %s, net APR after fees %s (round trip %s); net rate %s per 8h; open spread %s; exit spread %s, book round trip %s\n",
+		pct(f.APR), pct(f.Fees.NetAPRAfterFees), pct(f.Fees.RoundTripFeesPct), fractionPct(f.NetRate8h), pct(f.OpenSpread),
+		nullPct(f.ExitSpread), nullPct(f.BookRoundTripPct))
 	day, week := paidAPRs(f.History)
 	fmt.Fprintf(out, "   paid 24h %s, paid 7d %s (APR); against 7d %s\n", paidText(day), paidText(week), againstText(f.History))
 	out.WriteString(r.topLine())
@@ -587,11 +671,13 @@ func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now 
 	s := r.arb.Spread
 	fmt.Fprintf(out, "\n%d. %s   buy (long) %s, sell (short) %s   REF %s\n", n, clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID), r.ref())
 	fmt.Fprintf(out, "   spread %s, round-trip fees %s, net spread %s\n", pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct))
+	fmt.Fprintf(out, "   exit spread %s now (the unit of a target and stop-loss), book round trip %s\n", nullPct(s.ExitSpreadPct), nullPct(s.BookRoundTripPct))
 	out.WriteString(r.topLine())
 	tw := newTable(out)
+	// Each side's other price is the one closing trades at (issue #236).
 	tw.row("   SIDE\tEXCHANGE\tPRICE\tQUOTE AGE")
-	tw.row("   buy\t%s\task %s\t%s", clean(s.BuyExchangeID), dec(s.BuyAsk), quoteAgeText(s.BuyQuote, now))
-	tw.row("   sell\t%s\tbid %s\t%s", clean(s.SellExchangeID), dec(s.SellBid), quoteAgeText(s.SellQuote, now))
+	tw.row("   buy\t%s\task %s, bid %s\t%s", clean(s.BuyExchangeID), dec(s.BuyAsk), priceOrDash(s.BuyBid), quoteAgeText(s.BuyQuote, now))
+	tw.row("   sell\t%s\tbid %s, ask %s\t%s", clean(s.SellExchangeID), dec(s.SellBid), priceOrDash(s.SellAsk), quoteAgeText(s.SellQuote, now))
 	tw.flush()
 	fmt.Fprintf(out, "   computed %s ago\n", r.computedText(now))
 	fmt.Fprintf(out, "   open: %s\n", a.openHint(r.arb.Symbol, s.BuyExchangeID, s.SellExchangeID, " -target-spread TARGET -stop-loss-spread STOP"))
@@ -599,7 +685,7 @@ func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now 
 
 func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
 	tw := newTable(out)
-	tw.row("REF\tSYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tTOP $\tNEXT PAYMENT\tQUOTE AGE\tREC")
+	tw.row("REF\tSYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tBOOK RT\tTOP $\tNEXT PAYMENT\tQUOTE AGE\tREC")
 	for _, r := range rows {
 		f := r.arb.Funding
 		age, ok := r.oldestQuoteAge(now)
@@ -608,20 +694,20 @@ func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time)
 			next = ts(f.NextPayment.At)
 		}
 		_, week := paidAPRs(f.History)
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ref(), clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
-			pct(f.APR), paidText(week), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), topText(f.EntryTopUSD), next, ageText(age, ok), yesNo(f.Recommended))
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ref(), clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
+			pct(f.APR), paidText(week), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), nullPct(f.BookRoundTripPct), topText(f.EntryTopUSD), next, ageText(age, ok), yesNo(f.Recommended))
 	}
 	tw.flush()
 }
 
 func renderSpreadShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
 	tw := newTable(out)
-	tw.row("REF\tSYMBOL\tBUY (LONG)\tSELL (SHORT)\tBUY ASK\tSELL BID\tSPREAD\tFEES\tNET SPREAD\tTOP $\tQUOTE AGE")
+	tw.row("REF\tSYMBOL\tBUY (LONG)\tSELL (SHORT)\tBUY ASK\tSELL BID\tSPREAD\tEXIT\tBOOK RT\tFEES\tNET SPREAD\tTOP $\tQUOTE AGE")
 	for _, r := range rows {
 		s := r.arb.Spread
 		age, ok := r.oldestQuoteAge(now)
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ref(), clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID),
-			dec(s.BuyAsk), dec(s.SellBid), pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct), topText(s.EntryTopUSD), ageText(age, ok))
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ref(), clean(r.arb.Symbol), clean(s.BuyExchangeID), clean(s.SellExchangeID),
+			dec(s.BuyAsk), dec(s.SellBid), pct(s.SpreadPct), nullPct(s.ExitSpreadPct), nullPct(s.BookRoundTripPct), pct(s.Fees.RoundTripFeesPct), pct(s.NetSpreadPct), topText(s.EntryTopUSD), ageText(age, ok))
 	}
 	tw.flush()
 }

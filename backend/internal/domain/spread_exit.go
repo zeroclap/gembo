@@ -36,8 +36,44 @@ func ExitSpreadPct(long, short *Ticker, now time.Time, policy QualityPolicy) (de
 	if err := checkLegQuote("short", short, now, policy); err != nil {
 		return decimal.Zero, err
 	}
-	mid := short.Ask.Add(long.Bid).Div(decimal.NewFromInt(2))
-	return short.Ask.Sub(long.Bid).Div(mid).Mul(decimal.NewFromInt(100)), nil
+	// A usable quote has a positive bid and ask, so the midpoint is positive.
+	return ExitSpreadOf(long.Bid, short.Ask).Decimal, nil
+}
+
+var (
+	exitTwo     = decimal.NewFromInt(2)
+	exitHundred = decimal.NewFromInt(100)
+)
+
+// ExitSpreadOf is the formula of ExitSpreadPct, for quotes the caller has already
+// found usable: (short ask - long bid) over their midpoint, in percent, positive
+// when closing costs. It is the one place the formula is written, so that what an
+// opportunity serves and what the spread monitor acts on cannot disagree (issue
+// #236). It is null when the midpoint is not positive, which a usable quote never
+// gives.
+func ExitSpreadOf(longBid, shortAsk decimal.Decimal) decimal.NullDecimal {
+	mid := shortAsk.Add(longBid).Div(exitTwo)
+	if !mid.IsPositive() {
+		return decimal.NullDecimal{}
+	}
+	return decimal.NewNullDecimal(shortAsk.Sub(longBid).Div(mid).Mul(exitHundred))
+}
+
+// BookRoundTrip is what opening and closing at once loses to the two books'
+// widths, before fees: the entry spread less the exit spread, in percent, both at
+// the same two quotes (issue #236). It keeps the entry spread's sign, so it is
+// never positive, and it is the sum of the two legs' bid-ask widths over the
+// midpoint, not the gap between the venues, which cancels out. (It is that sum
+// only approximately: each spread is over its own midpoint.) It is null when the
+// exit spread is, so an offer from before the exit spread was served reads as
+// unknown and not as free.
+//
+// "Round trip" alone, in the fees and in gembo, is the round-trip fees.
+func BookRoundTrip(entryPct decimal.Decimal, exitPct decimal.NullDecimal) decimal.NullDecimal {
+	if !exitPct.Valid {
+		return decimal.NullDecimal{}
+	}
+	return decimal.NewNullDecimal(entryPct.Sub(exitPct.Decimal))
 }
 
 func checkLegQuote(leg string, t *Ticker, now time.Time, policy QualityPolicy) error {

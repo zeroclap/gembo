@@ -692,6 +692,7 @@ gembo opportunities spread -exchange okx -min-net-spread 0.1
 gembo opportunities funding -short                         # one line per row
 gembo opportunities funding -short -sort paid7d -max-against-7d 3
 gembo opportunities funding -short -min-top-usd 500
+gembo opportunities funding -short -min-book-rt -0.3 -sort book-rt
 ```
 
 The opportunities the arbitrage worker has computed (issue #132), ranked as the
@@ -723,6 +724,31 @@ applied here and applies to `-json` too, so a list reads every row.
   spread: the two prices, the spread, the round-trip fees and the net spread.
   Percentages are in percent; a funding rate is shown as a percent too
   (`0.0001` is `0.01%`).
+- **What closing right now would cost is beside the entry spread** (issue #236).
+  A row shows two figures the API works out, so that every client only displays
+  them, both at the same two quotes as the entry spread and both in percent:
+  - **The exit spread** (`EXIT` on a spread list, `exit spread` in a block): the
+    long leg is sold at its bid and the short leg bought back at its ask, over
+    their midpoint. It is the unit of `-target-spread` and `-stop-loss-spread` of
+    a spread position, and **positive is a cost**. A spread's exit spread is
+    always above its entry spread.
+  - **The book round trip** (`BOOK RT`): the entry spread less the exit spread,
+    **so it is never above 0**. It is what opening and closing at once loses to
+    the two books' widths, before fees: the sum of the two legs' bid-ask widths
+    over the midpoint, whatever the gap between the venues. It is a liquidity
+    figure, not an opportunity figure. "Round trip" alone, as in `net APR after
+    fees (round trip 0.21%)`, is the round-trip *fees*, which this is not part of.
+
+  One reading at the touch, as fresh as the entry spread beside it: a typical
+  width over time is not shown. `—` is a row the worker stored before the figures
+  were served. `-min-book-rt PCT` keeps the rows whose book round trip is at
+  least that, so `-0.3` hides a row that loses more than 0.3% to its books, and
+  a row with none is hidden as one with no `top $` is. `-sort book-rt`, funding
+  only, puts the cheapest first and such rows last. A spread block also shows
+  the bid of the buy venue and the ask of the sell venue, the prices closing
+  trades at. None of it changes what the API ranks, recommends or holds
+  `-min-net-apr` and `-min-net-spread` against: there is no net figure that
+  includes the exit.
 - **What a pair actually paid is beside the APR** (issue #171). The APR is one
   rate extrapolated over a year; `paid 24h` and `paid 7d` are what the pair paid
   in its current direction over that time, also as a year's rate, and `against
@@ -868,8 +894,10 @@ entered now, and both send `POST /v1/deals` with `"enter": "now"`.
   Without it nothing is refused for depth.
 - **It shows the edge you are buying** (issue #136), from the opportunity of the
   pair as read just before the question: for a funding position the net APR after
-  fees, the APR, the net rate, the open spread and the next payment; for a spread
-  position the net spread, the spread and the round-trip fees; and how old the
+  fees, the APR, the net rate, the open spread, the exit spread and the book
+  round trip, and the next payment; for a spread position the net spread, the
+  spread and the round-trip fees, and a line with the exit spread now (the unit
+  its target and stop-loss are in) and the book round trip; and how old the
   quotes are. With no opportunity for the pair in that direction, it says so, and
   that nothing is compared.
 - `-min-net-apr`, for a funding position, and `-min-net-spread`, for a spread

@@ -111,7 +111,7 @@ func (a Arbitrage) Key() string {
 
 // offerVersionScheme starts every version. Changing which fields are hashed
 // changes what a version means, and bumps it.
-const offerVersionScheme = "v1:"
+const offerVersionScheme = "v2:"
 
 // ContentVersion is a hash of the terms of the opportunity: its rates, quotes and
 // their source times, fees and what it paid. What changes on a recompute without

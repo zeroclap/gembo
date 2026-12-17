@@ -22,12 +22,29 @@ type SpreadArbitrage struct {
 	BuyAsk  decimal.Decimal `json:"buy_ask"`  // ask price on buy exchange
 	SellBid decimal.Decimal `json:"sell_bid"` // bid price on sell exchange
 
-	BuyQuote  QuoteTimes `json:"buy_quote"`  // times of BuyAsk
-	SellQuote QuoteTimes `json:"sell_quote"` // times of SellBid
+	// The other two prices of the pair, which closing uses: it sells on the buy
+	// exchange at its bid and buys back on the sell exchange at its ask (issue
+	// #236). They are served so that the exit spread can be rebuilt from what is
+	// served, as it can for a funding opportunity.
+	BuyBid  decimal.Decimal `json:"buy_bid"`  // bid price on buy exchange
+	SellAsk decimal.Decimal `json:"sell_ask"` // ask price on sell exchange
 
-	MidPrice  decimal.Decimal `json:"mid_price"`  // (buy_ask + sell_bid) / 2
+	BuyQuote  QuoteTimes `json:"buy_quote"`  // times of that exchange's bid and ask (one ticker, one time)
+	SellQuote QuoteTimes `json:"sell_quote"` // times of that exchange's bid and ask
+
+	MidPrice  decimal.Decimal `json:"mid_price"`  // (buy_ask + sell_bid) / 2, the entry's midpoint
 	SpreadPct decimal.Decimal `json:"spread_pct"` // (sell_bid - buy_ask) / mid_price * 100
 	SpreadAbs decimal.Decimal `json:"spread_abs"` // sell_bid - buy_ask
+
+	// What closing right now would cost (issue #236). ExitSpreadPct is measured
+	// as ExitSpreadPct and a spread position's target and stop-loss are:
+	// (sell_ask - buy_bid) over their midpoint, in percent, where positive is a
+	// cost. BookRoundTripPct is spread_pct - exit_spread_pct, so never positive:
+	// what opening and closing at once loses to the two books' widths, before
+	// fees. Both are null for an opportunity stored before they were served.
+	// Neither is in NetSpreadPct, and nothing ranks or recommends on them.
+	ExitSpreadPct    decimal.NullDecimal `json:"exit_spread_pct"`
+	BookRoundTripPct decimal.NullDecimal `json:"book_round_trip_pct"`
 
 	// What can be traded on both legs at the touch, in USD, as for a funding
 	// opportunity (FundingArbitrage.EntryTopUSD): going in buys at BuyAsk and

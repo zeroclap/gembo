@@ -39,7 +39,7 @@ func TestOpenShowsTheFundingEdgeBeforeItAsks(t *testing.T) {
 	r := f.run("n\n", openArgs...)
 	wantCode(t, r, 1)
 	mustContain(t, "stdout", r.stdout,
-		"edge      net APR after fees 18.2% (APR 20.5%, net rate 0.03% per 8h, open spread 0.0311%)",
+		"edge      net APR after fees 18.2% (APR 20.5%, net rate 0.03% per 8h, open spread 0.0311%, exit spread —, book round trip —)",
 		"payment   next 2020-03-01T12:00:00Z (in 2h 0m), on both legs together: +0.01% of the size",
 		"quotes    the older is 2s old; computed 3s ago")
 	mustNotContain(t, "stdout", r.stdout, "nothing is compared")

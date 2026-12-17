@@ -116,13 +116,15 @@ func (e edge) render(out *bytes.Buffer, compared bool) {
 		return
 	}
 	if f := e.row.arb.Funding; e.pair.kind == kindFunding {
-		fmt.Fprintf(out, "  edge      net APR after fees %s (APR %s, net rate %s per 8h, open spread %s)\n",
-			pct(f.Fees.NetAPRAfterFees), pct(f.APR), fractionPct(f.NetRate8h), pct(f.OpenSpread))
+		fmt.Fprintf(out, "  edge      net APR after fees %s (APR %s, net rate %s per 8h, open spread %s, exit spread %s, book round trip %s)\n",
+			pct(f.Fees.NetAPRAfterFees), pct(f.APR), fractionPct(f.NetRate8h), pct(f.OpenSpread), nullPct(f.ExitSpread), nullPct(f.BookRoundTripPct))
 		fmt.Fprintf(out, "  payment   next %s\n", nextPaymentText(f.NextPayment, e.at))
 	} else {
 		s := e.row.arb.Spread
 		fmt.Fprintf(out, "  edge      net spread %s (spread %s less round-trip fees %s)\n",
 			pct(s.NetSpreadPct), pct(s.SpreadPct), pct(s.Fees.RoundTripFeesPct))
+		fmt.Fprintf(out, "  exit      spread %s now (target and stop-loss are in this unit), book round trip %s\n",
+			nullPct(s.ExitSpreadPct), nullPct(s.BookRoundTripPct))
 	}
 	age, known := e.row.oldestQuoteAge(e.at)
 	fmt.Fprintf(out, "  quotes    the older is %s old; computed %s ago\n", ageText(age, known), e.row.computedText(e.at))

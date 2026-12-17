@@ -200,6 +200,10 @@ func (c *Calculator) computePair(
 		openSpread = shortTicker.Bid.Sub(longTicker.Ask).Div(midpoint).Mul(dec100)
 	}
 
+	// What closing now would cost, at the same two quotes (issue #236): the exit
+	// spread, and the loss of opening and closing at once to the books' widths.
+	exitSpread := domain.ExitSpreadOf(longTicker.Bid, shortTicker.Ask)
+
 	// Fees: use real per-market fees from the store.
 	// Fees are stored as ratios; convert to percentage for ArbitrageFees output.
 	longFees, okLF := getMarketFees(longData, symbol)
@@ -252,6 +256,9 @@ func (c *Calculator) computePair(
 			NetRate8h:  netRate8h,
 			APR:        apr,
 			OpenSpread: openSpread,
+
+			ExitSpread:       exitSpread,
+			BookRoundTripPct: domain.BookRoundTrip(openSpread, exitSpread),
 
 			EntryTopUSD: entryTop,
 			ExitTopUSD:  exitTop,

@@ -28,6 +28,7 @@ func pinnedOpportunity() Arbitrage {
 		Funding: &FundingArbitrage{
 			Long: leg("bybit", "0.00005", "61000.1", "61000.5"), Short: leg("okx", "0.00015", "61020", "61020.4"),
 			NetRate8h: d("0.0001"), APR: d("10.95"), OpenSpread: d("0.0319"),
+			ExitSpread: decimal.NewNullDecimal(d("0.0333")), BookRoundTripPct: decimal.NewNullDecimal(d("-0.0014")),
 			EntryTopUSD: decimal.NewNullDecimal(d("38512.5")),
 			Fees: ArbitrageFees{
 				OpenFeesPct: d("0.11"), CloseFeesPct: d("0.11"), RoundTripFeesPct: d("0.22"), NetAPRAfterFees: d("10.73"),
@@ -64,7 +65,7 @@ func version(t *testing.T, a Arbitrage) string {
 // A change here means a change to what a version is computed from, so that the
 // same terms get another version. Where that is meant, bump offerVersionScheme.
 func TestContentVersionIsPinned(t *testing.T) {
-	const want = "v1:973d1d43bb157303"
+	const want = "v2:8502e119073e2547"
 	if got := version(t, pinnedOpportunity()); got != want {
 		t.Errorf("ContentVersion() = %q, want %q", got, want)
 	}
@@ -91,6 +92,9 @@ func TestContentVersionChangesWithTheTerms(t *testing.T) {
 	for name, change := range map[string]func(*Arbitrage){
 		"a rate":            func(a *Arbitrage) { a.Funding.Long.FundingRate = decimal.RequireFromString("0.00006") },
 		"a quote":           func(a *Arbitrage) { a.Funding.Short.Bid = decimal.RequireFromString("61021") },
+		"an exit quote":     func(a *Arbitrage) { a.Funding.Short.Ask = decimal.RequireFromString("61020.5") },
+		"the exit spread":   func(a *Arbitrage) { a.Funding.ExitSpread = decimal.NewNullDecimal(decimal.RequireFromString("0.04")) },
+		"no exit spread":    func(a *Arbitrage) { a.Funding.ExitSpread = decimal.NullDecimal{} },
 		"a quote's time":    func(a *Arbitrage) { a.Funding.Short.Quote.SourceTime = a.UpdatedAt },
 		"a fee":             func(a *Arbitrage) { a.Funding.Fees.NetAPRAfterFees = decimal.RequireFromString("10.74") },
 		"the next payment":  func(a *Arbitrage) { a.Funding.NextPayment.At = a.Funding.NextPayment.At.Add(time.Hour) },

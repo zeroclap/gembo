@@ -923,6 +923,13 @@ type FundingArbitrage struct {
 	NetRate8h  decimal.Decimal `json:"net_rate_8h"` // a fraction
 	APR        decimal.Decimal `json:"apr"`         // percent
 	OpenSpread decimal.Decimal `json:"open_spread"` // percent
+	// What closing right now would cost (issue #236), at the same quotes as
+	// OpenSpread. ExitSpread is in percent and positive is a cost: the unit of a
+	// spread position's target and stop-loss. BookRoundTripPct is OpenSpread less
+	// it, so never positive. The API works both out and gembo only shows them;
+	// both are null for an offer from before they were served.
+	ExitSpread       decimal.NullDecimal `json:"exit_spread"`
+	BookRoundTripPct decimal.NullDecimal `json:"book_round_trip_pct"`
 	// What the books hold at the touch for both legs, in USD, going in and
 	// coming out; null where a size is unknown.
 	EntryTopUSD decimal.NullDecimal `json:"entry_top_usd"`
@@ -941,17 +948,23 @@ type SpreadArbitrageFees struct {
 // SpreadArbitrage is a spread opportunity: buy where the ask is lower, sell
 // where the bid is higher. All its percentages are in percent.
 type SpreadArbitrage struct {
-	BuyExchangeID  string              `json:"buy_exchange_id"`
-	SellExchangeID string              `json:"sell_exchange_id"`
-	BuyAsk         decimal.Decimal     `json:"buy_ask"`
-	SellBid        decimal.Decimal     `json:"sell_bid"`
-	BuyQuote       QuoteTimes          `json:"buy_quote"`
-	SellQuote      QuoteTimes          `json:"sell_quote"`
-	SpreadPct      decimal.Decimal     `json:"spread_pct"`
-	EntryTopUSD    decimal.NullDecimal `json:"entry_top_usd"` // as FundingArbitrage's
-	ExitTopUSD     decimal.NullDecimal `json:"exit_top_usd"`
-	Fees           SpreadArbitrageFees `json:"fees"`
-	NetSpreadPct   decimal.Decimal     `json:"net_spread_pct"`
+	BuyExchangeID  string          `json:"buy_exchange_id"`
+	SellExchangeID string          `json:"sell_exchange_id"`
+	BuyAsk         decimal.Decimal `json:"buy_ask"`
+	SellBid        decimal.Decimal `json:"sell_bid"`
+	BuyBid         decimal.Decimal `json:"buy_bid"`  // closing sells here, at this bid
+	SellAsk        decimal.Decimal `json:"sell_ask"` // and buys back here, at this ask
+	BuyQuote       QuoteTimes      `json:"buy_quote"`
+	SellQuote      QuoteTimes      `json:"sell_quote"`
+	SpreadPct      decimal.Decimal `json:"spread_pct"`
+	// As on FundingArbitrage: the exit spread, positive a cost, and the book
+	// round trip, never positive; null from before they were served.
+	ExitSpreadPct    decimal.NullDecimal `json:"exit_spread_pct"`
+	BookRoundTripPct decimal.NullDecimal `json:"book_round_trip_pct"`
+	EntryTopUSD      decimal.NullDecimal `json:"entry_top_usd"` // as FundingArbitrage's
+	ExitTopUSD       decimal.NullDecimal `json:"exit_top_usd"`
+	Fees             SpreadArbitrageFees `json:"fees"`
+	NetSpreadPct     decimal.Decimal     `json:"net_spread_pct"`
 }
 
 // The codes the API refuses an open with for its offer. It stores nothing then.
