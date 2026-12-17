@@ -102,8 +102,8 @@ How to read them:
   channel, where a `max` of 256 meant the venue's stream was held up; that can no
   longer happen, as the channel is always drained.) Funding rates are not counted.
 * `superseded` counts tickers and funding rates replaced before they were stored.
-  It is 0 while the writer is quicker than a symbol's updates, which is the usual
-  case; it grows when Redis is slow, which is when it matters. `queue` times
+  It is 0 while the writer is quicker than a symbol's updates, and grows when
+  Redis is slow, which is when it matters. `queue` times
   count only what was stored, and `exchange_to_collector` every update that
   arrived, replaced or not.
 * `opportunity_writes` and `opportunity_publishes` count a stored opportunity
