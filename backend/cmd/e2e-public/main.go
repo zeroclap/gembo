@@ -60,6 +60,10 @@ serves (issue #238):
             exit spread is wider than the entry, and the book round trip is the
             entry less the exit
   legs      each row's legs hold valid books and are the pair's venues
+  lag       in replay, the quotes of the required symbols change on every
+            emission, and the quotes of the rows read are never more than
+            -max-quote-lag behind the collector, at the 95th percentile of the
+            polls: a change reaches an opportunity within that (issue #249)
 
 In replay it runs every exchange that has a recording (override with -exchanges),
 each replayed from its own. In live, -exchanges is required.
@@ -144,6 +148,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 		symbols   string
 		exchanges string
 		window    time.Duration
+		maxLag    time.Duration
 	)
 	def := e2epublic.DefaultSpec("bybit")
 	fs.StringVar(&def.Exchange, "exchange", "bybit", "exchange id to check")
@@ -159,6 +164,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.fixturesDir, "fixtures", "", "replay fixture directory (default internal/exchanges/<exchange>/testdata/fixtures)")
 	fs.StringVar(&o.redisServer, "redis-server", "redis-server", "redis-server executable")
 	fs.BoolVar(&o.opportunities, "opportunities", false, "check the opportunities of several exchanges run together with arbitrage-worker, not one exchange's data")
+	fs.DurationVar(&maxLag, "max-quote-lag", e2epublic.DefaultMaxQuoteLag, "with -opportunities in replay mode: how far behind the collector the quotes of the rows read may be, at the 95th percentile of the polls, which is how long a change of a quote may take to be served (0 does not check it)")
 	fs.StringVar(&exchanges, "exchanges", "", "with -opportunities: the exchange ids to run together, comma-separated (default in replay: every exchange with a recording)")
 
 	if err := fs.Parse(args); err != nil {
@@ -185,10 +191,13 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if o.opportunities {
-		return parseOpportunityFlags(o, def, exchanges, set)
+		return parseOpportunityFlags(o, def, exchanges, maxLag, set)
 	}
 	if set["exchanges"] {
 		return o, errors.New("-exchanges needs -opportunities; a run of one exchange names it with -exchange")
+	}
+	if set["max-quote-lag"] {
+		return o, errors.New("-max-quote-lag needs -opportunities")
 	}
 	if o.fixturesDir == "" {
 		o.fixturesDir = filepath.Join("internal", "exchanges", def.Exchange, "testdata", "fixtures")
@@ -200,7 +209,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 // parseOpportunityFlags finishes the options of a run of several exchanges. set
 // names the flags the command line gave, because a flag of a run of one that is
 // given here would be ignored, which is never what its author meant.
-func parseOpportunityFlags(o options, def e2epublic.Spec, exchanges string, set map[string]bool) (options, error) {
+func parseOpportunityFlags(o options, def e2epublic.Spec, exchanges string, maxLag time.Duration, set map[string]bool) (options, error) {
 	for _, name := range []string{"exchange", "fixtures", "min-tickers"} {
 		if set[name] {
 			return o, fmt.Errorf("-%s is for a run of one exchange and does nothing with -opportunities; name the exchanges with -exchanges", name)
@@ -218,6 +227,16 @@ func parseOpportunityFlags(o options, def e2epublic.Spec, exchanges string, set 
 	spec.MaxTickerAge, spec.MaxFundingAge = def.MaxTickerAge, def.MaxFundingAge
 	if set["poll"] {
 		spec.PollInterval = def.PollInterval
+	}
+	// How long a change of a quote takes is asked of a replay, which is made to
+	// change the quotes. Live quotes change as the venues please.
+	switch {
+	case o.mode == e2epublic.ModeLive && set["max-quote-lag"] && maxLag > 0:
+		return o, errors.New("-max-quote-lag needs -mode replay: the quotes of a live run change as the venues please, and a run that does not make them change cannot say how long one takes")
+	case o.mode == e2epublic.ModeLive:
+		spec.MaxQuoteLag = 0
+	default:
+		spec.MaxQuoteLag = maxLag
 	}
 	o.oppSpec = spec
 	o.fixturesDirs = map[string]string{}

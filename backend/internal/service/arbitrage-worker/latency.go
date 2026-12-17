@@ -10,23 +10,24 @@ import (
 	"github.com/zeroclap/gembo/internal/store"
 )
 
-// cycleScope is the scope of the stages that belong to a recompute as a whole.
-const cycleScope = "worker"
+// workerScope is the scope of the stages that belong to the worker as a whole.
+const workerScope = "worker"
 
 // Timings measures the worker's recomputes and how long a quote takes to show in
-// an opportunity (issue #33). It is a store.Store: the calculators must be built
-// on it, which is how it sees every read and every opportunity written. It is not
-// safe for concurrent use; the worker's loop is its only user.
+// an opportunity (issue #33). It is a store.Store, which is how it sees every
+// opportunity written: the worker stores through it. It is not safe for
+// concurrent use; the worker's loop is its only user.
 type Timings struct {
 	store.Store
 
 	set   *latency.Set
 	every time.Duration
 
-	load, write time.Duration // spent in the store since the last phase
-	lastStart   time.Time
-	seen        map[reflected]time.Time // newest quote each opportunity side has carried
-	read        map[contract]time.Time  // newest quote of each contract a recompute has read
+	// What a pass has spent so far, by strategy.
+	compute, write map[domain.ArbitrageType]time.Duration
+	lastPass       time.Time
+	seen           map[reflected]time.Time // newest quote each opportunity side has carried
+	read           map[contract]time.Time  // newest quote of each contract a recompute has read
 }
 
 // contract is one venue's market for one symbol.
@@ -44,8 +45,10 @@ type reflected struct {
 func NewTimings(st store.Store, every time.Duration) *Timings {
 	t := &Timings{
 		Store: st, every: every,
-		seen: make(map[reflected]time.Time),
-		read: make(map[contract]time.Time),
+		compute: make(map[domain.ArbitrageType]time.Duration),
+		write:   make(map[domain.ArbitrageType]time.Duration),
+		seen:    make(map[reflected]time.Time),
+		read:    make(map[contract]time.Time),
 	}
 	if every > 0 {
 		t.set = latency.NewSet()
@@ -55,52 +58,60 @@ func NewTimings(st store.Store, every time.Duration) *Timings {
 
 func (t *Timings) enabled() bool { return t != nil && t.set != nil }
 
-// ListMarkets times the read as load.
-func (t *Timings) ListMarkets(ctx context.Context, exchangeID string) ([]domain.Market, error) {
-	defer t.addLoad(time.Now())
-	return t.Store.ListMarkets(ctx, exchangeID)
-}
-
-// ListTickers times the read as load, and measures how old the quotes it brings
-// are.
-func (t *Timings) ListTickers(ctx context.Context, exchangeID string) ([]domain.Ticker, error) {
-	start := time.Now()
-	tickers, err := t.Store.ListTickers(ctx, exchangeID)
-	end := time.Now()
-	t.load += end.Sub(start)
-	if err == nil && t.enabled() {
-		t.observeQuotes(exchangeID, tickers, end)
+// quoteComputed records how old the exchange time of a quote is at now, if it is
+// newer than the one a recompute used of the same contract before: the age at
+// which a recompute acts on it (issue #254). A quote is counted once, by the
+// first recompute that uses it, so that a contract that has not moved does not
+// fill the distribution with its age, and the first quote of a contract is only
+// remembered, as in observe.
+func (t *Timings) quoteComputed(exchangeID string, tk domain.Ticker, now time.Time) {
+	if !t.enabled() || tk.SourceTime.IsZero() {
+		return
 	}
-	return tickers, err
-}
-
-// observeQuotes records, for each quote a recompute reads at now that is newer
-// than the one it read of the same contract before, how old its exchange time
-// is: the age at which the recompute acts on it (issue #254). A quote is counted
-// once, by the first recompute that reads it, so that a contract that has not
-// moved does not fill the distribution with its age, and the first quote of a
-// contract is only remembered, as in observe.
-func (t *Timings) observeQuotes(exchangeID string, tickers []domain.Ticker, now time.Time) {
-	for _, tk := range tickers {
-		if tk.SourceTime.IsZero() {
-			continue
-		}
-		k := contract{exchangeID, tk.Symbol}
-		prev, ok := t.read[k]
-		if ok && !tk.SourceTime.After(prev) {
-			continue
-		}
-		t.read[k] = tk.SourceTime
-		if ok {
-			t.set.Add("quote_age_at_compute", exchangeID, now.Sub(tk.SourceTime))
-		}
+	k := contract{exchangeID, tk.Symbol}
+	prev, ok := t.read[k]
+	if ok && !tk.SourceTime.After(prev) {
+		return
+	}
+	t.read[k] = tk.SourceTime
+	if ok {
+		t.set.Add("quote_age_at_compute", exchangeID, now.Sub(tk.SourceTime))
 	}
 }
 
-// ListFundingRates times the read as load.
-func (t *Timings) ListFundingRates(ctx context.Context, exchangeID string) ([]domain.FundingRate, error) {
-	defer t.addLoad(time.Now())
-	return t.Store.ListFundingRates(ctx, exchangeID)
+// dirtyWait records how long a symbol waited, from its first change to its
+// recompute starting.
+func (t *Timings) dirtyWait(d time.Duration) {
+	if t.enabled() {
+		t.set.Add("dirty_wait", workerScope, d)
+	}
+}
+
+// updateRead counts a Pub/Sub message the worker read, and whether it changed an
+// input of an opportunity.
+func (t *Timings) updateRead(changed bool, at time.Time) {
+	if !t.enabled() {
+		return
+	}
+	t.set.Count("updates", workerScope, 1, at)
+	if !changed {
+		t.set.Count("updates_unchanged", workerScope, 1, at)
+	}
+}
+
+// snapshotLoaded records how long reading every venue's markets, tickers and
+// funding rates from the store took.
+func (t *Timings) snapshotLoaded(d time.Duration) {
+	if t.enabled() {
+		t.set.Add("snapshot_load", workerScope, d)
+	}
+}
+
+// computed adds the time Compute took for one strategy to the pass in progress.
+func (t *Timings) computed(kind domain.ArbitrageType, d time.Duration) {
+	if t.enabled() {
+		t.compute[kind] += d
+	}
 }
 
 // SetArbitrage times the write, measures the quotes the opportunity carries and
@@ -111,16 +122,16 @@ func (t *Timings) SetArbitrage(ctx context.Context, a domain.Arbitrage) error {
 	start := time.Now()
 	err := t.Store.SetArbitrage(ctx, a)
 	end := time.Now()
-	t.write += end.Sub(start)
+	if t.enabled() {
+		t.write[a.Type] += end.Sub(start)
+	}
 	if err == nil && t.enabled() {
 		t.observe(a, end)
-		t.set.Count("opportunity_writes", cycleScope, 1, end)
-		t.set.Count("opportunity_publishes", cycleScope, 1, end)
+		t.set.Count("opportunity_writes", workerScope, 1, end)
+		t.set.Count("opportunity_publishes", workerScope, 1, end)
 	}
 	return err
 }
-
-func (t *Timings) addLoad(start time.Time) { t.load += time.Since(start) }
 
 // observe records, for each side of an opportunity written at now whose quote is
 // newer than the one it carried before, the time since that quote. The first
@@ -157,37 +168,24 @@ func (t *Timings) observe(a domain.Arbitrage, now time.Time) {
 	}
 }
 
-// cycleStarted records how long the first update of this cycle waited, and the
-// time since the previous recompute started.
-func (t *Timings) cycleStarted(firstEvent, start time.Time) {
+// passDone records a pass: one go at the symbols that were due, between two reads
+// of what is waiting. symbols is how many it recomputed.
+func (t *Timings) passDone(start time.Time, symbols int) {
 	if !t.enabled() {
 		return
 	}
-	t.set.Add("cycle_wait", cycleScope, start.Sub(firstEvent))
-	if !t.lastStart.IsZero() {
-		t.set.Add("cycle_period", cycleScope, start.Sub(t.lastStart))
+	for _, kind := range []domain.ArbitrageType{domain.ArbitrageTypeFunding, domain.ArbitrageTypeSpread} {
+		t.set.Add(string(kind)+"_compute", workerScope, t.compute[kind])
+		t.set.Add(string(kind)+"_write", workerScope, t.write[kind])
 	}
-	t.lastStart = start
-}
-
-// phase records where the time since start went for the calculator that just
-// ran: reading from the store, writing to it, and everything else.
-func (t *Timings) phase(name string, start time.Time) {
-	if t.enabled() {
-		total := time.Since(start)
-		t.set.Add(name+"_load", cycleScope, t.load)
-		t.set.Add(name+"_compute", cycleScope, total-t.load-t.write)
-		t.set.Add(name+"_write", cycleScope, t.write)
+	clear(t.compute)
+	clear(t.write)
+	t.set.Add("pass_total", workerScope, time.Since(start))
+	t.set.AddLevel("pass_symbols", workerScope, symbols)
+	if !t.lastPass.IsZero() {
+		t.set.Add("pass_period", workerScope, start.Sub(t.lastPass))
 	}
-	if t != nil {
-		t.load, t.write = 0, 0
-	}
-}
-
-func (t *Timings) cycleDone(start time.Time) {
-	if t.enabled() {
-		t.set.Add("cycle_total", cycleScope, time.Since(start))
-	}
+	t.lastPass = start
 }
 
 func (t *Timings) log(logger *slog.Logger) {
@@ -195,8 +193,10 @@ func (t *Timings) log(logger *slog.Logger) {
 		// An interval in which nothing was written says so, instead of leaving
 		// the line out.
 		now := time.Now()
-		t.set.Count("opportunity_writes", cycleScope, 0, now)
-		t.set.Count("opportunity_publishes", cycleScope, 0, now)
+		t.set.Count("opportunity_writes", workerScope, 0, now)
+		t.set.Count("opportunity_publishes", workerScope, 0, now)
+		t.set.Count("updates", workerScope, 0, now)
+		t.set.Count("updates_unchanged", workerScope, 0, now)
 		t.set.Log(logger)
 	}
 }

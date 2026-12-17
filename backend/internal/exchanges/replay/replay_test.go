@@ -284,6 +284,50 @@ func TestTickersEmitsRequestedSymbolsOnly(t *testing.T) {
 	}
 }
 
+// A quote that never changes cannot show how long a change takes to be served, so
+// a run can have the quote of named symbols move on every emission (issue #249).
+// Nothing else changes, and a symbol that is not named is replayed as recorded.
+func TestDriftMovesTheQuoteOfNamedSymbolsOnEveryEmission(t *testing.T) {
+	c := newClient(t, bybitFixtures, WithTickerInterval(2*time.Millisecond), WithDrift(btc))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := c.Tickers(ctx, []string{btc, eth})
+	if err != nil {
+		t.Fatalf("Tickers: %v", err)
+	}
+
+	var btcs, eths []domain.Ticker
+	for len(btcs) < 6 || len(eths) < 6 {
+		select {
+		case tk := <-ch:
+			if tk.Symbol == btc {
+				btcs = append(btcs, tk)
+			} else {
+				eths = append(eths, tk)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for tickers")
+		}
+	}
+
+	for i := 1; i < 6; i++ {
+		if btcs[i].Bid.Equal(btcs[i-1].Bid) || btcs[i].Ask.Equal(btcs[i-1].Ask) {
+			t.Errorf("BTC emission %d has the quote of the one before: %s/%s", i, btcs[i].Bid, btcs[i].Ask)
+		}
+		if !btcs[i].Bid.LessThan(btcs[i].Ask) {
+			t.Errorf("BTC emission %d is crossed: %s/%s", i, btcs[i].Bid, btcs[i].Ask)
+		}
+		if !eths[i].Bid.Equal(eths[i-1].Bid) || !eths[i].Ask.Equal(eths[i-1].Ask) {
+			t.Errorf("ETH is not named and changed between emissions %d and %d", i-1, i)
+		}
+	}
+	// It is the recorded quote and the recorded quote moved by the width of the
+	// book: one other value, so that a run is not left with a wandering price.
+	if btcs[0].Bid.Equal(btcs[1].Bid) || !btcs[0].Bid.Equal(btcs[2].Bid) || !btcs[1].Bid.Equal(btcs[3].Bid) {
+		t.Errorf("BTC bids = %s %s %s %s, want two values taking turns", btcs[0].Bid, btcs[1].Bid, btcs[2].Bid, btcs[3].Bid)
+	}
+}
+
 func TestTickersErrorsWithoutAnyFixtureForRequest(t *testing.T) {
 	c := newClient(t, bybitFixtures)
 	if _, err := c.Tickers(context.Background(), []string{"DOGE/USDT:USDT"}); err == nil {

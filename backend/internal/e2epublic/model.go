@@ -77,6 +77,8 @@ const (
 	KindExitNotWider         = "exit_not_wider_than_entry"
 	KindBookRTMissing        = "book_round_trip_missing"
 	KindBookRT               = "book_round_trip_mismatch"
+	KindQuoteLag             = "quote_lag"
+	KindQuoteLagUnmeasured   = "quote_lag_unmeasured"
 
 	KindAPIError      = "api_error"
 	KindProcessExited = "process_exited"

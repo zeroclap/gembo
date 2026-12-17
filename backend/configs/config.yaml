@@ -122,6 +122,13 @@ quote_quality:
   max_future_skew: 2s    # QUOTE_MAX_FUTURE_SKEW (tolerated exchange clock lead)
   max_book_age: 60s      # QUOTE_MAX_BOOK_AGE    (exchange time on an order book -> now)
 
+# arbitrage-worker recomputes only the symbols whose quote or funding changed
+# (internal/service/arbitrage-worker/README.md).
+arbitrage_worker:
+  # The least time between two recomputes of one symbol. A symbol that changes
+  # faster waits for it, then is recomputed once from its newest quote.
+  min_symbol_interval: 100ms  # ARBITRAGE_MIN_SYMBOL_INTERVAL
+
 # Order books, read by the API for one pair's simulation and open preflight.
 depth:
   # An open preflight warns of a leg whose impact, from the middle of its book,

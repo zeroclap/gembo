@@ -52,91 +52,120 @@ type exchangeData struct {
 	markets map[string]domain.Market
 }
 
+// Policy returns the quote-quality thresholds the calculator judges inputs by.
+func (c *Calculator) Policy() domain.QualityPolicy { return c.policy }
+
+// NewPass starts counting what a run of Compute leaves out; Finish reports it.
+func (c *Calculator) NewPass() *Pass { return &Pass{gate: newPairGate(c.identity)} }
+
+// Finish logs what the pass left out, at most once a minute.
+func (c *Calculator) Finish(p *Pass, now time.Time) {
+	if p != nil {
+		c.reporter.report(p.gate, c.logger, "funding", now)
+	}
+}
+
+// Audit logs the inputs that Compute cannot use, as a recompute always did: a
+// venue that sends no source time, or no settlement interval, would otherwise
+// just have no opportunities. Compute itself says nothing of them, as it runs for
+// every quote change.
+func (c *Calculator) Audit(in *Inputs, now time.Time) {
+	for _, id := range in.ids {
+		v := in.venues[id]
+		rates := make([]domain.FundingRate, 0, len(v.funding))
+		for _, fr := range v.funding {
+			rates = append(rates, fr)
+		}
+		knownIntervalFunding(c.logger, id, freshFunding(c.logger, id, rates, now, c.policy))
+		tickers := make([]domain.Ticker, 0, len(v.tickers))
+		for _, t := range v.tickers {
+			tickers = append(tickers, t)
+		}
+		usableTickers(c.logger, id, tickers, now, c.policy)
+	}
+}
+
 // Recompute loads all funding rates and tickers from the store, finds cross-exchange
-// pairs, computes arbitrage metrics, and writes results back to the store.
+// pairs, computes arbitrage metrics, and writes results back to the store. It is
+// Compute run over every symbol.
 func (c *Calculator) Recompute(ctx context.Context, exchangeIDs []string) error {
 	now := time.Now().UTC()
 
-	// Load all data per exchange.
-	data := make(map[string]*exchangeData, len(exchangeIDs))
+	in := NewInputs(exchangeIDs, c.policy)
 	for _, eid := range exchangeIDs {
-		ed := &exchangeData{
-			funding: make(map[string]domain.FundingRate),
-			tickers: make(map[string]domain.Ticker),
-			markets: make(map[string]domain.Market),
-		}
-
 		rates, err := c.store.ListFundingRates(ctx, eid)
 		if err != nil {
 			c.logger.Warn("list funding rates", "exchange", eid, "error", err)
 			continue
 		}
-		for _, fr := range knownIntervalFunding(c.logger, eid, freshFunding(c.logger, eid, rates, now, c.policy)) {
-			ed.funding[fr.Symbol] = fr
-		}
-
 		tickers, err := c.store.ListTickers(ctx, eid)
 		if err != nil {
 			c.logger.Warn("list tickers", "exchange", eid, "error", err)
 			continue
 		}
-		for _, t := range usableTickers(c.logger, eid, tickers, now, c.policy) {
-			ed.tickers[t.Symbol] = t
-		}
-
 		markets, err := c.store.ListMarkets(ctx, eid)
 		if err != nil {
 			c.logger.Warn("list markets", "exchange", eid, "error", err)
 		}
-		for _, m := range markets {
-			ed.markets[m.Symbol] = m
-		}
-
-		data[eid] = ed
+		in.Replace(eid, markets, tickers, rates, now)
 	}
-
-	// Collect all symbols that appear on at least 2 exchanges.
-	symbolExchanges := make(map[string][]string)
-	for eid, ed := range data {
-		for sym := range ed.funding {
-			symbolExchanges[sym] = append(symbolExchanges[sym], eid)
-		}
-	}
+	c.Audit(in, now)
 
 	// A shared symbol is not a shared instrument: pair only verified contracts.
-	gate := newPairGate(c.identity)
-
-	for sym, eids := range symbolExchanges {
-		if len(eids) < 2 {
-			continue
-		}
-		// Sort exchange IDs to ensure deterministic pairing.
-		sort.Strings(eids)
-
-		// For each pair of exchanges, compute arbitrage.
-		for i := 0; i < len(eids); i++ {
-			for j := i + 1; j < len(eids); j++ {
-				exA, exB := eids[i], eids[j]
-				if !gate.allow(sym, exA, exB, data[exA], data[exB]) {
-					continue
-				}
-				arb := c.computePair(sym, exA, exB, data[exA], data[exB], now)
-				if arb == nil {
-					continue
-				}
-				if err := arb.Identify(); err != nil {
-					c.logger.Warn("identify arbitrage", "symbol", sym, "error", err)
-					continue
-				}
-				if err := c.store.SetArbitrage(ctx, *arb); err != nil {
-					c.logger.Warn("store arbitrage", "symbol", sym, "error", err)
-				}
+	pass := c.NewPass()
+	for _, symbol := range in.Symbols() {
+		for _, arb := range c.Compute(in, symbol, nil, now, pass) {
+			if err := c.store.SetArbitrage(ctx, arb); err != nil {
+				c.logger.Warn("store arbitrage", "symbol", symbol, "error", err)
 			}
 		}
 	}
-	c.reporter.report(gate, c.logger, "funding", now)
+	c.Finish(pass, now)
 
 	return nil
+}
+
+// Compute works out the funding opportunities of one symbol at now: one for each
+// pair of venues that has a usable funding rate and ticker for it and whose
+// contracts are verified to be the same instrument. Only the pairs with a venue in
+// touched are worked out (nil: all), which is what an update of that venue can
+// have changed. Each comes identified, ready to be stored. It reads in and
+// nothing else, and changes nothing but pass.
+func (c *Calculator) Compute(in *Inputs, symbol string, touched Venues, now time.Time, pass *Pass) []domain.Arbitrage {
+	var buf [16]string
+	eids := buf[:0]
+	for _, id := range in.ids {
+		if fr, ok := in.venues[id].funding[symbol]; ok && usableFundingRate(fr, now, in.policy) {
+			eids = append(eids, id)
+		}
+	}
+	if len(eids) < 2 {
+		return nil
+	}
+
+	var out []domain.Arbitrage
+	for i := 0; i < len(eids); i++ {
+		for j := i + 1; j < len(eids); j++ {
+			exA, exB := eids[i], eids[j]
+			if !touched.touches(exA, exB) {
+				continue
+			}
+			dataA, dataB := &in.venues[exA].exchangeData, &in.venues[exB].exchangeData
+			if !allowPair(c.identity, pass, symbol, exA, exB, dataA, dataB) {
+				continue
+			}
+			arb := c.computePair(symbol, exA, exB, dataA, dataB, now)
+			if arb == nil {
+				continue
+			}
+			if err := arb.Identify(); err != nil {
+				c.logger.Warn("identify arbitrage", "symbol", symbol, "error", err)
+				continue
+			}
+			out = append(out, *arb)
+		}
+	}
+	return out
 }
 
 // computePair computes the arbitrage opportunity between two exchanges for a symbol.
@@ -148,13 +177,13 @@ func (c *Calculator) computePair(
 ) *domain.Arbitrage {
 	frA, okA := dataA.funding[symbol]
 	frB, okB := dataB.funding[symbol]
-	if !okA || !okB {
+	if !okA || !okB || !usableFundingRate(frA, now, c.policy) || !usableFundingRate(frB, now, c.policy) {
 		return nil
 	}
 
 	tA, okTA := dataA.tickers[symbol]
 	tB, okTB := dataB.tickers[symbol]
-	if !okTA || !okTB {
+	if !okTA || !okTB || !tA.Usable(now, c.policy) || !tB.Usable(now, c.policy) {
 		return nil
 	}
 

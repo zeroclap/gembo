@@ -3,7 +3,6 @@ package arbitrage
 import (
 	"context"
 	"log/slog"
-	"sort"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -34,83 +33,107 @@ func NewSpreadCalculator(st store.Store, logger *slog.Logger, opts ...Option) *S
 	}
 }
 
+// Policy returns the quote-quality thresholds the calculator judges inputs by.
+func (c *SpreadCalculator) Policy() domain.QualityPolicy { return c.policy }
+
+// NewPass starts counting what a run of Compute leaves out; Finish reports it.
+func (c *SpreadCalculator) NewPass() *Pass { return &Pass{gate: newPairGate(c.identity)} }
+
+// Finish logs what the pass left out, at most once a minute.
+func (c *SpreadCalculator) Finish(p *Pass, now time.Time) {
+	if p != nil {
+		c.reporter.report(p.gate, c.logger, "spread", now)
+	}
+}
+
+// Audit logs the tickers that Compute cannot use, as a recompute always did. See
+// Calculator.Audit.
+func (c *SpreadCalculator) Audit(in *Inputs, now time.Time) {
+	for _, id := range in.ids {
+		v := in.venues[id]
+		tickers := make([]domain.Ticker, 0, len(v.tickers))
+		for _, t := range v.tickers {
+			tickers = append(tickers, t)
+		}
+		usableTickers(c.logger, id, tickers, now, c.policy)
+	}
+}
+
 // Recompute loads all tickers and markets from the store, finds symbols on 2+
 // exchanges, computes the price spread and fee-adjusted net spread, and writes
-// results back to the store.
+// results back to the store. It is Compute run over every symbol.
 func (c *SpreadCalculator) Recompute(ctx context.Context, exchangeIDs []string) error {
 	now := time.Now().UTC()
 
-	// Load tickers and markets per exchange.
-	data := make(map[string]*exchangeData, len(exchangeIDs))
+	in := NewInputs(exchangeIDs, c.policy)
 	for _, eid := range exchangeIDs {
-		ed := &exchangeData{
-			funding: make(map[string]domain.FundingRate),
-			tickers: make(map[string]domain.Ticker),
-			markets: make(map[string]domain.Market),
-		}
-
 		tickers, err := c.store.ListTickers(ctx, eid)
 		if err != nil {
 			c.logger.Warn("spread: list tickers", "exchange", eid, "error", err)
 			continue
 		}
-		for _, t := range usableTickers(c.logger, eid, tickers, now, c.policy) {
-			ed.tickers[t.Symbol] = t
-		}
-
 		markets, err := c.store.ListMarkets(ctx, eid)
 		if err != nil {
 			c.logger.Warn("spread: list markets", "exchange", eid, "error", err)
 			continue
 		}
-		for _, m := range markets {
-			ed.markets[m.Symbol] = m
-		}
-
-		data[eid] = ed
+		in.Replace(eid, markets, tickers, nil, now)
 	}
-
-	// Collect all symbols that appear on at least 2 exchanges (by ticker).
-	symbolExchanges := make(map[string][]string)
-	for eid, ed := range data {
-		for sym := range ed.tickers {
-			symbolExchanges[sym] = append(symbolExchanges[sym], eid)
-		}
-	}
+	c.Audit(in, now)
 
 	// A shared symbol is not a shared instrument: pair only verified contracts.
-	gate := newPairGate(c.identity)
-
-	for sym, eids := range symbolExchanges {
-		if len(eids) < 2 {
-			continue
-		}
-		sort.Strings(eids)
-
-		for i := 0; i < len(eids); i++ {
-			for j := i + 1; j < len(eids); j++ {
-				exA, exB := eids[i], eids[j]
-				if !gate.allow(sym, exA, exB, data[exA], data[exB]) {
-					continue
-				}
-				arb := c.computeSpreadPair(sym, exA, exB, data[exA], data[exB], now)
-				if arb == nil {
-					continue
-				}
-				if err := arb.Identify(); err != nil {
-					c.logger.Warn("spread: identify arbitrage", "symbol", sym, "error", err)
-					continue
-				}
-				if err := c.store.SetArbitrage(ctx, *arb); err != nil {
-					c.logger.Warn("spread: store arbitrage",
-						"symbol", sym, "error", err)
-				}
+	pass := c.NewPass()
+	for _, symbol := range in.Symbols() {
+		for _, arb := range c.Compute(in, symbol, nil, now, pass) {
+			if err := c.store.SetArbitrage(ctx, arb); err != nil {
+				c.logger.Warn("spread: store arbitrage", "symbol", symbol, "error", err)
 			}
 		}
 	}
-	c.reporter.report(gate, c.logger, "spread", now)
+	c.Finish(pass, now)
 
 	return nil
+}
+
+// Compute works out the spread opportunities of one symbol at now: one for each
+// pair of venues that has a usable ticker for it and whose contracts are verified
+// to be the same instrument. Only the pairs with a venue in touched are worked out
+// (nil: all). See Calculator.Compute.
+func (c *SpreadCalculator) Compute(in *Inputs, symbol string, touched Venues, now time.Time, pass *Pass) []domain.Arbitrage {
+	var buf [16]string
+	eids := buf[:0]
+	for _, id := range in.ids {
+		if t, ok := in.venues[id].tickers[symbol]; ok && t.Usable(now, c.policy) {
+			eids = append(eids, id)
+		}
+	}
+	if len(eids) < 2 {
+		return nil
+	}
+
+	var out []domain.Arbitrage
+	for i := 0; i < len(eids); i++ {
+		for j := i + 1; j < len(eids); j++ {
+			exA, exB := eids[i], eids[j]
+			if !touched.touches(exA, exB) {
+				continue
+			}
+			dataA, dataB := &in.venues[exA].exchangeData, &in.venues[exB].exchangeData
+			if !allowPair(c.identity, pass, symbol, exA, exB, dataA, dataB) {
+				continue
+			}
+			arb := c.computeSpreadPair(symbol, exA, exB, dataA, dataB, now)
+			if arb == nil {
+				continue
+			}
+			if err := arb.Identify(); err != nil {
+				c.logger.Warn("spread: identify arbitrage", "symbol", symbol, "error", err)
+				continue
+			}
+			out = append(out, *arb)
+		}
+	}
+	return out
 }
 
 // computeSpreadPair computes the spread opportunity between two exchanges for a
@@ -123,7 +146,7 @@ func (c *SpreadCalculator) computeSpreadPair(
 ) *domain.Arbitrage {
 	tA, okA := dataA.tickers[symbol]
 	tB, okB := dataB.tickers[symbol]
-	if !okA || !okB {
+	if !okA || !okB || !tA.Usable(now, c.policy) || !tB.Usable(now, c.policy) {
 		return nil
 	}
 

@@ -5,6 +5,7 @@ package exchanges
 import (
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -33,6 +34,10 @@ func replayRegistry(cfg *config.Config, logger *slog.Logger) (*base.Registry, bo
 		return nil, false
 	}
 	reg := base.NewRegistry()
+	var opts []replay.Option
+	if drift := splitSymbols(os.Getenv(replay.DriftEnv)); len(drift) > 0 {
+		opts = append(opts, replay.WithDrift(drift...))
+	}
 	for _, ecfg := range cfg.Exchanges {
 		if !ecfg.Enabled {
 			continue
@@ -45,7 +50,7 @@ func replayRegistry(cfg *config.Config, logger *slog.Logger) (*base.Registry, bo
 			logger.Error("replay exchange has no recording", "exchange", ecfg.ID, "env", replay.DirEnvFor(ecfg.ID))
 			continue
 		}
-		ex, err := replay.New(logger, ecfg.ID, dir)
+		ex, err := replay.New(logger, ecfg.ID, dir, opts...)
 		if err != nil {
 			logger.Error("replay exchange unavailable", "exchange", ecfg.ID, "dir", dir, "error", err)
 			continue
@@ -67,4 +72,15 @@ func replayRequested(cfg *config.Config, shared string) bool {
 		}
 	}
 	return false
+}
+
+// splitSymbols reads a comma-separated list, leaving out what is blank.
+func splitSymbols(list string) []string {
+	var out []string
+	for _, s := range strings.Split(list, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

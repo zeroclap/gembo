@@ -31,6 +31,7 @@ type Config struct {
 	Log             LogConfig             `yaml:"log"`
 	QuoteQuality    QuoteQualityConfig    `yaml:"quote_quality"`
 	Depth           DepthConfig           `yaml:"depth"`
+	ArbitrageWorker ArbitrageWorkerConfig `yaml:"arbitrage_worker"`
 	OrderGuard      OrderGuardConfig      `yaml:"order_guard"`
 }
 
@@ -75,6 +76,27 @@ type QuoteQualityConfig struct {
 	MaxFundingAge time.Duration `yaml:"max_funding_age"`
 	MaxFutureSkew time.Duration `yaml:"max_future_skew"`
 	MaxBookAge    time.Duration `yaml:"max_book_age"`
+}
+
+// DefaultMinSymbolInterval is arbitrage_worker.min_symbol_interval when none is
+// set.
+const DefaultMinSymbolInterval = 100 * time.Millisecond
+
+// ArbitrageWorkerConfig is what arbitrage-worker is set to (issue #249).
+type ArbitrageWorkerConfig struct {
+	// MinSymbolInterval is the least time between two recomputes of one symbol, so
+	// that a contract whose quote changes many times a second cannot take the
+	// worker's whole loop. A symbol that changed meanwhile waits and is recomputed
+	// once, from its newest inputs, when the interval is over.
+	MinSymbolInterval time.Duration `yaml:"min_symbol_interval"`
+}
+
+// MinInterval is MinSymbolInterval, or the default when it is not positive.
+func (c ArbitrageWorkerConfig) MinInterval() time.Duration {
+	if c.MinSymbolInterval > 0 {
+		return c.MinSymbolInterval
+	}
+	return DefaultMinSymbolInterval
 }
 
 // DepthConfig is what the API does with order books (issue #176).
@@ -238,7 +260,8 @@ func defaults() Config {
 			MaxFutureSkew: domain.DefaultMaxFutureSkew,
 			MaxBookAge:    domain.DefaultMaxBookAge,
 		},
-		Depth: DepthConfig{WarnImpactPct: domain.DefaultWarnImpactPct},
+		Depth:           DepthConfig{WarnImpactPct: domain.DefaultWarnImpactPct},
+		ArbitrageWorker: ArbitrageWorkerConfig{MinSymbolInterval: DefaultMinSymbolInterval},
 	}
 }
 
@@ -377,6 +400,12 @@ func applyEnv(cfg *Config) {
 			if d, err := time.ParseDuration(v); err == nil {
 				*dst = d
 			}
+		}
+	}
+
+	if v := os.Getenv("ARBITRAGE_MIN_SYMBOL_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			cfg.ArbitrageWorker.MinSymbolInterval = d
 		}
 	}
 

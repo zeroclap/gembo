@@ -34,6 +34,15 @@
 // symbols or only tickers.json. Replay emits the merged result once per tick,
 // with both streams applied.
 //
+// # Drift
+//
+// A replay re-emits the same bid and ask every time, so nothing in it changes
+// but the times. A run that asks how long a change of a quote takes to reach an
+// opportunity (issue #249) needs one that changes: WithDrift names symbols whose
+// quote is moved up on every other emission and put back on the one between, by
+// as much as the width of the book. Nothing else changes, and a symbol that is
+// not named is replayed as recorded.
+//
 // # Time model
 //
 // Recorded timestamps are in the past by the time they are replayed, so they
@@ -208,6 +217,9 @@ type Client struct {
 	tickerInterval  time.Duration
 	fundingInterval time.Duration
 	historyShift    time.Duration // how far the recorded settlements are moved
+
+	drift   map[string]bool // symbols whose quote moves, see WithDrift
+	emitted map[string]int  // how many times each of them was emitted
 }
 
 // Option configures a Client.
@@ -221,6 +233,18 @@ func WithClock(now func() time.Time) Option {
 // WithTickerInterval sets how often the recorded tickers are re-emitted.
 func WithTickerInterval(d time.Duration) Option {
 	return func(c *Client) { c.tickerInterval = d }
+}
+
+// WithDrift makes the quote of each symbol move on every emission: up by the
+// width of its book on every other one, and as recorded on the rest. A quote that
+// never changes cannot show how long a change takes to be served.
+func WithDrift(symbols ...string) Option {
+	return func(c *Client) {
+		c.drift = make(map[string]bool, len(symbols))
+		for _, s := range symbols {
+			c.drift[s] = true
+		}
+	}
 }
 
 // WithFundingInterval sets how often the recorded funding rates are re-emitted.
@@ -357,6 +381,23 @@ func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, e
 // separate book stream it merges the two exactly as that venue's adapter does,
 // keeping the running state of each symbol in state.
 func (c *Client) tickerAt(state map[string]*domain.Ticker, symbol string, now time.Time) domain.Ticker {
+	t := c.recordedTickerAt(state, symbol, now)
+	if !c.drift[symbol] {
+		return t
+	}
+	if c.emitted == nil {
+		c.emitted = make(map[string]int)
+	}
+	c.emitted[symbol]++
+	if c.emitted[symbol]%2 == 0 && t.Bid.IsPositive() && t.Ask.GreaterThan(t.Bid) {
+		width := t.Ask.Sub(t.Bid)
+		t.Bid, t.Ask = t.Bid.Add(width), t.Ask.Add(width)
+	}
+	return t
+}
+
+// recordedTickerAt is tickerAt as recorded.
+func (c *Client) recordedTickerAt(state map[string]*domain.Ticker, symbol string, now time.Time) domain.Ticker {
 	raw := c.fx.Tickers[symbol]
 	raw.Timestamp = c.restampMillis(raw.Timestamp, now)
 	t := ccxtutil.MapTicker(raw, c.id, now)

@@ -18,15 +18,9 @@ import (
 type fakeStore struct {
 	store.Store
 	writeErr error
-	tickers  map[string][]domain.Ticker // by exchange; nil reads none
 }
 
 func (f *fakeStore) SetArbitrage(context.Context, domain.Arbitrage) error { return f.writeErr }
-
-func (f *fakeStore) ListTickers(_ context.Context, exchangeID string) ([]domain.Ticker, error) {
-	time.Sleep(time.Millisecond)
-	return f.tickers[exchangeID], nil
-}
 
 func spreadWith(buy, sell time.Time) domain.Arbitrage {
 	return domain.Arbitrage{
@@ -102,27 +96,47 @@ func TestTimingsIgnoresAFailedWrite(t *testing.T) {
 	}
 }
 
-func TestTimingsSplitsAPhaseIntoLoadComputeAndWrite(t *testing.T) {
+func TestTimingsSplitsAPassIntoComputeAndWriteOfEachStrategy(t *testing.T) {
 	tm := NewTimings(&fakeStore{}, time.Minute)
 	start := time.Now()
-	if _, err := tm.ListTickers(context.Background(), "bybit"); err != nil {
+	tm.computed(domain.ArbitrageTypeFunding, 3*time.Millisecond)
+	tm.computed(domain.ArbitrageTypeSpread, 2*time.Millisecond)
+	tm.computed(domain.ArbitrageTypeSpread, time.Millisecond) // a second symbol of the pass
+	if err := tm.SetArbitrage(context.Background(), spreadWith(time.Now(), time.Now())); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Millisecond)
 
-	tm.phase("funding", start)
-	total := time.Since(start)
+	tm.passDone(start, 2)
 
 	got := summaries(tm.set.Flush())
-	load, compute, write := got["funding_load|worker"], got["funding_compute|worker"], got["funding_write|worker"]
-	if load.Max < time.Millisecond || compute.Max < time.Millisecond || write.Max != 0 {
-		t.Fatalf("load=%s compute=%s write=%s", load.Max, compute.Max, write.Max)
+	if m := got["funding_compute|worker"]; m.Count != 1 || m.Max != 3*time.Millisecond {
+		t.Errorf("funding_compute = %+v, want one sample of 3ms", m)
 	}
-	if sum := load.Max + compute.Max + write.Max; sum > total {
-		t.Fatalf("parts %s exceed the phase %s", sum, total)
+	if m := got["spread_compute|worker"]; m.Count != 1 || m.Max != 3*time.Millisecond {
+		t.Errorf("spread_compute = %+v, want the pass's two symbols added: one sample of 3ms", m)
 	}
-	if tm.load != 0 || tm.write != 0 {
-		t.Fatalf("counters not reset: load=%s write=%s", tm.load, tm.write)
+	if m := got["funding_write|worker"]; m.Count != 1 || m.Max != 0 {
+		t.Errorf("funding_write = %+v, want one sample of 0: nothing of that strategy was written", m)
+	}
+	if m := got["spread_write|worker"]; m.Count != 1 {
+		t.Errorf("spread_write = %+v, want one sample", m)
+	}
+	if m := got["pass_total|worker"]; m.Count != 1 || m.Max < time.Millisecond {
+		t.Errorf("pass_total = %+v, want one sample of at least 1ms", m)
+	}
+	levels := tm.set.FlushLevels()
+	if len(levels) != 1 || levels[0].Stage != "pass_symbols" || levels[0].Max != 2 {
+		t.Errorf("levels = %+v, want pass_symbols = 2", levels)
+	}
+	if len(tm.compute) != 0 || len(tm.write) != 0 {
+		t.Fatalf("counters not reset: compute=%v write=%v", tm.compute, tm.write)
+	}
+
+	// The period is from the start of one pass to the start of the next.
+	tm.passDone(start.Add(2*time.Second), 1)
+	if m := summaries(tm.set.Flush())["pass_period|worker"]; m.Count != 1 || m.Max != 2*time.Second {
+		t.Errorf("pass_period = %+v, want one sample of 2s", m)
 	}
 }
 
@@ -131,85 +145,71 @@ func TestTimingsOffAndNilMeasureNothing(t *testing.T) {
 	if err := off.SetArbitrage(context.Background(), spreadWith(time.Now(), time.Now())); err != nil {
 		t.Fatal(err)
 	}
-	off.cycleStarted(time.Now(), time.Now())
-	off.phase("spread", time.Now())
-	off.cycleDone(time.Now())
-	if len(off.seen) != 0 || off.load != 0 || off.write != 0 {
-		t.Fatalf("off Timings kept state: %d seen, load %s, write %s", len(off.seen), off.load, off.write)
+	off.computed(domain.ArbitrageTypeFunding, time.Second)
+	off.dirtyWait(time.Second)
+	off.updateRead(true, time.Now())
+	off.snapshotLoaded(time.Second)
+	off.passDone(time.Now(), 3)
+	off.quoteComputed("okx", quoteAt("BTC/USDT:USDT", time.Now()), time.Now())
+	if len(off.seen) != 0 || len(off.read) != 0 || len(off.compute) != 0 || len(off.write) != 0 {
+		t.Fatalf("off Timings kept state: %d seen, %d read, %v compute, %v write", len(off.seen), len(off.read), off.compute, off.write)
 	}
 
 	var none *Timings // a Worker built without WithTimings
-	none.cycleStarted(time.Now(), time.Now())
-	none.phase("spread", time.Now())
-	none.cycleDone(time.Now())
+	none.computed(domain.ArbitrageTypeFunding, time.Second)
+	none.dirtyWait(time.Second)
+	none.updateRead(true, time.Now())
+	none.snapshotLoaded(time.Second)
+	none.passDone(time.Now(), 3)
+	none.quoteComputed("okx", quoteAt("BTC/USDT:USDT", time.Now()), time.Now())
 	none.log(nil)
+	if none.enabled() {
+		t.Fatal("a nil Timings measures")
+	}
 }
 
 func quoteAt(symbol string, source time.Time) domain.Ticker {
 	return domain.Ticker{ExchangeID: "okx", Symbol: symbol, SourceTime: source}
 }
 
-func TestTimingsMeasuresAQuotesAgeTheFirstTimeARecomputeReadsIt(t *testing.T) {
+func TestTimingsMeasuresAQuotesAgeTheFirstTimeARecomputeUsesIt(t *testing.T) {
 	now := time.Now()
-	fake := &fakeStore{tickers: map[string][]domain.Ticker{"okx": {
-		quoteAt("BTC/USDT:USDT", now.Add(-9*time.Second)),
-		quoteAt("ETH/USDT:USDT", now.Add(-9*time.Second)),
-	}}}
-	tm := NewTimings(fake, time.Minute)
-	ctx := context.Background()
+	tm := NewTimings(&fakeStore{}, time.Minute)
 
-	// The first read only remembers what it finds: those quotes may be older
-	// than this process.
-	if _, err := tm.ListTickers(ctx, "okx"); err != nil {
-		t.Fatal(err)
-	}
+	// The first use only remembers what it finds: those quotes may be older than
+	// this process.
+	tm.quoteComputed("okx", quoteAt("BTC/USDT:USDT", now.Add(-9*time.Second)), now)
+	tm.quoteComputed("okx", quoteAt("ETH/USDT:USDT", now.Add(-9*time.Second)), now)
 	if m, ok := summaries(tm.set.Flush())["quote_age_at_compute|okx"]; ok {
 		t.Fatalf("first sight counted: %+v", m)
 	}
 
 	// BTC has a new quote, ETH has not, and a quote with no exchange time says
 	// nothing about its age.
-	fake.tickers["okx"] = []domain.Ticker{
-		quoteAt("BTC/USDT:USDT", now.Add(-300*time.Millisecond)),
-		quoteAt("ETH/USDT:USDT", now.Add(-9*time.Second)),
-		quoteAt("SOL/USDT:USDT", time.Time{}),
-	}
-	if _, err := tm.ListTickers(ctx, "okx"); err != nil {
-		t.Fatal(err)
-	}
+	tm.quoteComputed("okx", quoteAt("BTC/USDT:USDT", now.Add(-300*time.Millisecond)), now)
+	tm.quoteComputed("okx", quoteAt("ETH/USDT:USDT", now.Add(-9*time.Second)), now)
+	tm.quoteComputed("okx", quoteAt("SOL/USDT:USDT", time.Time{}), now)
 	age := summaries(tm.set.Flush())["quote_age_at_compute|okx"]
-	if age.Count != 1 || age.Max < 300*time.Millisecond || age.Max > 2*time.Second {
-		t.Fatalf("quote_age_at_compute = %+v, want one sample just over 300ms", age)
+	if age.Count != 1 || age.Max != 300*time.Millisecond {
+		t.Fatalf("quote_age_at_compute = %+v, want one sample of 300ms", age)
 	}
 
-	// The same quotes read again are not counted again.
-	if _, err := tm.ListTickers(ctx, "okx"); err != nil {
-		t.Fatal(err)
-	}
+	// The same quotes used again are not counted again.
+	tm.quoteComputed("okx", quoteAt("BTC/USDT:USDT", now.Add(-300*time.Millisecond)), now.Add(time.Second))
 	if m, ok := summaries(tm.set.Flush())["quote_age_at_compute|okx"]; ok {
-		t.Fatalf("a quote read twice was counted twice: %+v", m)
+		t.Fatalf("a quote used twice was counted twice: %+v", m)
 	}
 }
 
 func TestTimingsKeepsTheAgesOfEachExchangeApart(t *testing.T) {
 	now := time.Now()
-	fake := &fakeStore{tickers: map[string][]domain.Ticker{
-		"okx":   {quoteAt("BTC/USDT:USDT", now.Add(-time.Second))},
-		"bybit": {quoteAt("BTC/USDT:USDT", now.Add(-time.Second))},
-	}}
-	tm := NewTimings(fake, time.Minute)
-	ctx := context.Background()
-	for _, id := range []string{"okx", "bybit"} {
-		if _, err := tm.ListTickers(ctx, id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// The same symbol on another venue is its own contract: neither read is
-	// taken for the other's.
-	fake.tickers["okx"] = []domain.Ticker{quoteAt("BTC/USDT:USDT", now.Add(-100*time.Millisecond))}
-	if _, err := tm.ListTickers(ctx, "okx"); err != nil {
-		t.Fatal(err)
-	}
+	tm := NewTimings(&fakeStore{}, time.Minute)
+	tm.quoteComputed("okx", quoteAt("BTC/USDT:USDT", now.Add(-time.Second)), now)
+	tm.quoteComputed("bybit", quoteAt("BTC/USDT:USDT", now.Add(-time.Second)), now)
+
+	// The same symbol on another venue is its own contract: neither is taken for
+	// the other's.
+	tm.quoteComputed("okx", quoteAt("BTC/USDT:USDT", now.Add(-100*time.Millisecond)), now)
 
 	got := summaries(tm.set.Flush())
 	if got["quote_age_at_compute|okx"].Count != 1 {
@@ -252,6 +252,8 @@ func TestTimingsLogSaysSoWhenNothingWasWritten(t *testing.T) {
 	for _, want := range []string{
 		`"stage":"opportunity_writes","scope":"worker","count":0`,
 		`"stage":"opportunity_publishes","scope":"worker","count":0`,
+		`"stage":"updates","scope":"worker","count":0`,
+		`"stage":"updates_unchanged","scope":"worker","count":0`,
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("log lacks %s:\n%s", want, out.String())
@@ -259,14 +261,27 @@ func TestTimingsLogSaysSoWhenNothingWasWritten(t *testing.T) {
 	}
 }
 
-func TestTimingsOffReadsTickersWithoutMeasuring(t *testing.T) {
-	fake := &fakeStore{tickers: map[string][]domain.Ticker{"okx": {quoteAt("BTC/USDT:USDT", time.Now())}}}
-	off := NewTimings(fake, 0)
-	got, err := off.ListTickers(context.Background(), "okx")
-	if err != nil || len(got) != 1 {
-		t.Fatalf("ListTickers = %v, %v, want the store's tickers", got, err)
+func TestTimingsCountsUpdatesAndThoseThatChangedNothing(t *testing.T) {
+	tm := NewTimings(&fakeStore{}, time.Minute)
+	now := time.Now()
+	tm.updateRead(true, now)
+	tm.updateRead(false, now)
+	tm.updateRead(false, now)
+	tm.snapshotLoaded(40 * time.Millisecond)
+	tm.dirtyWait(120 * time.Millisecond)
+
+	got := map[string]int{}
+	for _, c := range tm.set.FlushCounts() {
+		got[c.Stage] = c.Total
 	}
-	if len(off.read) != 0 {
-		t.Fatalf("off Timings kept %d quotes", len(off.read))
+	if got["updates"] != 3 || got["updates_unchanged"] != 2 {
+		t.Errorf("counts = %v, want 3 updates, 2 of them unchanged", got)
+	}
+	d := summaries(tm.set.Flush())
+	if m := d["snapshot_load|worker"]; m.Count != 1 || m.Max != 40*time.Millisecond {
+		t.Errorf("snapshot_load = %+v", m)
+	}
+	if m := d["dirty_wait|worker"]; m.Count != 1 || m.Max != 120*time.Millisecond {
+		t.Errorf("dirty_wait = %+v", m)
 	}
 }

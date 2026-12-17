@@ -180,6 +180,7 @@ func TestCheckOpportunityRefusesWhatIsNotOne(t *testing.T) {
 func testOpportunitySpec() OpportunitySpec {
 	s := DefaultOpportunitySpec([]string{"okx", "bybit", "gate"})
 	s.Symbols = []string{btc, eth}
+	s.MaxQuoteLag = 0 // what a row says of its quotes' times is tested apart
 	return s
 }
 
@@ -374,18 +375,25 @@ func TestOpportunitySpecValidate(t *testing.T) {
 		t.Fatalf("a good spec: %v", err)
 	}
 	tests := map[string]func(s *OpportunitySpec){
-		"one exchange":    func(s *OpportunitySpec) { s.Exchanges = []string{"bybit"} },
-		"a repeated one":  func(s *OpportunitySpec) { s.Exchanges = []string{"bybit", "bybit"} },
-		"an empty one":    func(s *OpportunitySpec) { s.Exchanges = []string{"bybit", ""} },
-		"no symbols":      func(s *OpportunitySpec) { s.Symbols = nil },
-		"a bad symbol":    func(s *OpportunitySpec) { s.Symbols = []string{"BTCUSDT"} },
-		"no window":       func(s *OpportunitySpec) { s.Window = 0 },
-		"no poll":         func(s *OpportunitySpec) { s.PollInterval = 0 },
-		"no ticker age":   func(s *OpportunitySpec) { s.MaxTickerAge = 0 },
-		"a negative skew": func(s *OpportunitySpec) { s.MaxFutureSkew = -time.Second },
-		"no funding age":  func(s *OpportunitySpec) { s.MaxFundingAge = 0 },
-		"nothing to pair": func(s *OpportunitySpec) { s.Exchanges = nil },
-		"a negative poll": func(s *OpportunitySpec) { s.PollInterval = -time.Second },
+		"one exchange":         func(s *OpportunitySpec) { s.Exchanges = []string{"bybit"} },
+		"a repeated one":       func(s *OpportunitySpec) { s.Exchanges = []string{"bybit", "bybit"} },
+		"an empty one":         func(s *OpportunitySpec) { s.Exchanges = []string{"bybit", ""} },
+		"no symbols":           func(s *OpportunitySpec) { s.Symbols = nil },
+		"a bad symbol":         func(s *OpportunitySpec) { s.Symbols = []string{"BTCUSDT"} },
+		"no window":            func(s *OpportunitySpec) { s.Window = 0 },
+		"no poll":              func(s *OpportunitySpec) { s.PollInterval = 0 },
+		"no ticker age":        func(s *OpportunitySpec) { s.MaxTickerAge = 0 },
+		"a negative skew":      func(s *OpportunitySpec) { s.MaxFutureSkew = -time.Second },
+		"no funding age":       func(s *OpportunitySpec) { s.MaxFundingAge = 0 },
+		"nothing to pair":      func(s *OpportunitySpec) { s.Exchanges = nil },
+		"a negative poll":      func(s *OpportunitySpec) { s.PollInterval = -time.Second },
+		"a negative quote lag": func(s *OpportunitySpec) { s.MaxQuoteLag = -time.Second },
+		"a quote lag with no changes to see": func(s *OpportunitySpec) {
+			s.MaxQuoteLag, s.MinQuoteChanges = time.Second, 0
+		},
+		"a poll too slow to tell": func(s *OpportunitySpec) {
+			s.MaxQuoteLag, s.MinQuoteChanges, s.PollInterval = 500*time.Millisecond, 10, 300*time.Millisecond
+		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -406,5 +414,141 @@ func TestOpportunitySpecPolicyIsTheOneItWasGiven(t *testing.T) {
 
 	if p.MaxTickerAge != 3*time.Second || p.MaxFundingAge != 4*time.Minute || p.MaxFutureSkew != time.Second {
 		t.Fatalf("policy = %+v", p)
+	}
+}
+
+// quoteSpec is a spec that judges how far behind the collector the quotes are.
+func quoteSpec() OpportunitySpec {
+	s := testOpportunitySpec()
+	s.MaxQuoteLag, s.MinQuoteChanges = 500*time.Millisecond, 5
+	return s
+}
+
+func lags(ms ...int) []time.Duration {
+	var out []time.Duration
+	for _, m := range ms {
+		out = append(out, time.Duration(m)*time.Millisecond)
+	}
+	return out
+}
+
+func TestQuoteLagOfIsThePercentilesOfWhatWasSeen(t *testing.T) {
+	if got := quoteLagOf(nil); got != (QuoteLagEvidence{}) {
+		t.Errorf("of nothing = %+v", got)
+	}
+	var ms []int
+	for i := 1; i <= 100; i++ {
+		ms = append(ms, i*10)
+	}
+	got := quoteLagOf(lags(ms...))
+	if got.Samples != 100 || got.P50 != 500*time.Millisecond || got.P95 != 950*time.Millisecond || got.Max != time.Second {
+		t.Errorf("of 10 ms to 1 s = %+v, want 100 samples, p50 500 ms, p95 950 ms, max 1 s", got)
+	}
+	in := lags(300, 100, 200)
+	quoteLagOf(in)
+	if in[0] != 300*time.Millisecond {
+		t.Error("the observations were sorted in place")
+	}
+}
+
+func TestEvaluateOpportunitiesJudgesHowFarBehindTheCollectorTheQuotesAre(t *testing.T) {
+	spec := quoteSpec()
+	data := func(ms ...int) OpportunityData {
+		return OpportunityData{Rows: servedBy(spec), Polls: 9, QuoteLags: lags(ms...), QuoteChanges: 40}
+	}
+
+	t.Run("quick changes pass", func(t *testing.T) {
+		rep := EvaluateOpportunities(spec, data(40, 60, 80, 120, 200, 90))
+		if !rep.Passed() {
+			t.Fatalf("violations: %v", rep.Violations)
+		}
+		if rep.QuoteLag.Samples != 6 || rep.QuoteLag.Max != 200*time.Millisecond || rep.QuoteChanges != 40 {
+			t.Errorf("evidence = %+v after %d changes", rep.QuoteLag, rep.QuoteChanges)
+		}
+	})
+
+	t.Run("a slow tail fails at the 95th percentile", func(t *testing.T) {
+		slow := make([]int, 0, 100)
+		for range 90 {
+			slow = append(slow, 50)
+		}
+		for range 10 {
+			slow = append(slow, 1800) // a worker that serves what it gathered two seconds ago
+		}
+		rep := EvaluateOpportunities(spec, data(slow...))
+		if got := kindsOf(rep.Violations); !slices.Equal(got, []string{KindQuoteLag}) {
+			t.Fatalf("kinds = %v, want only %s: %v", got, KindQuoteLag, rep.Violations)
+		}
+		if msg := rep.Violations[0].Detail; !strings.Contains(msg, "1.8s") || !strings.Contains(msg, "500ms") {
+			t.Errorf("the violation does not say how far behind the quotes were and what the limit is: %s", msg)
+		}
+	})
+
+	t.Run("one slow change in a hundred does not", func(t *testing.T) {
+		mixed := make([]int, 0, 100)
+		for range 99 {
+			mixed = append(mixed, 100)
+		}
+		mixed = append(mixed, 3000)
+		if rep := EvaluateOpportunities(spec, data(mixed...)); !rep.Passed() {
+			t.Fatalf("violations: %v", rep.Violations)
+		}
+	})
+
+	t.Run("too few changes say nothing", func(t *testing.T) {
+		d := data(40, 60, 80, 120, 200, 90)
+		d.QuoteChanges = 2 // quotes that hardly moved are quotes that are never behind
+		rep := EvaluateOpportunities(spec, d)
+		if got := kindsOf(rep.Violations); !slices.Equal(got, []string{KindQuoteLagUnmeasured}) {
+			t.Fatalf("kinds = %v, want only %s: %v", got, KindQuoteLagUnmeasured, rep.Violations)
+		}
+	})
+
+	t.Run("none were seen", func(t *testing.T) {
+		d := data()
+		d.QuoteChanges = 0
+		rep := EvaluateOpportunities(spec, d)
+		if got := kindsOf(rep.Violations); !slices.Equal(got, []string{KindQuoteLagUnmeasured}) {
+			t.Fatalf("kinds = %v, want only %s: %v", got, KindQuoteLagUnmeasured, rep.Violations)
+		}
+	})
+
+	t.Run("a run that does not ask is not judged", func(t *testing.T) {
+		off := spec
+		off.MaxQuoteLag = 0
+		d := data(5000, 6000)
+		rep := EvaluateOpportunities(off, d)
+		if !rep.Passed() {
+			t.Fatalf("violations: %v", rep.Violations)
+		}
+	})
+
+	t.Run("a process that died is the finding, not the lag", func(t *testing.T) {
+		d := data()
+		d.QuoteChanges = 0
+		d.Extra = []Violation{violation(AreaStack, "", KindProcessExited, "arbitrage-worker exited")}
+		rep := EvaluateOpportunities(spec, d)
+		for _, v := range rep.Violations {
+			if v.Kind == KindQuoteLagUnmeasured || v.Kind == KindQuoteLag {
+				t.Errorf("a dead process is also reported as %s", v.Kind)
+			}
+		}
+	})
+}
+
+func TestTheReportSaysHowFarBehindTheQuotesWere(t *testing.T) {
+	spec := quoteSpec()
+	rep := EvaluateOpportunities(spec, OpportunityData{Rows: servedBy(spec), QuoteLags: lags(40, 60, 80, 120, 200, 90), QuoteChanges: 12})
+	var out strings.Builder
+	rep.WriteSummary(&out)
+	if !strings.Contains(out.String(), "readings=6 changes=12 p50=80ms p95=120ms max=200ms limit=500ms") {
+		t.Errorf("the summary lacks the lag line:\n%s", out.String())
+	}
+
+	spec.MaxQuoteLag = 0
+	out.Reset()
+	EvaluateOpportunities(spec, OpportunityData{Rows: servedBy(spec)}).WriteSummary(&out)
+	if strings.Contains(out.String(), "quote lag") {
+		t.Errorf("a run that does not look reports it:\n%s", out.String())
 	}
 }

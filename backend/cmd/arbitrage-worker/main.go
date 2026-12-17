@@ -57,16 +57,21 @@ func main() {
 	}
 
 	quality := arbitrage.WithQualityPolicy(cfg.QuoteQuality.ToDomain())
-	// The calculators read and write through timings, which is how the worker
-	// measures them (internal/service/arbitrage-worker/README.md).
+	// The worker reads and writes through timings, which is how it measures
+	// itself (internal/service/arbitrage-worker/README.md).
 	timings := arbitrageworker.NewTimings(st, latency.IntervalFromEnv())
 	// What each funding pair has paid, from the history the collector stores,
 	// kept in memory beside the recompute.
 	history := arbitrageworker.NewFundingHistory(rc, st, exchangeIDs, log)
-	calc := arbitrage.NewCalculator(timings, log, quality, arbitrage.WithFundingHistory(history))
-	spreadCalc := arbitrage.NewSpreadCalculator(timings, log, quality)
+	// The calculators only compute, over what the worker holds in memory: they read
+	// and write no store here.
+	calc := arbitrage.NewCalculator(st, log, quality, arbitrage.WithFundingHistory(history))
+	spreadCalc := arbitrage.NewSpreadCalculator(st, log, quality)
 
-	w := arbitrageworker.New(rc, calc, spreadCalc, exchangeIDs, log, arbitrageworker.WithTimings(timings))
+	w := arbitrageworker.New(rc, st, calc, spreadCalc, exchangeIDs, log,
+		arbitrageworker.WithTimings(timings),
+		arbitrageworker.WithMinSymbolInterval(cfg.ArbitrageWorker.MinInterval()),
+	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

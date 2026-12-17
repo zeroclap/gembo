@@ -169,31 +169,32 @@ func TestReplayE2ECollectorCrashIsAFailure(t *testing.T) {
 
 // ---- several venues and the worker (issue #238) -------------------------------
 
-// e2eOpportunitySpec is a run of the venues with a window that holds a couple of
-// the worker's recomputes, which it makes two seconds after an update.
+// e2eOpportunitySpec is a run of the venues with a window that holds a few dozen
+// changes of each required symbol's quotes, which the replay makes five times a
+// second, and the check of how long each took to be served.
 func e2eOpportunitySpec(exchanges []string) OpportunitySpec {
 	s := DefaultOpportunitySpec(exchanges)
 	s.Window = 7 * time.Second
 	return s
 }
 
-func e2eOpportunityRun(t *testing.T, bins string, dirs map[string]string, spec OpportunitySpec) OpportunityReport {
+func e2eOpportunityRun(t *testing.T, bins string, dirs map[string]string, spec OpportunitySpec, mods ...func(*StackConfig)) OpportunityReport {
 	t.Helper()
 	if _, err := exec.LookPath("redis-server"); err != nil {
 		t.Fatalf("redis-server is required for the process-level e2e tests: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	rep, err := RunOpportunities(ctx, OpportunityRunConfig{
-		Spec: spec,
-		Stack: StackConfig{
-			Mode:         ModeReplay,
-			BinDir:       bins,
-			ConfigPath:   "../../configs/config.yaml",
-			FixturesDirs: dirs,
-		},
-		Commit: "test",
-	})
+	stack := StackConfig{
+		Mode:         ModeReplay,
+		BinDir:       bins,
+		ConfigPath:   "../../configs/config.yaml",
+		FixturesDirs: dirs,
+	}
+	for _, mod := range mods {
+		mod(&stack)
+	}
+	rep, err := RunOpportunities(ctx, OpportunityRunConfig{Spec: spec, Stack: stack, Commit: "test"})
 	if err != nil {
 		t.Fatalf("harness error: %v", err)
 	}
@@ -293,5 +294,26 @@ func TestReplayOpportunitiesWorkerCrashIsAFailure(t *testing.T) {
 	}
 	if !strings.Contains(rep.LogTail+rep.Violations[0].Detail, workerBinary) {
 		t.Errorf("the finding should name the worker: %v", rep.Violations)
+	}
+}
+
+// A change of a quote reaches a served opportunity within the limit when the
+// worker recomputes a symbol at once. One that is held to a recompute of each
+// symbol every two seconds serves rows that are behind the collector by as much,
+// and the run fails for that and nothing else (issue #249).
+func TestReplayOpportunitiesFailASlowWorker(t *testing.T) {
+	bins := e2eBinaries(t)
+	ids, dirs := recordedVenues(t)
+	rep := e2eOpportunityRun(t, bins, dirs, e2eOpportunitySpec(ids), func(c *StackConfig) {
+		c.WorkerEnv = []string{"ARBITRAGE_MIN_SYMBOL_INTERVAL=2s"}
+	})
+	if rep.Passed() {
+		t.Fatal("a worker that recomputes a symbol once in two seconds must fail the quote lag check")
+	}
+	if got := kindsOf(rep.Violations); !slices.Equal(got, []string{KindQuoteLag}) {
+		t.Fatalf("kinds = %v, want only %s: %v", got, KindQuoteLag, rep.Violations)
+	}
+	if rep.QuoteLag.P95 < time.Second {
+		t.Errorf("p95 = %s, want about two seconds", rep.QuoteLag.P95)
 	}
 }

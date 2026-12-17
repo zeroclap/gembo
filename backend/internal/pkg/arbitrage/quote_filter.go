@@ -81,6 +81,13 @@ func knownIntervalFunding(logger *slog.Logger, exchangeID string, rates []domain
 	return out
 }
 
+// usableFundingRate reports whether a funding rate can be paired: fetched within
+// the policy's age, and with a known settlement interval (see
+// knownIntervalFunding for why there is no default one).
+func usableFundingRate(fr domain.FundingRate, now time.Time, p domain.QualityPolicy) bool {
+	return fr.HasKnownInterval() && !fr.IsStale(now, p)
+}
+
 // freshFunding returns the funding rates fetched within the policy's max age.
 func freshFunding(logger *slog.Logger, exchangeID string, rates []domain.FundingRate, now time.Time, p domain.QualityPolicy) []domain.FundingRate {
 	out := make([]domain.FundingRate, 0, len(rates))
