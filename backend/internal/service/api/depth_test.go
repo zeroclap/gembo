@@ -68,6 +68,9 @@ func evenBook(contracts string) *fakeBook {
 //
 //	bybit: buys 100.15 on average, sells 99.85  (impact 0.15 %, 0.05 beyond the best)
 //	okx:   buys 100.3,             sells 99.7   (impact 0.3 %, 0.1 beyond the best)
+//
+// Both are around 100: bybit's best prices are 99.9 and 100.1, okx's 99.8 and
+// 100.2.
 func walkedBooks() (bybit, okx *fakeBook) {
 	bybit = &fakeBook{
 		bids: [][2]string{{"99.9", "1"}, {"99.8", "100"}},
@@ -183,11 +186,16 @@ func TestSimulateFundingWalksBothBooksInAndOut(t *testing.T) {
 	if d.Long.ExchangeID != "bybit" || d.Short.ExchangeID != "okx" || d.Long.BookTime.IsZero() || d.Short.AgeMs != 0 {
 		t.Errorf("legs = %+v, %+v", d.Long, d.Short)
 	}
+	// What the impacts are measured from: the middle of each book's best prices.
+	wantDecimal(t, "long mid", d.Long.Mid, "100")
+	wantDecimal(t, "short mid", d.Short.Mid, "100")
 
-	// 200 a leg. In: (0.05 + 0.1) % beyond the best prices. Out: (0.15 + 0.3) %.
-	wantNull(t, "entry depth cost", got.EntryDepthCost, "0.3")
+	// 200 a leg, the whole impact both ways: (0.15 + 0.3) %. The middles are the
+	// same, so there is no gap to charge.
+	wantNull(t, "entry depth cost", got.EntryDepthCost, "0.9")
 	wantNull(t, "exit depth cost", got.ExitDepthCost, "0.9")
-	wantNull(t, "total cost", got.TotalCost, "1.2")
+	wantNull(t, "entry cost", got.EntryCost, "0.9")
+	wantNull(t, "total cost", got.TotalCost, "1.8")
 	if len(got.DepthIssues) != 0 || len(got.HoldSimulation.Rows) == 0 {
 		t.Errorf("issues %+v, %d rows", got.DepthIssues, len(got.HoldSimulation.Rows))
 	}
@@ -204,9 +212,54 @@ func TestSimulateAddsTheTypedSlippageToTheBooks(t *testing.T) {
 	bybit, okx := walkedBooks()
 	got := reply[domain.SimulationResult](t, post(t, depthHandler(bybit, okx), fundingPath, fundingRequest("2", "0.5")))
 	wantDecimal(t, "allowance", got.AllowanceCost, "1")
-	wantNull(t, "entry cost", got.EntryCost, "1.3")
+	wantNull(t, "entry cost", got.EntryCost, "1.9")
 	wantNull(t, "exit cost", got.ExitCost, "1.9")
-	wantNull(t, "total cost", got.TotalCost, "3.2")
+	wantNull(t, "total cost", got.TotalCost, "3.8")
+}
+
+// shift moves every price of a book by the same amount.
+func (f *fakeBook) shift(by string) *fakeBook {
+	move := func(levels [][2]string) [][2]string {
+		out := make([][2]string, len(levels))
+		for i, l := range levels {
+			out[i] = [2]string{dec(l[0]).Add(dec(by)).String(), l[1]}
+		}
+		return out
+	}
+	f.bids, f.asks = move(f.bids), move(f.asks)
+	return f
+}
+
+// The gap between the books' middles is charged going in only when the long venue
+// is the dearer (issue #202). With no fees and no allowance, what the entry costs
+// beyond the impact of the books is that gap: 0.2 on a middle of 100 is 0.2 % of
+// 200. When the long venue is the cheaper nothing is charged, as the gap would
+// pay for the half widths of the entry.
+func TestSimulateFundingChargesTheGapBetweenTheBooksOnlyAgainstTheTrade(t *testing.T) {
+	for name, tc := range map[string]struct {
+		bybit, okx string // how far each book is moved from 100
+		longMid    string
+		shortMid   string
+		gapCost    string
+	}{
+		"the long venue the dearer":  {"0.1", "-0.1", "100.1", "99.9", "0.4"},
+		"the same middle":            {"0", "0", "100", "100", "0"},
+		"the long venue the cheaper": {"-0.1", "0.1", "99.9", "100.1", "0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bybit, okx := walkedBooks()
+			got := reply[domain.SimulationResult](t, post(t, depthHandler(bybit.shift(tc.bybit), okx.shift(tc.okx)), fundingPath, fundingRequest("2", "0")))
+			if got.Depth == nil {
+				t.Fatalf("no depth: %+v", got.DepthIssues)
+			}
+			wantDecimal(t, "long mid", got.Depth.Long.Mid, tc.longMid)
+			wantDecimal(t, "short mid", got.Depth.Short.Mid, tc.shortMid)
+			if !got.EntryCost.Valid || !got.EntryDepthCost.Valid {
+				t.Fatalf("entry cost %v, of the books %v", got.EntryCost, got.EntryDepthCost)
+			}
+			wantNull(t, "entry cost less the books", decimal.NewNullDecimal(got.EntryCost.Decimal.Sub(got.EntryDepthCost.Decimal)), tc.gapCost)
+		})
+	}
 }
 
 // Both spreads are at the best prices, so the spread simulation charges what
@@ -235,7 +288,7 @@ func TestSimulateWithAnExhaustedLegIsIncomplete(t *testing.T) {
 	}
 	wantNull(t, "avg of what cannot be filled", got.Depth.Short.Out.AvgPrice, "")
 	wantNull(t, "impact over", got.Depth.Short.Out.ImpactOverPct, "0.2")
-	wantNull(t, "entry cost", got.EntryCost, "0.3")
+	wantNull(t, "entry cost", got.EntryCost, "0.9")
 	wantNull(t, "exit cost", got.ExitCost, "")
 	wantNull(t, "total cost", got.TotalCost, "")
 	wantNull(t, "break-even", got.BreakevenHours, "")

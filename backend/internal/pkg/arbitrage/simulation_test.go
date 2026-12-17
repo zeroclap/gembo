@@ -53,7 +53,7 @@ func mergeLeg(base, override domain.ArbitrageLeg) domain.ArbitrageLeg {
 func TestSimulate_BasicCalculation(t *testing.T) {
 	now := time.Now().UTC()
 	arb := domain.FundingArbitrage{
-		
+
 		Long: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -84,7 +84,7 @@ func TestSimulate_BasicCalculation(t *testing.T) {
 	}
 
 	req := domain.SimulationRequest{
-		
+
 		LongExchangeID:  "bybit",
 		ShortExchangeID: "binance",
 		PositionSize:    d("1000"),
@@ -134,11 +134,15 @@ func TestSimulate_BasicCalculation(t *testing.T) {
 	}
 }
 
-func TestSimulate_NegativeSpread(t *testing.T) {
+// The gap that costs is the one between the two books' middles, when the long
+// venue is the dearer, and it is read from the books, not from the open spread
+// of the opportunity.
+func TestSimulate_GapAgainstTheTrade(t *testing.T) {
 	now := time.Now().UTC()
 	arb := domain.FundingArbitrage{
 		Long: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
+			TakerFeePct:   d("0.055"),
 			FundingRate:   d("0.0001"),
 			IntervalHours: 8,
 			Rate8h:        d("0.0001"),
@@ -146,13 +150,14 @@ func TestSimulate_NegativeSpread(t *testing.T) {
 		}),
 		Short: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "binance",
+			TakerFeePct:   d("0.055"),
 			FundingRate:   d("0.0005"),
 			IntervalHours: 8,
 			Rate8h:        d("0.0005"),
 			NextFundingAt: now.Add(2 * time.Hour),
 		}),
 		NetRate8h:  d("0.0004"),
-		OpenSpread: d("-0.10"), // negative spread (adverse: -0.10%)
+		OpenSpread: d("0"), // not what the cost is read from
 		Fees: domain.ArbitrageFees{
 			OpenFeesPct:  d("0.11"),
 			CloseFeesPct: d("0.11"),
@@ -168,11 +173,23 @@ func TestSimulate_NegativeSpread(t *testing.T) {
 		SlippagePct:  d("0"),
 	}
 
-	result := Simulate(arb, req, flatBooks(), now)
+	// 100.05 against 99.95 is 0.10 on a middle of 100.
+	result := Simulate(arb, req, flatBooksAt("100.05", "99.95"), now)
 
-	// Spread cost = 0.10% of 1000 = 1.0
-	// EntryCost = spreadCost + openFees = 1.0 + 1.1 = 2.1
+	// Gap cost = 0.10% of 1000 = 1.0
+	// EntryCost = gapCost + openFees = 1.0 + 1.1 = 2.1
 	assertDecimalEqual(t, "EntryCost", d("2.1"), result.EntryCost)
+	assertDecimalEqual(t, "ExitCost", d("1.1"), result.ExitCost)
+
+	// The same gap the other way is in the trade's favour and costs nothing.
+	result = Simulate(arb, req, flatBooksAt("99.95", "100.05"), now)
+	assertDecimalEqual(t, "EntryCost with the long venue the cheaper", d("1.1"), result.EntryCost)
+
+	// The open fee row holds the gap on the long leg.
+	open := Simulate(arb, req, flatBooksAt("100.05", "99.95"), now).CleanLoop.Rows[0]
+	assertDecimalEqual(t, "open row", d("-2.1"), open.PnlUsd)
+	assertDecimalEqual(t, "long leg of the open row", d("-1.55"), open.Events[0].PnlUsd) // fee 0.055 % and the gap 0.10 %
+	assertDecimalEqual(t, "short leg of the open row", d("-0.55"), open.Events[1].PnlUsd)
 }
 
 func TestSimulate_ZeroFunding_BreakevenNever(t *testing.T) {
@@ -271,7 +288,7 @@ func TestComputeNextPaymentPct_ShortFiresFirst(t *testing.T) {
 func TestSimulate_LoopPayments(t *testing.T) {
 	now := time.Now().UTC()
 	arb := domain.FundingArbitrage{
-		
+
 		Long: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -397,7 +414,7 @@ func TestSimulate_UsdMode_FloorRounding(t *testing.T) {
 	// qty = floor(100 / 51) = 1 contract.
 	// actual_position_size = 1 * 51 = $51.
 	arb := domain.FundingArbitrage{
-		
+
 		Long: domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -449,7 +466,7 @@ func TestSimulate_UsdMode_CantAffordSingleContract(t *testing.T) {
 	now := time.Now().UTC()
 	// $10 budget, price=$100, contract_size=1 -> can't even buy 1 contract.
 	arb := domain.FundingArbitrage{
-		
+
 		Long: domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -551,7 +568,7 @@ func TestSimulate_UsdMode_SmallContractSize(t *testing.T) {
 	// $1000 budget -> floor(1000/50) = 20 contracts.
 	// actual_position_size = 20 * 50 = $1000.
 	arb := domain.FundingArbitrage{
-		
+
 		Long: domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -719,7 +736,7 @@ func TestResolvePositionSize_ZeroContractSize_DefaultsToOne(t *testing.T) {
 func TestSimulate_CleanLoop_HasOpenAndCloseRows(t *testing.T) {
 	now := time.Now().UTC()
 	arb := domain.FundingArbitrage{
-		
+
 		Long: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -816,7 +833,7 @@ func TestSimulate_CleanLoop_HasOpenAndCloseRows(t *testing.T) {
 func TestSimulate_CleanLoop_CumulativeIncludesFees(t *testing.T) {
 	now := time.Now().UTC()
 	arb := domain.FundingArbitrage{
-		
+
 		Long: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -886,7 +903,7 @@ func TestSimulate_HoldSimulation_ProjectsFundingTimes(t *testing.T) {
 	// No simultaneous events, so 8 individual funding rows + open + close = 10 rows.
 	now := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	arb := domain.FundingArbitrage{
-		
+
 		Long: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -998,7 +1015,7 @@ func TestSimulate_HoldSimulation_ProjectsFundingTimes(t *testing.T) {
 func TestSimulate_HoldSimulation_DefaultHoldHours(t *testing.T) {
 	now := time.Now().UTC()
 	arb := domain.FundingArbitrage{
-		
+
 		Long: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -1095,7 +1112,7 @@ func TestSimulate_HoldSimulation_NextFundingInPast(t *testing.T) {
 	pastFunding := time.Date(2025, 1, 1, 8, 0, 0, 0, time.UTC) // 4h ago
 
 	arb := domain.FundingArbitrage{
-		
+
 		Long: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{
 			ExchangeID:    "bybit",
 			FundingRate:   d("0.0001"),
@@ -1189,10 +1206,18 @@ func assertDecimalClose[T figure](t *testing.T, name string, expected decimal.De
 }
 
 // flatBooks are books that add nothing to the costs: every size fills at the
-// best price, and that is the middle.
+// best price, and that is the middle, which is 100 on both venues.
 func flatBooks() *domain.PairDepth {
+	return flatBooksAt("100", "100")
+}
+
+// flatBooksAt are flatBooks with the middles of the long and the short venue
+// given, so that the gap between them is what costs.
+func flatBooksAt(longMid, shortMid string) *domain.PairDepth {
 	zero := decimal.NewNullDecimal(decimal.Zero)
 	fill := domain.DepthFill{ImpactPct: zero, BeyondBestPct: zero}
-	leg := domain.LegDepth{In: fill, Out: fill}
-	return &domain.PairDepth{Long: leg, Short: leg}
+	return &domain.PairDepth{
+		Long:  domain.LegDepth{Mid: d(longMid), In: fill, Out: fill},
+		Short: domain.LegDepth{Mid: d(shortMid), In: fill, Out: fill},
+	}
 }

@@ -119,17 +119,18 @@ and creates nothing, so it asks nothing first.
   -hold              how long it is held, like 30h; without it the API takes 24h
 
 What filling the size costs comes from both venues' order books, 50 levels read
-when you ask. Going in, the open spread is at the best prices, so what a fill
-loses beyond them is added. Coming out, the whole distance from the middle of
-each book to the average fill is charged. It is today's book: the one you close
-into is not known. When a book cannot be used, or its levels do not hold the
-size, no cost is made up: the costs, break-even and net are unknown, the reason
-is printed, and the command exits 1.
+when you ask. Going in and coming out, the whole distance from the middle of each
+book to the average fill is charged. Going in, the gap between the two books'
+middles is charged as well when the long venue is the dearer; a gap the other
+way is never counted. It is today's book: the one you close into is not known.
+When a book cannot be used, or its levels do not hold the size, no cost is made
+up: the costs, break-even and net are unknown, the reason is printed, and the
+command exits 1.
 
 The net over the hold counts the funding times that fall within it, at today's
-rates, less the fees, the costs of filling and an open spread that is against
-you. Rates change from one funding to the next, and the prices you close at are
-not known.
+rates, less the fees, the costs of filling and a price gap between the venues
+that is against you. Rates change from one funding to the next, and the prices
+you close at are not known.
 
 Beside it is what the pair actually paid: over 24 hours and 7 days as a year's
 rate, and per 8 hours over the last day. A warning is printed when the current
@@ -328,7 +329,7 @@ func renderSimulation(out *bytes.Buffer, r SimulationResult, opp *FundingArbitra
 	}
 	fmt.Fprintf(out, "  open spread  %s\n", pct(r.OpenSpreadPct))
 	renderBooks(out, r.Depth, r.DepthIssues)
-	fmt.Fprintf(out, "  costs        entry %s, exit %s, total %s (fees, an open spread against you, the books, %s%% slippage each way)\n",
+	fmt.Fprintf(out, "  costs        entry %s, exit %s, total %s (fees, a price gap against you, the books, %s%% slippage each way)\n",
 		amountOr(r.EntryCost), amountOr(r.ExitCost), amountOr(r.TotalCost), slippage)
 	out.WriteString(bookCosts(r.EntryDepthCost, r.ExitDepthCost))
 	fmt.Fprintf(out, "  funding      %s per 8h at today's net rate, %s over %sh at that rate; next payment %s\n",

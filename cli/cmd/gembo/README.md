@@ -769,11 +769,12 @@ store nothing: no order is sent and nothing is created, so nothing is asked.
   per leg, the average fill going in and coming out, its impact (how far from
   the middle of the book it is), and how old the book was; and the spread of the
   pair at that size, in and out, a gain being positive.
-  - The costs add only what they do not count already. Going in, the open
-    spread is at the best prices, so what a fill loses beyond them is added. On
-    the way out, `funding` adds the whole impact, and `spread` only what lies
-    beyond the best prices, as its target is at the closing prices. The books
-    are today's: the one you close into is not known.
+  - The costs add only what they do not count already. `funding` adds the whole
+    impact of each leg, both ways, and going in the gap between the two books'
+    middles when the long venue is the dearer; a gap the other way is never
+    counted (issue #202). `spread`, whose two spreads are at the best prices,
+    adds only what lies beyond them, both ways. The books are today's: the one
+    you close into is not known.
   - `-slippage`, in percent, is an allowance on top, for the book moving between
     reading it and filling, on the way in and again on the way out. The default
     is 0.

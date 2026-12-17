@@ -149,6 +149,12 @@ func Within(side Side, levels []Level, contractSize, bandPct decimal.Decimal) de
 // PairWalk is one size walked through the books of a pair: long one market and
 // short another, the same quantity on each.
 type PairWalk struct {
+	// LongMid and ShortMid are the middle of each book's best bid and best ask,
+	// which its impacts are measured from. They are positive: a walk of a book
+	// without one is an error.
+	LongMid  decimal.Decimal
+	ShortMid decimal.Decimal
+
 	LongIn   Result // going in, the long leg buys the asks
 	ShortIn  Result // and the short leg sells the bids
 	LongOut  Result // coming out, the long leg sells the bids
@@ -176,7 +182,7 @@ func WalkPair(long, short Book, qty decimal.Decimal) (PairWalk, error) {
 		return PairWalk{}, errors.New("short leg: a side of the book is empty")
 	}
 
-	var w PairWalk
+	w := PairWalk{LongMid: longMid, ShortMid: shortMid}
 	for _, walk := range []struct {
 		name   string
 		into   *Result
