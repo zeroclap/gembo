@@ -1,543 +1,256 @@
-# Product Requirements Document: Gembo — Crypto Exchange Monitoring Platform
+# Product Requirements Document: Gembo
 
-**Version:** 0.1.0  
-**Date:** 2026-03-20  
-**Status:** Draft
+**Version:** 1.0.0
+**Date:** 2026-12-17
+**Status:** Current. It replaces v0.1 (2026-03-20), a monitoring-only design that listed trading, a database and authentication as non-goals. All three are built.
 
-> **Note (2026-11-04):** As product direction, this monitoring-only PRD is superseded by [`ROADMAP.md`](../../ROADMAP.md), which is proposed in [#1](https://github.com/zeroclap/gembo/issues/1). It is still the reference for the market-data foundation. The code has moved past it: it includes auth, Postgres, arbitrage, and trading, which this document lists as non-goals. Two items described here are still not implemented: the per-exchange ticker WebSocket (§8.1) and Prometheus `/metrics` (§11).
+> **How to read this.** It says what Gembo must do, why, and where each part stands. How it is done lives next to the code: package docs, the READMEs of the binaries, and [`AGENTS.md`](../../AGENTS.md). Direction and the order of work are in [`ROADMAP.md`](../../ROADMAP.md). `#123` is an issue of this repository.
+>
+> Every requirement has one of these statuses:
+>
+> | Status | Meaning |
+> |---|---|
+> | **Built** | On `main`. |
+> | **In progress** | An open pull request, or an open epic whose decisions the owner has made. |
+> | **Proposal** | An open spike. A spike is a question: until the owner turns its findings into an epic, what it says is a proposal, not a decision, and nothing else in this document relies on it. |
+> | **Not planned** | Decided against, or dropped. |
 
 ---
 
 ## 1. Overview
 
-Gembo is a high-performance, extensible crypto currency monitoring platform built in Go. It serves as the foundational data layer for a monorepo that will host multiple applications — visualisation frontends, trading bots, alerting systems, and analytics tools — all consuming a unified, real-time stream of exchange data.
+Gembo is an operator-run tool for **cross-exchange perpetual-futures arbitrage**. It watches USDT perpetuals on several venues and finds two kinds of opportunity:
 
-### 1.1 Goals
+- **Funding:** hold a long on the venue whose funding rate is lower and a short on the one where it is higher, and collect the difference each time funding is paid.
+- **Spread:** buy on the venue where the contract is cheaper, sell it where it is dearer, and close both when the gap has closed.
 
-- Ingest market data (markets, tickers, funding rates) from multiple crypto exchanges simultaneously.
-- Normalize all data into unified domain models regardless of exchange-specific formats.
-- Store data in Redis for low-latency access by downstream consumers.
-- Expose data via a REST/HTTP API with WebSocket support for real-time ticker streaming.
-- Emit event hooks (e.g. BullMQ-compatible queue messages) on data updates for reactive consumers.
-- Make adding a new exchange a minimal, well-defined task via CCXT.
+The operator checks an opportunity against what it would really cost, opens the two-legged position, watches it, closes it, and reads what it earned **net of fees and funding, checked against the venues' own records**.
 
-### 1.2 Non-Goals (v0.1)
+### 1.1 Why it exists
 
-- Order execution / trading.
-- Historical data storage (persistent database, time-series).
-- User authentication / authorization.
-- Billing or multi-tenancy.
+A venue's own screen shows one venue. Whether a pair is worth trading depends on both venues' quotes being fresh and being the same instrument, on fees, on what the books can fill, and on what the pair has actually paid rather than what its current rate extrapolates to. Trading it with real money needs limits that hold when the operator is wrong or absent, and a record of every decision.
 
----
+### 1.2 Principles
 
-## 2. Architecture Overview
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    cmd/                                  │
-│   ┌──────────────┐   ┌──────────────┐                   │
-│   │  collector/  │   │    api/      │  ← separate bins  │
-│   │  main.go     │   │   main.go    │                   │
-│   └──────┬───────┘   └──────┬───────┘                   │
-└──────────┼─────────────────┼────────────────────────────┘
-           │                 │
-           ▼                 ▼
-┌─────────────────────────────────────────────────────────┐
-│                  internal/                               │
-│                                                          │
-│  exchange/          domain/         store/               │
-│  ┌────────────┐    ┌───────────┐   ┌──────────────────┐ │
-│  │ Exchange   │    │ Market    │   │ Redis store       │ │
-│  │ interface  │───▶│ Ticker    │──▶│ get/set/pub       │ │
-│  │ (CCXT)     │    │ Funding   │   └──────────────────┘ │
-│  └─────┬──────┘    │   Rate    │                         │
-│        │           └───────────┘   hook/                 │
-│  exchanges/                        ┌──────────────────┐  │
-│  ┌──────────┐                      │ EventEmitter      │ │
-│  │ bybit/   │                      │ BullMQ publisher  │ │
-│  │ okx/     │                      └──────────────────┘ │
-│  └──────────┘                                            │
-│                                    api/                  │
-│                                    ┌──────────────────┐  │
-│                                    │ HTTP handlers     │ │
-│                                    │ /markets          │ │
-│                                    │ /funding-rates    │ │
-│                                    │ WS /tickers       │ │
-│                                    └──────────────────┘ │
-└─────────────────────────────────────────────────────────┘
-```
-
-### 2.1 Monorepo Structure
-
-```
-gembo/
-├── cmd/
-│   ├── collector/          # Data ingestion binary
-│   │   └── main.go
-│   └── api/                # HTTP API binary
-│       └── main.go
-├── internal/
-│   ├── domain/             # Unified domain models (pure structs, no deps)
-│   │   ├── market.go
-│   │   ├── ticker.go
-│   │   └── funding_rate.go
-│   ├── exchange/           # Exchange abstraction
-│   │   ├── exchange.go     # Exchange interface
-│   │   ├── registry.go     # Exchange registry
-│   │   └── exchanges/
-│   │       ├── bybit/
-│   │       │   ├── client.go   # CCXT bybit instance setup
-│   │       │   └── mapper.go   # ccxt types → domain types
-│   │       └── okx/
-│   │           ├── client.go   # CCXT okx instance setup
-│   │           └── mapper.go   # ccxt types → domain types
-│   ├── store/              # Redis read/write/pubsub
-│   │   ├── store.go        # Store interface
-│   │   └── redis/
-│   │       └── redis.go
-│   ├── hook/               # Event emission
-│   │   ├── emitter.go      # Emitter interface
-│   │   └── bullmq/
-│   │       └── bullmq.go   # Redis-list BullMQ v5 publisher
-│   ├── collector/          # Orchestrates exchange → store pipeline
-│   │   └── collector.go
-│   └── api/                # HTTP handlers
-│       ├── handler.go
-│       ├── markets.go
-│       ├── tickers_ws.go   # WebSocket ticker hub
-│       └── funding_rates.go
-├── pkg/                    # Code safe to import by any app in the monorepo
-│   └── rediskey/           # Shared key-naming conventions
-│       └── keys.go
-├── apps/                   # Future consumer applications
-│   ├── frontend/           # Visualization app (non-Go)
-│   └── tradingbot/         # Trading bot (Go)
-├── docs/
-│   └── high-level.prd.md
-├── configs/
-│   └── config.example.yaml
-├── deployments/
-│   ├── docker-compose.yml
-│   └── Dockerfile
-├── scripts/
-│   └── dev.sh
-├── go.work                 # Go workspace (multi-module)
-├── go.mod
-├── go.sum
-├── Makefile
-└── README.md
-```
+1. **Stages, each trusted before the next:** observe one venue correctly → observe across venues correctly → read own accounts → execute with hard safety limits → run in production.
+2. **Measure, never guess.** A figure the data does not give is null with its reason, never a zero or an estimate. A change to exchange or CCXT code ships with an integration test for each call and an e2e run against the real public APIs, because API drift is expected.
+3. **Safe by default.** Everything that can send an order is off until someone switches it on, and a missing limit refuses, never means "no limit".
+4. **CLI first.** `gembo` is the operator's surface. The UI is frozen.
+5. **Latency matters, within reason.** Measure first. No large infrastructure or complexity for a marginal gain.
 
 ---
 
-## 3. Domain Models
+## 2. Users and context
 
-All domain models live in `internal/domain/`. They are plain Go structs with no external dependencies.
-
-### 3.1 Market
-
-```go
-// Market represents a tradable instrument on an exchange.
-type Market struct {
-    ExchangeID string     `json:"exchange_id"` // e.g. "bybit"
-    Symbol     string     `json:"symbol"`      // normalized, e.g. "TON/USDT"
-    BaseAsset  string     `json:"base_asset"`  // e.g. "TON"
-    QuoteAsset string     `json:"quote_asset"` // e.g. "USDT"
-    MarketType MarketType `json:"market_type"` // spot | perpetual | futures
-    Active     bool       `json:"active"`
-    UpdatedAt  time.Time  `json:"updated_at"`
-}
-
-type MarketType string
-
-const (
-    MarketTypeSpot      MarketType = "spot"
-    MarketTypePerpetual MarketType = "perpetual"
-    MarketTypeFutures   MarketType = "futures"
-)
-```
-
-**Note on symbols:** CCXT uses the unified `/`-separated format (e.g. `BTC/USDT`, `BTC/USDT:USDT` for perpetuals). Domain models preserve this format.
-
-### 3.2 Ticker
-
-```go
-// Ticker is a real-time price snapshot for a market.
-type Ticker struct {
-    ExchangeID string          `json:"exchange_id"`
-    Symbol     string          `json:"symbol"`
-    Price      decimal.Decimal `json:"price"`      // last traded price
-    Bid        decimal.Decimal `json:"bid"`
-    Ask        decimal.Decimal `json:"ask"`
-    High24h    decimal.Decimal `json:"high_24h"`
-    Low24h     decimal.Decimal `json:"low_24h"`
-    Volume24h  decimal.Decimal `json:"volume_24h"`
-    Change24h  decimal.NullDecimal `json:"change_24h"` // percent over a rolling 24 h; null where unverified
-    UpdatedAt  time.Time       `json:"updated_at"`
-}
-```
-
-### 3.3 FundingRate
-
-```go
-// FundingRate is the periodic funding payment for a perpetual contract.
-type FundingRate struct {
-    ExchangeID      string          `json:"exchange_id"`
-    Symbol          string          `json:"symbol"`
-    Rate            decimal.Decimal `json:"rate"`             // e.g. -0.04 means -4%
-    NextFundingTime time.Time       `json:"next_funding_time"`
-    IntervalHours   int             `json:"interval_hours"`   // typically 4 or 8
-    UpdatedAt       time.Time       `json:"updated_at"`
-}
-```
-
-**Note:** `decimal.Decimal` maps to `github.com/shopspring/decimal` for precision arithmetic — the only domain-level external dependency justified by correctness requirements. All `decimal.Decimal` fields are serialized as **strings** in JSON API responses to avoid floating-point precision loss.
+- **The operator** is the owner or a small team they trust, working from a terminal with `gembo`. There are no customers, no billing and no multi-tenancy. Users exist so that a session and its positions have an owner; the one right beyond signing in is whether a user may clear the kill switch.
+- **Agents plan; the owner applies.** Production is isolated, in its own GCP project with its own credentials, and only the owner applies its infrastructure and creates its keys.
+- **There is no sandbox or staging environment.** Private behaviour is tested with real orders on dedicated, capped CI test accounts, started only by the owner.
+- **Real money.** Nothing in this document authorizes deployment, private-account access or trading beyond what the owner approves issue by issue.
 
 ---
 
-## 4. Exchange Interface & CCXT Integration
+## 3. Goals and non-goals
 
-Every exchange adapter implements a single interface defined in `internal/exchange/exchange.go`. All adapters use [CCXT for Go](https://github.com/ccxt/ccxt) (`github.com/ccxt/ccxt/go/v4`) as the underlying data collection library, eliminating the need for custom WebSocket or REST transport code per exchange.
+### 3.1 Goals
 
-```go
-// Exchange is the contract every exchange adapter must satisfy.
-type Exchange interface {
-    // ID returns the unique identifier, e.g. "bybit".
-    ID() string
+| # | Goal | Status |
+|---|---|---|
+| G1 | Correct, fresh public market data for Bybit, Binance, OKX and Gate | Built |
+| G2 | Opportunities an operator can trust, with the costs and the evidence beside them | Built |
+| G3 | Open, hold and close two-legged positions on Bybit, Binance and OKX, within hard limits | Built, tested on CI test accounts only |
+| G4 | Know what a position earned, net, and prove it against the venues | Built; two funding questions open (§5.5) |
+| G5 | Do all of it from `gembo` | Built |
+| G6 | Run in production, on demand at first, then 24/7 | **In progress**, M3 (#158); nothing is deployed yet |
 
-    // Run establishes underlying connections via CCXT and drives the
-    // adapter's internal event loops. It blocks until ctx is cancelled.
-    Run(ctx context.Context) error
+### 3.2 Non-goals
 
-    // Markets returns the current list of available markets.
-    // Implemented via CCXT REST: exchange.LoadMarkets() / FetchMarkets().
-    Markets(ctx context.Context) ([]domain.Market, error)
-
-    // Tickers subscribes to real-time ticker updates via CCXT WebSocket.
-    // Implemented via CCXT Pro: exchange.WatchTickers(symbols).
-    Tickers(ctx context.Context) (<-chan domain.Ticker, error)
-
-    // FundingRates returns current funding rates via periodic REST polling.
-    // Implemented via CCXT REST: exchange.FetchFundingRates(symbols).
-    FundingRates(ctx context.Context) (<-chan domain.FundingRate, error)
-}
-```
-
-### 4.1 CCXT Transport Strategy
-
-| Data Type | CCXT Method | Transport | Update Mechanism |
-|-----------|-------------|-----------|-----------------|
-| Markets | `LoadMarkets()` / `FetchMarkets()` | REST | Polled every 60 s |
-| Tickers | `WatchTickers(symbols)` | WebSocket (CCXT Pro) | Real-time push |
-| Funding Rates | `FetchFundingRates(symbols)` | REST | Polled every 60 s |
-
-CCXT Pro (`github.com/ccxt/ccxt/go/v4/pro`) is used for WebSocket ticker streaming. CCXT REST (`github.com/ccxt/ccxt/go/v4`) is used for markets and funding rates.
-
-```go
-// Example: CCXT Pro WebSocket ticker subscription (inside adapter)
-import ccxtpro "github.com/ccxt/ccxt/go/v4/pro/bybit"
-
-exchange := ccxtpro.New()
-exchange.EnableRateLimit = true
-defer exchange.Close()
-
-for {
-    select {
-    case <-ctx.Done():
-        return ctx.Err()
-    default:
-    }
-
-    tickers, err := exchange.WatchTickers(symbols, nil)
-    if err != nil {
-        return fmt.Errorf("watch tickers: %w", err)
-    }
-    // map tickers → domain.Ticker and send to channel
-}
-```
-
-```go
-// Example: CCXT REST funding rate polling (inside adapter)
-import ccxt "github.com/ccxt/ccxt/go/v4/bybit"
-
-exchange := ccxt.New()
-exchange.EnableRateLimit = true
-
-rates, err := exchange.FetchFundingRates(symbols, nil)
-if err != nil {
-    return fmt.Errorf("fetch funding rates: %w", err)
-}
-// map rates → domain.FundingRate
-```
-
-### 4.2 Adding a New Exchange
-
-To add a new exchange:
-
-1. Create `internal/exchange/exchanges/<name>/` directory.
-2. Create `client.go` that initializes the CCXT exchange instance (REST + Pro).
-3. Create `mapper.go` that converts CCXT types → domain types.
-4. Implement the `Exchange` interface using CCXT calls.
-5. Register the exchange in `internal/exchange/registry.go`.
-
-No changes required elsewhere — the collector and API discover exchanges via the registry.
-
-### 4.3 CCXT Error Handling
-
-CCXT provides typed errors that map cleanly to retry strategies:
-
-| CCXT Error Type | Retry? | Handling |
-|-----------------|--------|---------|
-| `NetworkError` | Yes | Exponential backoff |
-| `RateLimitExceeded` | Yes | Respect `exchange.RateLimit` delay |
-| `ExchangeNotAvailable` | Yes | Exponential backoff |
-| `ExchangeError` | No | Log and skip |
+- **Trading on Gate, HTX or Aster.** They have no trading adapter, and HTX and Aster are in no opportunity.
+- **Moving funds:** withdrawals and transfers of any kind. Gembo only adds margin to a leg; removing margin is always refused.
+- **Holding positions while production is down.** Before stopping the VM or a trading service the operator checks that nothing is open; nothing enforces it (#158, decision 5). Exchange-side protective orders are out of scope unless that decision changes.
+- **The web UI.** It is frozen, and the interactive terminal app (#101) is frozen with it.
+- **Alerts and observability.** Dropped on 2026-12-10 (#77); the owner will handle them separately later.
+- **Multi-tenancy, billing, roles** beyond the right to clear the kill switch.
+- **Backward compatibility.** There are no users to break, so an old shape is removed outright and a bad input is an error, not a fallback.
 
 ---
 
-## 5. Store Layer
+## 4. At a glance
 
-`internal/store/store.go` defines the storage interface.
-
-```go
-type Store interface {
-    // Markets
-    SetMarket(ctx context.Context, m domain.Market) error
-    GetMarket(ctx context.Context, exchangeID, symbol string) (*domain.Market, error)
-    ListMarkets(ctx context.Context, exchangeID string) ([]domain.Market, error)
-
-    // Tickers
-    SetTicker(ctx context.Context, t domain.Ticker) error
-    GetTicker(ctx context.Context, exchangeID, symbol string) (*domain.Ticker, error)
-
-    // Funding Rates
-    SetFundingRate(ctx context.Context, fr domain.FundingRate) error
-    GetFundingRate(ctx context.Context, exchangeID, symbol string) (*domain.FundingRate, error)
-    ListFundingRates(ctx context.Context, exchangeID string) ([]domain.FundingRate, error)
-}
-```
-
-### 5.1 Redis Implementation
-
-`internal/store/redis/redis.go` implements `Store` using:
-
-- **Hash** for structured fields per key.
-- **Set** for index keys (e.g. all symbols for an exchange).
-- **Pub/Sub** channel for change notification (used internally by the hook layer and WebSocket ticker hub).
-
-**Key naming convention** (in `pkg/rediskey`):
-
-```
-gembo:<exchange>:market:<symbol>        → Hash (Market fields)
-gembo:<exchange>:markets                → Set  (list of symbols)
-gembo:<exchange>:ticker:<symbol>        → Hash (Ticker fields)
-gembo:<exchange>:funding:<symbol>       → Hash (FundingRate fields)
-gembo:<exchange>:funding               → Set  (list of symbols with funding)
-```
-
-**TTL:** Ticker keys expire after 60 s (refreshed on each update) to avoid stale data if an exchange disconnects.
+| Area | Status | Where it is described |
+|---|---|---|
+| Public market data, four verified venues | Built | §5.1 |
+| Funding and spread opportunities, with depth, simulation and what was paid | Built | §5.2 |
+| Exit spread and book round trip on opportunities | **In progress**, epic #228 | §5.2 |
+| Open, close, resize and margin, with sizing and impact checks | Built | §5.3 |
+| Deals: the offer, the request and a timeline for every position | Built | §5.3 |
+| Armed entry: a deal that `position-manager` opens by itself | Built, **off by default** | §5.3 |
+| Telling a liquidated leg from one closed by hand | **In progress**, #221 (PR #227) | §5.3 |
+| Order guard, startup refusals, authentication | Built | §5.4 |
+| Net P&L, ledger reconciliation, deal reports | Built | §5.5 |
+| `gembo` covers every API route | Built | §5.6 |
+| CI, live public e2e, private CI on test accounts | Built; live and private runs are started by hand | §5.7 |
+| Production on GCP, on demand | **In progress**, M3 (#158) | §5.8 |
+| Production 24/7 | Later, not started | §5.8 |
+| The proposals of §9 | **Proposal** | §9 |
 
 ---
 
-## 6. Hook / Event Layer
+## 5. Requirements
 
-`internal/hook/emitter.go` defines:
+### 5.1 Market data — Built
 
-```go
-// Event represents a data update notification.
-type Event struct {
-    Type     EventType       `json:"type"`     // market_updated | ticker_updated | funding_updated
-    Exchange string          `json:"exchange"`
-    Symbol   string          `json:"symbol"`
-    Payload  json.RawMessage `json:"payload"`  // pre-encoded domain model
-}
+- Collect markets, tickers and funding rates of USDT perpetuals from **Bybit, Binance, OKX and Gate**, the venues Gembo verifies. HTX and Aster are configured, but their contracts have no asset-class or trading-status rule and so appear in no opportunity. A KuCoin adapter exists and is not registered.
+- Public data needs no credentials. Credentials live only in the database, encrypted.
+- Normalize every venue into one domain model. Money is a decimal, never a float, and is a string in JSON. A response is `{ data, error, ts }`.
+- A ticker carries the best bid and ask, the last price and, where a venue's unit has been checked, the sizes at the best prices and the 24 h change. A value that is not verified for a venue is null, not assumed.
+- A contract's trading status and asset class (`crypto` or `tradfi`) come from the venue's own fields, never from CCXT's `active` flag, which is true for pre-market contracts on three of the four venues.
+- A broken or silent public stream is replaced, never reconnected in place, and Bybit, Binance, OKX and Gate are checked by forcing outages (`make reconnect-check`; HTX is not covered).
+- Keep the last 7 days of funding settlements of every USDT perpetual that can still pay. The venues are the system of record: after a flush or a Redis restart the collector reads the history again, and a span that is not covered is unknown, never "nothing paid".
+- Read an order book only for the request that needs it: one public call per venue, never cached or stored.
+- Quote quality is policy. By default a ticker older than 10 s, a funding rate older than 150 s, an exchange clock more than 2 s ahead and a book older than 60 s are not used; the same limits apply to opportunities, to the API and to automatic closes.
+- **Verification:** every venue has an integration test per CCXT call and a recording of the raw replies, so that a replay e2e covers it without network. Live runs need non-US egress for Bybit and Binance.
 
-type EventType string
+### 5.2 Opportunities — Built
 
-const (
-    EventMarketUpdated  EventType = "market_updated"
-    EventTickerUpdated  EventType = "ticker_updated"
-    EventFundingUpdated EventType = "funding_rate_updated"
-)
+- **Pairing is conservative.** Two contracts are paired only when they are verified to be the same instrument, in the same asset class, both trading and not pre-market, with a known funding interval and usable quotes on both venues. A pair that cannot be proven is left out.
+- **Funding opportunities:** long the venue with the lower 8 h-equivalent rate, short the other; the net APR after fees; the size at the best bid and ask.
+- **Spread opportunities:** buy at the lower ask, sell at the higher bid, minus the round trip's taker fees.
+- **Each opportunity has an identity** (strategy, symbol, direction) **and a version**, a hash of its terms, so that a position can later be compared with the offer it was opened on.
+- **What the pair has actually paid** over 24 h, 3 d and 7 d, how often it paid the wrong way, and whether that history is complete. It is shown, filtered and sorted on in `gembo`; it changes nothing the API ranks or recommends. A window the stored history does not cover is null with a reason.
+- **Depth.** For one pair, the API reads both books and reports what a size would really fill at, the impact from the middle of the book and the entry and exit spreads at that size. It reads under a per-venue budget of about a tenth of the venue's limit, and is refused with 429 beyond it, so that a script cannot spend the collectors' budget. A thin book warns; it refuses an open only against a maximum impact the request names.
+- **Simulation.** For a size and a hold time, the expected P&L of a funding or spread opportunity, with the costs of going in and out. It warns when its projection assumes a rate that was not paid recently.
+- **TradFi perpetuals** (stocks, commodities, indices, currencies) are paired inside their own class, so they already appear. Whether they should be tradable, and how market hours should change anything, is a **proposal** (#165).
+- **In progress, epic #228 (owner decisions D1–D4 on #160):** serve, next to the entry spread, the **exit spread** and the **book round trip** (what opening and closing at once loses to the two books' widths, before fees), so that a pair with wide books stops looking better than it is. Read-only; ranking, `recommended` and every deal bound stay as they are.
 
-// Emitter publishes events to downstream consumers.
-type Emitter interface {
-    Emit(ctx context.Context, e Event) error
-}
-```
+### 5.3 Positions and execution — Built on Bybit, Binance and OKX
 
-### 6.1 BullMQ Publisher
+**Opening**
+- A **preflight** says whether an open would be accepted and why not, and agrees with what the server then does.
+- A size is given as a quantity or as an amount of money. Every order is checked against the venue's own limits (minimum amount, step, cost floor) before anything is sent, and a size is never rounded to make it pass. The one exception is a size in money, which has no quantity until it is converted at a price, so each order is floored to whole steps and never trades more than was asked.
+- An open may be **stepped**, and may carry bounds that refuse it: a minimum net APR or net spread, a maximum age of the offer, and a **maximum impact**. A bound is held against the offer the server reads itself, never against what the client echoes.
+- A leg of a pair is never opened without the other: both legs are approved together or neither is sent.
 
-`internal/hook/bullmq/bullmq.go` implements `Emitter`.
+**Holding and closing**
+- Close one position or all of them (`flatten`), increase or reduce a size, and add margin.
+- Automatic paths **protect what is open**: closing the remaining leg when one is gone, rebalancing, closing a spread position at its target or stop-loss, and reconciling after a restart. Each has its own switch, all off by default. While the position feed is stale the reactor's and the spread monitor's are held; reconciliation after a restart is not.
+- A close is never held back by the kill switch or a cap, and never waits on a book.
 
-BullMQ stores jobs as JSON in a Redis list following the **BullMQ v5** wire format:
+**Deals**
+- Every position has a **deal**: the typed offer it was opened on, the request that opened it, and an append-only timeline of the decisions nothing else records. A refused open made with `POST /v1/deals` is kept as a deal, within bounds, with the rule that refused it.
+- **Armed entry:** a deal armed with a minimum edge, a maximum impact and an expiry of at most 24 hours is opened by `position-manager` when its conditions are met. It is the one automatic path that **opens**, so it has a switch of its own, off by default, which only the owner switches on. What would keep the open from being sent holds the deal armed; only a claim spends it. This is a built epic (#206); it does not depend on the proposals of §9.
 
-```
-LPUSH bull:<queueName>:wait <json-job>
-```
+**Orders**
+- Every order carries a client order ID, derived from position, leg, action and step, and is stored before it is sent. A call whose result is unknown is looked up by that ID, and an order that opens or increases exposure is never sent twice.
+- Only `position-manager` sends orders. The API validates and signals it.
 
-This allows any BullMQ v5 consumer (Node.js, etc.) to pick up events without additional infrastructure.
+**In progress (#221, PR #227):** the position feed says only that contracts are gone. Whether the venue took them (a liquidation or an auto-deleveraging) is read afterwards from its trades, by a client that sends nothing, so that a liquidated leg is told apart from one closed by hand. The venues' values for it are the documented ones and have not been seen from a real liquidation.
 
-Queue names map to event types:
-- `bull:gembo.ticker:wait`
-- `bull:gembo.market:wait`
-- `bull:gembo.funding:wait`
+### 5.4 Safety — Built
 
----
+- **One order guard** is the only way to a venue. Mode `off`, `dry_run` or `live` (`off` as committed); a kill switch; six caps per `GEMBO_ENV` profile (order and leg notional, leverage, daily realized loss, gross notional per venue, open positions); a switch per automatic path. A missing cap refuses. Any signed-in user may halt; clearing the switch needs the right to. See [`internal/pkg/orderguard/doc.go`](../internal/pkg/orderguard/doc.go).
+- **Refuse to start unsafe.** Outside `dev`, a binary refuses to start, naming the setting, without its secrets or with a development value or an unencrypted stored credential.
+- **A stale feed holds automatic orders.** Each credential's position stream is replaced when it fails and backed by a REST read every 15 s; while a feed is not current, the automatic orders that decide from it are held, with a warning that names the venue and the credential and nothing of the account.
+- **Authentication.** A token carries an id, an issue time and an expiry. It can be ended (logout) and every token of a user can be ended at once; a deleted user's token is refused on its next request. If the denylist cannot be read, no token is accepted.
+- **Exchange keys** are stored only in the database, encrypted at rest. `gembo` never reads a key or a password from a flag or the environment, and neither appears in a log, an error or a file.
+- **Real orders in tests only on the CI test accounts,** under the guard's `ci` caps, and only when the owner runs them.
 
-## 7. Collector
+### 5.5 Results — Built, with two open questions
 
-`internal/collector/collector.go` orchestrates the pipeline:
+- **Net P&L per position,** from the venues' own trades, never from what an order reply said: price P&L, fees and funding, against the expected P&L. A missing fill or a fee with no recorded price makes the report incomplete and names why; nothing is estimated.
+- **Reconciliation** with each venue's own ledger (Bybit's transaction log, Binance's income, OKX's bills) and with each account's equity. A row that matches no position is shown as unowned, and a span that was not read says so instead of counting zero.
+- **Deal reports.** One deal shows the offer, what was promised, what happened and what it earned; a report groups and adds deals up. Both read the same per-deal figures, so they cannot disagree.
+- **Open before the first live position (#158):** Bybit funding is probably recorded with the wrong sign, and OKX funding may be counted as price P&L. Neither has been seen on a real funding bill, and both affect whether P&L can match the venues.
 
-```
-Exchange.Tickers()      ──▶  Store.SetTicker()      ──▶  Emitter.Emit()
-Exchange.FundingRates() ──▶  Store.SetFundingRate()  ──▶  Emitter.Emit()
-Exchange.Markets()      ──▶  Store.SetMarket()       ──▶  Emitter.Emit()
-```
+### 5.6 Operator interface — Built
 
-- Runs one goroutine per exchange per data type.
-- Uses `errgroup` for lifecycle management.
-- Reconnects on CCXT `NetworkError` with exponential backoff (max 60 s).
-- Emits events only when data actually changes (hash comparison).
+- **`gembo`** is a thin client of the API with no database, Redis or venue access, and sends no order itself. **Every API route has a command or a stated reason**, enforced by a test, so the CLI cannot silently fall behind the API.
+- It covers sign-in and a named current API (which it announces before it sends anything), exchange keys and balances, market data, opportunities and their simulation, positions, deals and their reports, P&L and reconciliation, the order guard, flatten and health. Every command has `-json`, and the ones that show live data have `-watch`.
+- Anything that trades, moves margin or deletes asks first, naming the API; `-yes` is for scripts.
+- **Web UI** — frozen; it reads the API and nothing new is built for it. **Terminal app** (#101) — frozen until the owner unfreezes it.
 
----
+### 5.7 Verification — Built
 
-## 8. HTTP API
+- **Every pull request:** build, vet, race-detector tests, lint, vulnerability scan, the CLI run against the real handlers, and a replay e2e per venue that must fail on doctored recordings.
+- **Live public checks** need a non-US address. The live e2e runs in a CI job on a push to `main` that touches market data, or by hand; `make test-integration` and the reconnect checks are run by hand. Nothing runs on a schedule.
+- **Private checks** (`make e2e-private`, the private integration tests, the position-stream reconnect check, a read-only smoke check, and the flatten command) run in a CI job in GCP that holds the test accounts' keys. They send **real orders**, always end flat, and run only when the owner starts them or approves a labelled pull request. A change to a private call is accepted only with them.
 
-`internal/api/` implements an HTTP/JSON API using only `net/http` from the standard library (no framework dependency).
+### 5.8 Deployment and operation
 
-### 8.1 Endpoints
-
-```
-GET  /v1/exchanges                          List registered exchanges
-GET  /v1/{exchange}/markets                 List all markets (REST poll)
-GET  /v1/{exchange}/markets/{symbol}        Get single market
-GET  /v1/{exchange}/funding-rates           List all funding rates (REST poll)
-GET  /v1/{exchange}/funding-rates/{symbol}  Get single funding rate
-GET  /v1/health                             Health check
-
-WS   /v1/{exchange}/tickers                 Real-time ticker stream (WebSocket)
-WS   /v1/tickers                            Real-time ticker stream — all exchanges
-```
-
-**Ticker delivery model:**
-- Clients connect via WebSocket upgrade to `/v1/{exchange}/tickers`.
-- The server fans out Redis Pub/Sub ticker updates to all connected WebSocket clients.
-- Markets and funding rates are available via REST polling only; no WebSocket push for those.
-
-### 8.2 Response Format
-
-REST responses follow a consistent envelope:
-
-```json
-{
-  "data": { ... },
-  "error": null,
-  "ts": "2026-03-20T12:00:00Z"
-}
-```
-
-Errors:
-
-```json
-{
-  "data": null,
-  "error": { "code": "not_found", "message": "symbol BTC/USDT not found" },
-  "ts": "2026-03-20T12:00:00Z"
-}
-```
-
-**JSON serialization:** All `decimal.Decimal` fields are serialized as JSON strings (e.g. `"price": "65432.10"`) to preserve precision.
-
-WebSocket ticker messages are JSON objects matching the `domain.Ticker` structure with decimals as strings.
+- **Local:** a Docker Compose stack for development, with `GEMBO_ENV=dev`. Built.
+- **Production on demand — In progress, M3 (#158).** A separate GCP project set up by Terraform that the owner applies: one VM with the services in Docker Compose, images pinned by digest, a fixed IP for the venues' key allowlists, no public ports, access through IAP, secrets in Secret Manager and Postgres on Neon's free tier in an EU region. The owner starts it to work and stops it afterwards, with Make targets and a runbook, not `gembo` commands. It starts in mode `off`. Nothing of it exists yet: release images and backups (#76) are in review (#129), the project (#75) has not started, and the keys and the first-live checklist (#79) are the owner's.
+- **Production 24/7 — Later.** It needs a paid database plan, observability, and a way to deploy and maintain it with positions open, none of which is started.
 
 ---
 
-## 9. Configuration
+## 6. Non-functional requirements
 
-All configuration is loaded from environment variables (12-factor) with an optional YAML config file overlay.
-
-```yaml
-# configs/config.example.yaml
-server:
-  host: "0.0.0.0"
-  port: 8080
-  read_timeout: "10s"
-  write_timeout: "10s"
-
-redis:
-  addr: "localhost:6379"
-  password: ""
-  db: 0
-
-exchanges:
-  - id: bybit
-    enabled: true
-    markets_poll_interval: "60s"
-    funding_poll_interval: "60s"
-  - id: okx
-    enabled: true
-    markets_poll_interval: "60s"
-    funding_poll_interval: "60s"
-
-hooks:
-  bullmq:
-    enabled: true
-    queue_prefix: "gembo"
-
-log:
-  level: "info"   # debug | info | warn | error
-  format: "json"  # json | text
-```
+| Area | Requirement |
+|---|---|
+| **Freshness and latency** | Opportunities use only quotes within the limits of §5.1. Measured on 2026-12-02 (#33), a price change took about 1.5 s on Bybit and OKX and about 3.4 s on Binance to show in an opportunity. Whether to cut it is a **proposal** (#166). |
+| **Precision** | Decimal arithmetic everywhere money is handled. |
+| **Honesty of figures** | A figure the data does not give is null with its reason. A list that was cut says so. |
+| **Security** | No secret in the repository, which is public. Exchange keys are encrypted at rest and only in the database. A token is sent only to the API that issued it, and plain `http` only to this machine. |
+| **Independence** | The collectors, API, worker and position manager are separate processes that talk through Redis and Postgres. A credential change needs no restart. |
+| **Cost** | Free tiers while testing; a stopped production VM costs little. |
+| **Compatibility** | None promised yet (§3.2). |
 
 ---
 
-## 10. Dependencies
+## 7. Success measures
 
-Strict minimum-dependency policy. Only add a dependency when the alternative is reimplementing a non-trivial, security-sensitive, or highly complex piece of functionality.
-
-| Package | Justification |
-|---------|---------------|
-| `github.com/redis/go-redis/v9` | Redis client; no viable stdlib alternative |
-| `github.com/shopspring/decimal` | Exact decimal arithmetic for financial data |
-| `golang.org/x/sync` (errgroup) | Structured goroutine lifecycle; small, official |
-| `github.com/ccxt/ccxt/go/v4` | CCXT REST client — unified exchange API, eliminates per-exchange REST code |
-| `github.com/ccxt/ccxt/go/v4/pro` | CCXT Pro WebSocket client — unified WS streaming for tickers |
-
-Everything else — HTTP server, JSON, logging, config parsing — uses the Go standard library.
+| Stage | Measure |
+|---|---|
+| M1, M5 and #9: observation | The public e2e passes per venue, live and in replay, and what is served matches what the venue says. |
+| M2: execution | CI opens and closes a minimum-size position across each pair of the three venues on the test accounts, both venues end flat, and net P&L matches the venues' ledgers. **Done on 2026-12-11 (#64), after a passing private e2e run on 2026-12-10.** |
+| M3: production | The owner applies the Terraform, the stack starts in mode `off` with nothing reachable from the internet, a release runs by version and rolls back, a backup restores, and the **first live position closes with net P&L that matches the venues**. |
+| M4: the operator's test | The owner finds an opportunity, checks it against the venues' own screens, opens it at minimum size in production, holds it, closes it and judges its net P&L, using only `gembo` and those screens. Built; it can run only after M3. |
 
 ---
 
-## 11. Error Handling & Observability
+## 8. Decisions about v0.1's unbuilt items
 
-- All errors wrapped with `fmt.Errorf("context: %w", err)`.
-- CCXT typed errors (`NetworkError`, `ExchangeError`, etc.) mapped to retry vs. fatal handling in the collector.
-- Structured JSON logging via `log/slog` (Go 1.21 stdlib).
-- Log fields: `exchange`, `symbol`, `event_type`, `latency_ms`, `error`.
-- Prometheus metrics endpoint at `/metrics` (optional, feature-flagged):
-  - `gembo_updates_total{exchange, type}` — counter
-  - `gembo_update_latency_seconds{exchange, type}` — histogram
-  - `gembo_exchange_connected{exchange}` — gauge
-  - `gembo_ws_clients{exchange}` — gauge (active WebSocket API clients)
+v0.1 described two things that were never built. They are **not planned**; the owner confirms this by merging the pull request that carries this document.
+
+| Item | Decision | Why |
+|---|---|---|
+| **A WebSocket ticker stream per exchange** (v0.1 §8.1) | Not planned. | The only socket is `/v1/arbitrage/ws`, the live feed of one pair, for the frozen UI. `gembo` watches by polling (`-watch`, #122), and the terminal app's plan reads opportunities, not tickers. Nothing needs the stream, and a new one adds a fan-out to keep correct. Reopen when a client needs it. |
+| **Prometheus `/metrics`** (v0.1 §11) | Not planned. | Observability and alerts were dropped for now (#77) and are the owner's separate, later decision, which would choose the tool. The structured JSON log (`log/slog`) stays. |
 
 ---
 
-## 12. Deployment
+## 9. Proposals (open spikes, no decision)
 
-- **docker-compose** for local dev: Redis + collector + api.
-- Each binary is a separate container with a multi-stage Dockerfile (final image: `gcr.io/distroless/static`).
-- Environment-variable-only runtime config (no config file in containers).
+Each is a question the owner has asked, with findings or an outline in its issue. None is planned, none is on the roadmap's schedule, and nothing built depends on one. A proposal becomes a requirement only when the owner turns it into an epic.
+
+| Spike | Question | State |
+|---|---|---|
+| [#156](https://github.com/zeroclap/gembo/issues/156) | Would the opportunities Gembo shows have made money net of fees, slippage and funding, and how long does an edge last? Needs a history of opportunities and quotes. | Scope and a storage design are posted. The owner does not plan to build it soon (#167). |
+| [#157](https://github.com/zeroclap/gembo/issues/157) | Trading modes (manual, semi-automated, automated) and strategies: exits that react to the funding flipping, margin and liquidation watching, proposals for confirmation. | Five product directions are outlined; needs owner decisions before any build. Automated funding strategies depend on the question of holding positions while production is down. |
+| [#163](https://github.com/zeroclap/gembo/issues/163) | Wait-for-spread execution: enter and exit in chunks while the market is at a target spread. | Needs owner decisions before any build. It lists a gap worth fixing either way: the price-bound and slippage checks of a stepped open do not look at the quote's age. |
+| [#164](https://github.com/zeroclap/gembo/issues/164) | Spot–perp and perp–spot arbitrage. | Findings are posted (2026-12-17) and recommend one shape, long spot and short perp, with its holding period decided first. Needs owner decisions before any build. Gembo handles only perpetuals today. |
+| [#165](https://github.com/zeroclap/gembo/issues/165) | TradFi perpetuals: what changes while the underlying market is closed, and should they be tradable at all? | Open; no findings yet. They are paired today. |
+| [#166](https://github.com/zeroclap/gembo/issues/166) | Cut the delay from a price change to an opportunity. | Open. Its faster figures are estimates; nothing is built or tested. |
 
 ---
 
-## 13. Phased Delivery
+## 10. Open questions and risks
 
-| Phase | Scope |
-|-------|-------|
-| **P0 — Foundation** | Domain models, Exchange interface, Redis store, Registry, Config |
-| **P1 — First Exchange (Bybit)** | Bybit adapter via CCXT (WS tickers + REST markets + REST funding rates) |
-| **P2 — API** | REST API (markets, funding rates), WebSocket ticker endpoint, health check |
-| **P3 — Second Exchange (OKX)** | OKX adapter via CCXT (validates extensibility) |
-| **P4 — Events** | Hook/Emitter interface, BullMQ v5 publisher |
-| **P5 — Observability** | slog structured logging, Prometheus metrics |
-| **P6 — Monorepo Apps** | go.work workspace, apps/ scaffold for tradingbot / frontend |
+- **Funding P&L before the first live position:** the Bybit sign and the OKX classification (§5.5).
+- **Holding a funding position.** A funding position earns only across funding times, but production does not hold positions while it is down. Whether to keep it up, or to put exchange-side stops on each leg, is open (#158, decision 5) and blocks any automated funding strategy.
+- **Every private call is exercised only on small test accounts.** A venue's liquidation values and funding bills have not been seen on a real account.
+- **24/7 production** needs a paid database plan (a free tier's compute hours run out), observability, and a deploy path that works with positions open.
+
+---
+
+## 11. Where the detail lives
+
+| Topic | Where |
+|---|---|
+| Direction, milestones, order of work | [`ROADMAP.md`](../../ROADMAP.md) |
+| Rules for changing the code, per area | [`AGENTS.md`](../../AGENTS.md) |
+| Order guard | [`internal/pkg/orderguard/doc.go`](../internal/pkg/orderguard/doc.go) |
+| P&L, reconciliation, depth, funding history | the package docs of `internal/pkg/pnl`, `reconcile`, `depth` and `fundinghistory` |
+| Operator CLI | [`cli/cmd/gembo/README.md`](../../cli/cmd/gembo/README.md) |
+| Public e2e, reconnect checks, private e2e | the READMEs under `backend/cmd/` |
+| Test accounts and the private CI job | [`infra/ci-private/README.md`](../../infra/ci-private/README.md), [`infra/ci-egress/README.md`](../../infra/ci-egress/README.md) |
+| Decisions and reports | the linked issues: [#158](https://github.com/zeroclap/gembo/issues/158) (production), [#64](https://github.com/zeroclap/gembo/issues/64) (trading on test accounts), [#123](https://github.com/zeroclap/gembo/issues/123) (CLI) |

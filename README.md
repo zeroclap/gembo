@@ -1,11 +1,11 @@
 # Gembo
 
-Operator tool for cross-exchange crypto perpetual-futures arbitrage (funding-rate and price-spread). Ingests market data from exchanges via CCXT, normalizes it, stores it in Redis, and serves it over REST/WebSocket.
+Operator tool for cross-exchange crypto perpetual-futures arbitrage (funding-rate and price-spread). Ingests market data from exchanges via CCXT, normalizes it, stores it in Redis, and serves it over REST/WebSocket. Finds opportunities, opens, holds and closes two-legged positions on Bybit, Binance and OKX through an order guard, and reports each position's net P&L checked against the venues' own records. The operator works with the `gembo` command line.
 
 > [!WARNING]
-> **Not production-ready.** Baseline (2026-11-04, [#1](https://github.com/zeroclap/gembo/issues/1)): arbitrage output is not yet trustworthy, there is no CI, and `position-manager` can place **real market orders** without dry-run, kill switch, or notional caps. Do not run it with real exchange credentials. Since #66 every order passes the [order guard](#order-guard), which is off by default; its proposed caps are not yet confirmed.
+> **Pre-production.** Public market data and opportunities are verified for Bybit, Binance, OKX and Gate ([#9](https://github.com/zeroclap/gembo/issues/9)). Trading on Bybit, Binance and OKX has run only on dedicated CI test accounts ([#64](https://github.com/zeroclap/gembo/issues/64)); there is no production environment and no live position yet ([#158](https://github.com/zeroclap/gembo/issues/158)). `position-manager` sends **real market orders** when the [order guard](#order-guard) mode is `live`. As committed the mode is `off`, the only cap profile is the one for CI, and outside `GEMBO_ENV=dev` a binary refuses to start without its secrets. Two P&L questions about funding are open ([#158](https://github.com/zeroclap/gembo/issues/158)). Do not run it with real exchange credentials unless you mean to trade.
 
-**➡️ Direction and current priorities: [ROADMAP.md](ROADMAP.md)** (now: trading on test accounts and production on demand, #64). Work is tracked in [GitHub issues](https://github.com/zeroclap/gembo/issues) and [milestones](https://github.com/zeroclap/gembo/milestones).
+**➡️ Direction and current priorities: [ROADMAP.md](ROADMAP.md)** (now: production setup, on demand, [#158](https://github.com/zeroclap/gembo/issues/158)). What the product is and does: [the PRD](backend/docs/high-level.prd.md). Work is tracked in [GitHub issues](https://github.com/zeroclap/gembo/issues) and [milestones](https://github.com/zeroclap/gembo/milestones).
 
 ## Monorepo structure
 
@@ -16,7 +16,7 @@ gembo/
 │   ├── internal/       Domain, exchange adapters, services, store, API
 │   ├── configs/        config.yaml (no secrets)
 │   ├── deployments/    Dockerfile & docker-compose
-│   ├── docs/           PRD (v0.1, superseded as direction by ROADMAP.md)
+│   ├── docs/           The PRD (what the product is and does)
 │   └── Makefile
 ├── cli/                The gembo operator CLI, a Go module of its own: a client of the API
 │   ├── cmd/gembo/      Entrypoint and README
@@ -37,9 +37,18 @@ gembo/
 | `account-data-collector` | Positions, balances, funding payments | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
 | `create-user` | Creates an API user in Postgres | DB |
+| `delete-user` | Deletes an API user with its credentials and positions; refuses while one is not closed; shows what would go unless `-yes` | DB |
 | `ccxt-raw-positions` | Prints raw authenticated positions | exchange keys |
+| `reconnect-check` | Cuts the live public ticker streams of Bybit, Binance, Gate and OKX repeatedly and checks that they come back, under the race detector; required before a CCXT upgrade | none |
+| `private-smoke` | Read-only check of the CI test accounts: balance, a position and the trade list; prints `ok` or `fail` | CI keys |
+| `private-reconnect-check` | The same outage check for each CI account's position stream; sends no order | CI keys |
+| `private-integration` | One test per private CCXT call, with **real orders** on the CI test accounts, ending flat | CI keys |
+| `e2e-private` | The whole path through `gembo` with **real orders** on the CI test accounts, ending with every account flat | CI keys |
+| `private-flatten` | Closes whatever the CI test accounts hold; the emergency command after a failed private run | CI keys |
 
-The operator CLI, `gembo`, is not in this list: it is a client of the API (positions, order guard halt/resume, flatten, P&L; it signs in with an API login) and lives in a module of its own, `cli/`. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
+`market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker` and `position-manager` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
+
+The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, the order guard's halt and resume, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
 
 Exchanges configured in `backend/configs/config.yaml`: Bybit, OKX, Binance, Gate, HTX, Aster. A KuCoin adapter exists but is not registered.
 
@@ -116,7 +125,7 @@ Allow it again:
 curl -s -X POST -H "Authorization: Bearer $TOKEN" localhost:8080/v1/order-guard/resume
 ```
 
-Any signed-in user can halt and resume: the API has no roles.
+Any signed-in user can halt. Resume needs the right to clear the kill switch (`create-user -can-resume`, or `users.can_resume` in the database); a user without it is refused with `403 resume_not_allowed`.
 
 ### Make targets (`backend/`)
 
