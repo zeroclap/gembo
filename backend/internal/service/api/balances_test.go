@@ -33,7 +33,8 @@ func (m *mockBalanceStore) GetMarket(context.Context, string, string) (*domain.M
 func (m *mockBalanceStore) ListMarkets(context.Context, string) ([]domain.Market, error) {
 	return nil, nil
 }
-func (m *mockBalanceStore) SetTicker(context.Context, domain.Ticker) error { return nil }
+func (m *mockBalanceStore) SetTicker(context.Context, domain.Ticker) error    { return nil }
+func (m *mockBalanceStore) SetTickers(context.Context, []domain.Ticker) error { return nil }
 func (m *mockBalanceStore) GetTicker(context.Context, string, string) (*domain.Ticker, error) {
 	return nil, nil
 }
@@ -41,6 +42,9 @@ func (m *mockBalanceStore) ListTickers(context.Context, string) ([]domain.Ticker
 	return nil, nil
 }
 func (m *mockBalanceStore) SetFundingRate(context.Context, domain.FundingRate) error { return nil }
+func (m *mockBalanceStore) SetFundingRates(context.Context, []domain.FundingRate) error {
+	return nil
+}
 func (m *mockBalanceStore) GetFundingRate(context.Context, string, string) (*domain.FundingRate, error) {
 	return nil, nil
 }

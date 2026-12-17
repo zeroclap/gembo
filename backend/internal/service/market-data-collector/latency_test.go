@@ -15,7 +15,7 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/latency"
 )
 
-func TestRecordTickerSplitsTheStagesOfAnUpdate(t *testing.T) {
+func TestTheStagesOfAnUpdateAreRecordedWhereTheyHappen(t *testing.T) {
 	c := &Collector{}
 	WithLatencyLog(time.Minute)(c)
 	received := time.Now()
@@ -26,11 +26,13 @@ func TestRecordTickerSplitsTheStagesOfAnUpdate(t *testing.T) {
 		ReceivedAt: received, QuoteReceivedAt: received,
 	}
 
-	c.recordTicker(quote, start, written)
+	c.recordArrival(quote)
+	c.recordStored(quote, start, written)
 	// A price update repeats a quote received earlier: no arrival time from it.
 	priceOnly := quote
 	priceOnly.QuoteReceivedAt = received.Add(-4 * time.Second)
-	c.recordTicker(priceOnly, start, written)
+	c.recordArrival(priceOnly)
+	c.recordStored(priceOnly, start, written)
 
 	got := map[string]time.Duration{}
 	counts := map[string]int{}
@@ -58,39 +60,32 @@ func TestLatencyLogIsOffByDefaultAndAtZero(t *testing.T) {
 	if c.timings != nil {
 		t.Fatal("zero interval turned measurement on")
 	}
-	c.recordTicker(domain.Ticker{}, time.Now(), time.Now()) // must not panic
+	c.recordArrival(domain.Ticker{})                        // must not panic
+	c.recordStored(domain.Ticker{}, time.Now(), time.Now()) // must not panic
 }
 
-func TestTheBacklogBehindEachUpdateIsRecorded(t *testing.T) {
-	ch := make(chan domain.Ticker, 8)
-	for range 5 {
-		ch <- domain.Ticker{ExchangeID: "okx", Symbol: "BTC/USDT:USDT"}
-	}
-	close(ch)
-	sink := &tickerSink{}
-	c := New(nil, sink, nil, hook.NoopEmitter{}, slog.New(slog.NewTextHandler(io.Discard, nil)), domain.MarketFilter{}, WithLatencyLog(time.Minute))
+func TestTheBacklogIsTheNumberOfUpdatesEachBatchHeld(t *testing.T) {
+	c := New(nil, &tickerSink{}, nil, hook.NoopEmitter{}, slog.New(slog.NewTextHandler(io.Discard, nil)), domain.MarketFilter{}, WithLatencyLog(time.Minute))
+	one := batch[domain.Ticker]{items: make([]domain.Ticker, 1)}
+	five := batch[domain.Ticker]{items: make([]domain.Ticker, 5)}
 
-	err := c.subscribeToTickers(context.Background(), &streamVenue{id: "okx", tickers: ch}, []string{"BTC/USDT:USDT"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	c.storeTickers(context.Background(), "okx", one)
+	c.storeTickers(context.Background(), "okx", five)
+	c.storeTickers(context.Background(), "okx", five)
 
-	// The first update is taken with four behind it, the last with none.
 	got := c.timings.FlushLevels()
-	want := latency.LevelSummary{Stage: "collector_backlog", Scope: "okx", Count: 5, P50: 2, P95: 4, P99: 4, Max: 4}
+	want := latency.LevelSummary{Stage: "collector_backlog", Scope: "okx", Count: 3, P50: 5, P95: 5, P99: 5, Max: 5}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("levels = %+v, want [%+v]", got, want)
 	}
-	if sink.stored != 5 {
-		t.Fatalf("stored %d tickers, want 5: measuring changed what is stored", sink.stored)
-	}
 }
 
-func TestEveryExchangeReportsSupersededAsZero(t *testing.T) {
+func TestEveryExchangeReportsSupersededEvenIfItDroppedNothing(t *testing.T) {
 	reg := base.NewRegistry()
 	reg.Register(&streamVenue{id: "okx"})
 	reg.Register(&streamVenue{id: "bybit"})
 	c := New(reg, &tickerSink{}, nil, hook.NoopEmitter{}, slog.New(slog.NewTextHandler(io.Discard, nil)), domain.MarketFilter{}, WithLatencyLog(time.Minute))
+	c.recordSuperseded("okx", 7)
 
 	c.reportSuperseded(time.Now())
 
@@ -98,9 +93,11 @@ func TestEveryExchangeReportsSupersededAsZero(t *testing.T) {
 	if len(got) != 2 || got[0].Scope != "bybit" || got[1].Scope != "okx" {
 		t.Fatalf("counts = %+v, want one for bybit and one for okx", got)
 	}
+	// The report adds nothing: it only makes the line appear.
 	for _, m := range got {
-		if m.Stage != "superseded" || m.Total != 0 {
-			t.Errorf("%s: %+v, want superseded = 0 until the collector drops updates (#248)", m.Scope, m)
+		want := map[string]int{"bybit": 0, "okx": 7}[m.Scope]
+		if m.Stage != "superseded" || m.Total != want {
+			t.Errorf("%s: %+v, want superseded = %d", m.Scope, m, want)
 		}
 	}
 }

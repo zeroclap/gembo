@@ -4,6 +4,7 @@ package redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -102,23 +103,46 @@ func (s *Store) ListMarkets(ctx context.Context, exchangeID string) ([]domain.Ma
 
 // --- Tickers ---
 
-// SetTicker stores a Ticker with a 60 s TTL, adds the symbol to the exchange's
-// tickers set, and publishes a Pub/Sub notification.
+// SetTicker stores one Ticker: SetTickers of one.
 func (s *Store) SetTicker(ctx context.Context, t domain.Ticker) error {
-	data, err := json.Marshal(t)
-	if err != nil {
-		return fmt.Errorf("marshal ticker: %w", err)
-	}
+	return s.SetTickers(ctx, []domain.Ticker{t})
+}
 
-	pipe := s.client.TxPipeline()
-	pipe.Set(ctx, rediskey.Ticker(t.ExchangeID, t.Symbol), data, tickerTTL)
-	pipe.SAdd(ctx, rediskey.Tickers(t.ExchangeID), t.Symbol)
-	pipe.Publish(ctx, rediskey.TickerPubSub(t.ExchangeID), data)
-
-	if _, err := pipe.Exec(ctx); err != nil {
-		return fmt.Errorf("store ticker %s/%s: %w", t.ExchangeID, t.Symbol, err)
+// SetTickers stores tickers in one pipeline (issue #248). Each is stored as
+// SetTicker always stored it: its key with a TTL, its symbol added to the
+// exchange's set, and its payload published on the exchange's channel and on its
+// own symbol's. A reader sees the same keys and messages as it would from one
+// SetTicker call per ticker, in the order of tickers.
+//
+// The pipeline is not a transaction: the SET of a ticker is sent before the
+// PUBLISH that announces it, on one connection, so whoever is told of a ticker
+// finds it. A ticker that cannot be encoded is left out and named in the error,
+// and the rest are stored: one bad ticker does not take its batch with it.
+func (s *Store) SetTickers(ctx context.Context, tickers []domain.Ticker) error {
+	if len(tickers) == 0 {
+		return nil
 	}
-	return nil
+	var errs []error
+	pipe := s.client.Pipeline()
+	queued := 0
+	for _, t := range tickers {
+		data, err := json.Marshal(t)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("marshal ticker %s/%s: %w", t.ExchangeID, t.Symbol, err))
+			continue
+		}
+		pipe.Set(ctx, rediskey.Ticker(t.ExchangeID, t.Symbol), data, tickerTTL)
+		pipe.SAdd(ctx, rediskey.Tickers(t.ExchangeID), t.Symbol)
+		pipe.Publish(ctx, rediskey.TickerPubSub(t.ExchangeID), data)
+		pipe.Publish(ctx, rediskey.TickerSymbolPubSub(t.ExchangeID, t.Symbol), data)
+		queued++
+	}
+	if queued > 0 {
+		if _, err := pipe.Exec(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("store %d tickers: %w", queued, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // GetTicker retrieves a Ticker by exchange and symbol.
@@ -182,20 +206,37 @@ func (s *Store) ListTickers(ctx context.Context, exchangeID string) ([]domain.Ti
 
 // SetFundingRate stores a FundingRate and adds its symbol to the exchange's funding set.
 func (s *Store) SetFundingRate(ctx context.Context, fr domain.FundingRate) error {
-	data, err := json.Marshal(fr)
-	if err != nil {
-		return fmt.Errorf("marshal funding rate: %w", err)
-	}
+	return s.SetFundingRates(ctx, []domain.FundingRate{fr})
+}
 
-	pipe := s.client.TxPipeline()
-	pipe.Set(ctx, rediskey.FundingRate(fr.ExchangeID, fr.Symbol), data, 0)
-	pipe.SAdd(ctx, rediskey.FundingRates(fr.ExchangeID), fr.Symbol)
-	pipe.Publish(ctx, rediskey.FundingRatePubSub(fr.ExchangeID), data)
-
-	if _, err := pipe.Exec(ctx); err != nil {
-		return fmt.Errorf("store funding rate %s/%s: %w", fr.ExchangeID, fr.Symbol, err)
+// SetFundingRates stores funding rates in one pipeline (issue #248), each as
+// SetFundingRate always stored it: its key, its symbol added to the exchange's
+// set, and its payload published on the exchange's channel. See SetTickers for
+// what the pipeline is and what a rate that cannot be encoded does.
+func (s *Store) SetFundingRates(ctx context.Context, rates []domain.FundingRate) error {
+	if len(rates) == 0 {
+		return nil
 	}
-	return nil
+	var errs []error
+	pipe := s.client.Pipeline()
+	queued := 0
+	for _, fr := range rates {
+		data, err := json.Marshal(fr)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("marshal funding rate %s/%s: %w", fr.ExchangeID, fr.Symbol, err))
+			continue
+		}
+		pipe.Set(ctx, rediskey.FundingRate(fr.ExchangeID, fr.Symbol), data, 0)
+		pipe.SAdd(ctx, rediskey.FundingRates(fr.ExchangeID), fr.Symbol)
+		pipe.Publish(ctx, rediskey.FundingRatePubSub(fr.ExchangeID), data)
+		queued++
+	}
+	if queued > 0 {
+		if _, err := pipe.Exec(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("store %d funding rates: %w", queued, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // GetFundingRate retrieves a FundingRate by exchange and symbol.

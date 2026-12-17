@@ -417,7 +417,8 @@ func (m *mockStore) GetMarket(_ context.Context, exchangeID, symbol string) (*do
 func (m *mockStore) ListMarkets(_ context.Context, _ string) ([]domain.Market, error) {
 	return nil, nil
 }
-func (m *mockStore) SetTicker(_ context.Context, _ domain.Ticker) error { return nil }
+func (m *mockStore) SetTicker(_ context.Context, _ domain.Ticker) error    { return nil }
+func (m *mockStore) SetTickers(_ context.Context, _ []domain.Ticker) error { return nil }
 func (m *mockStore) GetTicker(_ context.Context, exchangeID, symbol string) (*domain.Ticker, error) {
 	if m.tickers == nil {
 		return nil, nil
@@ -432,6 +433,9 @@ func (m *mockStore) ListTickers(_ context.Context, _ string) ([]domain.Ticker, e
 	return nil, nil
 }
 func (m *mockStore) SetFundingRate(_ context.Context, _ domain.FundingRate) error { return nil }
+func (m *mockStore) SetFundingRates(_ context.Context, _ []domain.FundingRate) error {
+	return nil
+}
 func (m *mockStore) GetFundingRate(_ context.Context, _, _ string) (*domain.FundingRate, error) {
 	return nil, nil
 }

@@ -310,6 +310,13 @@ A CCXT version bump is accepted only under the rule in `backend/cmd/reconnect-ch
 
 How often a venue's quotes move and how long they take to arrive is measured with `exchange-probe -cadence` (issue #254), through the registry's adapters, so it covers any registered venue (`backend/cmd/exchange-probe/README.md`). The same is logged by the running collector and worker, and the benches `BenchmarkRecompute` and `BenchmarkCollectorWrite` put a cost on more venues and higher message rates (`backend/internal/service/arbitrage-worker/README.md`); epic #240 measures its changes against them.
 
+`market-data-collector` stores each venue's tickers and funding rates as the newest update of each symbol, in batches (issue #248; the package doc of `internal/service/market-data-collector` has the design). One goroutine only takes what the adapter sends, so its channel is always drained and Redis cannot hold a `wsfeed` session up; a writer stores everything that has gathered in one pipeline (`store.SetTickers`, `SetFundingRates`), with no timer: a batch holds one ticker when updates are not arriving. Keep it that way:
+
+- Nothing slow goes into the reader. Work per update that is not the replacement itself (a measurement of its arrival aside) is done by the writer, on the batch.
+- Store through the batch methods. A new `store.Store` implementation or fake implements both; `SetTicker` and `SetFundingRate` are a batch of one.
+- A ticker is published on `gembo:<venue>:ticker:updates` and on its symbol's own channel, `gembo:<venue>:ticker:updates:<symbol>` (`rediskey.TickerSymbolPubSub`), for a reader of a few symbols. The worker's pattern `gembo:*:ticker:updates` ends in the venue channel's name and does not match the symbol channels; a new pattern must not either, or its subscriber is told of each ticker twice.
+- What is stored, its keys and TTLs, and what a reader of the venue channel receives, do not change. An update replaced before it is written is counted in `superseded` and is never stored or published.
+
 ### Position feed (issue #68)
 
 The private position streams of Bybit, Binance and OKX follow the same rules, with differences that come from what they are:

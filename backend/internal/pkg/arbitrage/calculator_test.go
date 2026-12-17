@@ -104,10 +104,16 @@ func (m *mockStore) GetMarket(context.Context, string, string) (*domain.Market, 
 	panic("not implemented")
 }
 func (m *mockStore) SetTicker(context.Context, domain.Ticker) error { panic("not implemented") }
+func (m *mockStore) SetTickers(context.Context, []domain.Ticker) error {
+	panic("not implemented")
+}
 func (m *mockStore) GetTicker(context.Context, string, string) (*domain.Ticker, error) {
 	panic("not implemented")
 }
 func (m *mockStore) SetFundingRate(context.Context, domain.FundingRate) error {
+	panic("not implemented")
+}
+func (m *mockStore) SetFundingRates(context.Context, []domain.FundingRate) error {
 	panic("not implemented")
 }
 func (m *mockStore) GetFundingRate(context.Context, string, string) (*domain.FundingRate, error) {

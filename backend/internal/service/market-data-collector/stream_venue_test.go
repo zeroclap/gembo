@@ -13,6 +13,7 @@ type streamVenue struct {
 	id      string
 	markets []domain.Market
 	tickers chan domain.Ticker
+	rates   chan domain.FundingRate // nil: a stream that never says anything
 }
 
 func (f *streamVenue) ID() string { return f.id }
@@ -28,9 +29,11 @@ func (f *streamVenue) Tickers(context.Context, []string) (<-chan domain.Ticker, 
 	return f.tickers, nil
 }
 
-// FundingRates is a stream that never says anything.
 func (f *streamVenue) FundingRates(context.Context) (<-chan domain.FundingRate, error) {
-	return make(chan domain.FundingRate), nil
+	if f.rates == nil {
+		return make(chan domain.FundingRate), nil
+	}
+	return f.rates, nil
 }
 
 // tickerSink is a store that takes tickers and nothing else.
@@ -41,5 +44,10 @@ type tickerSink struct {
 
 func (s *tickerSink) SetTicker(context.Context, domain.Ticker) error {
 	s.stored++
+	return nil
+}
+
+func (s *tickerSink) SetTickers(_ context.Context, ts []domain.Ticker) error {
+	s.stored += len(ts)
 	return nil
 }

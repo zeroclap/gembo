@@ -98,6 +98,12 @@ func TestTickerKeys(t *testing.T) {
 	if got != expected {
 		t.Errorf("expected %q, got %q", expected, got)
 	}
+
+	got = TickerSymbolPubSub("okx", "ETH/USDT:USDT")
+	expected = "gembo:okx:ticker:updates:ETH/USDT:USDT"
+	if got != expected {
+		t.Errorf("expected %q, got %q", expected, got)
+	}
 }
 
 func TestFundingRateKeys(t *testing.T) {

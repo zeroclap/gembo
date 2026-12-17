@@ -15,11 +15,17 @@ type Store interface {
 
 	// Tickers
 	SetTicker(ctx context.Context, t domain.Ticker) error
+	// SetTickers stores many in one round trip, each as SetTicker would (issue
+	// #248). The collector writes through it.
+	SetTickers(ctx context.Context, ts []domain.Ticker) error
 	GetTicker(ctx context.Context, exchangeID, symbol string) (*domain.Ticker, error)
 	ListTickers(ctx context.Context, exchangeID string) ([]domain.Ticker, error)
 
 	// Funding Rates
 	SetFundingRate(ctx context.Context, fr domain.FundingRate) error
+	// SetFundingRates stores many in one round trip, each as SetFundingRate
+	// would (issue #248).
+	SetFundingRates(ctx context.Context, frs []domain.FundingRate) error
 	GetFundingRate(ctx context.Context, exchangeID, symbol string) (*domain.FundingRate, error)
 	ListFundingRates(ctx context.Context, exchangeID string) ([]domain.FundingRate, error)
 

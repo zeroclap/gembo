@@ -1,5 +1,26 @@
 // Package marketdatacollector orchestrates the public-data pipeline (markets,
 // tickers, funding rates) for a set of exchanges. No API credentials required.
+//
+// Tickers and funding rates are stored latest-first and in batches (issue #248,
+// task 2 of #240). For each venue and each kind, one goroutine only takes what the
+// adapter sends and keeps the newest update of each symbol (latest.go); another
+// takes everything that has gathered and stores it in one pipeline
+// (store.SetTickers, store.SetFundingRates), as soon as the previous write is
+// done. So:
+//
+//   - the adapter's channel is always drained, however slow Redis is, and a
+//     wsfeed session is never held up by a write;
+//   - an update that a newer one of its symbol replaces before it is written is
+//     never written, and is counted as superseded;
+//   - nothing adds a wait: when updates are not arriving, a batch is one ticker,
+//     and batches grow only while a write is in flight, to at most one update for
+//     each symbol the venue lists;
+//   - what is stored and published is as before, a ticker also being published on
+//     its own symbol's channel (rediskey.TickerSymbolPubSub).
+//
+// A write that fails is logged and its batch dropped, as a failed ticker always
+// was: the next update of each symbol replaces it. Nothing here is kept for
+// anything but the time it waits; Redis is the store, as before.
 package marketdatacollector
 
 import (
@@ -181,33 +202,71 @@ func (c *Collector) tickerLoop(ctx context.Context, ex base.Exchange) error {
 	return c.subscribeToTickers(ctx, ex, symbols)
 }
 
+// subscribeToTickers stores the tickers of ex until its channel closes or ctx is
+// done (issue #248). One goroutine only takes what the adapter sends and keeps
+// the newest of each symbol; another stores everything that has gathered in one
+// pipeline, as soon as it is free. So the adapter's channel is always drained,
+// however slow Redis is, and an update that a newer one replaces before it is
+// written is never written (it is counted as superseded).
 func (c *Collector) subscribeToTickers(ctx context.Context, ex base.Exchange, symbols []string) error {
 	ch, err := ex.Tickers(ctx, symbols)
 	if err != nil {
 		return fmt.Errorf("start tickers for %s: %w", ex.ID(), err)
 	}
 
+	pending := newLatest(func(t domain.Ticker) string { return t.Symbol })
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		return drain(ctx, ch, pending, func(t domain.Ticker) { c.recordArrival(t) })
+	})
+	g.Go(func() error {
+		return runWriter(ctx, pending, func(ctx context.Context, b batch[domain.Ticker]) {
+			c.storeTickers(ctx, ex.ID(), b)
+		})
+	})
+	return g.Wait()
+}
+
+// drain puts every update that arrives on ch into pending, and nothing else, so
+// that it is always ready for the next. It closes pending when ch is closed.
+func drain[T any](ctx context.Context, ch <-chan T, pending *latest[T], seen func(T)) error {
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case t, ok := <-ch:
+		case v, ok := <-ch:
 			if !ok {
+				pending.close()
 				return nil
 			}
-			c.recordBacklog(ex.ID(), len(ch))
-			start := time.Now()
-			if err := c.store.SetTicker(ctx, t); err != nil {
-				c.logger.Error("store ticker error",
-					"exchange", ex.ID(),
-					"symbol", t.Symbol,
-					"error", err,
-				)
-				continue
-			}
-			c.recordTicker(t, start, time.Now())
-			c.emitTicker(ctx, t)
+			seen(v)
+			pending.put(v)
 		}
+	}
+}
+
+// storeTickers stores one batch of an exchange's tickers in one pipeline. A
+// failed pipeline is logged and the batch is dropped, as a failed ticker always
+// was: the next update of each symbol replaces it, and the loop goes on.
+func (c *Collector) storeTickers(ctx context.Context, exchangeID string, b batch[domain.Ticker]) {
+	c.recordBacklog(exchangeID, len(b.items))
+	c.recordSuperseded(exchangeID, b.replaced)
+
+	start := time.Now()
+	if err := c.store.SetTickers(ctx, b.items); err != nil {
+		if ctx.Err() == nil {
+			c.logger.Error("store tickers error",
+				"exchange", exchangeID,
+				"tickers", len(b.items),
+				"error", err,
+			)
+		}
+		return
+	}
+	written := time.Now()
+	for _, t := range b.items {
+		c.recordStored(t, start, written)
+		c.emitTicker(ctx, t)
 	}
 }
 
@@ -217,27 +276,43 @@ func (c *Collector) fundingRateLoop(ctx context.Context, ex base.Exchange, histo
 		return fmt.Errorf("start funding rates for %s: %w", ex.ID(), err)
 	}
 
-	for {
-		select {
-		case <-ctx.Done():
+	// The same path as the tickers: the newest rate of each symbol, stored in
+	// one pipeline. The history sees every rate that arrives, replaced or not.
+	pending := newLatest(func(fr domain.FundingRate) string { return fr.Symbol })
+	g, ctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		err := drain(ctx, ch, pending, history.observe)
+		if err != nil {
 			c.logger.Info("funding rate loop shutting down", "exchange", ex.ID())
-			return ctx.Err()
-		case fr, ok := <-ch:
-			if !ok {
-				c.logger.Info("funding rate channel closed", "exchange", ex.ID())
-				return nil
-			}
-			history.observe(fr)
-			if err := c.store.SetFundingRate(ctx, fr); err != nil {
-				c.logger.Error("store funding rate error",
-					"exchange", ex.ID(),
-					"symbol", fr.Symbol,
-					"error", err,
-				)
-				continue
-			}
-			c.emitFundingRate(ctx, fr)
+		} else {
+			c.logger.Info("funding rate channel closed", "exchange", ex.ID())
 		}
+		return err
+	})
+	g.Go(func() error {
+		return runWriter(ctx, pending, func(ctx context.Context, b batch[domain.FundingRate]) {
+			c.storeFundingRates(ctx, ex.ID(), b)
+		})
+	})
+	return g.Wait()
+}
+
+// storeFundingRates is storeTickers for funding rates.
+func (c *Collector) storeFundingRates(ctx context.Context, exchangeID string, b batch[domain.FundingRate]) {
+	c.recordSuperseded(exchangeID, b.replaced)
+
+	if err := c.store.SetFundingRates(ctx, b.items); err != nil {
+		if ctx.Err() == nil {
+			c.logger.Error("store funding rates error",
+				"exchange", exchangeID,
+				"funding_rates", len(b.items),
+				"error", err,
+			)
+		}
+		return
+	}
+	for _, fr := range b.items {
+		c.emitFundingRate(ctx, fr)
 	}
 }
 

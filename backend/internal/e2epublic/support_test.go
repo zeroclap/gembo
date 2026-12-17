@@ -123,10 +123,28 @@ func (s *memStore) SetTicker(_ context.Context, t domain.Ticker) error {
 	return nil
 }
 
+func (s *memStore) SetTickers(ctx context.Context, ts []domain.Ticker) error {
+	for _, t := range ts {
+		if err := s.SetTicker(ctx, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *memStore) SetFundingRate(_ context.Context, f domain.FundingRate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.funding[key(f.ExchangeID, f.Symbol)] = f
+	return nil
+}
+
+func (s *memStore) SetFundingRates(ctx context.Context, frs []domain.FundingRate) error {
+	for _, f := range frs {
+		if err := s.SetFundingRate(ctx, f); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

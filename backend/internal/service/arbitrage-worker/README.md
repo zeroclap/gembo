@@ -40,8 +40,8 @@ would distort the measurement.
 | Stage | Scope | From → to |
 |---|---|---|
 | `exchange_to_collector` | exchange | exchange time of a bid/ask → the adapter has it |
-| `collector_queue` | exchange | the adapter has an update → the collector handles it |
-| `redis_write` | exchange | writing and publishing one ticker |
+| `collector_queue` | exchange | the adapter has an update → the write that stores it starts (an update replaced before that is not counted) |
+| `redis_write` | exchange | the write that stores a ticker: one pipeline for the batch it is in, so each ticker of a batch counts the whole write |
 | `cycle_wait` | `worker` | first update → recompute starts (the 2 s timer) |
 | `funding_load`, `spread_load` | `worker` | reading markets, tickers and funding from Redis, decoding included |
 | `funding_compute`, `spread_compute` | `worker` | filtering, pairing and calculating |
@@ -60,8 +60,8 @@ same interval (issue #254). They are not durations, so their records have no
 
 | Line | Scope | Kind | What it says |
 |---|---|---|---|
-| `collector_backlog` | exchange | level | updates still waiting on the adapter's channel behind the one the collector has just taken |
-| `superseded` | exchange | count | updates the collector dropped because a newer one of the same symbol arrived |
+| `collector_backlog` | exchange | level | tickers waiting to be stored when the collector took a batch: one reading for each batch |
+| `superseded` | exchange | count | updates the collector dropped because a newer one of the same symbol arrived before they were stored (tickers and funding rates) |
 | `opportunity_writes` | `worker` | count | opportunities stored |
 | `opportunity_publishes` | `worker` | count | opportunities published to subscribers |
 
@@ -89,12 +89,23 @@ How to read them:
   in `quote_skew` and in the opportunity's own `quote` times.
 * On Binance the adapter reads books from CCXT's cache every 100 ms, so
   `exchange_to_collector` includes that wait.
-* `collector_backlog` is read each time the collector takes a ticker, so it
-  describes what a ticker found behind it. The adapter's channel holds 256: a
-  `max` near that means the venue's stream is held up behind the collector, whose
-  adapter waits when the channel is full. Funding rates are not counted.
-* `superseded` is 0 on every venue until the collector keeps only the latest
-  update of a symbol (issue #248). The line is there so that the "before" has it.
+* The collector keeps, for each symbol of a venue, the newest update that has not
+  been stored, and a writer stores everything that has gathered in one pipeline
+  as soon as it is free (issue #248). The adapter's channel is always drained
+  into that set, so a slow Redis cannot hold a venue's stream up, and an update
+  that a newer one replaces is never written. When updates are not arriving a
+  batch holds one ticker; no timer adds a wait.
+* `collector_backlog` is read each time the writer takes a batch, so it is that
+  batch's size: at most one ticker of each symbol the venue lists. A reading near
+  the number of symbols means every write finds everything changed: the writer is
+  not keeping up with the venue. (Before #248 it was the depth of the adapter's
+  channel, where a `max` of 256 meant the venue's stream was held up; that can no
+  longer happen, as the channel is always drained.) Funding rates are not counted.
+* `superseded` counts tickers and funding rates replaced before they were stored.
+  It is 0 while the writer is quicker than a symbol's updates, which is the usual
+  case; it grows when Redis is slow, which is when it matters. `queue` times
+  count only what was stored, and `exchange_to_collector` every update that
+  arrived, replaced or not.
 * `opportunity_writes` and `opportunity_publishes` count a stored opportunity
   once each, since the store writes and publishes in one transaction, so they are
   equal until the worker writes only what changed (issue #250). An interval in
@@ -121,12 +132,15 @@ go test ./internal/service/market-data-collector -run '^$' -bench CollectorWrite
 * **`BenchmarkCollectorWrite/rate={2k,10k,20k}/rtt={0,500us}`**: the collector's
   ticker path (`subscribeToTickers`) fed at a fixed rate for 3 s, with a
   subscriber on the ticker channel as the worker is one. The channel the venue
-  writes to holds the whole offer, so the backlog shows how far behind the
-  collector falls instead of being cut at the real channel's 256. `rtt=500us`
-  makes every request to Redis take half a millisecond more, what Redis on
-  another host costs (issue #75): one ticker per request then caps the collector
-  near 2,000 a second. It reports `offered/s`, `handled/s`, `backlog_max`,
-  `backlog_p95`, `backlog_end`, `queue_p95_ms` and `drain_ms`, which the
+  writes to holds the whole offer, so `chan_max` shows how much of the stream the
+  collector had not taken, instead of being cut at the real channel's 256.
+  `rtt=500us` makes every request to Redis take half a millisecond more, what
+  Redis on another host costs (issue #75): one ticker per request capped the
+  collector near 2,000 a second, and a pipeline for a batch pays it once. The
+  offer is 500 symbols in turn, so no symbol is updated twice within a batch
+  unless a write is slow: it measures batching, not replacement. It reports
+  `offered/s`, `handled/s`, `stored/s`, `chan_max`, `backlog_end`, `backlog_max`,
+  `backlog_p95`, `batch_avg`, `queue_p95_ms` and `drain_ms`, which the
   benchmark's own comment defines.
 
 Compare runs of the same machine: the numbers say how the cost grows, not what a
