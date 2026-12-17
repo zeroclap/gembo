@@ -125,8 +125,8 @@ func TestOpportunitiesFundingShowsBothLegsAndTheCommandThatOpensIt(t *testing.T)
 		"open: gembo -api "+f.srv.URL+" positions open -symbol BTC/USDT:USDT -long bybit -short okx -size SIZE")
 	// A base coin is that coin, and no other coin that ends in its letters.
 	mustNotContain(t, "stdout", r.stdout, "WBTC", "ETH/USDT", "-target-spread")
-	if got := f.asked(); len(got) != 1 || got[0].Method != http.MethodGet || got[0].Path != "/v1/arbitrage/funding" {
-		t.Fatalf("requests = %+v, want one read of the funding route and nothing else", got)
+	if got := f.asked(); len(got) != 1 || got[0].Method != http.MethodGet || got[0].Path != "/v1/arbitrage/funding?limit=500" {
+		t.Fatalf("requests = %+v, want one read of the first page of the funding route and nothing else", got)
 	}
 }
 
@@ -323,8 +323,8 @@ func TestOpportunitiesSpreadShowsBothPricesAndTheCommandThatOpensIt(t *testing.T
 		// A position with no target or stop-loss would be a funding position.
 		"open: gembo -api "+f.srv.URL+" positions open -symbol BTC/USDT:USDT -long bybit -short okx -size SIZE -target-spread TARGET -stop-loss-spread STOP")
 	mustNotContain(t, "stdout", r.stdout, "ETH/USDT", "BROKEN")
-	if got := f.asked(); len(got) != 1 || got[0].Path != "/v1/arbitrage/spread" {
-		t.Fatalf("requests = %+v, want one read of the spread route", got)
+	if got := f.asked(); len(got) != 1 || got[0].Path != "/v1/arbitrage/spread?limit=500" {
+		t.Fatalf("requests = %+v, want one read of the first page of the spread route", got)
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 // testRedis is a Redis for one test, or a skip when there is none on this
 // machine, as the API's WebSocket tests do. It uses database 14 and removes
 // every key it made, so that it shares nothing with those tests on database 15.
-func testRedis(t *testing.T) *goredis.Client {
+func testRedis(t testing.TB) *goredis.Client {
 	t.Helper()
 	rc := goredis.NewClient(&goredis.Options{Addr: "localhost:6379", DB: 14})
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)

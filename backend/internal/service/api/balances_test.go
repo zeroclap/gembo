@@ -66,8 +66,8 @@ func (m *mockBalanceStore) SetArbitrage(context.Context, domain.Arbitrage) error
 func (m *mockBalanceStore) GetArbitrage(context.Context, domain.ArbitrageType, string, string, string) (*domain.Arbitrage, error) {
 	return nil, nil
 }
-func (m *mockBalanceStore) ListArbitrage(context.Context) ([]domain.Arbitrage, error) {
-	return nil, nil
+func (m *mockBalanceStore) ListArbitrage(context.Context, store.ArbitrageQuery) (store.ArbitragePage, error) {
+	return store.ArbitragePage{}, nil
 }
 func (m *mockBalanceStore) RemoveArbitrage(context.Context, domain.ArbitrageType, string, string, string) error {
 	return nil

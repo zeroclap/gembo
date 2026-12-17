@@ -31,9 +31,16 @@ type PairDepth struct {
 
 // LegDepth is what one leg's book says.
 type LegDepth struct {
-	ExchangeID string    `json:"exchange_id"`
-	In         DepthFill `json:"in"`  // the long leg buys, the short leg sells
-	Out        DepthFill `json:"out"` // the long leg sells, the short leg buys
+	ExchangeID string `json:"exchange_id"`
+
+	// Mid is the middle of the book's best bid and best ask, which the impacts
+	// are measured from. The funding simulation charges the gap between the two
+	// legs' mids when it is against the trade (issue #202). It is positive when
+	// the book was walked.
+	Mid decimal.Decimal `json:"mid"`
+
+	In  DepthFill `json:"in"`  // the long leg buys, the short leg sells
+	Out DepthFill `json:"out"` // the long leg sells, the short leg buys
 
 	BookTime time.Time `json:"book_time"` // the venue's time on the book
 	AgeMs    int64     `json:"age_ms"`    // since book_time, when it was read

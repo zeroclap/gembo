@@ -172,14 +172,14 @@ type SimulationResult struct {
 
 	// The costs are null when the books could not say what the size would fill
 	// at, and DepthIssues says why: no figure is given that leaves it out.
-	EntryCost decimal.NullDecimal `json:"entry_cost"` // $ to open: adverse open spread, open fees, the books and the allowance
+	EntryCost decimal.NullDecimal `json:"entry_cost"` // $ to open: open fees, the gap between the books' middles when it is against the trade, the books and the allowance
 	ExitCost  decimal.NullDecimal `json:"exit_cost"`  // $ to close: close fees, the books and the allowance
 	TotalCost decimal.NullDecimal `json:"total_cost"` // entry + exit
 
 	// Of those, what walking the books adds (issue #176), and the allowance the
 	// request's slippage_pct adds on each way.
-	EntryDepthCost decimal.NullDecimal `json:"entry_depth_cost"` // beyond the best prices, which open_spread_pct already counts
-	ExitDepthCost  decimal.NullDecimal `json:"exit_depth_cost"`  // the whole impact from the middle of each book
+	EntryDepthCost decimal.NullDecimal `json:"entry_depth_cost"` // the whole impact from the middle of each book, going in
+	ExitDepthCost  decimal.NullDecimal `json:"exit_depth_cost"`  // and coming out
 	AllowanceCost  decimal.Decimal     `json:"allowance_cost"`   // $ on the way in, and again on the way out
 
 	// Depth is what the two books say, null when they could not be used.

@@ -184,14 +184,14 @@ func (b *Books) Walk(qty decimal.Decimal) (*domain.PairDepth, error) {
 	}
 	return &domain.PairDepth{
 		Quantity:       qty,
-		Long:           b.long.depth(w.LongIn, w.LongOut),
-		Short:          b.short.depth(w.ShortIn, w.ShortOut),
+		Long:           b.long.depth(w.LongMid, w.LongIn, w.LongOut),
+		Short:          b.short.depth(w.ShortMid, w.ShortIn, w.ShortOut),
 		EntrySpreadPct: w.EntrySpreadPct,
 		ExitSpreadPct:  w.ExitSpreadPct,
 	}, nil
 }
 
-func (l leg) depth(in, out depth.Result) domain.LegDepth {
+func (l leg) depth(mid decimal.Decimal, in, out depth.Result) domain.LegDepth {
 	fill := func(r depth.Result) domain.DepthFill {
 		return domain.DepthFill{
 			AvgPrice:      r.AvgPrice,
@@ -204,6 +204,7 @@ func (l leg) depth(in, out depth.Result) domain.LegDepth {
 	}
 	return domain.LegDepth{
 		ExchangeID: l.exchangeID,
+		Mid:        mid,
 		In:         fill(in),
 		Out:        fill(out),
 		BookTime:   l.book.SourceTime,

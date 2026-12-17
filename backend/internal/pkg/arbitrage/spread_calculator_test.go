@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store"
+	"github.com/zeroclap/gembo/internal/store/storetest"
 )
 
 // spreadMockStore extends mockStore with working spread arbitrage methods.
@@ -41,14 +43,14 @@ func (m *spreadMockStore) GetArbitrage(_ context.Context, _ domain.ArbitrageType
 	return &a, nil
 }
 
-func (m *spreadMockStore) ListArbitrage(_ context.Context) ([]domain.Arbitrage, error) {
+func (m *spreadMockStore) ListArbitrage(_ context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]domain.Arbitrage, 0, len(m.spreads))
 	for _, a := range m.spreads {
 		out = append(out, a)
 	}
-	return out, nil
+	return storetest.SelectArbitrage(out, q), nil
 }
 
 func (m *spreadMockStore) RemoveArbitrage(_ context.Context, _ domain.ArbitrageType, symbol, exchangeA, exchangeB string) error {

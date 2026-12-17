@@ -445,7 +445,7 @@ func TestLogoutThatCannotRecordTheEntryIsRefusedAndTheTokenStaysValid(t *testing
 	}
 }
 
-// Latency (ROADMAP constraint 6): the check is one read of the list per
+// Latency (operating constraint 6 in AGENTS.md): the check is one read of the list per
 // authenticated request, and logging in and the public routes make none.
 func TestTheDenylistIsReadOncePerAuthenticatedRequest(t *testing.T) {
 	f := newAuthFixture(t)
@@ -551,7 +551,7 @@ func TestWhenTheUserCannotBeLookedUpNoTokenIsAccepted(t *testing.T) {
 	}
 }
 
-// Latency (ROADMAP constraint 6): one lookup of the user per authenticated
+// Latency (operating constraint 6 in AGENTS.md): one lookup of the user per authenticated
 // request, none for a public route, and none for a token the denylist already
 // refuses, since that is answered without the database.
 func TestTheUserIsLookedUpOncePerAuthenticatedRequest(t *testing.T) {

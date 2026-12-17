@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,8 +60,8 @@ const topDescription = `  top $          the most that both legs can trade at th
 
 const fundingDescription = `List the funding-rate opportunities Gembo has computed: go long on the exchange
 where the funding rate is lower and short where it is higher, and be paid the
-difference at each settlement. They come as the API ranks them, highest APR
-first; the filters and -sort below are applied here.
+difference at each settlement. They are ranked as the API ranks its list,
+highest APR first; the filters and -sort below are applied here.
 
 Each row shows both legs' bid, ask, mark price, funding rate, interval, next
 funding time and taker fee, and how old each quote and funding rate is, as of
@@ -96,8 +95,8 @@ symbol and the two legs, the same for as long as the row is listed.
 
 const spreadDescription = `List the price-spread opportunities Gembo has computed: buy (go long) on the
 exchange where the ask is lower and sell (go short) where the bid is higher.
-They come as the API ranks them, highest net spread first, and the filters below
-are applied here.
+They are ranked as the API ranks its list, highest net spread first, and the
+filters below are applied here.
 
 Each row shows the two prices and how old each quote is, as of the API's clock.
 Compare them with the venues' own screens before opening. Every row ends with
@@ -117,7 +116,9 @@ REF names a row for positions open, which also needs -target-spread or
 `
 
 // opportunityFilter is what the operator asked to see. The API takes no query
-// for any of it, so every row is filtered here.
+// for any of it (what it takes is the exact symbol of a lookup, see readRows,
+// and the page of a read of every row, see eachOpportunity), so every row is
+// filtered here.
 type opportunityFilter struct {
 	exchange, symbol string
 	maxAge           time.Duration
@@ -342,30 +343,50 @@ type opportunityView struct {
 	paidFirst bool // -sort paid7d; else the order of the API
 }
 
+// rankOf is what a list of opportunities is ranked by, highest first: a funding
+// opportunity's APR, a spread's net spread. It is the API's own order for the
+// list that it does not serve in pages (the backend's
+// TestGemboCLIRanksAsTheAPIDoes holds the two together).
+func rankOf(r opportunityRow) decimal.Decimal {
+	if r.arb.Funding != nil {
+		return r.arb.Funding.APR
+	}
+	if r.arb.Spread != nil {
+		return r.arb.Spread.NetSpreadPct
+	}
+	return decimal.Zero
+}
+
+// rankRows puts rows in the order of the API's list: the best first. A tie keeps
+// the order the rows came in, which is that of the pairs, as the API's does.
+func rankRows(rows []opportunityRow) {
+	slices.SortStableFunc(rows, func(x, y opportunityRow) int { return rankOf(y).Cmp(rankOf(x)) })
+}
+
 func (a *app) readOpportunities(ctx context.Context, kind string, f opportunityFilter, view opportunityView) (reading, error) {
-	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/arbitrage/"+kind, nil, nil)
-	if err != nil {
-		return reading{}, err
-	}
-	var rawRows []json.RawMessage
-	if err := json.Unmarshal(raw, &rawRows); err != nil {
-		return reading{}, fmt.Errorf("read %s opportunities: %w", kind, err)
-	}
+	// The list is read a page at a time: it holds a row for every pair of venues
+	// of every symbol, and it is ranked here, since a page is not (issue #231).
 	var all, matching []opportunityRow
 	malformed := 0
-	for _, rr := range rawRows {
-		var arb Arbitrage
-		if err := json.Unmarshal(rr, &arb); err != nil {
-			return reading{}, fmt.Errorf("read %s opportunities: %w", kind, err)
+	now, err := a.eachOpportunity(ctx, kind, func(raw json.RawMessage) error {
+		row, ok, err := parseOpportunityRow(kind, raw)
+		if err != nil {
+			return err
 		}
 		// A row without the body of its kind has nothing to show, and is not
 		// shown as zeros.
-		if (kind == kindFunding && arb.Funding == nil) || (kind == kindSpread && arb.Spread == nil) {
+		if !ok {
 			malformed++
-			continue
+			return nil
 		}
-		row := opportunityRow{raw: rr, arb: arb}
 		all = append(all, row)
+		return nil
+	})
+	if err != nil {
+		return reading{}, err
+	}
+	rankRows(all)
+	for _, row := range all {
 		if f.keep(row, now) {
 			matching = append(matching, row)
 		}

@@ -11,30 +11,24 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
 )
 
-// handleListSpreadArbitrage returns all pre-computed spread arbitrage
-// opportunities, sorted by net spread percentage descending.
+// handleListSpreadArbitrage returns the pre-computed spread arbitrage
+// opportunities, sorted by net spread percentage descending: all of them, those
+// of the symbol the request names, or a page of them (see listOpportunities).
 func (h *Handler) handleListSpreadArbitrage(w http.ResponseWriter, r *http.Request) {
-	all, err := h.store.ListArbitrage(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+	read, ok := h.listOpportunities(w, r, domain.ArbitrageTypeSpread)
+	if !ok {
 		return
 	}
 
-	arbs := make([]domain.Arbitrage, 0, len(all))
-	for _, a := range all {
-		if a.Type == domain.ArbitrageTypeSpread {
-			arbs = append(arbs, a)
-		}
+	// A page is not ranked, and a tie keeps the order of the pairs.
+	if !read.paged {
+		sort.SliceStable(read.rows, func(i, j int) bool {
+			a, b := read.rows[i].Spread, read.rows[j].Spread
+			return a != nil && b != nil && a.NetSpreadPct.GreaterThan(b.NetSpreadPct)
+		})
 	}
 
-	sort.Slice(arbs, func(i, j int) bool {
-		if arbs[i].Spread == nil || arbs[j].Spread == nil {
-			return false
-		}
-		return arbs[i].Spread.NetSpreadPct.GreaterThan(arbs[j].Spread.NetSpreadPct)
-	})
-
-	writeOK(w, arbs)
+	read.write(w)
 }
 
 // spreadSimulateRequest is the JSON body for POST /v1/arbitrage/spread/simulate.

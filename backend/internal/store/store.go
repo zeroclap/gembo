@@ -33,7 +33,10 @@ type Store interface {
 	// round they are named. A caller that means a direction checks
 	// domain.Arbitrage.Direction.
 	GetArbitrage(ctx context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) (*domain.Arbitrage, error)
-	ListArbitrage(ctx context.Context) ([]domain.Arbitrage, error)
+	// ListArbitrage reads the opportunities of one strategy, those of one symbol,
+	// or one page of them (ArbitrageQuery). A read of a symbol touches only that
+	// symbol's rows, whatever the store holds (issue #232).
+	ListArbitrage(ctx context.Context, q ArbitrageQuery) (ArbitragePage, error)
 	RemoveArbitrage(ctx context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) error
 
 	// Admin

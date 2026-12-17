@@ -434,12 +434,19 @@ func (a *app) call(ctx context.Context, method, path string, query url.Values, i
 
 // callAt is call with the API's time of its reply.
 func (a *app) callAt(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
+	r, err := a.callReply(ctx, method, path, query, in)
+	return r.data, r.at, err
+}
+
+// callReply is callAt with the cursor of the next page too, for a route that is
+// read by pages.
+func (a *app) callReply(ctx context.Context, method, path string, query url.Values, in any) (apiReply, error) {
 	c, err := a.api()
 	if err != nil {
-		return nil, time.Time{}, err
+		return apiReply{}, err
 	}
-	raw, at, err := c.callAt(ctx, method, path, query, in)
-	return raw, at, a.withSignInHint(err)
+	r, err := c.callReply(ctx, method, path, query, in)
+	return r, a.withSignInHint(err)
 }
 
 // emit prints data as JSON, for -json.
