@@ -195,6 +195,7 @@ func (c *Collector) subscribeToTickers(ctx context.Context, ex base.Exchange, sy
 			if !ok {
 				return nil
 			}
+			c.recordBacklog(ex.ID(), len(ch))
 			start := time.Now()
 			if err := c.store.SetTicker(ctx, t); err != nil {
 				c.logger.Error("store ticker error",

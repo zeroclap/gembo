@@ -26,7 +26,11 @@ type Timings struct {
 	load, write time.Duration // spent in the store since the last phase
 	lastStart   time.Time
 	seen        map[reflected]time.Time // newest quote each opportunity side has carried
+	read        map[contract]time.Time  // newest quote of each contract a recompute has read
 }
+
+// contract is one venue's market for one symbol.
+type contract struct{ exchange, symbol string }
 
 // reflected is one side of one opportunity.
 type reflected struct {
@@ -38,7 +42,11 @@ type reflected struct {
 // NewTimings wraps st, logging every interval. A zero interval passes calls
 // through and measures nothing.
 func NewTimings(st store.Store, every time.Duration) *Timings {
-	t := &Timings{Store: st, every: every, seen: make(map[reflected]time.Time)}
+	t := &Timings{
+		Store: st, every: every,
+		seen: make(map[reflected]time.Time),
+		read: make(map[contract]time.Time),
+	}
 	if every > 0 {
 		t.set = latency.NewSet()
 	}
@@ -53,10 +61,40 @@ func (t *Timings) ListMarkets(ctx context.Context, exchangeID string) ([]domain.
 	return t.Store.ListMarkets(ctx, exchangeID)
 }
 
-// ListTickers times the read as load.
+// ListTickers times the read as load, and measures how old the quotes it brings
+// are.
 func (t *Timings) ListTickers(ctx context.Context, exchangeID string) ([]domain.Ticker, error) {
-	defer t.addLoad(time.Now())
-	return t.Store.ListTickers(ctx, exchangeID)
+	start := time.Now()
+	tickers, err := t.Store.ListTickers(ctx, exchangeID)
+	end := time.Now()
+	t.load += end.Sub(start)
+	if err == nil && t.enabled() {
+		t.observeQuotes(exchangeID, tickers, end)
+	}
+	return tickers, err
+}
+
+// observeQuotes records, for each quote a recompute reads at now that is newer
+// than the one it read of the same contract before, how old its exchange time
+// is: the age at which the recompute acts on it (issue #254). A quote is counted
+// once, by the first recompute that reads it, so that a contract that has not
+// moved does not fill the distribution with its age, and the first quote of a
+// contract is only remembered, as in observe.
+func (t *Timings) observeQuotes(exchangeID string, tickers []domain.Ticker, now time.Time) {
+	for _, tk := range tickers {
+		if tk.SourceTime.IsZero() {
+			continue
+		}
+		k := contract{exchangeID, tk.Symbol}
+		prev, ok := t.read[k]
+		if ok && !tk.SourceTime.After(prev) {
+			continue
+		}
+		t.read[k] = tk.SourceTime
+		if ok {
+			t.set.Add("quote_age_at_compute", exchangeID, now.Sub(tk.SourceTime))
+		}
+	}
 }
 
 // ListFundingRates times the read as load.
@@ -65,7 +103,10 @@ func (t *Timings) ListFundingRates(ctx context.Context, exchangeID string) ([]do
 	return t.Store.ListFundingRates(ctx, exchangeID)
 }
 
-// SetArbitrage times the write and measures the quotes the opportunity carries.
+// SetArbitrage times the write, measures the quotes the opportunity carries and
+// counts the write and the publish it is. The store does both in one call, so
+// the two counts are equal until the worker writes and publishes apart
+// (issue #250).
 func (t *Timings) SetArbitrage(ctx context.Context, a domain.Arbitrage) error {
 	start := time.Now()
 	err := t.Store.SetArbitrage(ctx, a)
@@ -73,6 +114,8 @@ func (t *Timings) SetArbitrage(ctx context.Context, a domain.Arbitrage) error {
 	t.write += end.Sub(start)
 	if err == nil && t.enabled() {
 		t.observe(a, end)
+		t.set.Count("opportunity_writes", cycleScope, 1, end)
+		t.set.Count("opportunity_publishes", cycleScope, 1, end)
 	}
 	return err
 }
@@ -149,6 +192,11 @@ func (t *Timings) cycleDone(start time.Time) {
 
 func (t *Timings) log(logger *slog.Logger) {
 	if t.enabled() {
+		// An interval in which nothing was written says so, instead of leaving
+		// the line out.
+		now := time.Now()
+		t.set.Count("opportunity_writes", cycleScope, 0, now)
+		t.set.Count("opportunity_publishes", cycleScope, 0, now)
 		t.set.Log(logger)
 	}
 }
