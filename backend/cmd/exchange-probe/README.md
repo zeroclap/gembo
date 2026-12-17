@@ -37,12 +37,14 @@ ticker, so that connecting is not part of it. A venue that sends nothing within
 **Which symbols.** With `-symbols`, those, in that order; a symbol a venue does not
 list fails that venue. Without it, every market that passes the config's
 `market_filter` (USDT perpetuals) is subscribed, as the collector subscribes
-them, and the `-cadence-top` (default 5) with the most 24 h turnover are printed.
-Reading everything is deliberate: a venue's cadence under the load Gembo really
-puts on it is the one that matters, and the venue's total is a number worth
-having. The turnover is the venue's 24 h volume at the last price. A venue states
-volume in coins or in contracts, so it ranks the symbols of one venue and is not
-a number to compare between venues: name the symbols to do that.
+them, and BTC, ETH, SOL, XRP and DOGE (`liquidSymbols`, those the venue lists)
+are printed, the same on every venue so that venues can be compared. Reading
+everything is deliberate: a venue's cadence under the load Gembo really puts on
+it is the one that matters, and the venue's total is a number worth having. The
+five are named and not ranked by 24 h volume because a venue states volume in
+coins or in contracts and nothing checks which (OKX's is in contracts, so its BTC
+volume reads a hundred times too large); ranking by how often a quote moves picks
+the flickering contracts instead of the liquid ones.
 
 **How to read the output.** One table per venue, then:
 

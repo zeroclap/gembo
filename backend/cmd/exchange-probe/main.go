@@ -72,9 +72,8 @@ func main() {
 	flag.StringVar(&depthOpts.email, "email", "", "with -depth-top: who signs in to the API")
 	flag.IntVar(&depthOpts.levels, "depth-levels", 50, "with -depth: levels asked for on each side")
 	flag.IntVar(&depthOpts.reads, "depth-reads", 5, "with -depth: timed reads of each book")
-	flag.BoolVar(&withCadence, "cadence", false, "instead of the checks: listen to each venue's tickers through its adapter and print messages per second, the gap between bid/ask changes and exchange time to receipt (public, no keys); -symbols names the symbols, otherwise every USDT perpetual is read and the busiest are printed")
+	flag.BoolVar(&withCadence, "cadence", false, "instead of the checks: listen to each venue's tickers through its adapter and print messages per second, the gap between bid/ask changes and exchange time to receipt (public, no keys); -symbols names the symbols, otherwise every USDT perpetual is read and BTC, ETH, SOL, XRP and DOGE are printed")
 	flag.DurationVar(&cadenceOpts.duration, "duration", time.Minute, "with -cadence: how long to listen, from each venue's first ticker")
-	flag.IntVar(&cadenceOpts.top, "cadence-top", 5, "with -cadence and no -symbols: how many symbols to print for each venue")
 	flag.Parse()
 	withDepth = withDepth || depthOpts.top > 0
 	if withDepth && (withWS || withPrivate) {

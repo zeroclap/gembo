@@ -37,8 +37,7 @@ type quoteSource interface {
 // cadenceOptions is what the cadence mode was asked for.
 type cadenceOptions struct {
 	venues   []string
-	symbols  []string // none: every market the filter lets through is read, and the busiest are reported
-	top      int      // how many of those to report
+	symbols  []string // none: every market the filter lets through is read, and liquidSymbols are reported
 	duration time.Duration
 	timeout  time.Duration // for markets, and for a venue's first ticker
 	filter   domain.MarketFilter
@@ -55,7 +54,6 @@ type quoteTrack struct {
 	gaps       []time.Duration // between one change and the next
 	ages       []time.Duration // exchange time to receipt, of messages that brought a quote
 
-	price, volume decimal.Decimal // the last the venue stated, to rank symbols by
 }
 
 // cadence accumulates the messages of one venue. It is not safe for concurrent
@@ -84,9 +82,6 @@ func (c *cadence) observe(t domain.Ticker) {
 		c.tracks[t.Symbol] = tr
 	}
 	tr.messages++
-	if t.Price.IsPositive() && t.Volume24h.IsPositive() {
-		tr.price, tr.volume = t.Price, t.Volume24h
-	}
 	// A message with no bid or no ask, such as a price update before the book
 	// has arrived, is not a quote.
 	if !t.Bid.IsPositive() || !t.Ask.IsPositive() {
@@ -129,8 +124,6 @@ type symbolCadence struct {
 	gap50, gap95 time.Duration
 	ages         int
 	age50, age95 time.Duration
-
-	turnover decimal.Decimal // the last 24 h volume at the last price: only a ranking
 }
 
 // rows summarises every symbol seen over a window, in order of symbol.
@@ -143,7 +136,6 @@ func (c *cadence) rows(window time.Duration) []symbolCadence {
 			changes:  tr.changes,
 			gaps:     len(tr.gaps),
 			ages:     len(tr.ages),
-			turnover: tr.price.Mul(tr.volume),
 		}
 		if window > 0 {
 			r.perSecond = float64(tr.messages) / window.Seconds()
@@ -160,19 +152,34 @@ func (c *cadence) rows(window time.Duration) []symbolCadence {
 	return out
 }
 
-// busiest is the n symbols with the most turnover, the most changes among those
-// that tie, and then by symbol. It is how a run that names no symbols chooses
-// the ones it reports: the contracts that matter most are the liquid ones.
-func busiest(rows []symbolCadence, n int) []symbolCadence {
-	out := slices.Clone(rows)
-	slices.SortStableFunc(out, func(a, b symbolCadence) int {
-		return cmp.Or(
-			b.turnover.Cmp(a.turnover),
-			cmp.Compare(b.changes, a.changes),
-		)
-	})
-	if n > 0 && len(out) > n {
-		out = out[:n]
+// liquidSymbols are the contracts that a run with no -symbols reports: the
+// perpetuals with the deepest books on every venue, the same on each so that the
+// venues can be compared. They are named, not ranked by volume: a venue states
+// volume in contracts or in coins and nothing here checks which (OKX's BTC volume
+// is in contracts of 0.01, so it reads a hundred times too large), and ranking by
+// how often a quote moves picks the flickering contracts rather than the liquid
+// ones. A venue that lists none of them is reported with no row; name -symbols.
+var liquidSymbols = []string{
+	"BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT", "XRP/USDT:USDT", "DOGE/USDT:USDT",
+}
+
+// pick is the rows of the named symbols that the venue lists, in that order. One
+// that sent nothing has a row with no messages.
+func pick(rows []symbolCadence, symbols []string, listed map[string]struct{}) []symbolCadence {
+	bySymbol := make(map[string]symbolCadence, len(rows))
+	for _, r := range rows {
+		bySymbol[r.symbol] = r
+	}
+	var out []symbolCadence
+	for _, s := range symbols {
+		if _, ok := listed[s]; !ok {
+			continue
+		}
+		r, ok := bySymbol[s]
+		if !ok {
+			r = symbolCadence{symbol: s}
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -289,7 +296,12 @@ func measureCadence(ctx context.Context, ex quoteSource, o cadenceOptions) caden
 		rep.err = fmt.Errorf("read markets: %w", err)
 		return rep
 	}
-	symbols, missing := cadenceSymbols(domain.FilterMarkets(markets, o.filter), o.symbols)
+	filtered := domain.FilterMarkets(markets, o.filter)
+	symbols, missing := cadenceSymbols(filtered, o.symbols)
+	listed := make(map[string]struct{}, len(filtered))
+	for _, m := range filtered {
+		listed[m.Symbol] = struct{}{}
+	}
 	rep.missing = missing
 	rep.subscribed = len(symbols)
 	if len(missing) > 0 {
@@ -362,10 +374,11 @@ listen:
 
 	rep.window = time.Since(first)
 	rep.all = acc.rows(rep.window)
-	rep.shown = rep.all
-	if len(o.symbols) == 0 {
-		rep.shown = busiest(rep.all, o.top)
+	named := o.symbols
+	if len(named) == 0 {
+		named = liquidSymbols
 	}
+	rep.shown = pick(rep.all, named, listed)
 	return rep
 }
 
@@ -410,39 +423,29 @@ func writeCadenceReport(w io.Writer, o cadenceOptions, reports []cadenceReport) 
 		if len(r.shown) == 0 {
 			continue
 		}
-		p("| symbol | msg/s | changes | gap p50 | gap p95 | exchange→received p50 | exchange→received p95 | 24 h turnover |\n")
-		p("|---|---:|---:|---:|---:|---:|---:|---:|\n")
+		p("| symbol | msg/s | changes | gap p50 | gap p95 | exchange→received p50 | exchange→received p95 |\n")
+		p("|---|---:|---:|---:|---:|---:|---:|\n")
 		for _, s := range r.shown {
-			p("| %s | %.1f | %d | %s | %s | %s | %s | %s |\n",
+			p("| %s | %.1f | %d | %s | %s | %s | %s |\n",
 				s.symbol, s.perSecond, s.changes,
 				fmtDuration(s.gap50, s.gaps), fmtDuration(s.gap95, s.gaps),
-				fmtDuration(s.age50, s.ages), fmtDuration(s.age95, s.ages),
-				fmtTurnover(s.turnover))
+				fmtDuration(s.age50, s.ages), fmtDuration(s.age95, s.ages))
 		}
 		p("\n")
 	}
 	if len(o.symbols) == 0 {
-		p("Without -symbols every venue's USDT perpetuals are read, and each list is the %d symbols with the most 24 h turnover. A venue states volume in contracts or in coins, so the turnover only ranks the symbols of one venue: name the symbols with -symbols to compare venues.\n\n", o.top)
+		p("Without -symbols every venue's USDT perpetuals are read, as the collector reads them, and the table is %s: the contracts with the deepest books everywhere. Name others with -symbols.\n\n", strings.Join(shortNames(liquidSymbols), ", "))
 	}
-	p("A gap is the time between one change of a symbol's bid or ask and the next, so `-` means it changed fewer than twice. exchange→received compares the venue's clock with this host's. Turnover is the venue's 24 h volume at the last price, in USDT as far as the venue's unit is known.\n")
+	p("A gap is the time between one change of a symbol's bid or ask and the next, so `-` means it changed fewer than twice. exchange→received compares the venue's clock with this host's.\n")
 }
 
-// fmtTurnover prints a 24 h turnover to the precision a ranking needs, or "-"
-// when the venue stated no volume.
-func fmtTurnover(d decimal.Decimal) string {
-	f, _ := d.Float64()
-	switch {
-	case f <= 0:
-		return "-"
-	case f >= 1e9:
-		return fmt.Sprintf("%.1fB", f/1e9)
-	case f >= 1e6:
-		return fmt.Sprintf("%.1fM", f/1e6)
-	case f >= 1e3:
-		return fmt.Sprintf("%.1fk", f/1e3)
-	default:
-		return fmt.Sprintf("%.0f", f)
+// shortNames are the base assets of symbols such as BTC/USDT:USDT.
+func shortNames(symbols []string) []string {
+	out := make([]string, len(symbols))
+	for i, s := range symbols {
+		out[i], _, _ = strings.Cut(s, "/")
 	}
+	return out
 }
 
 // fmtRate prints a rate with the digits that mean something: a venue's total is

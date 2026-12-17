@@ -166,25 +166,26 @@ func TestAMessageWithNoReceiptTimeIsStampedWhenItIsRead(t *testing.T) {
 	}
 }
 
-func TestBusiestIsRankedByTurnoverThenChanges(t *testing.T) {
-	rows := []symbolCadence{
-		{symbol: "AAA", turnover: dec("5"), changes: 100},
-		{symbol: "BBB", turnover: dec("9"), changes: 1},
-		{symbol: "CCC", turnover: dec("5"), changes: 300},
-		{symbol: "DDD", turnover: dec("0"), changes: 900}, // a venue that states no volume
+func TestPickGivesTheNamedSymbolsInOrderAndOnlyTheListedOnes(t *testing.T) {
+	rows := []symbolCadence{{symbol: "ETH/USDT:USDT", messages: 4}, {symbol: "SOL/USDT:USDT", messages: 9}}
+	listed := map[string]struct{}{btc: {}, "ETH/USDT:USDT": {}, "SOL/USDT:USDT": {}}
+
+	got := pick(rows, []string{btc, "ETH/USDT:USDT", "XRP/USDT:USDT"}, listed)
+
+	// BTC is listed and silent: a row with no messages. XRP is not listed: none.
+	if len(got) != 2 || got[0].symbol != btc || got[0].messages != 0 || got[1].symbol != "ETH/USDT:USDT" || got[1].messages != 4 {
+		t.Fatalf("pick = %+v, want BTC with no messages, then ETH with 4", got)
 	}
-	got := busiest(rows, 3)
-	want := []string{"BBB", "CCC", "AAA"}
-	for i, s := range want {
-		if len(got) != 3 || got[i].symbol != s {
-			t.Fatalf("busiest = %+v, want %v", got, want)
+}
+
+func TestTheLiquidContractsAreUSDTPerpetuals(t *testing.T) {
+	for _, s := range liquidSymbols {
+		if !strings.HasSuffix(s, "/USDT:USDT") {
+			t.Errorf("%s is not a USDT perpetual: the default run reads those", s)
 		}
 	}
-	if all := busiest(rows, 0); len(all) != 4 {
-		t.Fatalf("n = 0 gave %d rows, want all 4", len(all))
-	}
-	if rows[0].symbol != "AAA" {
-		t.Fatal("busiest reordered its input")
+	if got := strings.Join(shortNames(liquidSymbols), ","); got != "BTC,ETH,SOL,XRP,DOGE" {
+		t.Errorf("short names = %s", got)
 	}
 }
 
@@ -247,37 +248,43 @@ func newScripted() *scriptedVenue {
 	}
 }
 
-func volumeMsg(symbol string, ask string, at time.Duration, price, volume string) domain.Ticker {
-	m := quoteMsg(symbol, "99", ask, at, 20*time.Millisecond)
-	m.Price, m.Volume24h = dec(price), dec(volume)
-	return m
-}
-
-func TestMeasureCadenceReadsEveryMarketTheFilterLetsThroughAndReportsTheBusiest(t *testing.T) {
+func TestMeasureCadenceReadsEveryMarketTheFilterLetsThroughAndReportsTheLiquidOnes(t *testing.T) {
 	v := newScripted()
+	v.markets = append(v.markets, perp("ZZZ/USDT:USDT"))
 	v.script = []domain.Ticker{
-		volumeMsg(btc, "100", 0, "100000", "1000"), // 100,000,000 of turnover
-		volumeMsg(btc, "101", 100*time.Millisecond, "100000", "1000"),
-		volumeMsg(btc, "102", 400*time.Millisecond, "100000", "1000"),
-		volumeMsg("ETH/USDT:USDT", "100", 0, "3000", "2000"), // 6,000,000
-		volumeMsg("ETH/USDT:USDT", "101", 50*time.Millisecond, "3000", "2000"),
-		volumeMsg("DOGE/USDT:USDT", "100", 0, "0.1", "1000"), // 100
+		quoteMsg("ZZZ/USDT:USDT", "99", "100", 0, 20*time.Millisecond), // flickers, and is not a liquid contract
+		quoteMsg("ZZZ/USDT:USDT", "99", "101", 10*time.Millisecond, 20*time.Millisecond),
+		quoteMsg("ZZZ/USDT:USDT", "99", "102", 20*time.Millisecond, 20*time.Millisecond),
+		quoteMsg("ETH/USDT:USDT", "99", "100", 0, 20*time.Millisecond),
+		quoteMsg("ETH/USDT:USDT", "99", "101", 50*time.Millisecond, 20*time.Millisecond),
+		quoteMsg(btc, "99", "100", 0, 20*time.Millisecond),
+		quoteMsg(btc, "99", "101", 100*time.Millisecond, 20*time.Millisecond),
+		quoteMsg(btc, "99", "102", 400*time.Millisecond, 20*time.Millisecond),
 	}
-	o := cadenceOptions{venues: []string{"okx"}, top: 2, duration: 100 * time.Millisecond, timeout: time.Second, filter: usdtPerps}
+	o := cadenceOptions{venues: []string{"okx"}, duration: 100 * time.Millisecond, timeout: time.Second, filter: usdtPerps}
 
 	rep := measureCadence(context.Background(), v, o)
 
 	if rep.err != nil {
 		t.Fatal(rep.err)
 	}
-	if want := []string{"BTC/USDT:USDT", "DOGE/USDT:USDT", "ETH/USDT:USDT"}; strings.Join(v.gotSymbols, ",") != strings.Join(want, ",") {
-		t.Fatalf("subscribed to %v, want %v: the spot market is not read", v.gotSymbols, want)
+	if want := []string{"BTC/USDT:USDT", "DOGE/USDT:USDT", "ETH/USDT:USDT", "ZZZ/USDT:USDT"}; strings.Join(v.gotSymbols, ",") != strings.Join(want, ",") {
+		t.Fatalf("subscribed to %v, want %v: every perpetual, and not the spot market", v.gotSymbols, want)
 	}
-	if rep.subscribed != 3 || len(rep.all) != 3 || rep.total() != 6 {
-		t.Fatalf("subscribed %d, saw %d symbols and %d messages, want 3, 3 and 6", rep.subscribed, len(rep.all), rep.total())
+	if rep.subscribed != 4 || len(rep.all) != 3 || rep.total() != 8 {
+		t.Fatalf("subscribed %d, saw %d symbols and %d messages, want 4, 3 and 8", rep.subscribed, len(rep.all), rep.total())
 	}
-	if len(rep.shown) != 2 || rep.shown[0].symbol != btc || rep.shown[1].symbol != "ETH/USDT:USDT" {
-		t.Fatalf("shown = %+v, want BTC then ETH by turnover", rep.shown)
+	// The liquid contracts the venue lists, in the order of liquidSymbols: BTC,
+	// ETH and DOGE, which is listed and said nothing. SOL and XRP are not listed.
+	var got []string
+	for _, r := range rep.shown {
+		got = append(got, r.symbol)
+	}
+	if want := "BTC/USDT:USDT,ETH/USDT:USDT,DOGE/USDT:USDT"; strings.Join(got, ",") != want {
+		t.Fatalf("shown = %v, want %s", got, want)
+	}
+	if rep.shown[0].changes != 2 || rep.shown[2].messages != 0 {
+		t.Fatalf("shown = %+v, want BTC with 2 changes and DOGE with no messages", rep.shown)
 	}
 	if rep.window < o.duration || rep.window > 5*time.Second {
 		t.Fatalf("window = %s, want about the duration %s", rep.window, o.duration)
@@ -293,7 +300,7 @@ func TestMeasureCadenceWithSymbolsReadsThoseAndReportsAllOfThemInOrder(t *testin
 	v := newScripted()
 	v.script = []domain.Ticker{quoteMsg("ETH/USDT:USDT", "99", "100", 0, 0), quoteMsg(btc, "99", "100", 0, 0)}
 	o := cadenceOptions{
-		venues: []string{"okx"}, symbols: []string{"ETH/USDT:USDT", btc}, top: 1,
+		venues: []string{"okx"}, symbols: []string{"ETH/USDT:USDT", btc},
 		duration: 50 * time.Millisecond, timeout: time.Second, filter: usdtPerps,
 	}
 
@@ -306,7 +313,7 @@ func TestMeasureCadenceWithSymbolsReadsThoseAndReportsAllOfThemInOrder(t *testin
 		t.Fatalf("subscribed to %v, want the two asked for", v.gotSymbols)
 	}
 	if len(rep.shown) != 2 {
-		t.Fatalf("shown = %+v, want both symbols asked for, whatever -cadence-top says", rep.shown)
+		t.Fatalf("shown = %+v, want both symbols asked for", rep.shown)
 	}
 }
 
@@ -354,7 +361,7 @@ func TestMeasureCadenceSaysWhyAVenueHasNothing(t *testing.T) {
 func TestMeasureCadenceEndsWithTheContextAndKeepsWhatItRead(t *testing.T) {
 	v := newScripted()
 	v.script = []domain.Ticker{quoteMsg(btc, "99", "100", 0, 0), quoteMsg(btc, "99", "101", time.Second, 0)}
-	o := cadenceOptions{venues: []string{"okx"}, top: 5, duration: time.Hour, timeout: time.Second, filter: usdtPerps}
+	o := cadenceOptions{venues: []string{"okx"}, duration: time.Hour, timeout: time.Second, filter: usdtPerps}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(60 * time.Millisecond); cancel() }()
 
@@ -368,7 +375,7 @@ func TestMeasureCadenceEndsWithTheContextAndKeepsWhatItRead(t *testing.T) {
 func TestMeasureVenuesMeasuresTheOthersWhenOneIsNotRegistered(t *testing.T) {
 	okx := newScripted()
 	okx.script = []domain.Ticker{quoteMsg(btc, "99", "100", 0, 0)}
-	o := cadenceOptions{venues: []string{"ghost", "okx"}, duration: 50 * time.Millisecond, timeout: time.Second, top: 5, filter: usdtPerps}
+	o := cadenceOptions{venues: []string{"ghost", "okx"}, duration: 50 * time.Millisecond, timeout: time.Second, filter: usdtPerps}
 
 	reports := measureVenues(context.Background(), o, func(venue string) (quoteSource, error) {
 		if venue == "okx" {
@@ -438,27 +445,21 @@ func TestTheReportIsMarkdownWithADashForWhatWasNotMeasured(t *testing.T) {
 	never.SourceTime = time.Time{}
 	c.observe(never)
 	rows := c.rows(10 * time.Second)
-	for i := range rows {
-		if rows[i].symbol == btc {
-			rows[i].turnover = dec("250000000")
-		}
-	}
 	reports := []cadenceReport{
 		{venue: "okx", window: 10 * time.Second, subscribed: 3, all: rows, shown: rows},
 		{venue: "ghost", err: errors.New("exchange \"ghost\" not found")},
 	}
 	var out bytes.Buffer
 
-	writeCadenceReport(&out, cadenceOptions{duration: 10 * time.Second, top: 5}, reports)
+	writeCadenceReport(&out, cadenceOptions{duration: 10 * time.Second}, reports)
 
 	for _, want := range []string{
 		"### okx",
 		"5 messages in 10.0 s from 2 of 3 symbols: **0.5 msg/s**; 1 of them never moved their quote.",
-		"| BTC/USDT:USDT | 0.4 | 3 | 1.50 s | 2.00 s | 30 ms | 30 ms | 250.0M |",
-		"| ETH/USDT:USDT | 0.1 | 0 | - | - | - | - | - |",
+		"| BTC/USDT:USDT | 0.4 | 3 | 1.50 s | 2.00 s | 30 ms | 30 ms |",
+		"| ETH/USDT:USDT | 0.1 | 0 | - | - | - | - |",
 		"### ghost\n\nNot measured: exchange \"ghost\" not found.",
-		"the 5 symbols with the most 24 h turnover",
-		"name the symbols with -symbols to compare venues",
+		"the table is BTC, ETH, SOL, XRP, DOGE: the contracts with the deepest books everywhere",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, out.String())
@@ -478,16 +479,6 @@ func TestDurationsPrintInTheUnitThatReadsBest(t *testing.T) {
 	} {
 		if got := fmtDuration(d, 1); got != want {
 			t.Errorf("fmtDuration(%s) = %q, want %q", d, got, want)
-		}
-	}
-}
-
-func TestTurnoverPrintsToTheSizeOfIt(t *testing.T) {
-	for in, want := range map[string]string{
-		"0": "-", "-5": "-", "12": "12", "1500": "1.5k", "2500000": "2.5M", "3200000000": "3.2B",
-	} {
-		if got := fmtTurnover(dec(in)); got != want {
-			t.Errorf("fmtTurnover(%s) = %q, want %q", in, got, want)
 		}
 	}
 }
