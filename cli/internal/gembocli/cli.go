@@ -434,11 +434,16 @@ func (a *app) call(ctx context.Context, method, path string, query url.Values, i
 
 // callAt is call with the API's time of its reply.
 func (a *app) callAt(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
+	return a.callAtMost(ctx, maxResponseBytes, method, path, query, in)
+}
+
+// callAtMost is callAt for a reply that may hold up to limit bytes.
+func (a *app) callAtMost(ctx context.Context, limit int64, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
 	c, err := a.api()
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	raw, at, err := c.callAt(ctx, method, path, query, in)
+	raw, at, err := c.callAtMost(ctx, limit, method, path, query, in)
 	return raw, at, a.withSignInHint(err)
 }
 

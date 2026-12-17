@@ -11,20 +11,13 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
 )
 
-// handleListSpreadArbitrage returns all pre-computed spread arbitrage
-// opportunities, sorted by net spread percentage descending.
+// handleListSpreadArbitrage returns the pre-computed spread arbitrage
+// opportunities, sorted by net spread percentage descending: all of them, or
+// those of the symbol the request names.
 func (h *Handler) handleListSpreadArbitrage(w http.ResponseWriter, r *http.Request) {
-	all, err := h.store.ListArbitrage(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+	arbs, ok := h.listOpportunities(w, r, domain.ArbitrageTypeSpread)
+	if !ok {
 		return
-	}
-
-	arbs := make([]domain.Arbitrage, 0, len(all))
-	for _, a := range all {
-		if a.Type == domain.ArbitrageTypeSpread {
-			arbs = append(arbs, a)
-		}
 	}
 
 	sort.Slice(arbs, func(i, j int) bool {

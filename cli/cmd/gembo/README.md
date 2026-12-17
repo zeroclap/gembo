@@ -674,9 +674,16 @@ gembo opportunities funding -short -min-top-usd 500
 ```
 
 The opportunities the arbitrage worker has computed (issue #132), as the API
-ranks them. The API takes no query for any filter or order, so they are applied
-here and apply to `-json` too.
+ranks them. The only query the list routes take is `symbol`, spelled as in the
+reply, which `positions open` and `opportunities simulate` send to read the few
+rows of one pair. Every filter and order is applied here and applies to `-json`
+too, so a list reads every row.
 
+- **The whole list is the largest reply the API gives** (issue #203): a row of
+  about 2.3 KB for every pair of venues of every symbol, 7.8 MB for four venues.
+  `gembo` reads up to 64 MiB of it, where any other reply may hold 8 MiB. Past
+  that it fails with the size it stopped at, and `-symbol` does not help, since
+  it is applied here; the list would need the API to cut it.
 - **Every row has a `REF`** (issue #209), 6 characters that name it in the next
   command: `positions open REF` needs no symbol or venues. It is a hash of the
   strategy, the symbol and the two legs, so it is the same on every machine and

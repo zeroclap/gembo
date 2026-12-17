@@ -19,6 +19,12 @@ const (
 	// maxResponseBytes bounds what one reply may hold, so that a wrong address
 	// that answers with something endless cannot fill the terminal or memory.
 	maxResponseBytes = 8 << 20
+	// maxListBytes is the bound for a list of opportunities, the one reply that
+	// grows with the markets: a row for every pair of venues of every symbol, about
+	// 2.3 KB each, so that four venues came to 7.8 MB in December 2026 and a fifth
+	// would not fit under maxResponseBytes (issue #203). It is 8 times that, and
+	// still a bound. A client that wants one pair asks for its symbol instead.
+	maxListBytes = 64 << 20
 	// maxErrorBody is how much of a reply that is not the API's envelope is quoted.
 	maxErrorBody = 200
 )
@@ -143,6 +149,12 @@ func (c *apiClient) call(ctx context.Context, method, path string, query url.Val
 // callAt is call with the time the API gave its reply, by its own clock. The
 // time is zero when the reply states none.
 func (c *apiClient) callAt(ctx context.Context, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
+	return c.callAtMost(ctx, maxResponseBytes, method, path, query, in)
+}
+
+// callAtMost is callAt for a reply that may hold up to limit bytes, where the
+// route is known to give more than maxResponseBytes.
+func (c *apiClient) callAtMost(ctx context.Context, limit int64, method, path string, query url.Values, in any) (json.RawMessage, time.Time, error) {
 	var none time.Time
 	var body io.Reader
 	if in != nil {
@@ -180,12 +192,12 @@ func (c *apiClient) callAt(ctx context.Context, method, path string, query url.V
 		return nil, none, fmt.Errorf("send %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, none, fmt.Errorf("read %s %s reply: %w", method, path, err)
 	}
-	if len(raw) > maxResponseBytes {
-		return nil, none, fmt.Errorf("read %s %s reply: more than %d bytes", method, path, maxResponseBytes)
+	if int64(len(raw)) > limit {
+		return nil, none, fmt.Errorf("read %s %s reply: more than %d bytes", method, path, limit)
 	}
 
 	var env envelope
