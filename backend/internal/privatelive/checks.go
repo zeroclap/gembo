@@ -444,6 +444,28 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 		}
 		return nil
 	})
+	// Every trade of the symbol also reads what the venue closed itself (issue
+	// #221): a request of its own on Bybit and Binance. No liquidation is made
+	// for a test, so only that the account's own orders are not taken for one is
+	// checked.
+	r.check("FetchTrades_symbol", closed, func() error {
+		return r.eventually(r.tm.Venue, func() error {
+			trades, err := c.FetchTrades(r.ctx, base.TradeQuery{Symbol: m.Symbol, Since: start.Add(-time.Minute)})
+			if err != nil {
+				return err
+			}
+			for _, id := range []string{opened.ExchangeOrderID, closing.ExchangeOrderID} {
+				i := slices.IndexFunc(trades, func(t base.Trade) bool { return t.OrderID == id })
+				switch {
+				case i < 0:
+					return errors.New("a trade of the account's order is missing")
+				case trades[i].Forced != "":
+					return fmt.Errorf("a trade of the account's order is marked %s", trades[i].Forced)
+				}
+			}
+			return nil
+		})
+	})
 	r.check("FetchLedger", closed, func() error {
 		return r.eventually(r.tm.Ledger, func() error {
 			page, err := c.FetchLedger(r.ctx, base.LedgerQuery{Since: start.Add(-time.Minute)})

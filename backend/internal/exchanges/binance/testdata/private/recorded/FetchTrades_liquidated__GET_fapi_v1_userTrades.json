@@ -1,0 +1,40 @@
+[
+  {
+    "baseQty": "0",
+    "buyer": false,
+    "commission": "0.00277271",
+    "commissionAsset": "USDT",
+    "id": 3569574115,
+    "maker": false,
+    "marginAsset": "USDT",
+    "orderId": 107708599491,
+    "pair": "DOGEUSDT",
+    "positionSide": "BOTH",
+    "price": "0.045830",
+    "qty": "121",
+    "quoteQty": "5.545430",
+    "realizedPnl": "0",
+    "side": "SELL",
+    "symbol": "DOGEUSDT",
+    "time": 1797515292486
+  },
+  {
+    "baseQty": "0",
+    "buyer": true,
+    "commission": "0",
+    "commissionAsset": "USDT",
+    "id": 3569607236,
+    "maker": false,
+    "marginAsset": "USDT",
+    "orderId": 107710358253,
+    "pair": "DOGEUSDT",
+    "positionSide": "BOTH",
+    "price": "0.046160",
+    "qty": "121",
+    "quoteQty": "5.585360",
+    "realizedPnl": "-0.03993000",
+    "side": "BUY",
+    "symbol": "DOGEUSDT",
+    "time": 1797519202258
+  }
+]

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -247,5 +248,35 @@ func TestRecordedFundingHistoryOfAnAccountThatWasPaidNone(t *testing.T) {
 	payments, err := c.fetchFundingHistory(context.Background())
 	if err != nil || len(payments) != 0 {
 		t.Errorf("got %v, %v, want none", payments, err)
+	}
+}
+
+// A real liquidation (issue #221): a DOGE short on a throwaway account at 50x,
+// taken by OKX on 2026-12-17. Its fill has subType 106, "liquidation buy", an
+// empty execType and a negative trade ID.
+func TestRecordedLiquidation(t *testing.T) {
+	const doge = "DOGE/USDT:USDT"
+	c, v := privateClient(t)
+	v.Reply("GET www.okx.com/api/v5/public/instruments", 200, privatetest.Encode(t, map[string]any{
+		"code": "0", "msg": "", "data": privatetest.RawMarkets(t, "testdata/private/liquidated_markets.json"),
+	}))
+	v.Recording("GET www.okx.com/api/v5/trade/fills-history", "FetchTrades_liquidated__GET_api_v5_trade_fills-history")
+
+	trades, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: doge, Since: time.UnixMilli(1797463758580)})
+	if err != nil || len(trades) != 2 {
+		t.Fatalf("got %d trades, %v, want 2", len(trades), err)
+	}
+	for _, tr := range trades {
+		switch tr.Side {
+		case domain.OrderSideSell:
+			if tr.Forced != "" {
+				t.Errorf("the open is marked %q", tr.Forced)
+			}
+		default:
+			if tr.Forced != domain.ForcedLiquidation || tr.ID != "-4193194373288984580" ||
+				tr.OrderID != "4193194373319684099" || tr.Price.String() != "0.0445" || tr.Amount.String() != "0.01" {
+				t.Errorf("the liquidation = %+v", tr)
+			}
+		}
 	}
 }

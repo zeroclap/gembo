@@ -64,6 +64,71 @@ func TestPrivateFetchTrades(t *testing.T) {
 	}
 }
 
+// Every trade of a symbol includes what Bybit closed itself, which CCXT asks for
+// only when told to, and says which trades those are (issue #221). The values are
+// the ones Bybit documents; TestRecordedLiquidation reads a real liquidation.
+func TestPrivateFetchTradesMarksWhatTheVenueClosed(t *testing.T) {
+	c, v := privateClient(t)
+	start := time.Now().Add(-time.Hour).UnixMilli()
+	row := func(id, execType, createType string, after int64) string {
+		return `{"symbol":"BTCUSDT","orderId":"o-` + id + `","execId":"` + id + `","side":"Sell","execType":"` + execType +
+			`","createType":"` + createType + `","execPrice":"95000","execQty":"0.001","execValue":"95","execFee":"0.05",` +
+			`"isMaker":false,"execTime":"` + strconv.FormatInt(start+after, 10) + `"}`
+	}
+	rows := map[string][]string{
+		"Trade": {row("hand", "Trade", "CreateByUser", 1), row("step", "Trade", "CreateByLiq", 3)},
+		// An execution type of its own says what it is, whatever created it.
+		"BustTrade": {row("bust", "BustTrade", "CreateByTakeOver_PassThrough", 4), row("bare", "BustTrade", "", 5)},
+		"AdlTrade":  {row("adl", "AdlTrade", "CreateByAdl_PassThrough", 2)},
+	}
+	v.Handle(routeExecutions, func(r privatetest.Request) (int, string) {
+		return 200, `{"retCode":0,"retMsg":"OK","result":{"category":"linear","nextPageCursor":"","list":[` +
+			strings.Join(rows[r.Query.Get("execType")], ",") + `]},"retExtInfo":{},"time":1700000000000}`
+	})
+	since := time.Now().Add(-2 * time.Hour)
+
+	trades, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc, Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var asked []string
+	for _, r := range v.Sent(routeExecutions) {
+		asked = append(asked, r.Query.Get("execType"))
+		if r.Query.Get("symbol") != "BTCUSDT" || r.Query.Get("orderId") != "" ||
+			r.Query.Get("startTime") != strconv.FormatInt(since.UnixMilli(), 10) {
+			t.Errorf("query = %s", r.Query.Encode())
+		}
+	}
+	if got := strings.Join(asked, ","); got != "Trade,BustTrade,AdlTrade" {
+		t.Errorf("asked for %s", got)
+	}
+	var got []string
+	for _, tr := range trades {
+		got = append(got, tr.ID+"="+string(tr.Forced))
+	}
+	// Oldest first, whichever request brought them.
+	want := "hand= adl=adl step=liquidation bust=liquidation bare=liquidation"
+	if strings.Join(got, " ") != want {
+		t.Errorf("trades = %v, want %s", got, want)
+	}
+}
+
+// The venue's own trades that could not be read are not taken as none.
+func TestPrivateFetchTradesNeedsTheForcedOnes(t *testing.T) {
+	c, v := privateClient(t)
+	v.Handle(routeExecutions, func(r privatetest.Request) (int, string) {
+		if r.Query.Get("execType") == "Trade" {
+			return 200, `{"retCode":0,"retMsg":"OK","result":{"category":"linear","list":[]},"retExtInfo":{},"time":1700000000000}`
+		}
+		return 200, `{"retCode":10001,"retMsg":"params error","result":{},"time":1700000000000}`
+	})
+
+	if _, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc}); err == nil {
+		t.Fatal("trades were returned without the venue's own")
+	}
+}
+
 func TestPrivateFetchTradesReportsAVenueError(t *testing.T) {
 	c, v := privateClient(t)
 	v.Reply(routeExecutions, 200, `{"retCode":10004,"retMsg":"error sign!","result":{},"time":1700000000000}`)

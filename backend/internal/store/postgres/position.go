@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -43,6 +45,7 @@ const positionColumns = `
 	COALESCE(short_margin_ratio, 0), COALESCE(short_collateral, 0),
 	COALESCE(long_adl_quantile, 0), COALESCE(short_adl_quantile, 0),
 	COALESCE(close_reason, ''),
+	liquidations,
 	COALESCE(error_message, ''),
 	created_at, opened_at, closed_at, updated_at`
 
@@ -78,6 +81,7 @@ func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, er
 		&p.ShortInitialMargin, &p.ShortMaintenanceMargin, &p.ShortMarginRatio, &p.ShortCollateral,
 		&p.LongAdlQuantile, &p.ShortAdlQuantile,
 		&p.CloseReason,
+		&p.Liquidations,
 		&p.ErrorMessage,
 		&p.CreatedAt, &p.OpenedAt, &p.ClosedAt, &p.UpdatedAt,
 	)
@@ -179,8 +183,14 @@ func (s *Store) ListPositions(ctx context.Context, f domain.PositionFilter) ([]d
 	return positions, nil
 }
 
+// wholeLegLiquidated is true of a row of positions whose venue took all of a
+// leg (issue #221).
+const wholeLegLiquidated = `COALESCE(liquidations @> '[{"whole": true}]', FALSE)`
+
 // updatePositionSQL writes a position's mutable fields; updatePositionArgs are
-// its parameters, $1 to $51.
+// its parameters, $1 to $51. It does not write liquidations, which
+// RecordLiquidation alone does, and reads it: a closed position that had a leg
+// taken whole is closed as liquidated, whatever the writer read before.
 const updatePositionSQL = `
 		UPDATE positions SET
 			status = $3,
@@ -201,7 +211,8 @@ const updatePositionSQL = `
 			long_margin_ratio = $36, long_collateral = $37,
 			short_initial_margin = $38, short_maintenance_margin = $39,
 			short_margin_ratio = $40, short_collateral = $41,
-			close_reason = $42,
+			close_reason = CASE WHEN $3 = '` + string(domain.PositionStatusClosed) + `' AND ` + wholeLegLiquidated + `
+				THEN '` + string(domain.CloseReasonLiquidated) + `' ELSE $42 END,
 			error_message = $43,
 			opened_at = $44, closed_at = $45,
 			steps_completed = $46, stop_reason = $47,
@@ -213,20 +224,20 @@ const updatePositionSQL = `
 // updateWithEventsSQL is updatePositionSQL with the state of the deal and the
 // events of the change in the same statement, so that they are written together
 // or not at all, in one round trip. $52 is the deal's state, $53 the events.
-// The column a deal takes its end reason from is $42, the close reason, and its
-// end time $45, the closing time.
+// A closed deal ends for the position's close reason as it was stored, and the
+// event of the close states that one too. Its end time is $45, the closing time.
 //
 // A deal whose position fails with a not_sent event ends refused (issue #215): a
 // check stopped the open before any order. A failure after an order was sent
 // records no not_sent, and one that had to undo a leg has a rollback. A later
 // write of the failed position keeps the reason.
-const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, deal_id, user_id
+const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, deal_id, user_id, close_reason
 ), d AS (
 	UPDATE deals SET
 		state = $52,
 		ended_at = CASE WHEN $52 IN ('closed', 'failed') THEN COALESCE(ended_at, $45, NOW()) END,
 		end_reason = CASE
-			WHEN $52 = 'closed' THEN $42
+			WHEN $52 = 'closed' THEN (SELECT close_reason FROM u)
 			WHEN $52 = 'failed' THEN COALESCE(end_reason, CASE
 				WHEN $53::jsonb @> '[{"kind":"` + string(domain.EventNotSent) + `"}]'
 					AND NOT $53::jsonb @> '[{"kind":"` + string(domain.EventRollback) + `"}]'
@@ -235,7 +246,10 @@ const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, 
 	WHERE id = (SELECT deal_id FROM u)
 )
 INSERT INTO deal_events (deal_id, user_id, position_id, at, kind, actor, v, payload)
-SELECT u.deal_id, u.user_id, u.id, ` + eventFields + `
+SELECT u.deal_id, u.user_id, u.id, (a.e->>'at')::timestamptz, a.e->>'kind', a.e->'actor', (a.e->>'v')::smallint,
+	CASE WHEN a.e->>'kind' = '` + string(domain.EventClosed) + `' AND u.close_reason = '` + string(domain.CloseReasonLiquidated) + `'
+		THEN jsonb_set(a.e->'payload', '{close_reason}', to_jsonb(u.close_reason))
+		ELSE a.e->'payload' END
 FROM u CROSS JOIN LATERAL jsonb_array_elements($53::jsonb) WITH ORDINALITY AS a(e, n)
 WHERE u.deal_id IS NOT NULL
 ORDER BY a.n`
@@ -352,4 +366,86 @@ func nullableInt(v int) interface{} {
 		return nil
 	}
 	return v
+}
+
+// RecordLiquidation records that the venue forced contracts off legs of a
+// position (issue #221). The position's row is locked first, so that it and an
+// update of the same position cannot cross: whichever is second sees the other.
+func (s *Store) RecordLiquidation(
+	ctx context.Context,
+	userID, positionID string,
+	legs []domain.LegLiquidation,
+	events ...domain.DealEvent,
+) (bool, error) {
+	fail := func(err error) (bool, error) { return false, fmt.Errorf("postgres record liquidation: %w", err) }
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var dealID *string
+	var have []domain.LegLiquidation
+	err = tx.QueryRow(ctx,
+		`SELECT deal_id, liquidations FROM positions WHERE user_id = $1 AND id = $2 FOR UPDATE`,
+		userID, positionID).Scan(&dealID, &have)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return fail(err)
+	}
+
+	var added int64
+	if dealID != nil && len(events) > 0 {
+		encoded, err := encodeEvents(events)
+		if err != nil {
+			return fail(err)
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO deal_events (deal_id, user_id, position_id, at, kind, actor, v, payload)
+			SELECT $1, $2, $3, `+eventFields+`
+			FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS a(e, n)
+			WHERE NOT EXISTS (
+				SELECT 1 FROM deal_events d
+				WHERE d.deal_id = $1 AND d.kind = a.e->>'kind'
+					AND d.payload->>'leg' = a.e->'payload'->>'leg'
+					AND d.payload->>'venue_order_id' = a.e->'payload'->>'venue_order_id')
+			ORDER BY a.n`, *dealID, userID, positionID, encoded)
+		if err != nil {
+			return fail(fmt.Errorf("insert deal events: %w", err))
+		}
+		added = tag.RowsAffected()
+	}
+
+	merged := domain.MergeLiquidations(have, legs)
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return fail(fmt.Errorf("encode the legs: %w", err))
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE positions SET liquidations = $3::jsonb, updated_at = NOW()
+		WHERE user_id = $1 AND id = $2 AND liquidations IS DISTINCT FROM $3::jsonb`,
+		userID, positionID, string(encoded))
+	if err != nil {
+		return fail(err)
+	}
+	// A position that closed before this was known. The event of its close stays
+	// as it was written: the timeline is added to, not rewritten.
+	if domain.LiquidatedWhole(merged) {
+		if _, err := tx.Exec(ctx, `
+			WITH p AS (
+				UPDATE positions SET close_reason = $3
+				WHERE user_id = $1 AND id = $2 AND status = 'closed'
+				RETURNING deal_id
+			)
+			UPDATE deals SET end_reason = $3 WHERE id = (SELECT deal_id FROM p) AND state = 'closed'`,
+			userID, positionID, string(domain.CloseReasonLiquidated)); err != nil {
+			return fail(fmt.Errorf("set the close reason: %w", err))
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fail(err)
+	}
+	return added > 0 || tag.RowsAffected() > 0, nil
 }

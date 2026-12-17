@@ -29,6 +29,14 @@ type PositionStore interface {
 	// AppendDealEvents records events that change no position column, such as a
 	// held automatic order. An event names its position by PositionID and UserID.
 	AppendDealEvents(ctx context.Context, events ...domain.DealEvent) error
+	// RecordLiquidation records that the venue forced contracts off legs of a
+	// position (issue #221), in one transaction: the liquidation events, of which
+	// the timeline holds one for each venue order, and the legs on the position.
+	// A leg taken whole makes "liquidated" the close reason of the position, at
+	// once when it is closed and when it closes otherwise. It reports whether
+	// anything was new.
+	RecordLiquidation(ctx context.Context, userID, positionID string, legs []domain.LegLiquidation,
+		events ...domain.DealEvent) (bool, error)
 	// DeletePosition removes a position, which is pending: nothing was sent.
 	// Its deal is cancelled and stays, with the events.
 	DeletePosition(ctx context.Context, userID, id string, events ...domain.DealEvent) error

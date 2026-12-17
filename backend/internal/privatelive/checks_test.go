@@ -225,7 +225,7 @@ func (v *venue) FetchTrades(_ context.Context, q base.TradeQuery) ([]base.Trade,
 	defer v.mu.Unlock()
 	var out []base.Trade
 	for _, t := range v.trades {
-		if t.OrderID == q.OrderID {
+		if q.OrderID == "" || t.OrderID == q.OrderID {
 			out = append(out, t)
 		}
 	}
@@ -319,7 +319,7 @@ func TestRunPassesOnAVenueThatBehaves(t *testing.T) {
 	for _, name := range []string{
 		"FetchBalance", "FetchPosition_open", "FetchPositions_open", "SetMarginMode", "TransferIsolatedMargin_add",
 		"CreateOrder_market", "FetchOrder_by_id", "FetchOrderByClientID", "CloseOrder_reduce_only",
-		"WatchPositions", "FetchFundingHistory", "FetchTrades", "FetchLedger", "flat_at_end",
+		"WatchPositions", "FetchFundingHistory", "FetchTrades", "FetchTrades_symbol", "FetchLedger", "flat_at_end",
 	} {
 		if _, ran := results[name]; !ran {
 			t.Errorf("no check named %s", name)

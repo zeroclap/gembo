@@ -91,6 +91,7 @@ func (t *Trader) runFillSync(ctx context.Context) error {
 		case <-sweepTick.C:
 			sweep()
 		case now := <-tick.C:
+			t.checkSuspects(ctx, now)
 			for ref, job := range jobs {
 				if now.Before(job.due) || ctx.Err() != nil {
 					continue
@@ -174,6 +175,12 @@ func (t *Trader) syncPnL(ctx context.Context, ref domain.PositionRef) (*domain.P
 			if len(closes) > 0 {
 				if fills, err = t.saveFills(ctx, p, closes); err != nil {
 					return nil, errors.Join(append(failed, err)...)
+				}
+				// No order of Gembo's took these: the venue may have (issue #221).
+				for _, f := range closes {
+					gone := p.Status == domain.PositionStatusClosed || p.Status == domain.PositionStatusFailed ||
+						!legContracts(p, f.Leg).IsPositive()
+					t.suspectLeg(p, f.Leg, settledLeft, gone)
 				}
 			}
 		}

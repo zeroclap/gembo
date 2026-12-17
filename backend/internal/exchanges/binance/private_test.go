@@ -193,6 +193,86 @@ func TestPrivateFetchTrades(t *testing.T) {
 	}
 }
 
+// Binance's trade list does not say which orders it made itself, so every trade
+// of a symbol is read beside its force orders (issue #221). The rows are shaped
+// as Binance documents them; TestRecordedLiquidation reads a real liquidation.
+func TestPrivateFetchTradesMarksWhatTheVenueClosed(t *testing.T) {
+	const trades, forced = "GET fapi.binance.com/fapi/v1/userTrades", "GET fapi.binance.com/fapi/v1/forceOrders"
+	c, v := privateClient(t)
+	now := time.Now().Add(-time.Hour).UnixMilli()
+	at := strconv.FormatInt(now, 10)
+	// Binance's order IDs are numbers, and can be long ones.
+	const hand, liquidated, deleveraged = "700", "8389765681928394017", "8389765681928394113"
+	var rows []string
+	for i, order := range []string{hand, liquidated, deleveraged} {
+		rows = append(rows, `{"symbol":"BTCUSDT","id":`+strconv.Itoa(101+i)+`,"orderId":`+order+
+			`,"side":"SELL","positionSide":"BOTH","price":"95000","qty":"0.001","quoteQty":"95","realizedPnl":"0",`+
+			`"commission":"0.038","commissionAsset":"USDT","buyer":false,"maker":false,"time":`+at+`}`)
+	}
+	v.Reply(trades, 200, "["+strings.Join(rows, ",")+"]")
+	v.Handle(forced, func(r privatetest.Request) (int, string) {
+		order, clientID := liquidated, "autoclose-1596107620040000020"
+		if r.Query.Get("autoCloseType") == "ADL" {
+			order, clientID = deleveraged, "adl_autoclose"
+		}
+		return 200, `[{"orderId":` + order + `,"symbol":"BTCUSDT","status":"FILLED","clientOrderId":"` + clientID +
+			`","price":"95000","avgPrice":"95000","origQty":"0.001","executedQty":"0.001","side":"SELL","time":` + at +
+			`,"updateTime":` + at + `}]`
+	})
+	since := time.Now().Add(-2 * time.Hour)
+
+	got, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc, Since: since})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var kinds []string
+	for _, r := range v.Sent(forced) {
+		kinds = append(kinds, r.Query.Get("autoCloseType"))
+		if r.Query.Get("symbol") != "BTCUSDT" || r.Query.Get("limit") != "100" ||
+			r.Query.Get("startTime") != strconv.FormatInt(since.UnixMilli(), 10) {
+			t.Errorf("query = %s", r.Query.Encode())
+		}
+	}
+	if strings.Join(kinds, ",") != "LIQUIDATION,ADL" {
+		t.Errorf("force orders asked for %v", kinds)
+	}
+	want := []domain.ForcedClose{"", domain.ForcedLiquidation, domain.ForcedADL}
+	if len(got) != len(want) {
+		t.Fatalf("got %d trades, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i].Forced != want[i] {
+			t.Errorf("trade %s of order %s: forced %q, want %q", got[i].ID, got[i].OrderID, got[i].Forced, want[i])
+		}
+	}
+}
+
+// One order's trades, and a symbol with none, need no force order list; a list
+// that cannot be read is not taken as an empty one.
+func TestPrivateFetchTradesAndTheForceOrders(t *testing.T) {
+	const trades, forced = "GET fapi.binance.com/fapi/v1/userTrades", "GET fapi.binance.com/fapi/v1/forceOrders"
+	c, v := privateClient(t)
+
+	v.Reply(trades, 200, "[]")
+	if got, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc}); err != nil || len(got) != 0 {
+		t.Fatalf("no trades: %v, %v", got, err)
+	}
+	// One order's: user_trades.json, and no other route is served.
+	v.File(trades, "user_trades.json")
+	if _, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc, OrderID: "700"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(v.Sent(forced)); n != 0 {
+		t.Errorf("force orders were asked for %d times", n)
+	}
+
+	v.Reply(forced, 400, `{"code":-2015,"msg":"Invalid API-key, IP, or permissions for action."}`)
+	if _, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc}); err == nil {
+		t.Fatal("trades were returned without the force orders")
+	}
+}
+
 func TestPrivateFetchLedger(t *testing.T) {
 	const route = "GET fapi.binance.com/fapi/v1/income"
 	c, v := privateClient(t)

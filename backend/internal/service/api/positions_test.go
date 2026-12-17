@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -92,6 +93,12 @@ func (m *mockPositionStore) CreatePositionWithDeal(_ context.Context, d *domain.
 	created.PositionID = p.ID
 	m.record([]domain.DealEvent{created})
 	return nil
+}
+
+// RecordLiquidation is position-manager's, and no route of the API's.
+func (m *mockPositionStore) RecordLiquidation(context.Context, string, string,
+	[]domain.LegLiquidation, ...domain.DealEvent) (bool, error) {
+	return false, errors.New("the API records no liquidation")
 }
 
 func (m *mockPositionStore) AppendDealEvents(_ context.Context, events ...domain.DealEvent) error {

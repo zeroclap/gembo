@@ -879,6 +879,16 @@ func renderPosition(out *bytes.Buffer, p Position, orders []ExchangeOrder, now t
 	if p.CloseReason != "" && p.CloseReason != CloseReasonFailed {
 		fmt.Fprintf(out, "  closed by   %s\n", clean(string(p.CloseReason)))
 	}
+	for _, l := range p.Liquidations {
+		part, venue := "part of ", p.ShortExchangeID
+		if l.Whole {
+			part = ""
+		}
+		if l.Leg == "long" {
+			venue = p.LongExchangeID
+		}
+		fmt.Fprintf(out, "  venue took  %sthe %s leg on %s (%s), %s\n", part, clean(l.Leg), clean(venue), clean(l.Kind), ts(l.At))
+	}
 	if p.ErrorMessage != "" {
 		fmt.Fprintf(out, "  error       %s\n", clean(p.ErrorMessage))
 	}

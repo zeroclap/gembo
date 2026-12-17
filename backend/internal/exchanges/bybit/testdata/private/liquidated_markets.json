@@ -1,0 +1,53 @@
+{
+  "DOGE/USDT:USDT": {
+    "info": {
+      "symbol": "DOGEUSDT",
+      "contractType": "LinearPerpetual",
+      "status": "Trading",
+      "baseCoin": "DOGE",
+      "quoteCoin": "USDT",
+      "launchTime": "1622630640000",
+      "deliveryTime": "0",
+      "deliveryFeeRate": "",
+      "priceScale": "5",
+      "leverageFilter": {
+        "minLeverage": "1",
+        "maxLeverage": "75.00",
+        "leverageStep": "0.01"
+      },
+      "priceFilter": {
+        "minPrice": "0.00001",
+        "maxPrice": "199.99998",
+        "tickSize": "0.00001"
+      },
+      "lotSizeFilter": {
+        "maxOrderQty": "43678900",
+        "minOrderQty": "1",
+        "qtyStep": "1",
+        "postOnlyMaxOrderQty": "43678900",
+        "maxMktOrderQty": "5991100",
+        "minNotionalValue": "5"
+      },
+      "unifiedMarginTrade": true,
+      "fundingInterval": 480,
+      "settleCoin": "USDT",
+      "copyTrading": "both",
+      "upperFundingRate": "0.0058",
+      "lowerFundingRate": "-0.0058",
+      "isPreListing": false,
+      "preListingInfo": null,
+      "riskParameters": {
+        "priceLimitRatioX": "0.05",
+        "priceLimitRatioY": "0.1"
+      },
+      "displayName": "DOGEUSDT",
+      "symbolType": "",
+      "forbidUplWithdrawal": false,
+      "symbolId": 33,
+      "fullName": "Dogecoin",
+      "marketRegion": "",
+      "underlyingTicker": "",
+      "tags": []
+    }
+  }
+}

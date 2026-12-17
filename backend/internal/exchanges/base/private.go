@@ -65,6 +65,10 @@ type Trade struct {
 	Liquidity   string           `json:"liquidity"` // "maker", "taker" or ""
 	Timestamp   time.Time        `json:"timestamp"`
 	Raw         json.RawMessage  `json:"raw,omitempty"`
+	// Forced says that the venue made this trade's order itself (issue #221), and
+	// is empty for an order the account sent. It is filled in for a query of every
+	// trade of a symbol, not for one order's.
+	Forced domain.ForcedClose `json:"forced,omitempty"`
 }
 
 // TradeQuery says which of the account's trades are wanted.
@@ -138,7 +142,9 @@ type PrivateExchange interface {
 	// with. It returns ErrOrderNotFound when the venue says it has none.
 	FetchOrderByClientID(ctx context.Context, clientOrderID, symbol string) (*domain.ExchangeOrder, error)
 	// FetchTrades returns the account's own trades: one page, so a caller checks
-	// that they add up to what it expects.
+	// that they add up to what it expects. Asked for every trade of a symbol, it
+	// also returns what the venue closed itself, and says which those are
+	// (Trade.Forced).
 	FetchTrades(ctx context.Context, q TradeQuery) ([]Trade, error)
 
 	// FetchLedger returns one page of the account's own ledger, which the venue

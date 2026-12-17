@@ -152,7 +152,51 @@ func (c *Client) FetchTrades(ctx context.Context, q base.TradeQuery) ([]base.Tra
 			trades[i].FeeCost = trades[i].FeeCost.Abs()
 		}
 	}
+	// The trade list does not tell the venue's own orders from the account's.
+	if q.OrderID == "" && len(trades) > 0 {
+		forced, err := c.forcedOrders(q)
+		if err != nil {
+			return nil, fmt.Errorf("binance fetch trades %s: %w", q.Symbol, err)
+		}
+		for i := range trades {
+			trades[i].Forced = forced[trades[i].OrderID]
+		}
+	}
 	return trades, nil
+}
+
+// forceOrdersLimit is the most rows Binance's force order list returns for one
+// request.
+const forceOrdersLimit = int64(100)
+
+// forcedOrders are the orders Binance made itself on a symbol since a time, by
+// order ID (GET /fapi/v1/forceOrders, one request for each kind: CCXT asks for
+// liquidations unless told otherwise).
+func (c *Client) forcedOrders(q base.TradeQuery) (map[string]domain.ForcedClose, error) {
+	out := map[string]domain.ForcedClose{}
+	for _, kind := range []struct {
+		autoCloseType string
+		forced        domain.ForcedClose
+	}{{"LIQUIDATION", domain.ForcedLiquidation}, {"ADL", domain.ForcedADL}} {
+		opts := []ccxt.FetchMyLiquidationsOptions{
+			ccxt.WithFetchMyLiquidationsSymbol(q.Symbol),
+			ccxt.WithFetchMyLiquidationsLimit(forceOrdersLimit),
+			ccxt.WithFetchMyLiquidationsParams(map[string]any{"autoCloseType": kind.autoCloseType}),
+		}
+		if !q.Since.IsZero() {
+			opts = append(opts, ccxt.WithFetchMyLiquidationsSince(q.Since.UnixMilli()))
+		}
+		rows, err := c.api.FetchMyLiquidations(opts...)
+		if err != nil {
+			return nil, fmt.Errorf("fetch %s force orders: %w", kind.autoCloseType, err)
+		}
+		for _, row := range rows {
+			if id := base.InfoString(row.Info, "orderId"); id != "" {
+				out[id] = kind.forced
+			}
+		}
+	}
+	return out, nil
 }
 
 // FetchPosition returns the current position for a symbol, or nil if none is open.

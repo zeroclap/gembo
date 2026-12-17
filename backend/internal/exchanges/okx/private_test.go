@@ -6,8 +6,10 @@ package okx
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -153,6 +155,47 @@ func TestPrivateFetchTrades(t *testing.T) {
 	}
 	if maker.FeeCost.String() != "-0.019" || maker.Liquidity != "maker" {
 		t.Errorf("maker trade = %+v", maker)
+	}
+}
+
+// OKX's fills say in their subType which ones it made itself (issue #221). The
+// values are the ones OKX documents; TestRecordedLiquidation reads a real
+// liquidation.
+func TestPrivateFetchTradesMarksWhatTheVenueClosed(t *testing.T) {
+	c, v := privateClient(t)
+	now := strconv.FormatInt(time.Now().Add(-time.Hour).UnixMilli(), 10)
+	var rows []string
+	subTypes := []string{"2", "6", "100", "105", "107", "110", "125", "128", ""}
+	for i, subType := range subTypes {
+		id := strconv.Itoa(i + 1)
+		rows = append(rows, `{"instType":"SWAP","instId":"BTC-USDT-SWAP","tradeId":"`+id+`","ordId":"70`+id+
+			`","side":"sell","posSide":"net","fillPx":"95000","fillSz":"1","execType":"T","fee":"-0.5","feeCcy":"USDT",`+
+			`"subType":"`+subType+`","ts":"`+now+`","fillTime":"`+now+`"}`)
+	}
+	v.Reply("GET www.okx.com/api/v5/trade/fills-history", 200, `{"code":"0","msg":"","data":[`+strings.Join(rows, ",")+`]}`)
+
+	trades, err := c.FetchTrades(context.Background(), base.TradeQuery{Symbol: btc, Since: time.Now().Add(-2 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]domain.ForcedClose{}
+	for _, tr := range trades {
+		var raw struct {
+			SubType string `json:"subType"`
+		}
+		if err := json.Unmarshal(tr.Raw, &raw); err != nil {
+			t.Fatal(err)
+		}
+		got[raw.SubType] = tr.Forced
+	}
+	want := map[string]domain.ForcedClose{
+		"2": "", "6": "", "110": "", "": "",
+		"100": domain.ForcedLiquidation, "105": domain.ForcedLiquidation, "107": domain.ForcedLiquidation,
+		"125": domain.ForcedADL, "128": domain.ForcedADL,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("forced by subType = %v, want %v", got, want)
 	}
 }
 

@@ -2,12 +2,14 @@ package positionmanager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/shopspring/decimal"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -136,6 +138,44 @@ func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position
 	m.positions[p.ID] = p
 	m.record(events)
 	return nil
+}
+
+// RecordLiquidation behaves as the store does: an event for each venue order
+// once, the legs merged, and "liquidated" for a closed position with a whole leg.
+// An update of this mock takes the caller's position whole, which the store does
+// not: TestRecordLiquidation in store/postgres checks that.
+func (m *mockPositionStore) RecordLiquidation(_ context.Context, userID, positionID string,
+	legs []domain.LegLiquidation, events ...domain.DealEvent) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.positions[positionID]
+	if !ok || (p.UserID != "" && p.UserID != userID) {
+		return false, nil
+	}
+	added := false
+	for _, e := range events {
+		if !slices.ContainsFunc(m.events, func(have domain.DealEvent) bool {
+			return have.PositionID == e.PositionID && have.Kind == e.Kind && sameVenueOrder(have, e)
+		}) {
+			m.record([]domain.DealEvent{e})
+			added = true
+		}
+	}
+	merged := domain.MergeLiquidations(p.Liquidations, legs)
+	changed := !slices.Equal(merged, p.Liquidations)
+	p.Liquidations = merged
+	if p.Status == domain.PositionStatusClosed && domain.LiquidatedWhole(merged) {
+		p.CloseReason = domain.CloseReasonLiquidated
+	}
+	return added || changed, nil
+}
+
+func sameVenueOrder(a, b domain.DealEvent) bool {
+	var x, y domain.LiquidationEvent
+	if json.Unmarshal(a.Payload, &x) != nil || json.Unmarshal(b.Payload, &y) != nil {
+		return false
+	}
+	return x.Leg == y.Leg && x.VenueOrderID == y.VenueOrderID
 }
 
 func (m *mockPositionStore) AppendDealEvents(_ context.Context, events ...domain.DealEvent) error {

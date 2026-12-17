@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -46,12 +47,55 @@ type CloseReason string
 const (
 	CloseReasonNormal        CloseReason = "normal"         // closed via API request
 	CloseReasonAutoClose     CloseReason = "auto_close"     // reactor detected one leg gone, closed other
-	CloseReasonLiquidated    CloseReason = "liquidated"     // detected via zero contracts + liquidation indicators
+	CloseReasonLiquidated    CloseReason = "liquidated"     // the venue liquidated or auto-deleveraged all of a leg (issue #221)
 	CloseReasonTargetReached CloseReason = "target_reached" // spread converged to target (spread arb)
 	CloseReasonStopLoss      CloseReason = "stop_loss"      // spread widened beyond stop-loss (spread arb)
 	CloseReasonTimeout       CloseReason = "timeout"        // max hold duration exceeded (spread arb)
 	CloseReasonFailed        CloseReason = "close_failed"   // not closed: a close or a rollback did not complete, the position is still held
 )
+
+// ForcedClose is why a venue closed contracts by itself (issue #221). A trade or
+// an order that the account sent has none.
+type ForcedClose string
+
+const (
+	ForcedLiquidation ForcedClose = "liquidation" // the margin no longer covered the position
+	ForcedADL         ForcedClose = "adl"         // auto-deleveraging: reduced to take on another account's liquidation
+)
+
+// LegLiquidation is a leg that the venue forced contracts off (issue #221). Both
+// kinds are kept here; "liquidated" in a name means either.
+type LegLiquidation struct {
+	Leg  string      `json:"leg"` // "long" or "short"
+	Kind ForcedClose `json:"kind"`
+	At   time.Time   `json:"at"` // of the venue's last such trade seen
+	// Whole is that it took the last of the leg. The position's close reason is
+	// then "liquidated", whatever closes the other leg.
+	Whole bool `json:"whole"`
+}
+
+// MergeLiquidations adds what has been learnt of the legs to what is known. A leg
+// keeps its latest trade, and stays whole once it was.
+func MergeLiquidations(have, add []LegLiquidation) []LegLiquidation {
+	out := slices.Clone(have)
+	for _, a := range add {
+		i := slices.IndexFunc(out, func(l LegLiquidation) bool { return l.Leg == a.Leg })
+		if i < 0 {
+			out = append(out, a)
+			continue
+		}
+		if a.At.After(out[i].At) {
+			out[i].At, out[i].Kind = a.At, a.Kind
+		}
+		out[i].Whole = out[i].Whole || a.Whole
+	}
+	return out
+}
+
+// LiquidatedWhole reports whether the venue took all of a leg.
+func LiquidatedWhole(legs []LegLiquidation) bool {
+	return slices.ContainsFunc(legs, func(l LegLiquidation) bool { return l.Whole })
+}
 
 // SizeType indicates how the user specified the position size.
 type SizeType string
@@ -191,6 +235,11 @@ type Position struct {
 
 	// Close metadata.
 	CloseReason CloseReason `json:"close_reason,omitempty"`
+
+	// Liquidations are the legs the venue forced contracts off (issue #221). Only
+	// store.PositionStore.RecordLiquidation writes them: an update of the position
+	// does not, so that no writer holding an older copy can drop them.
+	Liquidations []LegLiquidation `json:"liquidations,omitempty"`
 
 	// Error info (set on failure).
 	ErrorMessage string `json:"error_message,omitempty"`
