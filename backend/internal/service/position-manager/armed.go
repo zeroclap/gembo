@@ -4,8 +4,10 @@ package positionmanager
 // meets the conditions stored on it, and is then opened. It is an automatic path
 // that opens, orderguard.PathArmedEntry, and it is off unless switched on.
 //
-// What the evaluator does, every armedCheckInterval, reading the armed deals
-// from the database each time:
+// What the evaluator does (armed_evaluator.go says when it wakes: every
+// armedCheckInterval, and when the offer of an armed deal is written or removed),
+// reading the armed deals from the database at each check of the whole, and
+// evaluating a deal the same way whatever woke it:
 //   - ends as expired a deal whose time has run out, whatever the switch says;
 //   - reads the pair's offer by its key from the store the arbitrage worker
 //     writes, never a copy the deal or a client holds, and holds the deal's
@@ -30,7 +32,9 @@ package positionmanager
 //
 // What it does not do:
 //   - It keeps nothing that a decision rests on: after a restart every armed deal
-//     is evaluated again from the database.
+//     is evaluated again from the database. What the evaluator holds of the deals
+//     (the set it watches, the channels it subscribes to) is a copy of the
+//     database's list, rebuilt at every check of the whole.
 //   - It enters a deal at most once. A claimed deal is never armed again and its
 //     open is never sent again: one whose position was still pending when
 //     position-manager stopped is failed at the next start, with nothing sent.
@@ -59,7 +63,11 @@ import (
 )
 
 const (
-	// armedCheckInterval is how often the armed deals are evaluated.
+	// armedCheckInterval is how often the armed deals are all evaluated, and the
+	// set that is watched for offers is rebuilt from the database. It is the
+	// backstop of the offers' messages: the expiry of a deal whose pair writes
+	// none, a hold that is over, a message that was missed and a deal armed since
+	// the last check wait for it.
 	armedCheckInterval = 2 * time.Second
 	// armedHoldBackoff is how long a deal that something holds is left before
 	// it is tried again: what holds it is asked of the database and the venues.
@@ -109,34 +117,18 @@ func (t *Trader) armedReady() <-chan domain.Deal {
 	return t.armed.ready
 }
 
-// runArmedEvaluator evaluates the armed deals until ctx is cancelled.
-func (t *Trader) runArmedEvaluator(ctx context.Context) error {
-	ticker := time.NewTicker(armedCheckInterval)
-	defer ticker.Stop()
-
-	t.logger.Info("armed entry evaluator started", "interval", armedCheckInterval)
-
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			for _, d := range t.checkArmed(ctx) {
-				t.armed.hand(d)
-			}
-		}
-	}
-}
-
-// hand passes a deal to the executor. One that does not fit is evaluated again.
-func (a *armedEntries) hand(d domain.Deal) {
+// hand passes a deal to the executor, and reports whether it did. One that does
+// not fit is evaluated again.
+func (a *armedEntries) hand(d domain.Deal) bool {
 	a.mu.Lock()
 	a.queued[d.ID] = true
 	a.mu.Unlock()
 	select {
 	case a.ready <- d:
+		return true
 	default:
 		a.done(d.ID)
+		return false
 	}
 }
 
@@ -173,27 +165,44 @@ func (a *armedEntries) forget(armed []domain.Deal) {
 	}
 }
 
-// checkArmed ends the armed deals whose time has run out, and returns those that
-// can be entered now. It sends nothing and makes no position.
-func (t *Trader) checkArmed(ctx context.Context) []domain.Deal {
+// listArmed reads the armed deals, and drops what is kept of the others. It
+// reports false when they could not be read.
+func (t *Trader) listArmed(ctx context.Context) ([]domain.Deal, bool) {
 	deals, err := t.armed.store.ListArmedDeals(ctx)
 	if err != nil {
 		t.logger.Warn("armed entry: list armed deals", "error", err)
-		return nil
+		return nil, false
 	}
 	t.armed.forget(deals)
+	return deals, true
+}
 
+// checkDeals checks each of the armed deals, and returns those that can be
+// entered now. It sends nothing and makes no position.
+func (t *Trader) checkDeals(ctx context.Context, deals []domain.Deal) []domain.Deal {
 	var ready []domain.Deal
 	for i := range deals {
-		d := &deals[i]
-		if t.expire(ctx, d) || !t.armed.due(d.ID) {
-			continue
-		}
-		if _, ok := t.checkEntry(ctx, d); ok {
-			ready = append(ready, *d)
+		if ok, _ := t.checkDeal(ctx, &deals[i]); ok {
+			ready = append(ready, deals[i])
 		}
 	}
 	return ready
+}
+
+// checkDeal ends the deal if its time has run out, and else says whether it can
+// be entered now: ended when it was, ready when it can. It is the whole of what
+// is asked of a deal at a check, so that whatever wakes it asks the same. It is
+// not asked of a deal the executor has, or one that something holds until its
+// backoff is over: those are neither ready nor ended.
+func (t *Trader) checkDeal(ctx context.Context, d *domain.Deal) (ready, ended bool) {
+	if t.expire(ctx, d) {
+		return false, true
+	}
+	if !t.armed.due(d.ID) {
+		return false, false
+	}
+	_, ok := t.checkEntry(ctx, d)
+	return ok, false
 }
 
 // expire ends a deal whose time has run out, and reports whether it has: such a

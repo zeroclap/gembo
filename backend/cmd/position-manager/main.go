@@ -147,7 +147,7 @@ func main() {
 		positionmanager.WithPnLStore(ps),
 		positionmanager.WithLedgerStore(ps),
 		positionmanager.WithArmedDeals(ps),
-		positionmanager.WithSpreadQuoteInterval(cfg.ArbitrageWorker.MinInterval()),
+		positionmanager.WithEventInterval(cfg.ArbitrageWorker.MinInterval()),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

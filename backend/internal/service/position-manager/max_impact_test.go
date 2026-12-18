@@ -380,7 +380,7 @@ func TestTheDepthCheckedPathsAreTheOpens(t *testing.T) {
 			got = append(got, path.name)
 		}
 	}
-	if strings.Join(got, ", ") != "open, stepped open, armed entry, armed stepped entry" {
+	if strings.Join(got, ", ") != "open, stepped open, armed entry, armed stepped entry, armed entry on an offer" {
 		t.Errorf("depth-checked paths %v", got)
 	}
 }
