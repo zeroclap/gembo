@@ -12,6 +12,11 @@ import (
 // change24hTolerance absorbs the float conversion between CCXT and decimal.
 var change24hTolerance = decimal.New(1, -6)
 
+// asterChange24hTolerance is half a unit of the last place of Aster's
+// priceChangePercent, which it states to three decimals: -0.518 for the
+// -0.518448... its open and last prices give.
+var asterChange24hTolerance = decimal.New(5, -4)
+
 // CheckChange24h compares a mapped ticker's 24 h change with the venue's own
 // rolling-window fields in the raw response (issue #31), so that a wrong unit
 // (a fraction for a percentage) or a wrong window (a start-of-day open) fails.
@@ -39,7 +44,11 @@ func CheckChange24h(exchangeID string, raw ccxt.Ticker, mapped domain.Ticker) er
 	}
 
 	var want decimal.Decimal
+	tolerance := change24hTolerance
 	switch exchangeID {
+	case "aster":
+		want = percentOf(num("lastPrice"), num("openPrice"))
+		tolerance = asterChange24hTolerance
 	case "binance":
 		want = percentOf(num("c"), num("o"))
 	case "bybit":
@@ -60,7 +69,7 @@ func CheckChange24h(exchangeID string, raw ccxt.Ticker, mapped domain.Ticker) er
 	if !mapped.Change24h.Valid {
 		return fmt.Errorf("change_24h %s: not served, the venue's fields give %s", mapped.Symbol, want)
 	}
-	if mapped.Change24h.Decimal.Sub(want).Abs().GreaterThan(change24hTolerance) {
+	if mapped.Change24h.Decimal.Sub(want).Abs().GreaterThan(tolerance) {
 		return fmt.Errorf("change_24h %s: served %s, the venue's fields give %s", mapped.Symbol, mapped.Change24h.Decimal, want)
 	}
 	return nil

@@ -6,17 +6,21 @@ import "github.com/shopspring/decimal"
 // change in percent over a rolling 24 h window (issue #31), not a fraction and
 // not the change since the start of a day. CCXT takes it from:
 //
+//   - aster: the 24 h statistics' openPrice and lastPrice, whose window is 24.00 h (23.95 to
+//     24.02 h over 15 contracts) and whose openPrice is the open of Aster's 1-minute candle at
+//     openTime, for all 15 compared (issue #243)
 //   - binance: the miniTicker's open (o) and close (c)
 //   - bybit: price24hPcnt, a fraction, times 100
 //   - gate: change_percentage, with change_from "24h"
 //   - okx: last against open24h (not sodUtc0 or sodUtc8)
 //
 // Each venue's integration test, and a test over its recording, compare the
-// served value with those raw fields (venuetest.CheckChange24h). HTX and Aster
-// are not verified (their baseline values did not match the other venues'), so
-// theirs is not served. Nor is KuCoin's: BTC's matched its candle from 24 h
+// served value with those raw fields (venuetest.CheckChange24h). HTX is not
+// verified (its baseline values did not match the other venues'), so its is not
+// served. Nor is KuCoin's: BTC's matched its candle from 24 h
 // earlier and ETH, SOL and XRP matched none within ten minutes (issue #242).
 var change24hVenues = map[string]bool{
+	"aster":   true,
 	"binance": true,
 	"bybit":   true,
 	"gate":    true,

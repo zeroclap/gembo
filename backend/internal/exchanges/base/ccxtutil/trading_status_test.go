@@ -91,6 +91,22 @@ func TestTradingStatusOf(t *testing.T) {
 		{"kucoin open without stage is unknown", "kucoin", map[string]any{"status": "Open"}, unknown, "Open"},
 		{"kucoin new status is unknown", "kucoin", map[string]any{"status": "Halted", "marketStage": "NORMAL"}, unknown, "Halted"},
 
+		// Aster: pre-market contracts are TRADING with "pre-launch" among the tags.
+		{"aster trading (seen)", "aster", map[string]any{"status": "TRADING", "underlyingSubType": []any{"Top"}}, trading, "TRADING"},
+		{"aster trading with no tags (seen)", "aster", map[string]any{"status": "TRADING", "underlyingSubType": []any{}}, trading, "TRADING"},
+		{"aster trading from a recording", "aster", map[string]any{"status": "TRADING", "underlyingSubType": []any{"STOCK", "USD1-RWA"}}, trading, "TRADING"},
+		{"aster pre-market (seen)", "aster", map[string]any{"status": "TRADING", "underlyingSubType": []any{"pre-launch", "STOCK"}}, preMarket, "TRADING"},
+		{"aster pre-market tag in any position and case", "aster", map[string]any{"status": "TRADING", "underlyingSubType": []any{"USD1-RWA", "Pre-Launch"}}, preMarket, "TRADING"},
+		{"aster settling (seen)", "aster", map[string]any{"status": "SETTLING", "underlyingSubType": []any{}}, notTrading, "SETTLING"},
+		{"aster pending (seen)", "aster", map[string]any{"status": "PENDING_TRADING", "underlyingSubType": []any{}}, notTrading, "PENDING_TRADING"},
+		{"aster pre-settle", "aster", map[string]any{"status": "PRE_SETTLE", "underlyingSubType": []any{}}, notTrading, "PRE_SETTLE"},
+		{"aster closed", "aster", map[string]any{"status": "CLOSE"}, notTrading, "CLOSE"},
+		{"aster a pre-launch contract that is settling is not trading", "aster", map[string]any{"status": "SETTLING", "underlyingSubType": []any{"pre-launch", "STOCK"}}, notTrading, "SETTLING"},
+		{"aster trading without the tag list is unknown", "aster", map[string]any{"status": "TRADING"}, unknown, "TRADING"},
+		{"aster tag list that is not a list is unknown", "aster", map[string]any{"status": "TRADING", "underlyingSubType": "pre-launch"}, unknown, "TRADING"},
+		{"aster new status is unknown", "aster", map[string]any{"status": "HALTED", "underlyingSubType": []any{}}, unknown, "HALTED"},
+		{"aster no status is unknown", "aster", map[string]any{"underlyingSubType": []any{}}, unknown, ""},
+
 		// A value is matched whatever its case, and a value that is not a string
 		// is not a status.
 		{"case is ignored", "okx", map[string]any{"state": "LIVE", "ruleType": "NORMAL"}, trading, "LIVE"},
@@ -98,7 +114,6 @@ func TestTradingStatusOf(t *testing.T) {
 
 		// Venues with no rule are unknown, whatever their metadata says.
 		{"htx", "htx", map[string]any{"contract_status": 1}, unknown, ""},
-		{"aster", "aster", map[string]any{"status": "TRADING", "underlyingType": "COIN"}, unknown, ""},
 		{"no exchange", "", map[string]any{"status": "TRADING"}, unknown, ""},
 	}
 	for _, tt := range tests {

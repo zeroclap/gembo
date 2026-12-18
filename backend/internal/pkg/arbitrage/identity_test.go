@@ -195,7 +195,7 @@ func TestRecompute_GenuinePairIsStillProduced(t *testing.T) {
 	}
 }
 
-// A venue that reports no class (HTX and Aster today), or a market stored
+// A venue that reports no class (HTX today), or a market stored
 // before the class was kept, is unverified and pairs with nothing.
 func TestRecompute_UnknownAssetClassIsNotPaired(t *testing.T) {
 	const sym = "BTC/USDT:USDT"
@@ -269,6 +269,26 @@ func TestDefaultIdentityRules_EntriesAreDocumented(t *testing.T) {
 			t.Errorf("duplicate deny list entry %s %s", d.ExchangeID, d.NativeID)
 		}
 		seen[key] = true
+	}
+}
+
+// Aster's AI is not OKX's: the same ticker, class and status, and 2.7 times apart
+// (issue #243). The entry denies Aster's contract only, so that nothing else of
+// Aster, and nothing of the venues it was compared with, is touched.
+func TestDefaultIdentityRules_DeniesAsterAI(t *testing.T) {
+	const sym = "AI/USDT:USDT"
+	rules := DefaultIdentityRules()
+	aster := makeMarketOf("aster", sym, "AIUSDT", domain.AssetClassCrypto)
+	okx := makeMarketOf("okx", sym, "AI-USDT-SWAP", domain.AssetClassCrypto)
+	for _, pair := range [][2]domain.Market{{aster, okx}, {okx, aster}} {
+		if got, _ := rules.Verify(pair[0], pair[1]); got != ReasonDenied {
+			t.Errorf("%s with %s: %q, want %q", pair[0].ExchangeID, pair[1].ExchangeID, got, ReasonDenied)
+		}
+	}
+	other := makeMarketOf("aster", "BTC/USDT:USDT", "BTCUSDT", domain.AssetClassCrypto)
+	peer := makeMarketOf("okx", "BTC/USDT:USDT", "BTC-USDT-SWAP", domain.AssetClassCrypto)
+	if got, detail := rules.Verify(other, peer); got != PairVerified {
+		t.Errorf("another Aster contract: %q (%s), want it verified", got, detail)
 	}
 }
 

@@ -83,6 +83,7 @@ var historyBudgets = map[string]struct {
 	requests int
 	per      time.Duration
 }{
+	"aster":   {60, 5 * time.Second},   // 2,400 weight a minute, 1 a call
 	"bybit":   {180, 5 * time.Second},  // 600 in 5 s
 	"binance": {150, 5 * time.Minute},  // 500 in 5 min, shared with fundingInfo
 	"okx":     {3, 2 * time.Second},    // 10 in 2 s

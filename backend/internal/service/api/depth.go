@@ -63,6 +63,7 @@ type bookBudget struct {
 // spend: a script looping over pairs is refused here, and they are not starved.
 var depthBudgets = map[string]bookBudget{
 	"bybit":   {10, 20}, // ~600 requests in 5 s, shared by the market endpoints
+	"aster":   {2, 10},  // 2,400 weight a minute, and a 50-level book weighs 2 (measured 2026-12-18)
 	"binance": {2, 10},  // 2,400 weight a minute, and a 50-level book weighs 2
 	"okx":     {2, 10},  // 40 requests in 2 s
 	"gate":    {2, 10},  // 200 requests in 10 s

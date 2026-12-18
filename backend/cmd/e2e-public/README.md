@@ -54,8 +54,8 @@ For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
 No route serves the settlements yet (issue #170 serves what a pair paid), so the
 e2e makes the history call itself, on the adapter the collector is built with:
 the live one, or the replay of the recording. It reads what the collector stored
-from Redis, and its counts from health. Both are checked for Bybit, Binance, OKX
-and Gate; for any other venue the evidence says it was not read.
+from Redis, and its counts from health. Both are checked for Bybit, Binance, OKX,
+Gate, KuCoin and Aster; for any other venue the evidence says it was not read.
 
 The e2e does not trust the API's own `valid`/`stale`/`usable` flags: it
 re-derives them from the raw fields, and a disagreement is itself a failure.
@@ -322,18 +322,18 @@ so.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
   (`infra/ci-egress/`), on push to `main` for code the e2e covers and on manual
   dispatch. One image is built from the commit under test and then run once per
-  venue (Bybit, OKX, Gate, Binance, KuCoin, one after the other). There is no schedule.
+  venue (Bybit, OKX, Gate, Binance, KuCoin, Aster, one after the other). There is no schedule.
   A failed run dispatched with `report_issue=true` opens or updates an issue
   labelled `e2e-live-failure` with the evidence, one issue per venue. It does not
   run on PRs; see `infra/ci-egress/README.md`.
 
 ## Not covered
 
-Venues without integration tests (HTX, Aster), what the worker computes
+Venues without integration tests (HTX), what the worker computes
 other than the opportunities' spreads and book round trip (fees, APRs, funding
 history, depth, ranking), a live run of the opportunities in CI, and anything
 private or account-related. Bybit, OKX, Gate,
-Binance and KuCoin have recorded fixtures. KuCoin serves no `change_24h` (not
+Binance, KuCoin and Aster have recorded fixtures. KuCoin serves no `change_24h` (not
 verified, issue #242), so it is not required of it. The OKX leg of the live job has run and passed
 (issue #28). Replay serves only complete quotes, so a passing
 replay says nothing about the zero or stale quotes a live venue can serve (issue

@@ -261,6 +261,7 @@ func TestPagingStopsOnErrorAndCancel(t *testing.T) {
 func TestMapFundingHistoryReadsEachVenuesPaidRate(t *testing.T) {
 	w := window(historyBase, historyBase+999)
 	for venue, info := range map[string]map[string]any{
+		"aster":   {"fundingRate": "0.00012345"},
 		"binance": {"fundingRate": "0.00012345", "rateType": "Regular"},
 		"bybit":   {"fundingRate": "0.00012345"},
 		"gate":    {"r": "0.00012345"},

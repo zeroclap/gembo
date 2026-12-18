@@ -22,6 +22,12 @@ func TestCheckChange24h(t *testing.T) {
 		change   decimal.NullDecimal
 		wantErr  string // "" means the check passes
 	}{
+		// The venue states the percent to three decimals: 45017.4 against 45457.6 is -0.96842.
+		{name: "aster states three decimals", exchange: "aster", info: map[string]any{"lastPrice": "45017.4", "openPrice": "45457.6"}, change: served("-0.968")},
+		{name: "aster a unit off the last decimal", exchange: "aster", info: map[string]any{"lastPrice": "45017.4", "openPrice": "45457.6"}, change: served("-0.970"), wantErr: "served -0.97,"},
+		{name: "aster a fraction for a percentage", exchange: "aster", info: map[string]any{"lastPrice": "45017.4", "openPrice": "45457.6"}, change: served("-0.00968"), wantErr: "served -0.00968"},
+		{name: "aster last and open, as the ticker states it", exchange: "aster", info: map[string]any{"lastPrice": "99", "openPrice": "100"}, change: served("-1")},
+		{name: "aster no open", exchange: "aster", info: map[string]any{"lastPrice": "99"}, change: served("-1"), wantErr: `no number in "openPrice"`},
 		{name: "binance open and close", exchange: "binance", info: map[string]any{"o": "100", "c": "99"}, change: served("-1")},
 		{name: "bybit fraction as percent", exchange: "bybit", info: map[string]any{"price24hPcnt": "0.012489"}, change: served("1.2489")},
 		{name: "bybit fraction left as is", exchange: "bybit", info: map[string]any{"price24hPcnt": "0.012489"}, change: served("0.012489"), wantErr: "served 0.012489"},

@@ -18,6 +18,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
@@ -56,7 +57,7 @@ func main() {
 	)
 
 	flag.StringVar(&cfgPath, "config", os.Getenv("CONFIG_PATH"), "path to config file")
-	flag.StringVar(&exchangeList, "exchanges", "bybit,okx,binance,gate,kucoin", "comma-separated exchange IDs")
+	flag.StringVar(&exchangeList, "exchanges", "bybit,okx,binance,gate,kucoin,aster", "comma-separated exchange IDs")
 	flag.StringVar(&symbolList, "symbols", "BTC/USDT:USDT", "comma-separated symbols; when given on the command line, the funding check fails unless every one has a funding row")
 	flag.DurationVar(&timeout, "timeout", 15*time.Second, "per-check timeout")
 	flag.IntVar(&marketSample, "market-sample", 5, "number of markets to print")
@@ -253,6 +254,11 @@ func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, w
 			return nil, fmt.Errorf("kucoin private checks are not implemented in this repo")
 		}
 		return kucoinex.New(logger), nil
+	case "aster":
+		if withPrivate {
+			return nil, fmt.Errorf("aster private checks are not implemented in this repo")
+		}
+		return asterex.New(logger), nil
 	default:
 		return nil, fmt.Errorf("unsupported exchange %q", id)
 	}

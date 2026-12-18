@@ -210,6 +210,29 @@ func TestMapFundingRate(t *testing.T) {
 	}
 }
 
+// The next settlement is FundingTimestamp, and for a parser that states only
+// NextFundingTimestamp (CCXT's Aster) that one. Where both are stated, the first
+// is read: OKX's second is the settlement after it.
+func TestMapFundingRate_PaymentTime(t *testing.T) {
+	at := func(ms float64) *float64 { return &ms }
+	for name, tc := range map[string]struct {
+		funding, next *float64
+		want          time.Time
+	}{
+		"funding timestamp":             {at(1_797_609_600_000), nil, time.UnixMilli(1_797_609_600_000).UTC()},
+		"only the next":                 {nil, at(1_797_638_400_000), time.UnixMilli(1_797_638_400_000).UTC()},
+		"both: the funding one is read": {at(1_797_177_600_000), at(1_797_206_400_000), time.UnixMilli(1_797_177_600_000).UTC()},
+		"neither":                       {nil, nil, time.Time{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fr := ccxt.FundingRate{Symbol: ptrString("BTC/USDT:USDT"), FundingTimestamp: tc.funding, NextFundingTimestamp: tc.next}
+			if got := MapFundingRate(fr, "x", time.Now()).NextFundingTime; !got.Equal(tc.want) {
+				t.Errorf("NextFundingTime = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMapBidAsk(t *testing.T) {
 	now := time.Now().UTC()
 	tk := ccxt.Ticker{

@@ -24,9 +24,9 @@ func TestSetTopOfBook(t *testing.T) {
 		"a side the venue left out": {"okx", nil, new(2.0), "0.01", "", "0.02"},
 		"a negative size":           {"okx", new(-1.0), new(2.0), "0.01", "", "0.02"},
 		"an unknown market":         {"okx", new(660.55), new(536.57), "0", "", ""},
+		"aster":                     {"aster", new(0.067), new(0.598), "1", "0.067", "0.598"},
 		// Nobody has checked what unit these state.
-		"htx":   {"htx", new(1.0), new(1.0), "1", "", ""},
-		"aster": {"aster", new(1.0), new(1.0), "1", "", ""},
+		"htx": {"htx", new(1.0), new(1.0), "1", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			raw := ccxt.Ticker{Symbol: new(symbol), BidVolume: tc.bid, AskVolume: tc.ask}
