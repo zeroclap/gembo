@@ -453,6 +453,9 @@ func (m *mockStore) ListBalances(_ context.Context, userID, exchangeID string) (
 	return out, nil
 }
 func (m *mockStore) SetArbitrage(_ context.Context, _ domain.Arbitrage) error { return nil }
+func (m *mockStore) WriteArbitrage(_ context.Context, _ store.ArbitrageBatch) error {
+	return nil
+}
 func (m *mockStore) ListArbitrage(_ context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
 	return storetest.SelectArbitrage(m.arbitrages, q), nil
 }

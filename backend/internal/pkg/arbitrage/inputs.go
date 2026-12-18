@@ -69,18 +69,23 @@ func newVenueInputs() *venueInputs {
 
 // SetTicker records t as the newest ticker of its venue and symbol, and reports
 // whether it changes an input of an opportunity: the bid, the ask or the size at
-// either. A ticker that changes only the last price, the volume or the times
-// replaces the one held, so that the quote is judged by its latest time, and
-// reports false. A venue the Inputs does not hold is ignored.
+// either, or whether the quote can be used at all. A ticker that changes only the
+// last price, the volume or the times replaces the one held, so that the quote is
+// judged by its latest time, and reports false, unless that time makes a quote
+// that had aged past its limit usable again (the venue sends the same book once
+// more): the pairs it was taken out of come back. A venue the Inputs does not
+// hold is ignored.
 func (in *Inputs) SetTicker(t domain.Ticker, now time.Time) (changed bool) {
 	v := in.venues[t.ExchangeID]
 	if v == nil {
 		return false
 	}
 	old, held := v.tickers[t.Symbol]
+	usable := t.Usable(now, in.policy)
+	flipped := held && v.tickerUsable[t.Symbol] != usable
 	v.tickers[t.Symbol] = t
-	v.tickerUsable[t.Symbol] = t.Usable(now, in.policy)
-	return !held || quoteChanged(old, t)
+	v.tickerUsable[t.Symbol] = usable
+	return !held || quoteChanged(old, t) || flipped
 }
 
 // quoteChanged reports whether b is another quote than a: what a spread and a
@@ -96,19 +101,22 @@ func nullEqual(a, b decimal.NullDecimal) bool {
 
 // SetFundingRate records fr as the newest funding rate of its venue and symbol,
 // and reports whether it changes an input of an opportunity: the rate or the
-// schedule (the settlement interval and the next payment). A rate that only
-// carries a later fetch time, or other prices, replaces the one held and reports
-// false.
+// schedule (the settlement interval and the next payment), or whether the rate can
+// be used at all. A rate that only carries a later fetch time, or other prices,
+// replaces the one held and reports false, unless that fetch makes a rate that had
+// aged past its limit usable again.
 func (in *Inputs) SetFundingRate(fr domain.FundingRate, now time.Time) (changed bool) {
 	v := in.venues[fr.ExchangeID]
 	if v == nil {
 		return false
 	}
 	old, held := v.funding[fr.Symbol]
+	usable := usableFundingRate(fr, now, in.policy)
+	flipped := held && v.fundingUsable[fr.Symbol] != usable
 	v.funding[fr.Symbol] = fr
-	v.fundingUsable[fr.Symbol] = usableFundingRate(fr, now, in.policy)
+	v.fundingUsable[fr.Symbol] = usable
 	return !held || !old.Rate.Equal(fr.Rate) || old.IntervalHours != fr.IntervalHours ||
-		!old.NextFundingTime.Equal(fr.NextFundingTime)
+		!old.NextFundingTime.Equal(fr.NextFundingTime) || flipped
 }
 
 // Replace makes what is given all that is known of one venue, as a reload from

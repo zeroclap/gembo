@@ -97,6 +97,17 @@ func (s *memStore) SetArbitrage(_ context.Context, a domain.Arbitrage) error {
 	return nil
 }
 
+func (s *memStore) RemoveArbitrage(_ context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.arbitrage, store.ArbitrageMember(arbType, symbol, exchangeA, exchangeB))
+	return nil
+}
+
+func (s *memStore) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) error {
+	return storetest.WriteArbitrage(ctx, s, b)
+}
+
 func (s *memStore) ListArbitrage(_ context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

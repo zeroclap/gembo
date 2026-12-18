@@ -19,12 +19,38 @@ type Arbitrage struct {
 	Funding *FundingArbitrage `json:"funding,omitempty"`
 	Spread  *SpreadArbitrage  `json:"spread,omitempty"`
 
-	UpdatedAt time.Time `json:"updated_at"` // when the recompute that built it started
+	// UpdatedAt is when arbitrage-worker last wrote the opportunity: the time of
+	// the recompute that made what is stored (issue #250). The worker writes a row
+	// only when its terms changed or its quote times fell behind (README of
+	// arbitrage-worker), so a row whose recompute found nothing new keeps the time
+	// of its last write, and a reader that wants how fresh its quotes are reads
+	// their own times (QuoteTimes, Arbitrage.OldestQuoteAge), not this.
+	UpdatedAt time.Time `json:"updated_at"`
 
 	// OfferKey and Version identify the opportunity (issue #209): its Key and
 	// its ContentVersion, which Identify sets before it is written.
 	OfferKey string `json:"key,omitempty"`
 	Version  string `json:"version,omitempty"`
+}
+
+// ArbitrageRemoval is what is published on a pair's channel
+// (rediskey.ArbitragePairPubSub) when arbitrage-worker removes its opportunity:
+// the pair stopped qualifying, because a quote or a funding rate went stale, a
+// contract stopped trading or was delisted, or a venue no longer lists it
+// (issue #250). The stored opportunity is gone when it is published.
+//
+// Removed is always true, and is what tells it from an Arbitrage, which is
+// published on the same channels and has no such field.
+type ArbitrageRemoval struct {
+	Removed   bool          `json:"removed"`
+	Type      ArbitrageType `json:"type"`
+	Symbol    string        `json:"symbol"`
+	ExchangeA string        `json:"exchange_a"`
+	ExchangeB string        `json:"exchange_b"`
+	// RemovedAt is when the worker removed it, by the clock that sets UpdatedAt,
+	// so that a reader that holds the row can tell a removal from one that a later
+	// write has already replaced.
+	RemovedAt time.Time `json:"removed_at"`
 }
 
 // Direction returns the exchange the trade goes long on (for a spread, buys on)

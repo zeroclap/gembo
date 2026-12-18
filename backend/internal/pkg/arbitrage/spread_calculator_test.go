@@ -32,6 +32,10 @@ func (m *spreadMockStore) SetArbitrage(_ context.Context, a domain.Arbitrage) er
 	return nil
 }
 
+func (m *spreadMockStore) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) error {
+	return storetest.WriteArbitrage(ctx, m, b)
+}
+
 func (m *spreadMockStore) GetArbitrage(_ context.Context, _ domain.ArbitrageType, symbol, exchangeA, exchangeB string) (*domain.Arbitrage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

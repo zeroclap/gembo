@@ -231,3 +231,74 @@ func TestRunFindsTheMarketsOfACollectorThatStartedAfterIt(t *testing.T) {
 		return ok
 	})
 }
+
+// A pair that stops qualifying is removed from Redis by the worker, and announced
+// on its pair's channel, without waiting for the row to expire (issue #250): here
+// a venue that stops quoting, with quotes that are good for 600 ms.
+func TestRunRemovesAPairWhoseQuoteWentStaleAndAnnouncesIt(t *testing.T) {
+	w := newRedisWorld(t)
+	ctx := context.Background()
+	policy := domain.DefaultQualityPolicy()
+	policy.MaxTickerAge = 600 * time.Millisecond
+
+	// What the API would hear: the pair's channels, subscribed before the worker.
+	listener, _ := workerRedis(t)
+	pubsub := listener.Subscribe(ctx,
+		rediskey.ArbitragePairPubSub("spread", w.symbol, w.venues[0], w.venues[1]),
+		rediskey.ArbitragePairPubSub("funding", w.symbol, w.venues[0], w.venues[1]))
+	t.Cleanup(func() { _ = pubsub.Close() })
+	for range 2 {
+		if _, err := pubsub.Receive(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	heard := pubsub.Channel()
+
+	// The quotes were stored a moment ago, so the pair is there at first, and gone
+	// once they have aged.
+	log := quiet
+	rc, _ := workerRedis(t)
+	wk := New(rc, w.st,
+		arbitrage.NewCalculator(w.st, log, arbitrage.WithQualityPolicy(policy)),
+		arbitrage.NewSpreadCalculator(w.st, log, arbitrage.WithQualityPolicy(policy)),
+		w.venues, log, WithMinSymbolInterval(0))
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- wk.Run(runCtx) }()
+	t.Cleanup(func() { stopped(t, cancel, done) })
+
+	stored := func() (spread, funding bool) {
+		s, err := w.st.GetArbitrage(ctx, domain.ArbitrageTypeSpread, w.symbol, w.venues[0], w.venues[1])
+		must(t, err)
+		f, err := w.st.GetArbitrage(ctx, domain.ArbitrageTypeFunding, w.symbol, w.venues[0], w.venues[1])
+		must(t, err)
+		return s != nil, f != nil
+	}
+	waitFor(t, "the pair's opportunities", func() bool { s, f := stored(); return s && f })
+
+	// Nothing refreshes the quotes: the sweep finds them aged and the worker removes
+	// both rows, well before their TTLs (30 s and 120 s).
+	waitFor(t, "the opportunities of the pair to be removed", func() bool { s, f := stored(); return !s && !f })
+	members, err := w.rc.SMembers(ctx, rediskey.ArbitragePairs()).Result()
+	must(t, err)
+	if len(members) != 0 {
+		t.Errorf("the set of pairs still holds %v", members)
+	}
+
+	removed := map[string]bool{}
+	deadline := time.After(2 * time.Second)
+	for len(removed) < 2 {
+		select {
+		case m := <-heard:
+			var gone domain.ArbitrageRemoval
+			if json.Unmarshal([]byte(m.Payload), &gone) == nil && gone.Removed {
+				if gone.Symbol != w.symbol || gone.RemovedAt.IsZero() {
+					t.Errorf("a removal says %+v", gone)
+				}
+				removed[string(gone.Type)] = true
+			}
+		case <-deadline:
+			t.Fatalf("heard the removal of %v, want both the funding and the spread opportunity", removed)
+		}
+	}
+}

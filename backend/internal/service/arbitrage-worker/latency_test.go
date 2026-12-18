@@ -20,7 +20,12 @@ type fakeStore struct {
 	writeErr error
 }
 
-func (f *fakeStore) SetArbitrage(context.Context, domain.Arbitrage) error { return f.writeErr }
+func (f *fakeStore) WriteArbitrage(context.Context, store.ArbitrageBatch) error { return f.writeErr }
+
+// batchOf is a batch that stores each of rows.
+func batchOf(rows ...domain.Arbitrage) store.ArbitrageBatch {
+	return store.ArbitrageBatch{Set: rows}
+}
 
 func spreadWith(buy, sell time.Time) domain.Arbitrage {
 	return domain.Arbitrage{
@@ -47,7 +52,7 @@ func TestTimingsCountsAQuoteOnlyWhenItIsNew(t *testing.T) {
 	ctx := context.Background()
 
 	// First sight of both sides: remembered, not counted.
-	if err := tm.SetArbitrage(ctx, spreadWith(t0.Add(-9*time.Second), t0.Add(-time.Second))); err != nil {
+	if err := tm.WriteArbitrage(ctx, batchOf(spreadWith(t0.Add(-9*time.Second), t0.Add(-time.Second)))); err != nil {
 		t.Fatal(err)
 	}
 	got := summaries(tm.set.Flush())
@@ -60,7 +65,7 @@ func TestTimingsCountsAQuoteOnlyWhenItIsNew(t *testing.T) {
 
 	// Only the buy side moved on, so only it is counted.
 	fresh := time.Now().Add(-500 * time.Millisecond)
-	if err := tm.SetArbitrage(ctx, spreadWith(fresh, t0.Add(-time.Second))); err != nil {
+	if err := tm.WriteArbitrage(ctx, batchOf(spreadWith(fresh, t0.Add(-time.Second)))); err != nil {
 		t.Fatal(err)
 	}
 	got = summaries(tm.set.Flush())
@@ -74,7 +79,7 @@ func TestTimingsCountsAQuoteOnlyWhenItIsNew(t *testing.T) {
 	}
 
 	// The same quotes again add nothing.
-	if err := tm.SetArbitrage(ctx, spreadWith(fresh, t0.Add(-time.Second))); err != nil {
+	if err := tm.WriteArbitrage(ctx, batchOf(spreadWith(fresh, t0.Add(-time.Second)))); err != nil {
 		t.Fatal(err)
 	}
 	if m, ok := summaries(tm.set.Flush())["exchange_to_opportunity|spread bybit-okx"]; ok {
@@ -86,7 +91,7 @@ func TestTimingsIgnoresAFailedWrite(t *testing.T) {
 	boom := errors.New("boom")
 	tm := NewTimings(&fakeStore{writeErr: boom}, time.Minute)
 
-	err := tm.SetArbitrage(context.Background(), spreadWith(time.Now(), time.Now()))
+	err := tm.WriteArbitrage(context.Background(), batchOf(spreadWith(time.Now(), time.Now())))
 
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the store's", err)
@@ -102,7 +107,7 @@ func TestTimingsSplitsAPassIntoComputeAndWriteOfEachStrategy(t *testing.T) {
 	tm.computed(domain.ArbitrageTypeFunding, 3*time.Millisecond)
 	tm.computed(domain.ArbitrageTypeSpread, 2*time.Millisecond)
 	tm.computed(domain.ArbitrageTypeSpread, time.Millisecond) // a second symbol of the pass
-	if err := tm.SetArbitrage(context.Background(), spreadWith(time.Now(), time.Now())); err != nil {
+	if err := tm.WriteArbitrage(context.Background(), batchOf(spreadWith(time.Now(), time.Now()))); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Millisecond)
@@ -116,11 +121,8 @@ func TestTimingsSplitsAPassIntoComputeAndWriteOfEachStrategy(t *testing.T) {
 	if m := got["spread_compute|worker"]; m.Count != 1 || m.Max != 3*time.Millisecond {
 		t.Errorf("spread_compute = %+v, want the pass's two symbols added: one sample of 3ms", m)
 	}
-	if m := got["funding_write|worker"]; m.Count != 1 || m.Max != 0 {
-		t.Errorf("funding_write = %+v, want one sample of 0: nothing of that strategy was written", m)
-	}
-	if m := got["spread_write|worker"]; m.Count != 1 {
-		t.Errorf("spread_write = %+v, want one sample", m)
+	if m := got["pass_write|worker"]; m.Count != 1 {
+		t.Errorf("pass_write = %+v, want one sample: the pass wrote once", m)
 	}
 	if m := got["pass_total|worker"]; m.Count != 1 || m.Max < time.Millisecond {
 		t.Errorf("pass_total = %+v, want one sample of at least 1ms", m)
@@ -129,7 +131,7 @@ func TestTimingsSplitsAPassIntoComputeAndWriteOfEachStrategy(t *testing.T) {
 	if len(levels) != 1 || levels[0].Stage != "pass_symbols" || levels[0].Max != 2 {
 		t.Errorf("levels = %+v, want pass_symbols = 2", levels)
 	}
-	if len(tm.compute) != 0 || len(tm.write) != 0 {
+	if len(tm.compute) != 0 || tm.write != 0 || tm.wrote {
 		t.Fatalf("counters not reset: compute=%v write=%v", tm.compute, tm.write)
 	}
 
@@ -142,7 +144,7 @@ func TestTimingsSplitsAPassIntoComputeAndWriteOfEachStrategy(t *testing.T) {
 
 func TestTimingsOffAndNilMeasureNothing(t *testing.T) {
 	off := NewTimings(&fakeStore{}, 0)
-	if err := off.SetArbitrage(context.Background(), spreadWith(time.Now(), time.Now())); err != nil {
+	if err := off.WriteArbitrage(context.Background(), batchOf(spreadWith(time.Now(), time.Now()))); err != nil {
 		t.Fatal(err)
 	}
 	off.computed(domain.ArbitrageTypeFunding, time.Second)
@@ -151,7 +153,7 @@ func TestTimingsOffAndNilMeasureNothing(t *testing.T) {
 	off.snapshotLoaded(time.Second)
 	off.passDone(time.Now(), 3)
 	off.quoteComputed("okx", quoteAt("BTC/USDT:USDT", time.Now()), time.Now())
-	if len(off.seen) != 0 || len(off.read) != 0 || len(off.compute) != 0 || len(off.write) != 0 {
+	if len(off.seen) != 0 || len(off.read) != 0 || len(off.compute) != 0 || off.write != 0 || off.wrote {
 		t.Fatalf("off Timings kept state: %d seen, %d read, %v compute, %v write", len(off.seen), len(off.read), off.compute, off.write)
 	}
 
@@ -224,21 +226,26 @@ func TestTimingsCountsEachStoredOpportunityAsAWriteAndAPublish(t *testing.T) {
 	fake := &fakeStore{}
 	tm := NewTimings(fake, time.Minute)
 	ctx := context.Background()
-	for range 3 {
-		if err := tm.SetArbitrage(ctx, spreadWith(time.Now(), time.Now())); err != nil {
-			t.Fatal(err)
-		}
+	// Three stored in one pipeline and a removal in another: a removal is a publish
+	// and a removal, not a write.
+	row := spreadWith(time.Now(), time.Now())
+	if err := tm.WriteArbitrage(ctx, batchOf(row, row, row)); err != nil {
+		t.Fatal(err)
+	}
+	gone := store.ArbitrageBatch{Remove: []store.ArbitrageRef{{Type: row.Type, Symbol: row.Symbol, ExchangeA: row.ExchangeA, ExchangeB: row.ExchangeB}}}
+	if err := tm.WriteArbitrage(ctx, gone); err != nil {
+		t.Fatal(err)
 	}
 	fake.writeErr = errors.New("boom")
-	_ = tm.SetArbitrage(ctx, spreadWith(time.Now(), time.Now())) // not stored: not counted
+	_ = tm.WriteArbitrage(ctx, batchOf(row, row)) // not stored: not counted
 
 	got := map[string]int{}
 	for _, c := range tm.set.FlushCounts() {
 		got[c.Stage+"|"+c.Scope] = c.Total
 	}
-	for _, stage := range []string{"opportunity_writes", "opportunity_publishes"} {
-		if got[stage+"|worker"] != 3 {
-			t.Errorf("%s = %d, want 3 (counts: %v)", stage, got[stage+"|worker"], got)
+	for stage, want := range map[string]int{"opportunity_writes": 3, "opportunity_removals": 1, "opportunity_publishes": 4} {
+		if got[stage+"|worker"] != want {
+			t.Errorf("%s = %d, want %d (counts: %v)", stage, got[stage+"|worker"], want, got)
 		}
 	}
 }
@@ -251,6 +258,7 @@ func TestTimingsLogSaysSoWhenNothingWasWritten(t *testing.T) {
 
 	for _, want := range []string{
 		`"stage":"opportunity_writes","scope":"worker","count":0`,
+		`"stage":"opportunity_removals","scope":"worker","count":0`,
 		`"stage":"opportunity_publishes","scope":"worker","count":0`,
 		`"stage":"updates","scope":"worker","count":0`,
 		`"stage":"updates_unchanged","scope":"worker","count":0`,

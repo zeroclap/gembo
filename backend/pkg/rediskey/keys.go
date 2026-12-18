@@ -180,11 +180,19 @@ func ArbitragePair(arbType, symbol, exchangeA, exchangeB string) string {
 	return fmt.Sprintf("%s:arbitrage:%s|%s|%s|%s", prefix, symbol, arbType, exchangeA, exchangeB)
 }
 
-// ArbitragePubSub returns the unified Pub/Sub channel for all arbitrage updates.
+// ArbitragePairPubSub returns the Pub/Sub channel of one pair's opportunities of
+// one strategy (issue #250): every write of its row is published on it, and so is
+// its removal. The exchanges are put in alphabetical order, as the key of the row
+// has them, so that whoever names the pair in either order gets the same channel.
+// There is no channel of all pairs: a reader of one pair does not decode the rest,
+// and a reader of several subscribes to each.
 //
-//	gembo:arbitrage:updates
-func ArbitragePubSub() string {
-	return fmt.Sprintf("%s:arbitrage:updates", prefix)
+//	gembo:arbitrage:updates:<type>:<symbol>:<exchangeA>:<exchangeB>
+func ArbitragePairPubSub(arbType, symbol, exchangeA, exchangeB string) string {
+	if exchangeB < exchangeA {
+		exchangeA, exchangeB = exchangeB, exchangeA
+	}
+	return fmt.Sprintf("%s:arbitrage:updates:%s:%s:%s:%s", prefix, arbType, symbol, exchangeA, exchangeB)
 }
 
 // PositionPending returns the Pub/Sub channel for new position open requests.

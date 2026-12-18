@@ -67,6 +67,9 @@ func (m *mockBalanceStore) ListBalances(_ context.Context, userID, exchangeID st
 	return out, nil
 }
 func (m *mockBalanceStore) SetArbitrage(context.Context, domain.Arbitrage) error { return nil }
+func (m *mockBalanceStore) WriteArbitrage(context.Context, store.ArbitrageBatch) error {
+	return nil
+}
 func (m *mockBalanceStore) GetArbitrage(context.Context, domain.ArbitrageType, string, string, string) (*domain.Arbitrage, error) {
 	return nil, nil
 }

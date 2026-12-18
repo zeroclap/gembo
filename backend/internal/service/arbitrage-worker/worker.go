@@ -1,7 +1,9 @@
 // Package arbitrageworker keeps the latest ticker and funding rate of every
 // contract in memory, from the Redis Pub/Sub updates the collector publishes, and
-// recomputes the opportunities of the symbols whose inputs changed (issue #249;
-// README.md has the design).
+// recomputes the opportunities of the symbols whose inputs changed (issue #249).
+// It stores a row only when its terms changed or its quote times fell behind, and
+// removes one as soon as its pair stops qualifying (issue #250). README.md has the
+// design.
 package arbitrageworker
 
 import (
@@ -33,14 +35,6 @@ const (
 	// reloadRetry is how long after a reload that could not read the store the
 	// next one is tried.
 	reloadRetry = 5 * time.Second
-	// refreshEvery is how long a symbol's opportunities go without being written
-	// before the sweep recomputes all of its pairs, whether or not an input
-	// changed. A stored opportunity expires (30 s for a spread, 120 s for a
-	// funding one) and a quote can be fresh for longer than that without its bid or
-	// ask changing, so without this a pair would drop out of the lists while it
-	// is still good. It lasts until the worker writes only what changed and
-	// refreshes the rest on a schedule of its own (issue #250).
-	refreshEvery = 10 * time.Second
 	// marketsEvery is the least time between two reads of a venue's markets that an
 	// update asked for. Nothing announces a market, so the worker reads them at a
 	// reload, and when an update arrives for a contract it holds none of, which is
@@ -74,14 +68,22 @@ type Worker struct {
 	logger      *slog.Logger
 	timings     *Timings // nil measures nothing
 	minInterval time.Duration
+	refresh     time.Duration // least time between two writes of a row that only time changed
 	clock       func() time.Time
 
 	feeds  map[string]feed // Pub/Sub channel -> what it carries
 	inputs *arbitrage.Inputs
 
-	dirty     map[string]*dirtyEntry
-	last      map[string]time.Time // when each symbol was last recomputed
-	refreshed map[string]time.Time // when each symbol that has opportunities last had all its pairs recomputed
+	dirty map[string]*dirtyEntry
+	last  map[string]time.Time // when each symbol was last recomputed
+
+	// stored is what the worker has stored: for each symbol, each row it holds and
+	// the version and time of the write. It is what a recompute is compared with,
+	// to write only a row that changed and to remove the pair that is gone. It is
+	// not the system of record, and a row stored before this process started is not
+	// in it: its TTL clears it if its pair is gone.
+	stored map[string]map[rowKey]storedRow
+	batch  pending // what the pass in progress will store, until it is flushed
 
 	wantMarkets map[string]bool          // venues with an update for a contract that has no market in memory
 	asked       map[arbitrage.Venue]bool // contracts that have asked since the last reload
@@ -91,6 +93,34 @@ type Worker struct {
 	retryAt    time.Time // when a reload that failed is tried again; zero if none is waiting
 	resubs     int       // subscription confirmations since the last reload
 	lastBad    time.Time // when a message that could not be read was last logged
+	lastWrite  time.Time // when a store that failed was last logged
+}
+
+// rowKey is one stored opportunity of a symbol: its strategy and the pair of
+// venues, in alphabetical order, as the store keys it.
+type rowKey struct {
+	kind domain.ArbitrageType
+	a, b string
+}
+
+// storedRow is what the worker knows of a row it stored.
+type storedRow struct {
+	version string    // the ContentVersion written
+	at      time.Time // the UpdatedAt written
+}
+
+// pending is what one pass has decided to store and not yet stored.
+type pending struct {
+	store.ArbitrageBatch
+	notes []note // what the worker will know of each change once it is stored
+}
+
+// note is one change of a pending batch.
+type note struct {
+	symbol string
+	key    rowKey
+	row    storedRow
+	remove bool
 }
 
 type feedKind int
@@ -112,7 +142,8 @@ type dirtyEntry struct {
 	venues arbitrage.Venues // the venues whose inputs changed
 	queued time.Time        // when it became dirty, which orders what is due
 	since  time.Time        // when a message first changed it; zero if none did
-	back   bool             // only a reload or a refresh marked it: it yields to a change
+	back   bool             // only a reload, a retry or a quiet update marked it: it yields to a change
+	quiet  bool             // only updates that changed no input marked it: it waits for the refresh interval
 	pass   *reloadPass      // the reload that marked it, if one did
 }
 
@@ -136,6 +167,14 @@ func WithTimings(t *Timings) Option {
 // (config.ArbitrageWorkerConfig.MinSymbolInterval). Zero means no limit.
 func WithMinSymbolInterval(d time.Duration) Option {
 	return func(w *Worker) { w.minInterval = d }
+}
+
+// WithRefreshInterval sets the least time between two writes of a row that only
+// time has changed (config.ArbitrageWorkerConfig.RefreshInterval): the quote times
+// it carries moved, and no input did. It is also how long an unchanged row waits
+// to be written again. Zero writes every row of every recompute.
+func WithRefreshInterval(d time.Duration) Option {
+	return func(w *Worker) { w.refresh = d }
 }
 
 // withClock sets the clock, for a test.
@@ -163,11 +202,12 @@ func New(
 		redis:       rc,
 		logger:      logger,
 		minInterval: config.DefaultMinSymbolInterval,
+		refresh:     config.DefaultRefreshInterval,
 		clock:       time.Now,
 		feeds:       make(map[string]feed, 2*len(exchangeIDs)),
 		dirty:       make(map[string]*dirtyEntry),
 		last:        make(map[string]time.Time),
-		refreshed:   make(map[string]time.Time),
+		stored:      make(map[string]map[rowKey]storedRow),
 		wantMarkets: make(map[string]bool),
 		asked:       make(map[arbitrage.Venue]bool),
 	}
@@ -363,8 +403,14 @@ func (w *Worker) apply(msg *goredis.Message, now time.Time) {
 		symbol, changed = fr.Symbol, w.inputs.SetFundingRate(fr, now)
 	}
 	w.timings.updateRead(changed, now)
-	if changed {
+	switch {
+	case changed:
 		w.mark(symbol, f.exchange, now, byChange)
+	case len(w.stored[symbol]) > 0:
+		// It changes no input, but a stored row of the symbol carries what it held
+		// before: the quote times, the last price, the volumes, when a rate was
+		// fetched. It is stored again once the refresh interval has passed.
+		w.mark(symbol, f.exchange, now, byQuiet)
 	}
 	if !w.inputs.HasMarket(f.exchange, symbol) {
 		// A contract with no market makes no pair. Ask once for the venue's
@@ -391,21 +437,25 @@ func (w *Worker) unreadable(channel string, err error) {
 type markKind int
 
 const (
-	byChange  markKind = iota // a message changed an input
-	byAging                   // an input changed with time
-	byRefresh                 // its opportunities are due to be written again
-	byReload                  // everything was read again
+	byChange markKind = iota // a message changed an input
+	byAging                  // an input changed with time
+	byQuiet                  // a message changed no input, and a row carries what it held before
+	byReload                 // everything was read again
+	byRetry                  // the store did not take what the recompute made
 )
 
 // mark makes a symbol dirty for a venue, or for every venue when exchange is "".
 func (w *Worker) mark(symbol, exchange string, now time.Time, kind markKind) *dirtyEntry {
 	e := w.dirty[symbol]
 	if e == nil {
-		e = &dirtyEntry{queued: now, back: true}
+		e = &dirtyEntry{queued: now, back: true, quiet: kind == byQuiet}
 		w.dirty[symbol] = e
 	}
 	if kind == byChange || kind == byAging {
 		e.back = false
+	}
+	if kind != byQuiet {
+		e.quiet = false
 	}
 	if kind == byChange && e.since.IsZero() {
 		e.since = now
@@ -422,16 +472,10 @@ func (w *Worker) mark(symbol, exchange string, now time.Time, kind markKind) *di
 	return e
 }
 
-// sweep marks the symbols whose inputs changed with time alone, and those whose
-// opportunities have gone refreshEvery without being written.
+// sweep marks the symbols whose inputs changed with time alone.
 func (w *Worker) sweep(now time.Time) {
 	for _, a := range w.inputs.Aged(now) {
 		w.mark(a.Symbol, a.Exchange, now, byAging)
-	}
-	for symbol, at := range w.refreshed {
-		if now.Sub(at) >= refreshEvery {
-			w.mark(symbol, "", now, byRefresh)
-		}
 	}
 }
 
@@ -484,7 +528,14 @@ func (w *Worker) reload(ctx context.Context) {
 	w.calc.Audit(w.inputs, now)
 	w.spreadCalc.Audit(w.inputs, now)
 
+	// A symbol the store no longer holds anything of still has the rows the worker
+	// stored: its recompute removes them.
 	symbols := w.inputs.Symbols()
+	for symbol := range w.stored {
+		symbols = append(symbols, symbol)
+	}
+	slices.Sort(symbols)
+	symbols = slices.Compact(symbols)
 	pass := &reloadPass{funding: w.calc.NewPass(), spread: w.spreadCalc.NewPass(), remaining: len(symbols)}
 	for _, symbol := range symbols {
 		e := w.mark(symbol, "", now, byReload)
@@ -534,12 +585,14 @@ func (w *Worker) release(p *reloadPass, now time.Time) {
 }
 
 // computeDue recomputes the dirty symbols that are due: the ones a message or an
-// aging input changed first, oldest first, then those a reload or a refresh
-// marked. A symbol recomputed less than the minimum interval ago waits, still
-// dirty. It stops to read what has arrived once passBudget is spent. It returns
-// how many symbols it recomputed and when it should be called again: now, if some
-// that are due are left; the time the next comes due, if none are; the zero time
-// if nothing is dirty.
+// aging input changed first, oldest first, then those a reload, a retry or an
+// update that changed no input marked. A symbol recomputed less than the minimum
+// interval ago waits, still dirty, and one that only such updates marked waits for
+// the refresh interval. It stops to read what has arrived once passBudget is
+// spent, and stores what it made in one pipeline. It returns how many symbols it
+// recomputed and when it should be called again: now, if some that are due are
+// left; the time the next comes due, if none are; the zero time if nothing is
+// dirty.
 func (w *Worker) computeDue(ctx context.Context) (done int, next time.Time) {
 	if len(w.dirty) == 0 {
 		return 0, time.Time{}
@@ -551,7 +604,11 @@ func (w *Worker) computeDue(ctx context.Context) (done int, next time.Time) {
 	}
 	due := make([]item, 0, len(w.dirty))
 	for symbol, e := range w.dirty {
-		if at := w.last[symbol].Add(w.minInterval); at.After(start) {
+		wait := w.minInterval
+		if e.quiet {
+			wait = max(wait, w.refresh)
+		}
+		if at := w.last[symbol].Add(wait); at.After(start) {
 			if next.IsZero() || at.Before(next) {
 				next = at
 			}
@@ -576,6 +633,7 @@ func (w *Worker) computeDue(ctx context.Context) (done int, next time.Time) {
 	})
 
 	defer func() { w.timings.passDone(start, done) }()
+	defer func() { w.flush(ctx) }() // before the pass is measured: its write is part of it
 	for i, it := range due {
 		if ctx.Err() != nil {
 			break
@@ -583,15 +641,15 @@ func (w *Worker) computeDue(ctx context.Context) (done int, next time.Time) {
 		if i > 0 && w.clock().Sub(start) > passBudget {
 			return done, w.clock() // the rest is due; read the stream first
 		}
-		w.recomputeSymbol(ctx, it.symbol, it.e)
+		w.recomputeSymbol(it.symbol, it.e)
 		done++
 	}
 	return done, next
 }
 
 // recomputeSymbol works out the opportunities of one symbol from the inputs, over
-// the pairs of the venues that changed, and stores them.
-func (w *Worker) recomputeSymbol(ctx context.Context, symbol string, e *dirtyEntry) {
+// the pairs of the venues that changed, and stages what is to be stored (stage).
+func (w *Worker) recomputeSymbol(symbol string, e *dirtyEntry) {
 	delete(w.dirty, symbol)
 	start := w.clock()
 	touched := e.venues
@@ -622,33 +680,104 @@ func (w *Worker) recomputeSymbol(ctx context.Context, symbol string, e *dirtyEnt
 	t0 := w.clock()
 	funding := w.calc.Compute(w.inputs, symbol, touched, now, fundingPass)
 	w.timings.computed(domain.ArbitrageTypeFunding, w.clock().Sub(t0))
-	w.write(ctx, symbol, funding)
 
 	t0 = w.clock()
 	spread := w.spreadCalc.Compute(w.inputs, symbol, touched, now, spreadPass)
 	w.timings.computed(domain.ArbitrageTypeSpread, w.clock().Sub(t0))
-	w.write(ctx, symbol, spread)
+
+	w.stage(symbol, touched, now, funding, spread)
 
 	w.last[symbol] = start
-	switch {
-	case len(funding)+len(spread) == 0:
-		if full {
-			delete(w.refreshed, symbol) // nothing to keep fresh
-		}
-	case full || w.refreshed[symbol].IsZero():
-		w.refreshed[symbol] = start
-	}
 	if e.pass != nil {
 		w.release(e.pass, start)
 	}
 }
 
-// write stores the opportunities of one symbol, one at a time as the store does
-// today (issue #250).
-func (w *Worker) write(ctx context.Context, symbol string, rows []domain.Arbitrage) {
-	for _, a := range rows {
-		if err := w.store.SetArbitrage(ctx, a); err != nil && ctx.Err() == nil {
-			w.logger.Warn("store arbitrage", "symbol", symbol, "type", a.Type, "error", err)
+// stage decides what of a symbol's recompute is stored (issue #250), against what
+// the worker stored of it before, and adds it to the pass's batch. rows are the
+// opportunities the recompute made, for the pairs that touch touched (nil: every
+// pair).
+//
+//   - A row that is new, or whose version differs from the one stored, is stored.
+//   - A row whose version is the one stored is stored again only when the refresh
+//     interval has passed since it was stored. It is the same row, with a later
+//     updated_at and a TTL that starts again.
+//   - A row stored before that the recompute did not make is removed, if its pair
+//     touches touched: its pair stopped qualifying (a quote or a rate went stale,
+//     a contract stopped trading or was delisted, a venue no longer lists it).
+//     A pair that touches none of them was not recomputed and is left as it is.
+func (w *Worker) stage(symbol string, touched arbitrage.Venues, now time.Time, rows ...[]domain.Arbitrage) {
+	held := w.stored[symbol]
+	var made map[rowKey]struct{}
+	if len(held) > 0 {
+		made = make(map[rowKey]struct{}, len(held))
+	}
+	for _, group := range rows {
+		for _, a := range group {
+			key := keyOf(a)
+			if made != nil {
+				made[key] = struct{}{}
+			}
+			if prev, ok := held[key]; ok && prev.version == a.Version && now.Sub(prev.at) < w.refresh {
+				continue
+			}
+			w.batch.Set = append(w.batch.Set, a)
+			w.batch.notes = append(w.batch.notes, note{symbol: symbol, key: key, row: storedRow{version: a.Version, at: a.UpdatedAt}})
+		}
+	}
+	for key := range held {
+		if _, ok := made[key]; ok || (!touched.Has(key.a) && !touched.Has(key.b)) {
+			continue
+		}
+		w.batch.Remove = append(w.batch.Remove, store.ArbitrageRef{Type: key.kind, Symbol: symbol, ExchangeA: key.a, ExchangeB: key.b})
+		w.batch.notes = append(w.batch.notes, note{symbol: symbol, key: key, remove: true})
+	}
+}
+
+// keyOf is the key of the row the store keeps of a: its pair in alphabetical
+// order, whichever way round it trades.
+func keyOf(a domain.Arbitrage) rowKey {
+	return rowKey{kind: a.Type, a: min(a.ExchangeA, a.ExchangeB), b: max(a.ExchangeA, a.ExchangeB)}
+}
+
+// flush stores what a pass staged, in one pipeline, and then, only if the store
+// took it, remembers it. A batch it did not take is forgotten, and its symbols are
+// recomputed again, so that the rows are compared with what the store really has.
+func (w *Worker) flush(ctx context.Context) {
+	b := w.batch
+	w.batch = pending{}
+	if len(b.notes) == 0 {
+		return
+	}
+	now := w.clock()
+	b.At = now.UTC()
+	if err := w.store.WriteArbitrage(ctx, b.ArbitrageBatch); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if now.Sub(w.lastWrite) >= time.Minute {
+			w.lastWrite = now
+			w.logger.Warn("store arbitrage", "set", len(b.Set), "remove", len(b.Remove), "error", err)
+		}
+		for _, n := range b.notes {
+			w.mark(n.symbol, "", now, byRetry)
+		}
+		return
+	}
+	for _, n := range b.notes {
+		held := w.stored[n.symbol]
+		switch {
+		case n.remove:
+			delete(held, n.key)
+			if len(held) == 0 {
+				delete(w.stored, n.symbol)
+			}
+		default:
+			if held == nil {
+				held = make(map[rowKey]storedRow)
+				w.stored[n.symbol] = held
+			}
+			held[n.key] = n.row
 		}
 	}
 }

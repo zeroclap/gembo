@@ -167,8 +167,9 @@ func (wk *Worker) recompute(ctx context.Context) {
 	start := time.Now()
 	n := len(wk.dirty)
 	for symbol, e := range maps.Clone(wk.dirty) {
-		wk.recomputeSymbol(ctx, symbol, e)
+		wk.recomputeSymbol(symbol, e)
 	}
+	wk.flush(ctx)
 	wk.timings.passDone(start, n)
 }
 
@@ -219,7 +220,7 @@ func BenchmarkRecompute(b *testing.B) {
 			b.ReportMetric(float64(rows)/float64(b.N), "rows/op")
 			b.ReportMetric(ms("snapshot_load"), "load_ms/op")
 			b.ReportMetric(ms("funding_compute", "spread_compute"), "compute_ms/op")
-			b.ReportMetric(ms("funding_write", "spread_write"), "write_ms/op")
+			b.ReportMetric(ms("pass_write"), "write_ms/op")
 		})
 	}
 }
@@ -247,7 +248,7 @@ func TestTheBenchWorldWritesOneRowPerPairAndStrategy(t *testing.T) {
 	for _, m := range tm.set.Flush() {
 		phases[m.Stage] = true
 	}
-	for _, stage := range []string{"snapshot_load", "funding_compute", "funding_write", "spread_compute", "spread_write", "pass_total"} {
+	for _, stage := range []string{"snapshot_load", "funding_compute", "spread_compute", "pass_write", "pass_total"} {
 		if !phases[stage] {
 			t.Errorf("no %s measured: the bench would report it as 0", stage)
 		}
@@ -316,7 +317,7 @@ func BenchmarkRecomputeOneUpdate(b *testing.B) {
 			}
 			b.ReportMetric(float64(rows)/float64(b.N), "rows/op")
 			b.ReportMetric(ms("funding_compute", "spread_compute"), "compute_ms/op")
-			b.ReportMetric(ms("funding_write", "spread_write"), "write_ms/op")
+			b.ReportMetric(ms("pass_write"), "write_ms/op")
 		})
 	}
 }

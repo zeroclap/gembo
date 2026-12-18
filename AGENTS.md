@@ -177,6 +177,16 @@ The list routes (`GET /v1/arbitrage/funding` and `/spread`) read through one `st
 - A cursor is a member, not a place in a list: rows stored or removed while a client reads do not move the pages already read. A page may hold fewer rows than its limit (a row expired between the set and its key), and `next` is where the page ended.
 - A fake of `store.Store` answers a query with `storetest.SelectArbitrage`, so that it reads what Redis would; `TestTheFakeAnswersAQueryAsRedisDoes` holds the two together. A new reader of opportunities uses the query, never a read of every row.
 
+### Writing opportunities
+
+`arbitrage-worker` stores an opportunity only when something about it changed, removes it when its pair stops qualifying, and publishes each on a channel of its pair (issue #250; its README has the rules).
+
+- A pass stores what it made in one pipeline, through `Store.WriteArbitrage` (`store.ArbitrageBatch`: rows to set, pairs to remove). `SetArbitrage` and `RemoveArbitrage` are a batch of one. A new `store.Store` implementation or fake implements `WriteArbitrage`, in a fake through `storetest.WriteArbitrage`; `TestTheFakeAppliesABatchAsRedisDoes` holds it to Redis.
+- A row is written when its `ContentVersion` differs from the one the worker stored, or when `arbitrage_worker.refresh_interval` (default 1 s) has passed since it was stored. An update that changes no input but moves what a stored row carries (the quote times, the last price) marks the symbol for that refresh, so that a stored row is never more than the interval behind its quotes: `max_offer_age_ms` reads those times (`DealBounds.Shortfall`). A change is stored in the pass that finds it, never held to the interval.
+- A pair that stops qualifying is removed by the worker: its row, its member of the set of pairs, and a `domain.ArbitrageRemoval` published on its channel. The TTLs (30 s, 120 s) are only a backstop for a dead worker. Do not rely on expiry to remove a row, and outside a test nothing but the worker writes one.
+- The channel of a pair and a strategy is `rediskey.ArbitragePairPubSub` (`gembo:arbitrage:updates:<type>:<symbol>:<a>:<b>`, the exchanges in order). There is no channel of every pair: a reader subscribes to the pairs it watches (the API's pair WebSocket; the armed evaluator, #252), and, if it also reads the stored row, subscribes first and reads second, so that nothing written between the two is missed. A reader that holds a row compares `updated_at` (a removal's `removed_at`) before it lets a message replace what it has.
+- `updated_at` is when the worker last wrote the row. Read how fresh its quotes are from their own times, never from it.
+
 ### Offer identity
 
 An opportunity has a key (`domain.OpportunityKey`: strategy, symbol, direction) and a version, a hash of its terms (`Arbitrage.ContentVersion`; issue #209). The calculators set both with `Identify` before an opportunity is written; whoever else writes one does the same. `TestContentVersionIsPinned` pins the hash of a fixed opportunity: a change to `domain.Arbitrage` or what it holds that alters it bumps the scheme (`v1:` became `v2:` with the exit spread, issue #236), and a field that changes on a recompute without the terms changing is left out of the hash.

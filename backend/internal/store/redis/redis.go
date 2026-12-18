@@ -373,35 +373,66 @@ func ttlForArbitrageType(t domain.ArbitrageType) time.Duration {
 	}
 }
 
-// SetArbitrage stores an Arbitrage opportunity and tracks it in the unified pairs set.
-// Exchange IDs in the key are always sorted alphabetically so that a direction change
-// overwrites the same key rather than creating a duplicate.
+// SetArbitrage stores an Arbitrage opportunity and tracks it in the unified pairs
+// set. Exchange IDs in the key are always sorted alphabetically so that a
+// direction change overwrites the same key rather than creating a duplicate. It
+// is a batch of one.
 func (s *Store) SetArbitrage(ctx context.Context, a domain.Arbitrage) error {
-	data, err := json.Marshal(a)
-	if err != nil {
-		return fmt.Errorf("marshal arbitrage: %w", err)
+	return s.WriteArbitrage(ctx, store.ArbitrageBatch{Set: []domain.Arbitrage{a}, At: a.UpdatedAt})
+}
+
+// WriteArbitrage stores and removes what the batch says in one pipeline (issue
+// #250), and publishes each change on the channel of its pair.
+//
+// The pipeline is not a transaction: a batch is many rows, and a transaction
+// would hold the server for all of them. Each row is stored before its member
+// joins the set of pairs, so that a reader that sees the member finds the row; a
+// reader that finds a member without one removes the member, which is how it
+// clears the pair of a row that expired.
+func (s *Store) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) error {
+	if len(b.Set) == 0 && len(b.Remove) == 0 {
+		return nil
+	}
+	payloads := make([][]byte, len(b.Set))
+	for i, a := range b.Set {
+		data, err := json.Marshal(a)
+		if err != nil {
+			return fmt.Errorf("marshal arbitrage %s %s %s|%s: %w", a.Type, a.Symbol, a.ExchangeA, a.ExchangeB, err)
+		}
+		payloads[i] = data
+	}
+	removed := make([][]byte, len(b.Remove))
+	for i, r := range b.Remove {
+		exA, exB := sortedExchangeIDs(r.ExchangeA, r.ExchangeB)
+		data, err := json.Marshal(domain.ArbitrageRemoval{
+			Removed: true, Type: r.Type, Symbol: r.Symbol, ExchangeA: exA, ExchangeB: exB, RemovedAt: b.At,
+		})
+		if err != nil {
+			return fmt.Errorf("marshal removal of %s %s %s|%s: %w", r.Type, r.Symbol, exA, exB, err)
+		}
+		removed[i] = data
 	}
 
-	exA, exB := sortedExchangeIDs(a.ExchangeA, a.ExchangeB)
-	key := rediskey.ArbitragePair(string(a.Type), a.Symbol, exA, exB)
-	member := a.Symbol + "|" + string(a.Type) + "|" + exA + "|" + exB
-
-	// Clean up any stale contra-pair member that used the opposite ordering.
-	if a.ExchangeA != exA {
-		staleMember := a.Symbol + "|" + string(a.Type) + "|" + a.ExchangeA + "|" + a.ExchangeB
-		staleKey := rediskey.ArbitragePair(string(a.Type), a.Symbol, a.ExchangeA, a.ExchangeB)
-		s.client.SRem(ctx, rediskey.ArbitragePairs(), staleMember)
-		s.client.Del(ctx, staleKey)
+	pipe := s.client.Pipeline()
+	for i, a := range b.Set {
+		exA, exB := sortedExchangeIDs(a.ExchangeA, a.ExchangeB)
+		// Clean up any stale contra-pair member that used the opposite ordering.
+		if a.ExchangeA != exA {
+			pipe.Del(ctx, rediskey.ArbitragePair(string(a.Type), a.Symbol, a.ExchangeA, a.ExchangeB))
+			pipe.SRem(ctx, rediskey.ArbitragePairs(), a.Symbol+"|"+string(a.Type)+"|"+a.ExchangeA+"|"+a.ExchangeB)
+		}
+		pipe.Set(ctx, rediskey.ArbitragePair(string(a.Type), a.Symbol, exA, exB), payloads[i], ttlForArbitrageType(a.Type))
+		pipe.SAdd(ctx, rediskey.ArbitragePairs(), store.ArbitrageMember(a.Type, a.Symbol, exA, exB))
+		pipe.Publish(ctx, rediskey.ArbitragePairPubSub(string(a.Type), a.Symbol, exA, exB), payloads[i])
 	}
-
-	ttl := ttlForArbitrageType(a.Type)
-	pipe := s.client.TxPipeline()
-	pipe.Set(ctx, key, data, ttl)
-	pipe.SAdd(ctx, rediskey.ArbitragePairs(), member)
-	pipe.Publish(ctx, rediskey.ArbitragePubSub(), data)
-
+	for i, r := range b.Remove {
+		exA, exB := sortedExchangeIDs(r.ExchangeA, r.ExchangeB)
+		pipe.SRem(ctx, rediskey.ArbitragePairs(), store.ArbitrageMember(r.Type, r.Symbol, exA, exB))
+		pipe.Del(ctx, rediskey.ArbitragePair(string(r.Type), r.Symbol, exA, exB))
+		pipe.Publish(ctx, rediskey.ArbitragePairPubSub(string(r.Type), r.Symbol, exA, exB), removed[i])
+	}
 	if _, err := pipe.Exec(ctx); err != nil {
-		return fmt.Errorf("store arbitrage %s %s %s|%s: %w", a.Type, a.Symbol, exA, exB, err)
+		return fmt.Errorf("store %d arbitrage rows and remove %d: %w", len(b.Set), len(b.Remove), err)
 	}
 	return nil
 }
@@ -475,21 +506,14 @@ func (s *Store) ListArbitrage(ctx context.Context, q store.ArbitrageQuery) (stor
 	return page, nil
 }
 
-// RemoveArbitrage removes a specific arbitrage pair by type, symbol and exchanges.
-// Exchange IDs are sorted alphabetically to match the canonical key format.
+// RemoveArbitrage removes a specific arbitrage pair by type, symbol and exchanges
+// and announces it on the pair's channel. Exchange IDs are sorted alphabetically
+// to match the canonical key format. It is a batch of one.
 func (s *Store) RemoveArbitrage(ctx context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) error {
-	exA, exB := sortedExchangeIDs(exchangeA, exchangeB)
-	key := rediskey.ArbitragePair(string(arbType), symbol, exA, exB)
-	member := symbol + "|" + string(arbType) + "|" + exA + "|" + exB
-
-	pipe := s.client.TxPipeline()
-	pipe.Del(ctx, key)
-	pipe.SRem(ctx, rediskey.ArbitragePairs(), member)
-
-	if _, err := pipe.Exec(ctx); err != nil {
-		return fmt.Errorf("remove arbitrage %s|%s|%s|%s: %w", arbType, symbol, exA, exB, err)
-	}
-	return nil
+	return s.WriteArbitrage(ctx, store.ArbitrageBatch{
+		Remove: []store.ArbitrageRef{{Type: arbType, Symbol: symbol, ExchangeA: exchangeA, ExchangeB: exchangeB}},
+		At:     time.Now().UTC(),
+	})
 }
 
 // --- Admin ---
