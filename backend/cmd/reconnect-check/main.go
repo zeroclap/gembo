@@ -33,7 +33,7 @@ const (
 	baselineWindow = 30 * time.Second
 	// reconnectAllowance is what the control window is shorter than the recovery
 	// by: after an outage a venue must first be dialled and subscribed again,
-	// and Gate sends a quiet contract's book only when it next changes.
+	// and Binance and Gate send a quiet contract's book only when it next changes.
 	reconnectAllowance = 15 * time.Second
 	// marketsEvery polls markets alongside the streams, as the collector does.
 	marketsEvery = 20 * time.Second

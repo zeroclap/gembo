@@ -44,18 +44,13 @@ const MaxQuoteGap = time.Second
 // fast is a change to that venue's adapter, with its own issue; take the venue
 // off the list in that change.
 //
-// Measure with `go run ./cmd/exchange-probe -cadence -exchanges <venue>`
-// (backend/cmd/exchange-probe/README.md); the gap here is that run's gap p10 for
-// BTC.
-var slowQuoteVenues = map[string]slowQuoteVenue{
-	"binance": {
-		gap: 5 * time.Second,
-		reason: "the adapter reads the aggregate !bookTicker stream (one channel for every symbol, which " +
-			"avoids a goroutine leak in CCXT's multi-symbol watch), and Binance sends each symbol on it at " +
-			"most once every 5 s. The per-symbol <symbol>@bookTicker streams are real time but are " +
-			"not subscribed (issues #166 and #253)",
-	},
-}
+// It is empty: Binance, the one venue that was listed, reads a real-time stream
+// of each contract since issue #267 (before it, the aggregate !bookTicker sent a
+// symbol once every 5 s, a fast gap of 5 s). Measure with
+// `go run ./cmd/exchange-probe -cadence -exchanges <venue>`
+// (backend/cmd/exchange-probe/README.md); the gap of an entry is that run's gap
+// p10 for BTC.
+var slowQuoteVenues = map[string]slowQuoteVenue{}
 
 type slowQuoteVenue struct {
 	gap    time.Duration // the fast gap measured, to the nearest half second

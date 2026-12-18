@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -21,11 +21,9 @@ const (
 	marketsPollDefault = 60 * time.Second
 	maxBackoff         = 60 * time.Second
 
-	// bookSweepInterval is how often the latest book of every symbol is read
-	// from CCXT's cache and the changed ones are published (see Tickers). It
-	// adds at most this much to a quote that Binance itself pushes at most once
-	// every 5 s.
-	bookSweepInterval = 100 * time.Millisecond
+	// volumeAttempts is how many times the 24 h volumes that rank the contracts
+	// are asked for before the contracts are taken in the order given.
+	volumeAttempts = 3
 )
 
 // fundingAPI is what a funding poll calls.
@@ -34,39 +32,11 @@ type fundingAPI interface {
 	FetchFundingIntervals(options ...ccxt.FetchFundingIntervalsOptions) (ccxt.FundingRates, error)
 }
 
-// bookCache is CCXT's latest top of book per symbol (exchange.bidsasks).
-type bookCache interface {
-	Load(symbol any) (any, bool)
-}
-
-// liveBooks is the book cache of the current book session. An earlier session's
-// cache is no longer updated, so it is not read.
-type liveBooks struct {
-	cache atomic.Pointer[ccxt.TickerCache]
-}
-
-func (b *liveBooks) Load(symbol any) (any, bool) {
-	cache := b.cache.Load()
-	if cache == nil {
-		return nil, false
-	}
-	return cache.Load(symbol)
-}
-
-// bookFields are the raw fields of a cached book that tell it from the last one
-// published. Decoding every symbol on every sweep costs far more than
-// comparing them: most books have not changed.
-type bookFields struct {
-	timestamp, bid, ask, bidVolume, askVolume any // CCXT stores numbers or nil
-}
-
 // Client is the Binance exchange adapter.
 type Client struct {
 	api     *ccxtpro.Binance // REST and trading; each public WebSocket session gets its own instance
 	markets ccxtutil.MarketLoader
 	funding fundingAPI // api, except in tests
-	books   bookCache  // live, except in tests
-	live    *liveBooks
 	logger  *slog.Logger
 
 	fundingPollInterval time.Duration
@@ -80,6 +50,15 @@ type Client struct {
 	secret string
 
 	wsTiming wsfeed.Timing // zero: the defaults, except in tests
+
+	// The book streams (bookstream.go).
+	bookBudget   int                                                   // messages a second a connection is planned to carry
+	bookURL      string                                                // the stream's address; a fake of it in tests
+	bookStagger  time.Duration                                         // between the dialling of the connections
+	bookInterval time.Duration                                         // between the SUBSCRIBE requests of one
+	bookLifetime time.Duration                                         // after which a connection is replaced
+	bookRaw      bool                                                  // keep each frame as its book's Info, for a recording
+	volumes      func(ctx context.Context) (map[string]float64, error) // 24 h quote volume by symbol; the venue's, except in tests
 	// positionStats counts the sessions of the position stream (issue #68).
 	positionStats wsfeed.Stats
 	configure     func(*ccxtpro.Binance) // applied to every new instance, in tests
@@ -92,6 +71,11 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 		fundingPollInterval: fundingPollDefault,
 		marketsPollInterval: marketsPollDefault,
 		historyPage:         historyPageMax,
+		bookBudget:          defaultBookBudget,
+		bookURL:             bookStreamURL,
+		bookStagger:         bookConnStagger,
+		bookInterval:        bookRequestInterval,
+		bookLifetime:        bookConnLifetime,
 	}
 	for _, o := range opts {
 		o(c)
@@ -100,8 +84,7 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	c.history.New = c.newAPI
 	c.depthAPI.New = c.newAPI
 	c.funding = c.api
-	c.live = &liveBooks{}
-	c.books = c.live
+	c.volumes = c.fetchVolumes
 
 	return c
 }
@@ -168,28 +151,26 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 	return markets, nil
 }
 
-// Tickers starts two WebSocket subscriptions (WatchTickers for price/volume data
-// and WatchBidsAsks for bid/ask prices) and merges them into a single stream.
-// Binance does not return bid/ask from WatchTickers, so WatchBidsAsks is required
-// to populate the Bid and Ask fields on domain.Ticker. A symbol is not published
-// until its book has arrived: the price stream alone is not a quote.
+// Tickers starts two WebSocket subscriptions and merges them into a single
+// stream: the price and volume of every contract from the aggregate
+// !miniTicker@arr (WatchTickers), and the top of book of each requested contract
+// from its own <symbol>@bookTicker stream (bookstream.go). Binance sends no
+// bid/ask on the first, so the second is required to populate the Bid and Ask
+// fields on domain.Ticker. A symbol is not published until its book has arrived:
+// the price stream alone is not a quote.
 //
-// We subscribe to the aggregate "all tickers" streams (!miniTicker@arr and
-// !bookTicker) rather than per-symbol streams. This is critical: CCXT's
-// WatchMultiple creates N goroutines via FutureRace (one per symbol), and only
-// the first to resolve exits cleanly — the rest leak permanently. With the
-// aggregate stream there is only 1 messageHash → 1 Future → 0 leaked goroutines
-// per call. We filter to the requested symbols on our side.
+// The books were read from the aggregate !bookTicker, which Binance sends at most
+// once per symbol every 5 s: every quote was up to 5 s behind the market (issue
+// #267). The per-symbol streams are real time, at about 4,000 messages a second
+// for every contract together, so they are spread over several connections.
+// They are not CCXT's, whose multi-symbol watch creates N goroutines via
+// FutureRace (one per symbol), of which only the first to resolve exits cleanly
+// and the rest leak permanently. The prices still come from CCXT's aggregate
+// stream, which has 1 messageHash, 1 Future and 0 leaked goroutines per call; we
+// filter it to the requested symbols on our side.
 //
-// Binance pushes !bookTicker one symbol per frame, a symbol at most once every
-// 5 s, and CCXT hands a frame only to a caller that is already waiting for it, so the
-// values WatchBidsAsks returns miss a good part of the books (issue #31). Every
-// frame does reach CCXT's cache first, so the books are read from there, every
-// bookSweepInterval; WatchBidsAsks only keeps the subscription alive.
-//
-// Binance serves the two streams from different URLs, so each has its own CCXT
-// instance, which wsfeed replaces when its connection fails or stops
-// delivering.
+// Binance serves the streams from different URLs, so each has its own
+// connection, which wsfeed replaces when it fails or stops delivering.
 //
 // The returned channel is closed when ctx is cancelled.
 func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.Ticker, error) {
@@ -197,11 +178,11 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 		return nil, fmt.Errorf("binance: no symbols provided for ticker subscription")
 	}
 
-	c.logger.Info("subscribing to tickers (all-tickers stream)", "filter_symbols", len(symbols))
+	c.logger.Info("subscribing to tickers (all-tickers price stream, book stream per symbol)", "filter_symbols", len(symbols))
 
 	ch := make(chan domain.Ticker, 256)
 	tickerCh := make(chan ccxt.Tickers, 64)
-	booksDone := make(chan struct{})
+	bookCh := make(chan []bookUpdate, 64)
 
 	go func() {
 		defer close(ch)
@@ -211,11 +192,11 @@ func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.T
 			c.watchTickersLoop(ctx, tickerCh)
 		}()
 		go func() {
-			defer close(booksDone)
-			c.watchBidsAsksLoop(ctx)
+			defer close(bookCh)
+			c.watchBooks(ctx, symbols, bookCh)
 		}()
 
-		c.mergeTickerStreams(ctx, symbols, tickerCh, booksDone, ch)
+		c.mergeTickerStreams(ctx, symbols, tickerCh, bookCh, ch)
 	}()
 
 	return ch, nil
@@ -230,16 +211,6 @@ func (c *Client) watchTickersLoop(ctx context.Context, out chan<- ccxt.Tickers) 
 		return
 	}
 	wsfeed.Run(ctx, c.logger, c.wsTiming, func() wsfeed.Session { return c.openTickerSession(out) })
-}
-
-// watchBidsAsksLoop keeps the Binance all-book-tickers aggregate stream
-// (!bookTicker), WatchBidsAsks with nil symbols, running until ctx is
-// cancelled.
-func (c *Client) watchBidsAsksLoop(ctx context.Context) {
-	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
-		return
-	}
-	wsfeed.Run(ctx, c.logger, c.wsTiming, c.openBookSession)
 }
 
 // newSessionAPI builds an instance for one WebSocket session. The markets must
@@ -259,29 +230,134 @@ func (c *Client) openTickerSession(out chan<- ccxt.Tickers) wsfeed.Session {
 	}})
 }
 
-// openBookSession subscribes to the books and points c.books at this session's
-// cache. The values WatchBidsAsks returns are dropped: the books are read from
-// the cache (see Tickers).
-func (c *Client) openBookSession() wsfeed.Session {
-	api := c.newSessionAPI()
-	c.live.cache.Store(api.Bidsasks)
-	return wsfeed.NewSession(&api.BaseExchange, []wsfeed.Stream{{
-		Name:    "bids/asks all",
-		Watch:   func() (ccxt.Tickers, error) { return api.WatchBidsAsks() },
-		Deliver: func(context.Context, ccxt.Tickers) {},
-	}})
+// watchBooks runs the connections of the book streams until ctx is cancelled.
+// The contracts are ranked by 24 h volume and dealt over as many connections as
+// keep each under its budget (planBookShards), and each is kept by wsfeed, which
+// replaces it when it fails, goes quiet or stalls. The connections are dialled
+// bookStagger apart.
+func (c *Client) watchBooks(ctx context.Context, symbols []string, out chan<- []bookUpdate) {
+	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
+		return
+	}
+	ids := make(map[string]string, len(symbols))
+	var ranked []string
+	for _, symbol := range c.rankByVolume(ctx, symbols) {
+		id := c.markets.ID(symbol)
+		if id == "" {
+			c.logger.Warn("contract has no market id, so its book is not subscribed", "symbol", symbol)
+			continue
+		}
+		ids[symbol] = id
+		ranked = append(ranked, symbol)
+	}
+	shards := planBookShards(ranked, bookRatePerContract, c.bookBudget)
+	if len(shards) == 0 {
+		return
+	}
+	c.logger.Info("book streams planned",
+		"contracts", len(ranked),
+		"connections", len(shards),
+		"contracts_per_connection", len(shards[0]),
+		"expected_msgs_per_second_per_connection", len(shards[0])*bookRatePerContract,
+		"budget_msgs_per_second", c.bookBudget,
+	)
+
+	var wg sync.WaitGroup
+	for i, shard := range shards {
+		shardIDs := make(map[string]string, len(shard))
+		for _, symbol := range shard {
+			shardIDs[symbol] = ids[symbol]
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Duration(i) * c.bookStagger):
+			}
+			logger := c.logger.With("connection", i)
+			wsfeed.Run(ctx, logger, c.wsTiming, func() wsfeed.Session {
+				return c.openBookSession(logger, i, shardIDs, out)
+			})
+		}()
+	}
+	wg.Wait()
 }
 
-// mergeTickerStreams joins the price updates from tickerCh with the books read
-// from the cache, keeping state per symbol, and emits a domain.Ticker for every
-// price update and every changed book. Only the given symbols are emitted, and
-// none before its first book. It returns when ctx is cancelled, or when both
-// streams have ended.
+// openBookSession starts a connection to the book streams of ids and returns it
+// as a wsfeed session. Its one stream hands on the newest book of each contract
+// that has changed since the last.
+func (c *Client) openBookSession(logger *slog.Logger, number int, ids map[string]string, out chan<- []bookUpdate) wsfeed.Session {
+	conn := newBookConn(logger, c.bookURL, ids)
+	conn.interval, conn.lifetime, conn.keepRaw = c.bookInterval, c.bookLifetime, c.bookRaw
+	conn.start()
+	return wsfeed.Session{
+		Streams: []wsfeed.Stream{wsfeed.Watching(
+			fmt.Sprintf("books %d", number),
+			conn.next,
+			func(ctx context.Context, books []bookUpdate) {
+				select {
+				case out <- books:
+				case <-ctx.Done():
+				}
+			},
+		)},
+		Opened: func(context.Context) <-chan struct{} { return conn.opened },
+		Close:  conn.close,
+	}
+}
+
+// rankByVolume is symbols, the busiest contract first by 24 h volume, so that
+// planBookShards can give each connection a mix. A contract whose volume cannot
+// be read comes after the rest, and if none can be, symbols are taken in the
+// order given: a worse spread, not a missing book.
+func (c *Client) rankByVolume(ctx context.Context, symbols []string) []string {
+	backoff := ccxtutil.InitialBackoff
+	var err error
+	for attempt := 1; attempt <= volumeAttempts && ctx.Err() == nil; attempt++ {
+		var volume map[string]float64
+		if volume, err = c.volumes(ctx); err == nil {
+			return rankByVolume(symbols, volume)
+		}
+		c.logger.Warn("fetch 24 h volumes error", "error", err, "attempt", attempt)
+		if attempt == volumeAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(backoff):
+		}
+		backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
+	}
+	c.logger.Warn("24 h volumes unknown, book streams are spread in the order the symbols were given", "error", err)
+	return symbols
+}
+
+// fetchVolumes is the 24 h quote volume of each contract, from one REST call.
+func (c *Client) fetchVolumes(ctx context.Context) (map[string]float64, error) {
+	tickers, err := ccxtutil.WatchWithContext(ctx, func() (ccxt.Tickers, error) { return c.api.FetchTickers() })
+	if err != nil {
+		return nil, fmt.Errorf("binance fetch tickers: %w", err)
+	}
+	volume := make(map[string]float64, len(tickers.Tickers))
+	for symbol, t := range tickers.Tickers {
+		if t.QuoteVolume != nil {
+			volume[symbol] = *t.QuoteVolume
+		}
+	}
+	return volume, nil
+}
+
+// mergeTickerStreams joins the price updates from tickerCh with the books from
+// bookCh, keeping state per symbol, and emits a domain.Ticker for every price
+// update and every book. Only the given symbols are emitted, and none before its
+// first book. It returns when ctx is cancelled, or when both streams have ended.
 func (c *Client) mergeTickerStreams(
 	ctx context.Context,
 	symbols []string,
 	tickerCh <-chan ccxt.Tickers,
-	booksDone <-chan struct{},
+	bookCh <-chan []bookUpdate,
 	out chan<- domain.Ticker,
 ) {
 	allowed := make(map[string]struct{}, len(symbols))
@@ -289,22 +365,28 @@ func (c *Client) mergeTickerStreams(
 		allowed[s] = struct{}{}
 	}
 	state := make(map[string]*domain.Ticker)
-	published := make(map[string]bookFields)
 
-	sweep := time.NewTicker(bookSweepInterval)
-	defer sweep.Stop()
-
-	for tickerCh != nil || booksDone != nil {
+	for tickerCh != nil || bookCh != nil {
 		select {
 		case <-ctx.Done():
 			return
 
-		case <-booksDone:
-			booksDone = nil
-
-		case <-sweep.C:
-			if !c.publishBooks(ctx, symbols, state, published, out) {
-				return
+		case books, ok := <-bookCh:
+			if !ok {
+				bookCh = nil
+				continue
+			}
+			for _, u := range books {
+				dt := mapBidAsk(u.book, u.at, c.markets.ContractSize(ccxtutil.DerefString(u.book.Symbol)))
+				if _, ok := allowed[dt.Symbol]; !ok {
+					continue
+				}
+				merged := applyBidAskUpdate(state, dt)
+				select {
+				case out <- *merged:
+				case <-ctx.Done():
+					return
+				}
 			}
 
 		case tickers, ok := <-tickerCh:
@@ -333,48 +415,6 @@ func (c *Client) mergeTickerStreams(
 			}
 		}
 	}
-}
-
-// publishBooks emits every symbol whose cached book differs from the one last
-// published. A slow consumer only delays the next sweep, which then reads the
-// newest books. It reports false once ctx is cancelled.
-func (c *Client) publishBooks(
-	ctx context.Context,
-	symbols []string,
-	state map[string]*domain.Ticker,
-	published map[string]bookFields,
-	out chan<- domain.Ticker,
-) bool {
-	now := time.Now().UTC()
-	for _, symbol := range symbols {
-		raw, ok := c.books.Load(symbol)
-		if !ok {
-			continue
-		}
-		entry, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		fields := bookFields{
-			timestamp: entry["timestamp"], bid: entry["bid"], ask: entry["ask"],
-			bidVolume: entry["bidVolume"], askVolume: entry["askVolume"],
-		}
-		if fields == published[symbol] {
-			continue
-		}
-		dt := mapBidAsk(ccxt.NewTicker(entry), now, c.markets.ContractSize(symbol))
-		if dt.Symbol == "" {
-			continue
-		}
-		published[symbol] = fields
-		merged := applyBidAskUpdate(state, dt)
-		select {
-		case out <- *merged:
-		case <-ctx.Done():
-			return false
-		}
-	}
-	return true
 }
 
 // FundingRates periodically polls Binance for perpetual funding rates and

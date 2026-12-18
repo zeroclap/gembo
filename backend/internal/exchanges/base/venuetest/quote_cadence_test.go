@@ -13,6 +13,22 @@ import (
 
 var cadenceT0 = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 
+// listedSlow is the venue that the tests list as slow, for the length of the test:
+// no real venue is listed.
+const listedSlow = "slowvenue"
+
+// listSlow lists listedSlow as slow, as an adapter that reads a throttled
+// aggregate stream would be, until the test ends.
+func listSlow(t *testing.T) {
+	t.Helper()
+	slowQuoteVenues[listedSlow] = slowQuoteVenue{
+		gap: 5 * time.Second,
+		reason: "the adapter reads an aggregate !bookTicker stream, and the venue sends each symbol on it at " +
+			"most once every 5 s",
+	}
+	t.Cleanup(func() { delete(slowQuoteVenues, listedSlow) })
+}
+
 // cadenceQuote is a ticker message of symbol with the bid and ask given, that the
 // adapter received at cadenceT0+at.
 func cadenceQuote(symbol string, bid, ask int64, at time.Duration) domain.Ticker {
@@ -67,16 +83,18 @@ func TestASlowVenueFailsAndSaysHowToListIt(t *testing.T) {
 }
 
 func TestASlowListedVenuePasses(t *testing.T) {
-	// Binance's aggregate book stream sends a symbol every 5 s.
-	if err := CheckQuoteCadence("binance", CadenceSymbol, movingQuote(CadenceSymbol, 7, 5*time.Second)); err != nil {
+	listSlow(t)
+	// An aggregate book stream that sends a symbol every 5 s.
+	if err := CheckQuoteCadence(listedSlow, CadenceSymbol, movingQuote(CadenceSymbol, 7, 5*time.Second)); err != nil {
 		t.Fatalf("a venue listed as slow, and slow: %v", err)
 	}
 }
 
 func TestAFastListedVenueFailsSoTheListStaysTrue(t *testing.T) {
-	err := CheckQuoteCadence("binance", CadenceSymbol, movingQuote(CadenceSymbol, 40, 150*time.Millisecond))
+	listSlow(t)
+	err := CheckQuoteCadence(listedSlow, CadenceSymbol, movingQuote(CadenceSymbol, 40, 150*time.Millisecond))
 
-	assertErrContains(t, err, "binance "+CadenceSymbol)
+	assertErrContains(t, err, listedSlow+" "+CadenceSymbol)
 	assertErrContains(t, err, "is 150ms")
 	assertErrContains(t, err, "listed in slowQuoteVenues")
 	assertErrContains(t, err, "remove it")
@@ -86,6 +104,7 @@ func TestAFastListedVenueFailsSoTheListStaysTrue(t *testing.T) {
 }
 
 func TestAStreamWithNoChangeFailsWithAMessageOfItsOwn(t *testing.T) {
+	listSlow(t)
 	// Fifty messages that repeat one quote: the venue is talking and nothing moved.
 	still := make([]domain.Ticker, 0, 50)
 	for i := range 50 {
@@ -98,7 +117,7 @@ func TestAStreamWithNoChangeFailsWithAMessageOfItsOwn(t *testing.T) {
 		"another symbol only":      movingQuote("ETH/USDT:USDT", 20, 100*time.Millisecond),
 		"one change":               {cadenceQuote(CadenceSymbol, 100, 101, 0), cadenceQuote(CadenceSymbol, 101, 101, time.Second)},
 	} {
-		for _, id := range []string{"okx", "binance"} { // a listed venue is not excused from being measured
+		for _, id := range []string{"okx", listedSlow} { // a listed venue is not excused from being measured
 			err := CheckQuoteCadence(id, CadenceSymbol, stream)
 			if err == nil {
 				t.Errorf("%s, %s: passed with nothing to measure", id, name)
@@ -170,7 +189,8 @@ func TestAThrottledChannelIsSlowWhateverTheMarketDoes(t *testing.T) {
 	assertErrContains(t, err, "5s")
 	assertErrContains(t, err, "median 5s")
 	// And it passes as the venue it is, listed.
-	if err := CheckQuoteCadence("binance", CadenceSymbol, throttled); err != nil {
+	listSlow(t)
+	if err := CheckQuoteCadence(listedSlow, CadenceSymbol, throttled); err != nil {
 		t.Fatalf("a throttled channel of a listed venue failed: %v", err)
 	}
 }
@@ -213,9 +233,7 @@ func TestTheCadenceIsReadOfTheBTCContractEveryTestSubscribesTo(t *testing.T) {
 }
 
 func TestEverySlowVenueIsListedWithAGapOverTheLimitAndAReason(t *testing.T) {
-	if len(slowQuoteVenues) == 0 {
-		t.Skip("no venue is listed as slow")
-	}
+	listSlow(t) // so that the rules are read of an entry even while no venue is listed
 	for id, v := range slowQuoteVenues {
 		if v.gap <= MaxQuoteGap {
 			t.Errorf("%s is listed as slow with a gap of %s, which is within the limit of %s", id, v.gap, MaxQuoteGap)
@@ -227,10 +245,21 @@ func TestEverySlowVenueIsListedWithAGapOverTheLimitAndAReason(t *testing.T) {
 			t.Errorf("%q is not a venue id as the registry spells it", id)
 		}
 	}
-	// Binance is listed because of its aggregate book stream (issue #253).
-	if _, ok := slowQuoteVenues["binance"]; !ok {
-		t.Error("binance is not listed as slow: its adapter reads !bookTicker, which sends a symbol every 5 s")
+}
+
+// Binance read an aggregate stream that sent a symbol once every 5 s, which listed
+// it (issue #253). It reads a stream for each contract now (issue #267), and a
+// quote that moves every 150 ms is what that is: the check must not excuse it.
+func TestBinanceIsNotListedAsSlow(t *testing.T) {
+	if _, ok := slowQuoteVenues["binance"]; ok {
+		t.Fatal("binance is listed as slow: its adapter reads <symbol>@bookTicker, which is real time")
 	}
+	if err := CheckQuoteCadence("binance", CadenceSymbol, movingQuote(CadenceSymbol, 40, 150*time.Millisecond)); err != nil {
+		t.Fatalf("a fast Binance failed: %v", err)
+	}
+	err := CheckQuoteCadence("binance", CadenceSymbol, movingQuote(CadenceSymbol, 7, 5*time.Second))
+	assertErrContains(t, err, "binance "+CadenceSymbol)
+	assertErrContains(t, err, "slowQuoteVenues")
 }
 
 func TestReadStreamTakesEverythingUntilTheWindowEnds(t *testing.T) {

@@ -200,8 +200,9 @@ How to read them:
   served at every poll, which does not have this blind spot.
 * A quiet contract's quote can be old without anything being slow. Its age shows
   in `quote_skew` and in the opportunity's own `quote` times.
-* On Binance the adapter reads books from CCXT's cache every 100 ms, so
-  `exchange_to_collector` includes that wait.
+* Binance's books are read from a stream for each contract (issue #267), and each
+  is stamped with when its connection read it, so `exchange_to_collector` is the
+  time from the venue's clock to that read.
 * The collector keeps, for each symbol of a venue, the newest update that has not
   been stored, and a writer stores everything that has gathered in one pipeline
   as soon as it is free (issue #248). The adapter's channel is always drained

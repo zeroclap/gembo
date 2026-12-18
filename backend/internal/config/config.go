@@ -192,6 +192,11 @@ type ExchangeCfg struct {
 	Passphrase          string        `yaml:"passphrase"`
 	MarketsPollInterval time.Duration `yaml:"markets_poll_interval"`
 	FundingPollInterval time.Duration `yaml:"funding_poll_interval"`
+	// BookConnectionBudget is the messages a second that a connection of a
+	// venue's per-symbol book streams is planned to carry, so that its contracts
+	// are spread over as many connections as keep each under it. Binance only
+	// (issue #267); zero is the adapter's default.
+	BookConnectionBudget int `yaml:"book_connection_budget"`
 }
 
 // PositionManagerConfig holds settings for the position-manager binary.

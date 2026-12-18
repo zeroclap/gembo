@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -226,4 +228,36 @@ func TestArbitrageWorkerRefreshInterval(t *testing.T) {
 			t.Errorf("refresh_interval = %v, want the default", got)
 		}
 	})
+}
+
+// A venue's book connection budget is read from the exchange's own entry
+// (issue #267), and left at zero, which means the adapter's default, when unset.
+func TestBookConnectionBudgetConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	yaml := "exchanges:\n  - id: binance\n    enabled: true\n    book_connection_budget: 1500\n  - id: bybit\n    enabled: true\n"
+	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]int{}
+	for _, e := range cfg.Exchanges {
+		got[e.ID] = e.BookConnectionBudget
+	}
+	if got["binance"] != 1500 || got["bybit"] != 0 {
+		t.Errorf("budgets = %v, want binance 1500 and bybit 0", got)
+	}
+	committed, err := Load("../../configs/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range committed.Exchanges {
+		if e.BookConnectionBudget != 0 {
+			t.Errorf("configs/config.yaml sets %s's book_connection_budget to %d; the default is the adapter's", e.ID, e.BookConnectionBudget)
+		}
+	}
 }
