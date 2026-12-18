@@ -11,6 +11,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
 // These tests are for issue #66: every path that sends an order or a margin call
@@ -215,6 +216,27 @@ var orderPaths = []orderPath{
 			newSpreadMonitor(tr, tr.marketStore).triggerClose(context.Background(), p, domain.CloseReasonStopLoss, domain.ExitSnapshot{})
 			// What the executor does with the signal; it skips a position that
 			// the monitor did not mark closing.
+			_ = tr.executeClose(context.Background(), p.UserID, p.ID)
+		},
+	},
+	{
+		// The monitor reads a quote of a leg and closes the position as the poll
+		// would, which is the same close (issue #251).
+		name: "spread monitor on a quote", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathSpreadMonitor},
+		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent)},
+		setup: func(venues) *domain.Position {
+			p := heldPosition(domain.PositionStatusOpen)
+			p.ArbitrageType, p.TargetSpreadPct = domain.ArbitrageTypeSpread, dec("0.5")
+			return p
+		},
+		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
+			market := tr.marketStore.(*mockMarketStore)
+			market.setTicker(p.LongExchangeID, p.Symbol, dec("50000"), dec("50010"))
+			market.setTicker(p.ShortExchangeID, p.Symbol, dec("50000"), dec("50010")) // the target is met
+			monitor := newSpreadMonitor(tr, tr.marketStore)
+			monitor.apply(context.Background(), *p)
+			monitor.quote(rediskey.TickerSymbolPubSub(p.ShortExchangeID, p.Symbol))
+			monitor.evaluateQuoted(context.Background())
 			_ = tr.executeClose(context.Background(), p.UserID, p.ID)
 		},
 	},
@@ -510,7 +532,7 @@ func TestTheStreamFedPathsAreTheOnesThatAreDecidedFromEvents(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := []string{"armed entry", "armed stepped entry", "auto-close", "rebalance", "spread monitor"}; !slices.Equal(got, want) {
+	if want := []string{"armed entry", "armed stepped entry", "auto-close", "rebalance", "spread monitor", "spread monitor on a quote"}; !slices.Equal(got, want) {
 		t.Errorf("stream-fed paths %v, want %v", got, want)
 	}
 }

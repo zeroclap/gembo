@@ -348,6 +348,7 @@ func (t *Trader) runOpen(ctx context.Context, userID, positionID string, gate op
 
 	// Notify position update via Redis Pub/Sub.
 	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
+	t.noteSpreadPosition(p)
 
 	return nil
 }
@@ -476,6 +477,7 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 	)
 
 	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
+	t.noteSpreadPosition(p)
 
 	return nil
 }

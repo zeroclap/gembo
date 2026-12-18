@@ -25,7 +25,8 @@ import (
 //   - Executor: subscribes to Redis Pub/Sub for pending/closing position signals
 //   - Position Reactor: subscribes to exchange position state events from the collector
 //   - FundingTracker: periodically checks for new funding payments
-//   - SpreadMonitor: polls open spread positions for auto-close triggers
+//   - SpreadMonitor: closes open spread positions on their target, stop-loss or
+//     max hold: on a poll, and on the quotes of their legs (spread_monitor.go)
 //   - Armed entry: opens armed deals once their conditions are met (armed.go)
 //   - Fill sync: records venue trades and the P&L of each position (fills.go)
 type Trader struct {
@@ -37,6 +38,9 @@ type Trader struct {
 	logger        *slog.Logger
 	cfg           config.PositionManagerConfig
 	spreadMonitor *SpreadMonitor
+	// spreadQuoteEvery is the least time between two evaluations of a position by
+	// the spread monitor on its legs' quotes (issue #251).
+	spreadQuoteEvery time.Duration
 	// armed is the deals that wait to be entered (issue #216). Nil enters none.
 	armed *armedEntries
 	// quality says which quotes and books may be acted on: the spread monitor's
@@ -83,6 +87,14 @@ type Option func(*Trader)
 // WithMarketStore sets the market data store (Redis) for the spread monitor.
 func WithMarketStore(st store.Store) Option {
 	return func(t *Trader) { t.marketStore = st }
+}
+
+// WithSpreadQuoteInterval sets the least time between two evaluations of a spread
+// position on a quote of its legs, so that a contract whose quote changes many
+// times a second cannot make the monitor read the store as often. The default is
+// config.DefaultMinSymbolInterval, which is arbitrage_worker.min_symbol_interval.
+func WithSpreadQuoteInterval(d time.Duration) Option {
+	return func(t *Trader) { t.spreadQuoteEvery = d }
 }
 
 // WithQualityPolicy sets the thresholds a quote or a book must meet for an order
@@ -217,6 +229,23 @@ func (t *Trader) Run(ctx context.Context) error {
 	)
 
 	return g.Wait()
+}
+
+// spreadQuoteInterval is the least time between two evaluations of a position on a
+// quote.
+func (t *Trader) spreadQuoteInterval() time.Duration {
+	if t.spreadQuoteEvery > 0 {
+		return t.spreadQuoteEvery
+	}
+	return config.DefaultMinSymbolInterval
+}
+
+// noteSpreadPosition tells the spread monitor, if there is one, that a position
+// was just written with the status it has now (open, closed), so that it watches
+// the legs of an open spread position and drops those of one that is not. The
+// monitor's poll sets right whatever this misses.
+func (t *Trader) noteSpreadPosition(p *domain.Position) {
+	t.spreadMonitor.note(p)
 }
 
 // fundingCheckInterval returns the configured funding check interval with a sensible default.

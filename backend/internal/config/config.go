@@ -90,7 +90,9 @@ type ArbitrageWorkerConfig struct {
 	// MinSymbolInterval is the least time between two recomputes of one symbol, so
 	// that a contract whose quote changes many times a second cannot take the
 	// worker's whole loop. A symbol that changed meanwhile waits and is recomputed
-	// once, from its newest inputs, when the interval is over.
+	// once, from its newest inputs, when the interval is over. position-manager's
+	// spread monitor reads it too (issue #251): it is the least time between two
+	// evaluations of one position on the quotes of its legs.
 	MinSymbolInterval time.Duration `yaml:"min_symbol_interval"`
 	// RefreshInterval is the least time between two writes of a row that nothing
 	// but time has changed: a venue that sends its book again, with a later time and

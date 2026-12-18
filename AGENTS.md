@@ -235,6 +235,16 @@ Every position has a deal (issue #210; design in #205): a thin row made with it,
 - Nothing kept in memory decides anything: a restart evaluates every armed deal from the database.
 - A check on an open that the API makes in `createPosition` needs its twin in `whyNotEnter`, or an armed deal will open what an operator could not. The offer bounds are one function for both (`domain.DealBounds.Shortfall`).
 
+### Spread monitor
+
+`position-manager`'s spread monitor closes a spread position on its target, stop-loss or max hold (`internal/service/position-manager/spread_monitor.go` says what wakes it). It evaluates a position when a leg gets a quote, and still polls every 2 s (issue #251, task 5 of #240). It is an automatic path that closes, real money:
+
+- A quote only causes a look. The monitor subscribes to the per-symbol ticker channel (`rediskey.TickerSymbolPubSub`) of each leg of the positions it watches, and on a message reads both quotes from the store and judges them with `evaluateSpreadPosition`: the one function the poll calls, with `domain.ExitSpreadPct` and the quote quality policy. A position that cannot be judged is left open and warned about. Exits read tickers, never opportunities, so a close never depends on `arbitrage-worker`.
+- At most one evaluation of a position per `arbitrage_worker.min_symbol_interval` (default 100 ms; one key for both). A quote that comes sooner is read when the interval is over, so the one that crosses a threshold is never left to the poll. A close that was asked for and not requested (the feed gate, the guard, a size change) is asked for again by the poll, not by every quote, so a hold that lasts costs what it did before.
+- The poll stays: for max hold, which no quote changes, for the warnings, and as the backstop of everything above. It rebuilds what is watched from the database each time, so a position the monitor was never told of is watched, one that closed unheard is dropped, and a subscription that failed is made again. The executor tells the monitor of a position it opened or closed (`Trader.noteSpreadPosition`), so that the subscriptions change at once; a note that is lost costs at most one poll.
+- Nothing in memory decides a close. What is watched is a copy of the database's list, a restart watches nothing until its first poll, and `triggerClose` reads the position as it is now before it marks it closing. The feed gate, the guard and the executor (one request at a time) are unchanged, and a position is marked closing under a lock and only if it is open, so that no number of quotes asks for a second close.
+- A new way to start a close from quotes goes through `triggerClose`, and gets a row in `orderPaths` with `streamFed: true` (`order_guard_test.go`): "spread monitor on a quote" is one.
+
 ### Order guard
 
 Every order and margin call passes `internal/pkg/orderguard` before anything is sent (issue #66); its package doc says what each rule does and what the caps measure.
