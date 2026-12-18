@@ -227,12 +227,16 @@ Every position has a deal (issue #210; design in #205): a thin row made with it,
 
 ### Armed entry
 
-`POST /v1/deals` with `enter: "when"` arms a deal that `position-manager` opens by itself (issue #216). `internal/service/position-manager/armed.go` says what the evaluator does and does not do; `internal/service/api/armed.go` what an arm must state. It is the one automatic path that opens, real money:
+`POST /v1/deals` with `enter: "when"` arms a deal that `position-manager` opens by itself (issue #216). `internal/service/position-manager/armed.go` says what the evaluator does and does not do, `armed_evaluator.go` what wakes it; `internal/service/api/armed.go` what an arm must state. It evaluates a deal when its pair's offer is written or removed, and still ticks every 2 s (issue #252, task 6 of #240). It is the one automatic path that opens, real money:
 
 - Its guard path is `armed_entry`, off by default, and only the owner decides to switch it on. An armed deal states a minimum edge, a max impact and an expiry of at most 24 h.
 - What would keep the open from being sent holds the deal, armed, and is never a reason to end it: the guard (`Guard.Precheck`, which approves nothing), the feed gate, thin books, venue limits. Only a claim spends a deal, and a claimed one is never armed or sent again. In `dry_run` it holds too.
 - The evaluator only reads. The claim and the open are the executor goroutine's, so that approvals of opens stay one at a time.
 - Nothing kept in memory decides anything: a restart evaluates every armed deal from the database.
+- An offer message only causes a look. The evaluator subscribes to the pair channel (`rediskey.ArbitragePairPubSub`) of each armed deal, and on a message of it reads the offer from the store, as the tick does, and checks the deal with `Trader.checkDeal`: the one function the tick calls. A removal is a message too: it finds no offer, and the deal waits; nothing ends a deal but its expiry and an operator. An evaluation of one deal is at most once per `arbitrage_worker.min_symbol_interval` (a message that comes sooner is read when the interval is over).
+- A message does not ask again of a deal that something holds. A held deal is left for `armedHoldBackoff` and is asked again by the tick, not by every offer, so that an offer that meets the bounds does not read both venues' books on every message. A deal handed to the executor is no longer watched until the tick lists it again, so no offer hands a deal over twice.
+- The tick stays: it lists the armed deals, rebuilds the watched set and the subscription (before it reads the offers, so that none written between is missed), and does what no message does: ends the expired deal of a pair that writes no offer, evaluates a deal armed since the last tick, asks again of a deal whose hold is over, makes up for a message that was missed, and, after a restart, watches nothing until it has run once. What is watched is a copy of the database's list, so a deal cancelled since may be handed over; the executor's claim is one conditional statement and enters nothing.
+- A new way to evaluate an armed deal goes through `checkDeal` and gets a row in `orderPaths` (`order_guard_test.go`): "armed entry on an offer" is one.
 - A check on an open that the API makes in `createPosition` needs its twin in `whyNotEnter`, or an armed deal will open what an operator could not. The offer bounds are one function for both (`domain.DealBounds.Shortfall`).
 
 ### Spread monitor

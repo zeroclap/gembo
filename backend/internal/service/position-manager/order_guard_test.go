@@ -209,6 +209,17 @@ var orderPaths = []orderPath{
 		run: runArmed,
 	},
 	{
+		// The evaluator watches the deal's pair, and finds its offer written
+		// without the tick: the same entry, handed to the executor (issue #252).
+		name: "armed entry on an offer", increases: true, waits: true, streamFed: true, depthChecked: true,
+		switches: []orderguard.Path{orderguard.PathArmedEntry},
+		traced:   traced{sent: kinds(domain.EventTriggered, domain.EventOpening, domain.EventStep, domain.EventOpened), refused: kinds(domain.EventNotSent)},
+		setup: func(venues) *domain.Position {
+			return pendingPosition("armed-offer", domain.SizeTypeQuantity, "0.01", "", 0)
+		},
+		run: runArmedOnOffer,
+	},
+	{
 		name: "spread monitor", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathSpreadMonitor},
 		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent)},
 		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
@@ -532,7 +543,7 @@ func TestTheStreamFedPathsAreTheOnesThatAreDecidedFromEvents(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := []string{"armed entry", "armed stepped entry", "auto-close", "rebalance", "spread monitor", "spread monitor on a quote"}; !slices.Equal(got, want) {
+	if want := []string{"armed entry", "armed entry on an offer", "armed stepped entry", "auto-close", "rebalance", "spread monitor", "spread monitor on a quote"}; !slices.Equal(got, want) {
 		t.Errorf("stream-fed paths %v, want %v", got, want)
 	}
 }

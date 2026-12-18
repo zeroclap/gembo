@@ -179,7 +179,7 @@ func TestAQuoteThatReachesTheTargetClosesOnTheEventWithoutThePoll(t *testing.T) 
 	tr.spreadMonitor = sm
 	sm.interval = time.Hour // the poll never comes
 	feed := newFakeQuotes()
-	sm.open = func(context.Context) quoteSubscription { return feed }
+	sm.open = func(context.Context) channelSubscription { return feed }
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -510,7 +510,7 @@ func TestMaxHoldStillFiresWithNoQuotes(t *testing.T) {
 	sm := newSpreadMonitor(tr, newMockMarketStore()) // no quote of either leg
 	sm.interval = time.Millisecond
 	feed := newFakeQuotes()
-	sm.open = func(context.Context) quoteSubscription { return feed }
+	sm.open = func(context.Context) channelSubscription { return feed }
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -542,7 +542,7 @@ func TestTheEndOfTheSubscriptionLeavesThePoll(t *testing.T) {
 	sm := newSpreadMonitor(tr, ms)
 	sm.interval = time.Millisecond
 	feed := newFakeQuotes()
-	sm.open = func(context.Context) quoteSubscription { return feed }
+	sm.open = func(context.Context) channelSubscription { return feed }
 	close(feed.msgs)
 
 	ctx, cancel := context.WithCancel(context.Background())

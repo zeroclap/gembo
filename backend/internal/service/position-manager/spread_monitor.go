@@ -74,9 +74,10 @@ const (
 	spreadNotes = 64
 )
 
-// quoteSubscription is the monitor's subscription to ticker channels: what it
-// uses of a *goredis.PubSub.
-type quoteSubscription interface {
+// channelSubscription is a subscription to Pub/Sub channels that are added and
+// dropped as what is watched changes (the spread monitor's ticker channels, the
+// armed evaluator's pair channels): what it uses of a *goredis.PubSub.
+type channelSubscription interface {
 	Subscribe(ctx context.Context, channels ...string) error
 	Unsubscribe(ctx context.Context, channels ...string) error
 	Channel(opts ...goredis.ChannelOption) <-chan *goredis.Message
@@ -119,11 +120,11 @@ type SpreadMonitor struct {
 	warnedAt map[string]time.Time
 
 	// open makes the subscription to the ticker channels, with none subscribed.
-	open openQuotes
+	open openChannels
 	// notes is how the executor tells the monitor that a position opened or closed.
 	notes chan domain.Position
 	// What follows is the monitor's own, touched only by run's goroutine.
-	sub     quoteSubscription
+	sub     channelSubscription
 	quotes  <-chan *goredis.Message // nil until run reads them, and once they stop
 	watched map[string]*watching    // by position ID
 	// byChannel is the watched positions of each ticker channel, and subscribed
@@ -147,9 +148,9 @@ type watching struct {
 	quietUntil time.Time
 }
 
-// openQuotes makes a subscription. A test gives the monitor one whose messages it
+// openChannels makes a subscription. A test gives the monitor one whose messages it
 // sends.
-type openQuotes func(ctx context.Context) quoteSubscription
+type openChannels func(ctx context.Context) channelSubscription
 
 // newSpreadMonitor creates a new SpreadMonitor. Only used internally by the Trader.
 func newSpreadMonitor(t *Trader, st store.Store) *SpreadMonitor {
@@ -159,9 +160,9 @@ func newSpreadMonitor(t *Trader, st store.Store) *SpreadMonitor {
 		logger:   t.logger.With("component", "spread-monitor"),
 		now:      time.Now,
 		interval: spreadCheckInterval,
-		minEval:  t.spreadQuoteInterval(),
+		minEval:  t.eventInterval(),
 		warnedAt: make(map[string]time.Time),
-		open: func(ctx context.Context) quoteSubscription {
+		open: func(ctx context.Context) channelSubscription {
 			// No channel yet: the monitor adds them as it learns of positions.
 			return t.redis.Subscribe(ctx)
 		},
