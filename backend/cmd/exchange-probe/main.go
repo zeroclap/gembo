@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,6 +24,7 @@ import (
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/internal/pkg/quotecadence"
 )
 
 type checkResult struct {
@@ -503,16 +503,7 @@ func tickerResult(received int, last domain.Ticker, ages []time.Duration, missin
 // agePercentiles returns the nearest-rank p50 and p95 and the max of ages.
 // ages must be non-empty.
 func agePercentiles(ages []time.Duration) (p50, p95, maxAge time.Duration) {
-	sorted := append([]time.Duration(nil), ages...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-	rank := func(p float64) time.Duration {
-		idx := int(math.Ceil(p*float64(len(sorted)))) - 1
-		if idx < 0 {
-			idx = 0
-		}
-		return sorted[idx]
-	}
-	return rank(0.50), rank(0.95), sorted[len(sorted)-1]
+	return quotecadence.Percentile(ages, 0.50), quotecadence.Percentile(ages, 0.95), quotecadence.Percentile(ages, 1)
 }
 
 func checkPrivate(px base.PrivateExchange, id string, symbols []string, timeout time.Duration) []checkResult {

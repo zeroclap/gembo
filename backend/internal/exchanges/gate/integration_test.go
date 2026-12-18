@@ -269,7 +269,10 @@ func TestIntegrationTickers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Tickers: %v", err)
 	}
-	obs := venuetest.ObserveMerged(ctx, ch, venuetest.Symbols, integrationMinUpdates)
+	// The whole window is read: the merge checks stop at the quotes they need,
+	// and the quote cadence is measured over all of it (issue #253).
+	stream := venuetest.ReadStream(ctx, ch)
+	obs := venuetest.ObserveMerged(context.Background(), venuetest.Replay(stream), venuetest.Symbols, integrationMinUpdates)
 
 	for _, q := range obs.Quotes {
 		if err := venuetest.CheckTopOfBookValue(q); err != nil {
@@ -288,6 +291,10 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 	for _, symbol := range venuetest.Symbols {
 		t.Logf("merged ticker %s: %d complete quotes, %d without a price before the first", symbol, obs.Valid[symbol], obs.Partial[symbol])
+	}
+	t.Logf("quote cadence %s", venuetest.MeasureQuoteCadence(stream, venuetest.CadenceSymbol))
+	if err := venuetest.CheckQuoteCadence(exchangeID, venuetest.CadenceSymbol, stream); err != nil {
+		t.Error(err)
 	}
 }
 

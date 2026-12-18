@@ -290,17 +290,20 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 	seen := make(map[string]bool, len(symbols))
 	sized := make(map[string]bool, len(venuetest.Symbols))
+	// The whole window is read, not only until every contract has spoken: the
+	// quote cadence of BTC is measured over all of it (issue #253). The channel
+	// closes when the window ends.
+	var cadence []domain.Ticker
 	for tk := range ch {
 		seen[tk.Symbol] = true
+		if tk.Symbol == venuetest.CadenceSymbol {
+			cadence = append(cadence, tk)
+		}
 		if slices.Contains(venuetest.Symbols, tk.Symbol) && !sized[tk.Symbol] {
 			sized[tk.Symbol] = true
 			if err := venuetest.CheckTopOfBookValue(tk); err != nil {
 				t.Errorf("adapter ticker: %v", err)
 			}
-		}
-		if len(seen) == len(symbols) {
-			cancel()
-			break
 		}
 	}
 
@@ -318,6 +321,10 @@ func TestIntegrationTickers(t *testing.T) {
 	}
 	if coverage := float64(len(seen)) / float64(len(symbols)); coverage < integrationMinCoverage {
 		t.Errorf("tickers cover %.1f%% of contracts, want at least %.0f%%", 100*coverage, 100*integrationMinCoverage)
+	}
+	t.Logf("quote cadence %s", venuetest.MeasureQuoteCadence(cadence, venuetest.CadenceSymbol))
+	if err := venuetest.CheckQuoteCadence(exchangeID, venuetest.CadenceSymbol, cadence); err != nil {
+		t.Error(err)
 	}
 }
 
