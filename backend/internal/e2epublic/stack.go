@@ -194,10 +194,44 @@ func replayEnv(cfg StackConfig) ([]string, error) {
 	return env, nil
 }
 
+// startAttempts is how many times StartStack starts a stack whose process could
+// not bind the port it was given.
+const startAttempts = 3
+
 // StartStack starts Redis, the collector, the API and, when asked, the worker
 // on loopback ports, with an ephemeral random JWT secret and credential key,
 // and waits until the API answers. The caller must Stop it.
+//
+// A port is chosen before the process that is to listen on it starts, and in
+// between another stack of the same run (the doctored-fixture cases start sixty
+// at once) or a connection of any process can take it. A stack whose process
+// found its port taken is started again, on new ports; any other failure is a
+// finding and is returned as it is.
 func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
+	return startWithRetries(ctx, cfg, startStackOnce)
+}
+
+func startWithRetries(ctx context.Context, cfg StackConfig, start func(context.Context, StackConfig) (*Stack, error)) (*Stack, error) {
+	for attempt := 1; ; attempt++ {
+		s, err := start(ctx, cfg)
+		if err == nil || attempt >= startAttempts || ctx.Err() != nil || !portTaken(err) {
+			return s, err
+		}
+	}
+}
+
+// portTaken says whether a stack failed to start because a process could not
+// bind its port: the error, or the log of the process that exited, says so.
+func portTaken(err error) bool {
+	text := err.Error()
+	var exit *ProcessExitError
+	if errors.As(err, &exit) {
+		text += "\n" + exit.LogTail
+	}
+	return strings.Contains(strings.ToLower(text), "address already in use")
+}
+
+func startStackOnce(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if cfg.Mode != ModeLive && cfg.Mode != ModeReplay {
 		return nil, fmt.Errorf("e2e start stack: unknown mode %q", cfg.Mode)
 	}
@@ -419,7 +453,8 @@ func randomBytes(n int) ([]byte, error) {
 }
 
 // freePort asks the kernel for an unused loopback port. There is a small
-// window before the process binds it; a collision fails the run loudly.
+// window before the process binds it; StartStack starts again when that costs
+// a process its port.
 func freePort() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

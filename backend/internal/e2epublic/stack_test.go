@@ -73,6 +73,86 @@ func TestFreePortsAreUsable(t *testing.T) {
 	}
 }
 
+// A port chosen for a process can be taken before the process binds it, which
+// the cases of the doctored-fixture test, started sixty at once, now and then
+// made happen. Only that is the harness's to retry: any other exit of a process
+// is what the run exists to find.
+func TestPortTakenIsOnlyAProcessThatCouldNotBind(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"the API's log", &ProcessExitError{Name: "api", Err: errors.New("exit status 1"),
+			LogTail: `{"level":"ERROR","msg":"api server exited with error","error":"listen tcp 127.0.0.1:37755: bind: address already in use"}`}, true},
+		{"Redis's own words", errors.New("e2e start stack: redis did not become ready: redis exited\n" +
+			"Could not create server TCP listening socket 127.0.0.1:6000: bind: Address already in use"), true},
+		{"a worker that cannot start", &ProcessExitError{Name: "arbitrage-worker", Err: errors.New("exit status 3"),
+			LogTail: "worker: cannot start"}, false},
+		{"an API that never answered", errors.New("e2e start stack: api did not become healthy: context deadline exceeded"), false},
+		{"a missing binary", errors.New("e2e start stack: binary bin/api: no such file or directory"), false},
+	} {
+		if got := portTaken(tc.err); got != tc.want {
+			t.Errorf("%s: portTaken = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestAStackIsStartedAgainOnlyWhenAPortWasTaken(t *testing.T) {
+	taken := &ProcessExitError{Name: "api", Err: errors.New("exit status 1"), LogTail: "bind: address already in use"}
+	stopped := &ProcessExitError{Name: "api", Err: errors.New("exit status 2"), LogTail: "cannot connect to redis"}
+	started := &Stack{}
+
+	// script answers each call in turn and counts them.
+	script := func(calls *int, answers ...error) func(context.Context, StackConfig) (*Stack, error) {
+		return func(context.Context, StackConfig) (*Stack, error) {
+			err := answers[min(*calls, len(answers)-1)]
+			*calls++
+			if err != nil {
+				return nil, err
+			}
+			return started, nil
+		}
+	}
+
+	for _, tc := range []struct {
+		name      string
+		answers   []error
+		wantCalls int
+		wantErr   error
+	}{
+		{"first time", []error{nil}, 1, nil},
+		{"taken twice, then up", []error{taken, taken, nil}, 3, nil},
+		{"taken every time, gives up", []error{taken}, startAttempts, taken},
+		{"a finding is returned at once", []error{stopped, nil}, 1, stopped},
+		{"a finding after a taken port", []error{taken, stopped, nil}, 2, stopped},
+	} {
+		calls := 0
+		s, err := startWithRetries(context.Background(), StackConfig{}, script(&calls, tc.answers...))
+		if calls != tc.wantCalls {
+			t.Errorf("%s: started %d times, want %d", tc.name, calls, tc.wantCalls)
+		}
+		if err != tc.wantErr {
+			t.Errorf("%s: error %v, want %v", tc.name, err, tc.wantErr)
+		}
+		if (err == nil) != (s == started) {
+			t.Errorf("%s: stack %v with error %v", tc.name, s, err)
+		}
+	}
+
+	// A run that was cancelled is not started again.
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	retry := func(context.Context, StackConfig) (*Stack, error) {
+		calls++
+		cancel()
+		return nil, taken
+	}
+	if _, err := startWithRetries(ctx, StackConfig{}, retry); err != taken || calls != 1 {
+		t.Errorf("a cancelled run: %d starts, error %v; want 1 and the first error", calls, err)
+	}
+}
+
 func TestTailBufferKeepsTheEnd(t *testing.T) {
 	tb := &tailBuffer{max: 20}
 	for i := 0; i < 10; i++ {
