@@ -30,6 +30,9 @@ var statedContractSize = map[string]func(info map[string]any) (decimal.Decimal, 
 	"gate": func(info map[string]any) (decimal.Decimal, error) {
 		return rawPositive(info, "quanto_multiplier")
 	},
+	"kucoin": func(info map[string]any) (decimal.Decimal, error) {
+		return rawPositive(info, "multiplier")
+	},
 	"okx": func(info map[string]any) (decimal.Decimal, error) {
 		value, err := rawPositive(info, "ctVal")
 		if err != nil {
@@ -40,8 +43,8 @@ var statedContractSize = map[string]func(info map[string]any) (decimal.Decimal, 
 	},
 }
 
-// statedSizes are each venue's own fields of the sizes at the best bid and ask,
-// and the file of its recording that holds them.
+// statedSizes are each venue's own fields of the sizes at the best bid and ask
+// (venuetest.RawField paths), and the file of its recording that holds them.
 var statedSizes = map[string]struct {
 	bid, ask  string
 	separated bool // in bids_asks.json rather than tickers.json
@@ -49,6 +52,7 @@ var statedSizes = map[string]struct {
 	"binance": {bid: "B", ask: "A", separated: true},
 	"bybit":   {bid: "bid1Size", ask: "ask1Size"},
 	"gate":    {bid: "B", ask: "A", separated: true},
+	"kucoin":  {bid: "data.bestBidSize", ask: "data.bestAskSize", separated: true},
 	"okx":     {bid: "bidSz", ask: "askSz"},
 }
 
@@ -86,9 +90,10 @@ func TestRecordedTopOfBookSizesAreInBaseUnits(t *testing.T) {
 					name, field string
 					qty         decimal.NullDecimal
 				}{{"bid_qty", fields.bid, got.BidQty}, {"ask_qty", fields.ask, got.AskQty}} {
-					contracts, err := decimal.NewFromString(fmt.Sprint(info[side.field]))
+					value, _ := venuetest.RawField(info, side.field)
+					contracts, err := decimal.NewFromString(fmt.Sprint(value))
 					if err != nil {
-						t.Fatalf("%s: raw %q is %v: %v", symbol, side.field, info[side.field], err)
+						t.Fatalf("%s: raw %q is %v: %v", symbol, side.field, value, err)
 					}
 					if want := contracts.Mul(contractSize); !side.qty.Valid || !side.qty.Decimal.Equal(want) {
 						t.Errorf("%s: %s = %v, the venue states %s contracts of %s, %s", symbol, side.name, side.qty, contracts, contractSize, want)

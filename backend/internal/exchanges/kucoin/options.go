@@ -15,7 +15,8 @@ func WithMarketsPollInterval(d time.Duration) Option {
 	return func(c *Client) { c.marketsPollInterval = d }
 }
 
-// WithTickersPollInterval sets the interval at which tickers are polled via REST.
-func WithTickersPollInterval(d time.Duration) Option {
-	return func(c *Client) { c.tickersPollInterval = d }
+// WithPricePollInterval sets how often the last price and the 24 h figures of
+// every contract are read. The best bid and ask are streamed, not polled.
+func WithPricePollInterval(d time.Duration) Option {
+	return func(c *Client) { c.pricePollInterval = d }
 }

@@ -1,4 +1,44 @@
-// Package kucoin implements the exchange.Exchange interface for KuCoin Futures via CCXT.
+// Package kucoin implements base.Exchange for KuCoin Futures through CCXT's
+// kucoinfutures class (issue #242). Public data only: no keys, no orders.
+//
+// # Markets
+//
+// On the pinned CCXT (4.5.92) kucoinfutures' FetchMarkets and LoadMarkets
+// return no markets and no error: the contract list is fetched, then dropped by
+// a type assertion in the generated Go. FetchContractMarkets, which they call,
+// returns every contract, so the adapter loads markets with it and hands them to
+// the instance (loadContractMarkets). Every instance the adapter builds is
+// loaded that way.
+//
+// # Quotes
+//
+// The best bid and ask, with their sizes in contracts and the venue's time in
+// nanoseconds, come from each contract's /contractMarket/tickerV2 channel
+// (WatchBidsAsks), which KuCoin sends on every change of either: BTC's changed
+// over 1,000 times a minute on 2026-12-18, about 120 ms after the venue's time.
+// The last price and the 24 h figures come from the bulk REST ticker list
+// (FetchTickers, /api/v1/contracts/active), which has no bid or ask, read for
+// every contract in one request each pricePollInterval. The two are merged as
+// Gate's price and book streams are, and nothing is published for a contract
+// before its book has arrived.
+//
+// KuCoin refuses a connection more than 400 topics and closes one whose client
+// sends subscribe messages too fast (seen at 10 a second, measured on
+// 2026-12-18), so a connection holds at most shardSize contracts and subscribes
+// them one at a time, subscribeGap apart.
+//
+// CCXT answers an error message from KuCoin, such as those refusals or
+// "token is expired", with a panic on the goroutine that reads the socket,
+// which no caller can recover and which ends the process. The adapter wraps
+// each instance's message handler (guardMessages) so that such a message fails
+// the connection instead, as a NetworkError, and wsfeed replaces the session.
+//
+// # What it cannot see
+//
+// change_24h is null: the ticker list's 24 h change matched the venue's candles
+// for BTC and not for the other contracts checked (issue #242). A contract that
+// does not trade has no book until its best price moves, and is not published
+// until then.
 package kucoin
 
 import (
@@ -13,25 +53,41 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
+	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
 
 const (
-	exchangeID         = "kucoinfutures"
+	exchangeID         = "kucoin"
 	fundingPollDefault = 60 * time.Second
 	marketsPollDefault = 60 * time.Second
-	tickersPollDefault = 10 * time.Second
-	maxBackoff         = 60 * time.Second
-	fetchWorkers       = 10 // concurrent FetchTicker workers
+	// pricePollDefault is how often the last price and the 24 h figures are
+	// read. One request reads every contract.
+	pricePollDefault = 5 * time.Second
+	maxBackoff       = 60 * time.Second
+
+	// shardSize is the most contracts one connection subscribes: KuCoin
+	// refuses a 401st topic.
+	shardSize = 100
+	// subscribeGap is the least time between two subscribe messages on one
+	// connection. 400 subscriptions at this pace were accepted on 2026-12-18;
+	// at 100 ms KuCoin refused them ("exceed max permits per second").
+	subscribeGap = 150 * time.Millisecond
 )
 
 // Client is the KuCoin Futures exchange adapter.
 type Client struct {
-	api    *ccxtpro.Kucoinfutures
-	logger *slog.Logger
+	api     *ccxtpro.Kucoinfutures // REST calls; each WebSocket session gets its own instance
+	markets ccxtutil.MarketLoader
+	logger  *slog.Logger
 
 	fundingPollInterval time.Duration
 	marketsPollInterval time.Duration
-	tickersPollInterval time.Duration
+	pricePollInterval   time.Duration
+	history             ccxtutil.ContractAPI[contracts] // the instance funding history is read with
+	depthAPI            ccxtutil.ContractAPI[contracts] // and the one order books are read with
+
+	wsTiming  wsfeed.Timing                // zero: the defaults, except in tests
+	configure func(*ccxtpro.Kucoinfutures) // applied to every new instance, in tests
 }
 
 // New creates a new KuCoin Futures client.
@@ -40,20 +96,66 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 		logger:              logger.With("exchange", exchangeID),
 		fundingPollInterval: fundingPollDefault,
 		marketsPollInterval: marketsPollDefault,
-		tickersPollInterval: tickersPollDefault,
+		pricePollInterval:   pricePollDefault,
 	}
 	for _, o := range opts {
 		o(c)
 	}
-
-	apiCfg := map[string]interface{}{
-		"options": map[string]any{
-			"defaultType": "swap",
-		},
-	}
-	c.api = ccxtpro.NewKucoinfutures(apiCfg)
+	c.api = c.newAPI()
+	c.history.New = c.newContracts
+	c.depthAPI.New = c.newContracts
 
 	return c
+}
+
+// newAPI builds a CCXT KuCoin Futures instance from the client's configuration.
+func (c *Client) newAPI() *ccxtpro.Kucoinfutures {
+	api := ccxtpro.NewKucoinfutures(map[string]any{
+		"options": map[string]any{"defaultType": "swap"},
+	})
+	guardMessages(api)
+	if c.configure != nil {
+		c.configure(api)
+	}
+	return api
+}
+
+// contracts is an instance whose LoadMarkets loads its markets, which
+// kucoinfutures' own does not.
+type contracts struct{ *ccxtpro.Kucoinfutures }
+
+// LoadMarkets loads the instance's markets with FetchContractMarkets.
+func (c contracts) LoadMarkets(...any) (map[string]ccxt.MarketInterface, error) {
+	return loadContractMarkets(c.Kucoinfutures)
+}
+
+func (c *Client) newContracts() contracts { return contracts{c.newAPI()} }
+
+// loadContractMarkets gives api the venue's contracts as its markets, the first
+// time it is called, and returns them.
+func loadContractMarkets(api *ccxtpro.Kucoinfutures) (map[string]ccxt.MarketInterface, error) {
+	// CCXT's own load would fetch the currencies and no markets.
+	if api.Markets != nil {
+		if loaded, err := api.LoadMarkets(); err == nil && len(loaded) > 0 {
+			return loaded, nil
+		}
+	}
+	raw, err := api.FetchContractMarkets()
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("no contracts returned")
+	}
+	api.MarketsMutex.Lock()
+	api.SetMarkets(ccxt.MarketInterfacesToList(raw))
+	api.MarketsMutex.Unlock()
+	return api.LoadMarkets()
+}
+
+// loadMarkets is a ccxtutil.LoadMarketsFunc for the client's REST instance.
+func (c *Client) loadMarkets(...any) (map[string]ccxt.MarketInterface, error) {
+	return loadContractMarkets(c.api)
 }
 
 // ID satisfies exchange.Exchange.
@@ -65,150 +167,233 @@ func (c *Client) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// Markets fetches all available swap markets via REST and returns them as domain.Market.
+// Markets fetches every contract via REST and returns them as domain.Market.
 func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
-	raw, err := c.api.FetchMarkets()
+	raw, err := c.api.FetchContractMarkets()
 	if err != nil {
-		return nil, fmt.Errorf("kucoinfutures fetch markets: %w", err)
+		return nil, fmt.Errorf("kucoin fetch markets: %w", err)
 	}
 
 	markets := make([]domain.Market, 0, len(raw))
 	now := time.Now().UTC()
 	for _, m := range raw {
-		dm := mapMarket(m, now)
-		markets = append(markets, dm)
+		markets = append(markets, mapMarket(m, now))
 	}
 	return markets, nil
 }
 
-// Tickers polls KuCoin Futures via REST (FetchTickers) on a fixed interval and
-// emits each ticker to the returned channel.
-//
-// KuCoin Futures' CCXT WebSocket implementation spawns background goroutines that
-// panic on network errors in ways that cannot be recovered externally (the panics
-// occur in goroutines we don't own). REST polling avoids this instability entirely.
-//
-// The channel is closed when ctx is cancelled.
+// Tickers merges each contract's book stream with the price list that is read
+// every pricePollInterval, and emits a domain.Ticker on every update of either,
+// except a price of a contract that has no book yet. The channel is closed when
+// ctx is cancelled.
 func (c *Client) Tickers(ctx context.Context, symbols []string) (<-chan domain.Ticker, error) {
 	if len(symbols) == 0 {
-		return nil, fmt.Errorf("kucoinfutures: no symbols provided for ticker subscription")
+		return nil, fmt.Errorf("kucoin: no symbols provided for ticker subscription")
 	}
 
-	c.logger.Info("starting ticker polling", "symbols", len(symbols), "interval", c.tickersPollInterval)
+	c.logger.Info("subscribing to tickers", "symbols", len(symbols), "connections", len(shards(symbols)))
 
 	ch := make(chan domain.Ticker, 256)
+	priceCh := make(chan ccxt.Tickers, 64)
+	bookCh := make(chan ccxt.Tickers, 64)
 
 	go func() {
 		defer close(ch)
 
-		ticker := time.NewTicker(c.tickersPollInterval)
-		defer ticker.Stop()
-
-		c.pollTickers(ctx, symbols, ch)
-
-		for {
-			select {
-			case <-ctx.Done():
+		go func() {
+			defer close(priceCh)
+			defer close(bookCh)
+			if !c.markets.Wait(ctx, c.logger, c.loadMarkets) {
 				return
-			case <-ticker.C:
-				c.pollTickers(ctx, symbols, ch)
 			}
-		}
+			var wg sync.WaitGroup
+			wg.Go(func() { c.pollPrices(ctx, symbols, priceCh) })
+			wg.Go(func() { c.watchBooks(ctx, symbols, bookCh) })
+			wg.Wait()
+		}()
+
+		c.mergeTickerStreams(ctx, priceCh, bookCh, ch)
 	}()
 
 	return ch, nil
 }
 
-// fetchTickerRecovered calls FetchTicker for a single symbol and recovers any internal CCXT panic.
-func (c *Client) fetchTickerRecovered(symbol string) (result ccxt.Ticker, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("kucoinfutures FetchTicker panic: %v", r)
+// shards splits symbols into the groups one connection each holds: one
+// settlement currency, at most shardSize contracts.
+func shards(symbols []string) [][]string {
+	var out [][]string
+	for _, group := range ccxtutil.BySettle(symbols) {
+		for len(group) > shardSize {
+			out = append(out, group[:shardSize])
+			group = group[shardSize:]
 		}
-	}()
-	return c.api.FetchTicker(symbol)
+		out = append(out, group)
+	}
+	return out
 }
 
-// fetchFundingRatesRecovered calls FetchFundingRates and recovers any internal CCXT panic.
-func (c *Client) fetchFundingRatesRecovered() (result ccxt.FundingRates, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("kucoinfutures FetchFundingRates panic: %v", r)
-		}
-	}()
-	return c.api.FetchFundingRates()
-}
-
-// pollTickers fetches real bid/ask for each symbol by calling FetchTicker concurrently
-// via a bounded worker pool. KuCoin Futures' bulk FetchTickers endpoint does not return
-// bid/ask prices, so per-symbol REST calls are required.
-func (c *Client) pollTickers(ctx context.Context, symbols []string, ch chan<- domain.Ticker) {
-	if ctx.Err() != nil {
-		return
-	}
-
-	type result struct {
-		ticker ccxt.Ticker
-		err    error
-	}
-
-	jobs := make(chan string, len(symbols))
-	results := make(chan result, len(symbols))
-
+// watchBooks runs one feed for each shard until ctx is cancelled. The markets
+// must have been loaded.
+func (c *Client) watchBooks(ctx context.Context, symbols []string, out chan<- ccxt.Tickers) {
 	var wg sync.WaitGroup
-	for i := 0; i < fetchWorkers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for sym := range jobs {
-				if ctx.Err() != nil {
-					return
+	for _, group := range shards(symbols) {
+		wg.Go(func() {
+			wsfeed.Run(ctx, c.logger, c.wsTiming, func() wsfeed.Session {
+				return c.openSession(group, out)
+			})
+		})
+	}
+	wg.Wait()
+}
+
+// openSession subscribes symbols' book channels on a fresh CCXT instance, one
+// contract a call: a call for several makes CCXT start a goroutine for each
+// that does not end (see the Gate adapter).
+func (c *Client) openSession(symbols []string, out chan<- ccxt.Tickers) wsfeed.Session {
+	api := c.newAPI()
+	api.SetMarketsFromExchange(&c.api.BaseExchange)
+
+	pace := &pacer{gap: subscribeGap}
+	streams := make([]wsfeed.Stream, 0, len(symbols))
+	for _, symbol := range symbols {
+		subscribed := false
+		streams = append(streams, wsfeed.Stream{
+			Name: "bids/asks " + symbol,
+			Watch: func() (ccxt.Tickers, error) {
+				// Only the first call sends a subscribe message.
+				if !subscribed {
+					pace.wait()
+					subscribed = true
 				}
-				t, err := c.fetchTickerRecovered(sym)
-				results <- result{ticker: t, err: err}
-			}
-		}()
+				return api.WatchBidsAsks(ccxt.WithWatchBidsAsksSymbols([]string{symbol}))
+			},
+			Deliver: wsfeed.To(out),
+		})
 	}
+	return wsfeed.NewSession(&api.BaseExchange, streams)
+}
 
-	for _, sym := range symbols {
-		jobs <- sym
+// pacer spaces the subscribe messages of one connection.
+type pacer struct {
+	gap  time.Duration
+	mu   sync.Mutex
+	next time.Time
+}
+
+// wait returns at the next free turn, at least gap after the one before.
+func (p *pacer) wait() {
+	p.mu.Lock()
+	now := time.Now()
+	at := p.next
+	if at.Before(now) {
+		at = now
 	}
-	close(jobs)
+	p.next = at.Add(p.gap)
+	p.mu.Unlock()
+	time.Sleep(time.Until(at))
+}
 
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
-
-	now := time.Now().UTC()
-	for r := range results {
-		if r.err != nil {
-			if ccxtutil.IsRetryable(r.err) {
-				c.logger.Warn("fetch ticker error", "error", r.err)
-			} else {
-				c.logger.Error("fetch ticker fatal error", "error", r.err)
+// pollPrices reads the price list every pricePollInterval and sends what it
+// holds of symbols, until ctx is cancelled.
+func (c *Client) pollPrices(ctx context.Context, symbols []string, out chan<- ccxt.Tickers) {
+	wanted := make(map[string]bool, len(symbols))
+	for _, s := range symbols {
+		wanted[s] = true
+	}
+	ticker := time.NewTicker(c.pricePollInterval)
+	defer ticker.Stop()
+	for {
+		all, err := c.api.FetchTickers()
+		if err != nil {
+			c.logger.Warn("fetch tickers error", "error", err)
+		} else {
+			prices := ccxt.Tickers{Tickers: make(map[string]ccxt.Ticker, len(symbols))}
+			for symbol, t := range all.Tickers {
+				if wanted[symbol] {
+					prices.Tickers[symbol] = t
+				}
 			}
-			continue
-		}
-		dt := mapTicker(r.ticker, now)
-		if dt.Symbol == "" {
-			continue
+			select {
+			case out <- prices:
+			case <-ctx.Done():
+				return
+			}
 		}
 		select {
-		case ch <- dt:
 		case <-ctx.Done():
 			return
+		case <-ticker.C:
 		}
 	}
 }
 
-// FundingRates periodically polls KuCoin Futures for perpetual funding rates and
-// emits each rate to the returned channel. The channel is closed when ctx is cancelled.
+// mergeTickerStreams keeps the state of each symbol and emits it on every
+// update from either source, except a price update of a symbol that has no book
+// yet.
+func (c *Client) mergeTickerStreams(ctx context.Context, priceCh, bookCh <-chan ccxt.Tickers, out chan<- domain.Ticker) {
+	state := make(map[string]*domain.Ticker)
+
+	for priceCh != nil || bookCh != nil {
+		select {
+		case <-ctx.Done():
+			return
+
+		case tickers, ok := <-priceCh:
+			if !ok {
+				priceCh = nil
+				continue
+			}
+			now := time.Now().UTC()
+			for _, t := range tickers.Tickers {
+				dt := mapTicker(t, now)
+				if dt.Symbol == "" {
+					continue
+				}
+				merged := ccxtutil.ApplyTickerUpdate(state, dt)
+				if !ccxtutil.HasBook(*merged) {
+					continue
+				}
+				select {
+				case out <- *merged:
+				case <-ctx.Done():
+					return
+				}
+			}
+
+		case tickers, ok := <-bookCh:
+			if !ok {
+				bookCh = nil
+				continue
+			}
+			now := time.Now().UTC()
+			for _, t := range tickers.Tickers {
+				dt := mapBidAsk(t, now, c.markets.ContractSize(ccxtutil.DerefString(t.Symbol)))
+				if dt.Symbol == "" {
+					continue
+				}
+				merged := ccxtutil.ApplyBidAskUpdate(state, dt)
+				select {
+				case out <- *merged:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}
+}
+
+// FundingRates periodically polls KuCoin Futures for perpetual funding rates
+// and emits each rate to the returned channel. The channel is closed when ctx
+// is cancelled.
 func (c *Client) FundingRates(ctx context.Context) (<-chan domain.FundingRate, error) {
 	ch := make(chan domain.FundingRate, 256)
 
 	go func() {
 		defer close(ch)
+
+		if !c.markets.Wait(ctx, c.logger, c.loadMarkets) {
+			return
+		}
 
 		ticker := time.NewTicker(c.fundingPollInterval)
 		defer ticker.Stop()
@@ -235,13 +420,10 @@ func (c *Client) pollFundingRates(ctx context.Context, ch chan<- domain.FundingR
 			return
 		}
 
-		rates, err := c.fetchFundingRatesRecovered()
+		rates, err := c.api.FetchFundingRates()
 		if err != nil {
 			if ccxtutil.IsRetryable(err) {
-				c.logger.Warn("fetch funding rates error, retrying",
-					"error", err,
-					"backoff", backoff,
-				)
+				c.logger.Warn("fetch funding rates error, retrying", "error", err, "backoff", backoff)
 				select {
 				case <-ctx.Done():
 					return
@@ -250,7 +432,7 @@ func (c *Client) pollFundingRates(ctx context.Context, ch chan<- domain.FundingR
 				backoff = ccxtutil.NextBackoff(backoff, maxBackoff)
 				continue
 			}
-			c.logger.Info("fetch funding rates not supported, skipping", "error", err)
+			c.logger.Error("fetch funding rates fatal error", "error", err)
 			return
 		}
 

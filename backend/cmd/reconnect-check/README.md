@@ -1,12 +1,12 @@
 # reconnect-check
 
-Runs the Binance, Bybit, Gate and OKX adapters on live public data, cuts their
+Runs the Binance, Bybit, Gate, KuCoin and OKX adapters on live public data, cuts their
 connections five times, and checks that the ticker streams come back (issue
 #40). HTX is not covered: its adapter still shares one CCXT instance. Built with the race detector, it also checks CCXT for the data races that
 crashed the collector (issue #42).
 
 ```bash
-make reconnect-check                          # all four venues
+make reconnect-check                          # all five venues
 make reconnect-check RECONNECT_EXCHANGES=gate # one venue
 ```
 

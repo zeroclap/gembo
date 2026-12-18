@@ -18,6 +18,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/replay"
 	serviceapi "github.com/zeroclap/gembo/internal/service/api"
 	"github.com/zeroclap/gembo/internal/store"
@@ -581,6 +582,14 @@ type scenario struct {
 	// wantKind is the violation kind the scenario must raise.
 	wantKind string
 	doctor   func(t *testing.T, dir string)
+	// change24h marks a scenario that doctors the 24 h change, which only a
+	// venue that serves one can fail on.
+	change24h bool
+}
+
+// appliesTo reports whether a recording of the exchange can fail the scenario.
+func (sc scenario) appliesTo(exchange string) bool {
+	return !sc.change24h || ccxtutil.HasChange24h(exchange)
 }
 
 var scenarios = []scenario{
@@ -638,14 +647,14 @@ var scenarios = []scenario{
 		},
 	},
 	{
-		name: "missing-change-24h", wantKind: KindChangeMissing,
+		name: "missing-change-24h", wantKind: KindChangeMissing, change24h: true,
 		doctor: func(t *testing.T, dir string) {
 			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[btc]["Percentage"] = nil })
 		},
 	},
 	{
 		// The value the baseline recorded for a venue whose unit was unknown.
-		name: "mixed-unit-change-24h", wantKind: KindChangeBounds,
+		name: "mixed-unit-change-24h", wantKind: KindChangeBounds, change24h: true,
 		doctor: func(t *testing.T, dir string) {
 			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[eth]["Percentage"] = 370.1 })
 		},

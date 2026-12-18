@@ -14,16 +14,18 @@ import (
 //   - binance: B and A of <symbol>@bookTicker; a contract is one unit of the base asset
 //   - bybit:   bid1Size and ask1Size of tickers; the same
 //   - gate:    B and A of book_ticker; a BTC contract is 0.0001 BTC
+//   - kucoin:  bestBidSize and bestAskSize of tickerV2; a BTC contract is 0.001 BTC (multiplier)
 //   - okx:     bidSz and askSz of tickers; a BTC contract is 0.01 BTC
 //
-// Read as base units, OKX's BTC would be 100 times deeper than it is and Gate's
-// 10,000 times. A venue is added only once its unit is checked, and its tickers
+// Read as base units, OKX's BTC would be 100 times deeper than it is, KuCoin's
+// 1,000 times and Gate's 10,000 times. A venue is added only once its unit is checked, and its tickers
 // integration test must call venuetest.CheckTopOfBookSizes. HTX and Aster, like
 // any other venue, have no sizes.
 var topOfBookVenues = map[string]bool{
 	"binance": true,
 	"bybit":   true,
 	"gate":    true,
+	"kucoin":  true,
 	"okx":     true,
 }
 

@@ -134,6 +134,9 @@ func TestReplayE2EFailsDoctoredFixtures(t *testing.T) {
 	e2eBinaries(t) // build once, before the parallel subtests start
 	for _, rec := range allRecordings(t) {
 		for _, sc := range scenarios {
+			if !sc.appliesTo(rec.exchange) {
+				continue
+			}
 			t.Run(rec.name+"/"+sc.name, func(t *testing.T) {
 				t.Parallel()
 				dir := copyFixtureDir(t, rec.dir)

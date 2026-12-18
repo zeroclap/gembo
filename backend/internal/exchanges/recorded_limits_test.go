@@ -124,6 +124,12 @@ var statedLimitReaders = map[string]readStatedLimits{
 		return statedLimits{minAmount: minAmount, amountStep: step}, nil
 	},
 
+	// limits.amount.min and precision.amount are both lotSize, in contracts.
+	// KuCoin states no cost floor.
+	"kucoin": func(info map[string]any) (statedLimits, error) {
+		return statedFrom(info, "lotSize", "lotSize", "", "")
+	},
+
 	// limits.amount.min = minSz, precision.amount = lotSz. OKX states no cost
 	// floor.
 	"okx": func(info map[string]any) (statedLimits, error) {
@@ -308,6 +314,10 @@ var doctoredReplies = map[string]map[string]func(info map[string]any){
 	"gate": {
 		"minimum amount 0, as in the old recording": func(info map[string]any) { info["order_size_min"] = "0" },
 		"no minimum amount":                         func(info map[string]any) { delete(info, "order_size_min") },
+	},
+	"kucoin": {
+		"lot size 0":  func(info map[string]any) { info["lotSize"] = float64(0) },
+		"no lot size": func(info map[string]any) { delete(info, "lotSize") },
 	},
 	"okx": {
 		"no minimum size": func(info map[string]any) { delete(info, "minSz") },

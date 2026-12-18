@@ -1,0 +1,60 @@
+{
+  "BTC/USDT:USDT": {
+    "Symbol": "BTC/USDT:USDT",
+    "Info": {
+      "currentGranularity": 28800000,
+      "fundingRateCap": "0.003",
+      "fundingRateFloor": "-0.003",
+      "fundingTime": 1797609600000,
+      "newGranularity": 28800000,
+      "newGranularityStartTime": 1750147200000,
+      "nextFundingRate": "0.000079",
+      "symbol": "XBTUSDTM"
+    },
+    "Timestamp": null,
+    "Datetime": null,
+    "FundingRate": 0.000079,
+    "MarkPrice": null,
+    "IndexPrice": null,
+    "InterestRate": null,
+    "EstimatedSettlePrice": null,
+    "FundingTimestamp": 1797609600000,
+    "FundingDatetime": "2026-12-18T16:00:00.000Z",
+    "NextFundingTimestamp": 1750147200000,
+    "NextFundingRate": null,
+    "NextFundingDatetime": "2025-06-17T08:00:00.000Z",
+    "PreviousFundingTimestamp": null,
+    "PreviousFundingDatetime": null,
+    "PreviousFundingRate": null,
+    "Interval": "8h"
+  },
+  "ETH/USDT:USDT": {
+    "Symbol": "ETH/USDT:USDT",
+    "Info": {
+      "currentGranularity": 28800000,
+      "fundingRateCap": "0.00375",
+      "fundingRateFloor": "-0.00375",
+      "fundingTime": 1797609600000,
+      "newGranularity": 28800000,
+      "newGranularityStartTime": 1750147200000,
+      "nextFundingRate": "0.0001",
+      "symbol": "ETHUSDTM"
+    },
+    "Timestamp": null,
+    "Datetime": null,
+    "FundingRate": 0.0001,
+    "MarkPrice": null,
+    "IndexPrice": null,
+    "InterestRate": null,
+    "EstimatedSettlePrice": null,
+    "FundingTimestamp": 1797609600000,
+    "FundingDatetime": "2026-12-18T16:00:00.000Z",
+    "NextFundingTimestamp": 1750147200000,
+    "NextFundingRate": null,
+    "NextFundingDatetime": "2025-06-17T08:00:00.000Z",
+    "PreviousFundingTimestamp": null,
+    "PreviousFundingDatetime": null,
+    "PreviousFundingRate": null,
+    "Interval": "8h"
+  }
+}

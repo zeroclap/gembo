@@ -22,6 +22,7 @@ import (
 //	okx      instCategory    1 crypto; 3 (stocks) and 4 (commodities) TradFi; the meaning of 3 and 4 is inferred
 //	                         from the instruments that carry them, not from OKX documentation
 //	gate     contract_type   "" is crypto; stocks, indices, metals, commodities, forex are TradFi
+//	kucoin   assetClass      CRYPTO is crypto; STOCK, METAL, COMMODITY are TradFi (observed 2026-12-18, issue #242)
 //
 // Bybit and Gate mark crypto with an empty string, so a field that is absent
 // is unknown, not crypto: the two cases are told apart by whether the key is
@@ -40,6 +41,8 @@ func AssetClassOf(exchangeID string, m ccxt.MarketInterface) domain.AssetClass {
 		return okxAssetClass(info)
 	case "gate":
 		return gateAssetClass(info)
+	case "kucoin":
+		return kucoinAssetClass(info)
 	default:
 		return domain.AssetClassUnknown
 	}
@@ -106,6 +109,20 @@ func gateAssetClass(info map[string]any) domain.AssetClass {
 	case "":
 		return domain.AssetClassCrypto
 	case "stocks", "indices", "metals", "commodities", "forex":
+		return domain.AssetClassTradFi
+	}
+	return domain.AssetClassUnknown
+}
+
+func kucoinAssetClass(info map[string]any) domain.AssetClass {
+	v, ok := infoString(info, "assetClass")
+	if !ok {
+		return domain.AssetClassUnknown
+	}
+	switch v {
+	case "crypto":
+		return domain.AssetClassCrypto
+	case "stock", "metal", "commodity":
 		return domain.AssetClassTradFi
 	}
 	return domain.AssetClassUnknown

@@ -15,6 +15,7 @@ import (
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
 	htxex "github.com/zeroclap/gembo/internal/exchanges/htx"
+	kucoinex "github.com/zeroclap/gembo/internal/exchanges/kucoin"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
@@ -44,6 +45,9 @@ func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry
 		case "gate":
 			opts := gatePublicOpts(ecfg)
 			reg.Register(gateex.New(logger, opts...))
+		case "kucoin":
+			opts := kucoinPublicOpts(ecfg)
+			reg.Register(kucoinex.New(logger, opts...))
 		case "htx":
 			opts := htxPublicOpts(ecfg)
 			reg.Register(htxex.New(logger, opts...))
@@ -139,6 +143,17 @@ func gatePublicOpts(e config.ExchangeCfg) []gateex.Option {
 	}
 	if e.MarketsPollInterval > 0 {
 		opts = append(opts, gateex.WithMarketsPollInterval(e.MarketsPollInterval))
+	}
+	return opts
+}
+
+func kucoinPublicOpts(e config.ExchangeCfg) []kucoinex.Option {
+	var opts []kucoinex.Option
+	if e.FundingPollInterval > 0 {
+		opts = append(opts, kucoinex.WithFundingPollInterval(e.FundingPollInterval))
+	}
+	if e.MarketsPollInterval > 0 {
+		opts = append(opts, kucoinex.WithMarketsPollInterval(e.MarketsPollInterval))
 	}
 	return opts
 }

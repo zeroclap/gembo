@@ -27,6 +27,7 @@ var fundingHistoryFields = map[string]struct {
 	"binance": {rate: "fundingRate", kind: "rateType"},
 	"bybit":   {rate: "fundingRate"},
 	"gate":    {rate: "r"},
+	"kucoin":  {rate: "fundingRate"},
 	// OKX's fundingRate is the rate it announced; realizedRate is what was paid.
 	"okx": {rate: "realizedRate"},
 }
@@ -167,6 +168,30 @@ func timeRange(rows []ccxt.FundingRateHistory) (oldest, newest int64, err error)
 	return oldest, newest, nil
 }
 
+// StatedNumber reads a number of a venue's raw reply (CCXT's Info) as the venue
+// wrote it, not from the float CCXT parses it into. A venue that sends numbers
+// as text gives a string. A venue that sends JSON numbers (KuCoin) gives what
+// CCXT keeps of them: a string for a number written with an exponent, an int64
+// for a whole number and a float64 for the rest, whose shortest form is the
+// venue's text again.
+func StatedNumber(v any) (decimal.Decimal, error) {
+	switch n := v.(type) {
+	case string:
+		d, err := decimal.NewFromString(n)
+		if err != nil {
+			return decimal.Zero, fmt.Errorf("is %q, not a number", n)
+		}
+		return d, nil
+	case float64:
+		return decimal.NewFromFloat(n), nil
+	case int64:
+		return decimal.NewFromInt(n), nil
+	case int:
+		return decimal.NewFromInt(int64(n)), nil
+	}
+	return decimal.Zero, fmt.Errorf("is %v (%T), not a number", v, v)
+}
+
 // MapFundingHistory maps CCXT's rows to the settlements inside w: oldest first
 // and then by symbol, one per symbol and second. The same payment read twice
 // counts once, and two kinds of payment at one second are added up. A row that
@@ -192,11 +217,9 @@ func MapFundingHistory(rows []ccxt.FundingRateHistory, exchangeID string, w Hist
 		if *row.Timestamp < w.SinceMs || *row.Timestamp > w.UntilMs {
 			continue
 		}
-		// Read from the venue's own text, not from CCXT's float.
-		text, _ := row.Info[fields.rate].(string)
-		rate, err := decimal.NewFromString(text)
+		rate, err := StatedNumber(row.Info[fields.rate])
 		if err != nil {
-			return nil, fmt.Errorf("%s at %d: %s is %q, not a rate", symbol, *row.Timestamp, fields.rate, text)
+			return nil, fmt.Errorf("%s at %d: %s %w", symbol, *row.Timestamp, fields.rate, err)
 		}
 		var kind string
 		if fields.kind != "" {
