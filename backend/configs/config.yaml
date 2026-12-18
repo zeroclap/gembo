@@ -127,6 +127,8 @@ quote_quality:
 arbitrage_worker:
   # The least time between two recomputes of one symbol. A symbol that changes
   # faster waits for it, then is recomputed once from its newest quote.
+  # position-manager's spread monitor holds one position to it as well: the least
+  # time between two evaluations of its target and stop-loss on a quote.
   min_symbol_interval: 100ms  # ARBITRAGE_MIN_SYMBOL_INTERVAL
   # The least time between two writes of a row that only time has changed (a venue
   # sends the same book again with a later time). A stored opportunity is never
