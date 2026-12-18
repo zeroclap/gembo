@@ -1017,17 +1017,25 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // index prices, when a rate was fetched. So the run is compared twice: first with
 // those left out, which is what the incremental path must have right at every
 // moment, then, after a reload has recomputed every symbol, as it is.
+//
+// Nothing here may depend on how fast the machine is. The last seed starts its
+// world late, as a machine that took half a minute to get to the full recompute
+// would, so that a comparison that reads the real clock fails on every run and not
+// only on a slow runner.
 func TestIncrementalRowsEqualAFullRecompute(t *testing.T) {
-	for _, seed := range []int64{1, 2, 3} {
-		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
-			rng := rand.New(rand.NewSource(seed))
+	for _, c := range []struct {
+		seed int64
+		late time.Duration // how far the real clock is ahead of the world's, by the end
+	}{{1, 0}, {2, 0}, {3, 30 * time.Second}} {
+		t.Run(fmt.Sprintf("seed=%d", c.seed), func(t *testing.T) {
+			rng := rand.New(rand.NewSource(c.seed))
 			ctx := context.Background()
 			venues := []string{"bybit", "okx", "gate", "binance"}
 			var symbols []string
 			for i := range 9 {
 				symbols = append(symbols, fmt.Sprintf("C%d/USDT:USDT", i))
 			}
-			t0 := time.Now()
+			t0 := time.Now().Add(-c.late)
 			held := newMemStore() // what the collectors have stored
 			world(held, t0, venues, symbols...)
 
@@ -1094,13 +1102,20 @@ func TestIncrementalRowsEqualAFullRecompute(t *testing.T) {
 			settle(t, w, clk)
 
 			// A full recompute of the same final state, by the entry point that
-			// reads a store.
+			// reads a store. That entry point reads the real clock, and everything
+			// above ran on the test's own, so on a slow machine (the race detector
+			// under CI's load took seven seconds a seed) the quotes age only for the
+			// full recompute and it finds them stale, with the 10 s of the default
+			// policy. Its policy lets a quote be as old as the test could ever run.
+			// Staleness itself is the business of the tests of Inputs.Aged.
+			anyAge := domain.DefaultQualityPolicy()
+			anyAge.MaxTickerAge, anyAge.MaxFundingAge = time.Hour, time.Hour
 			full := newMemStore()
 			full.markets, full.tickers, full.funding = held.markets, held.tickers, held.funding
-			if err := arbitrage.NewCalculator(full, quiet).Recompute(ctx, venues); err != nil {
+			if err := arbitrage.NewCalculator(full, quiet, arbitrage.WithQualityPolicy(anyAge)).Recompute(ctx, venues); err != nil {
 				t.Fatal(err)
 			}
-			if err := arbitrage.NewSpreadCalculator(full, quiet).Recompute(ctx, venues); err != nil {
+			if err := arbitrage.NewSpreadCalculator(full, quiet, arbitrage.WithQualityPolicy(anyAge)).Recompute(ctx, venues); err != nil {
 				t.Fatal(err)
 			}
 			if len(full.all()) == 0 {
