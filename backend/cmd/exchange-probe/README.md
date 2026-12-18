@@ -81,9 +81,11 @@ venue, use this run's BTC gap p10 as the gap. A venue that failed with a gap nea
 a second, or with fewer than two changes in the window, was most likely read in a
 dead market: read it again with the probe at another time before listing it.
 
-What the numbers hold depends on what the adapter does: Binance's book is read
-from CCXT's cache every 100 ms, so its gaps and ages include that wait. A figure
-is Gembo's view of the venue, which is what a recompute acts on.
+What the numbers hold depends on what the adapter does: Binance's books are one
+stream for each contract, and a connection hands on the newest book of each
+contract that has changed since it last did, so a contract that changes faster
+than that has its changes folded into one (issue #267). A figure is Gembo's view
+of the venue, which is what a recompute acts on.
 
 ## Order books (`-depth`, issue #175)
 

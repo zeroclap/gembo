@@ -21,9 +21,10 @@ import (
 type MarketLoader struct {
 	mu     sync.Mutex
 	loaded bool
-	// contractSizes is written once, by the load that succeeds, and read by the
-	// ticker streams without the lock.
+	// contractSizes and ids are written once, by the load that succeeds, and
+	// read by the ticker streams without the lock.
 	contractSizes atomic.Pointer[map[string]decimal.Decimal]
+	ids           atomic.Pointer[map[string]string]
 }
 
 // LoadMarketsFunc is a CCXT instance's LoadMarkets method.
@@ -47,12 +48,17 @@ func (l *MarketLoader) Load(load LoadMarketsFunc) error {
 		return errors.New("load markets: none returned")
 	}
 	sizes := make(map[string]decimal.Decimal, len(markets))
+	ids := make(map[string]string, len(markets))
 	for symbol, m := range markets {
 		if size := BaseContractSize(m); size.IsPositive() {
 			sizes[symbol] = size
 		}
+		if id := DerefString(m.Id); id != "" {
+			ids[symbol] = id
+		}
 	}
 	l.contractSizes.Store(&sizes)
+	l.ids.Store(&ids)
 	l.loaded = true
 	return nil
 }
@@ -65,6 +71,17 @@ func (l *MarketLoader) ContractSize(symbol string) decimal.Decimal {
 		return decimal.Zero
 	}
 	return (*sizes)[symbol]
+}
+
+// ID is the venue's own ID of the contract symbol, as its market states it, for a
+// stream that is named by it. It is empty when the markets are not loaded or
+// symbol is not among them.
+func (l *MarketLoader) ID(symbol string) string {
+	ids := l.ids.Load()
+	if ids == nil {
+		return ""
+	}
+	return (*ids)[symbol]
 }
 
 // Wait calls Load until it succeeds, backing off between attempts. It reports

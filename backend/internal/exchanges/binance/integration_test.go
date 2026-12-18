@@ -10,11 +10,12 @@
 //	go test -tags integration -count=1 -v ./internal/exchanges/binance/...
 //
 // There is one test per CCXT call the adapter makes (FetchMarkets,
-// FetchFundingRates, FetchFundingIntervals, FetchOrderBook, WatchTickers,
-// WatchBidsAsks), each asserting the raw CCXT response and its mapping to the
-// domain model, plus one on the funding rows as the adapter emits them, one on
-// the book cache the adapter reads and one on its merged Tickers stream. The
-// raw responses are recorded under testdata/fixtures/ for the replay e2e
+// FetchFundingRates, FetchFundingIntervals, FetchOrderBook, WatchTickers), each
+// asserting the raw CCXT response and its mapping to the domain model, one on the
+// per-symbol book stream the adapter reads without CCXT (issue #267), plus one on
+// the funding rows as the adapter emits them, one on its merged Tickers stream
+// and one on that stream over every contract at once. The raw responses are
+// recorded under testdata/fixtures/ for the replay e2e
 // (issue #7) only when the whole run passes and observed every file; a failing
 // run, or one narrowed with -run, records nothing.
 package binance
@@ -287,18 +288,55 @@ func mapRawBook(c *Client, raw ccxt.Ticker) domain.Ticker {
 	return mapBidAsk(raw, time.Now().UTC(), c.markets.ContractSize(ccxtutil.DerefString(raw.Symbol)))
 }
 
-// TestIntegrationWatchBidsAsks asserts the book stream: WatchBidsAsks ->
-// domain.Ticker (bid/ask only) over the whole market, as the adapter calls it
-// (!bookTicker). Every update must carry an exchange timestamp and a positive,
-// uncrossed bid/ask: the freshness of a Binance quote is this stream's.
-func TestIntegrationWatchBidsAsks(t *testing.T) {
+// openIntegrationBooks opens one connection to the per-symbol book streams of
+// symbols, as the adapter does, and returns what the adapter reads from it, in
+// the shape of a CCXT watch.
+func openIntegrationBooks(t *testing.T, c *Client, symbols []string) func() (ccxt.Tickers, error) {
+	t.Helper()
+	ids := make(map[string]string, len(symbols))
+	for _, symbol := range symbols {
+		id := c.markets.ID(symbol)
+		if id == "" {
+			t.Fatalf("market id of %s: none", symbol)
+		}
+		ids[symbol] = id
+	}
+	conn := newBookConn(c.logger, c.bookURL, ids)
+	conn.keepRaw = true // the recording holds the frames as Binance sent them
+	conn.start()
+	t.Cleanup(conn.close)
+	return func() (ccxt.Tickers, error) {
+		books, err := conn.next()
+		if err != nil {
+			return ccxt.Tickers{}, err
+		}
+		out := ccxt.Tickers{Tickers: make(map[string]ccxt.Ticker, len(books))}
+		for _, u := range books {
+			out.Tickers[*u.book.Symbol] = u.book
+		}
+		return out, nil
+	}
+}
+
+// integrationBookUpdates is how many distinct updates the book stream must give
+// each symbol in the window. The aggregate !bookTicker sent a symbol once every
+// 5 s, six in the window: BTC and ETH on a stream of their own give hundreds.
+const integrationBookUpdates = 20
+
+// TestIntegrationBookStream asserts the book stream: <symbol>@bookTicker on
+// /public/ws -> domain.Ticker (bid/ask only), as the adapter reads it. Every
+// update must carry an exchange timestamp and a positive, uncrossed bid/ask: the
+// freshness of a Binance quote is this stream's. It is real time (issue #267): a
+// stream that is throttled to a symbol every 5 s cannot give the number of
+// updates that the aggregate could not.
+func TestIntegrationBookStream(t *testing.T) {
 	c := newIntegrationClient(t)
 	loadMarkets(t, c)
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
 	defer cancel()
+	watch := openIntegrationBooks(t, c, venuetest.Symbols)
 
-	obs := venuetest.Observe(ctx, venuetest.Symbols, integrationMinUpdates,
-		func() (ccxt.Tickers, error) { return c.api.WatchBidsAsks() },
+	obs := venuetest.Observe(ctx, venuetest.Symbols, integrationBookUpdates, watch,
 		func(raw ccxt.Ticker) (string, error) {
 			mapped := mapRawBook(c, raw)
 			if err := venuetest.CheckTopOfBookSizes(exchangeID, raw, mapped, c.markets.ContractSize(mapped.Symbol)); err != nil {
@@ -308,74 +346,117 @@ func TestIntegrationWatchBidsAsks(t *testing.T) {
 		})
 
 	for _, err := range obs.Invalid {
-		t.Errorf("bid/ask stream update: %v", err)
+		t.Errorf("book stream update: %v", err)
 	}
-	for _, msg := range obs.Shortfalls("bid/ask stream", venuetest.Symbols, integrationMinUpdates, integrationWindow) {
+	for _, msg := range obs.Shortfalls("book stream", venuetest.Symbols, integrationBookUpdates, integrationWindow) {
 		t.Error(msg)
 	}
 
+	// What the recording holds says what Binance sent, and the reader keeps it
+	// as it came.
+	for symbol, raw := range obs.First {
+		info, ok := raw.Info.(map[string]any)
+		if !ok || info["e"] != "bookTicker" || info["s"] != integrationNativeIDs[symbol] {
+			t.Errorf("book stream %s: recorded frame = %#v, want the bookTicker frame of %s", symbol, raw.Info, integrationNativeIDs[symbol])
+		}
+	}
 	recording.Add(t, "bids_asks.json", obs.First)
 }
 
-// TestIntegrationBookCache asserts what the adapter relies on to read the books
-// it publishes (issue #31): while WatchBidsAsks runs, CCXT keeps each symbol's
-// latest book in exchange.bidsasks, at least as new as what the call returned.
-func TestIntegrationBookCache(t *testing.T) {
+// everyContractWindow is how long the stream over every contract is read: the
+// connections are dialled a stagger apart and each asks for its streams at four
+// requests a second, which is a few seconds before the last of them delivers.
+const everyContractWindow = 45 * time.Second
+
+// TestIntegrationTickersEveryContract asserts what the single-symbol tests
+// cannot: the book streams of every contract, spread over several connections as
+// the collector subscribes them, deliver what one contract's do (issue #267). The
+// contracts the venue trades are ranked by 24 h volume. BTC and ETH must move
+// within a second (CheckQuoteCadence, with Binance not listed as slow) and keep
+// their quotes, almost every one of the 200 most traded must have a book, and so
+// must a quiet one. What it shows is a connection that carries too much: Binance
+// closes it, or it falls behind, and its contracts go quiet.
+//
+// A contract's cadence is judged only for BTC and ETH, which always move: a quiet
+// contract's book can stand still for a minute with nothing wrong (WLD, 30th by
+// volume, changed its quote three times in 41 s), and a contract that does not
+// trade has a book and no last price, so no complete quote.
+func TestIntegrationTickersEveryContract(t *testing.T) {
 	c := newIntegrationClient(t)
-	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
-	defer cancel()
-
-	if !c.markets.Wait(ctx, c.logger, c.api.LoadMarkets) {
-		t.Fatalf("load markets: not loaded in %s", integrationWindow)
+	setup, cancelSetup := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelSetup()
+	markets, err := c.Markets(setup)
+	if err != nil {
+		t.Fatalf("Markets: %v", err)
 	}
-	session := c.openBookSession()
-	t.Cleanup(session.Close)
+	var symbols []string
+	for _, m := range markets {
+		if m.MarketType == domain.MarketTypePerpetual && m.SettleAsset == "USDT" && m.TradingStatus == domain.TradingStatusTrading {
+			symbols = append(symbols, m.Symbol)
+		}
+	}
+	if len(symbols) < 200 {
+		t.Fatalf("%d USDT perpetuals trade, want at least 200 to spread over connections", len(symbols))
+	}
+	volumes, err := c.volumes(setup)
+	if err != nil {
+		t.Fatalf("24 h volumes: %v", err)
+	}
+	ranked := rankByVolume(symbols, volumes)
+	quiet := ranked[150]
+	connections := len(planBookShards(ranked, bookRatePerContract, c.bookBudget))
+	t.Logf("%d contracts over %d connections; the contract 150th by volume is %s", len(symbols), connections, quiet)
 
-	obs := venuetest.Observe(ctx, venuetest.Symbols, 1,
-		session.Streams[0].Watch,
-		func(raw ccxt.Ticker) (string, error) {
-			mapped := mapRawBook(c, raw)
-			return mapped.Symbol, venuetest.ValidateBidAsk(raw, mapped)
-		})
+	ctx, cancel := context.WithTimeout(context.Background(), everyContractWindow)
+	defer cancel()
+	ch, err := c.Tickers(ctx, symbols)
+	if err != nil {
+		t.Fatalf("Tickers: %v", err)
+	}
+	stream := venuetest.ReadStream(ctx, ch)
 
-	for _, symbol := range venuetest.Symbols {
-		returned, ok := obs.First[symbol]
-		if !ok {
-			t.Errorf("bid/ask stream %s: no update in %s", symbol, integrationWindow)
-			continue
+	moving := venuetest.Symbols // BTC and ETH
+	obs := venuetest.ObserveMerged(context.Background(), venuetest.Replay(stream), moving, integrationMinUpdates)
+	for _, err := range obs.Unquoted {
+		t.Errorf("merged ticker published without a quote: %v", err)
+	}
+	for _, err := range obs.Regressions {
+		t.Errorf("merged ticker lost a quote it had: %v", err)
+	}
+	for _, msg := range obs.Shortfalls(moving, integrationMinUpdates, everyContractWindow) {
+		t.Error(msg)
+	}
+	for _, symbol := range moving {
+		t.Logf("quote cadence %s", venuetest.MeasureQuoteCadence(stream, symbol))
+		if err := venuetest.CheckQuoteCadence(exchangeID, symbol, stream); err != nil {
+			t.Error(err)
 		}
-		cached, ok := c.books.Load(symbol)
-		if !ok {
-			t.Errorf("book cache %s: no entry", symbol)
-			continue
+		// A real-time stream gives BTC and ETH hundreds of messages a second,
+		// and the aggregate gave each one in five seconds.
+		if got := venuetest.MeasureQuoteCadence(stream, symbol).Messages; got < 20*integrationBookUpdates {
+			t.Errorf("%s: %d messages in %s over %d connections, want a real-time stream's", symbol, got, everyContractWindow, connections)
 		}
-		// The adapter compares these raw fields to find a changed book.
-		entry, ok := cached.(map[string]any)
-		if !ok {
-			t.Errorf("book cache %s: entry is a %T, want map[string]any", symbol, cached)
-			continue
+	}
+
+	booked := map[string]bool{}
+	for _, tk := range stream {
+		if tk.Bid.IsPositive() && tk.Ask.IsPositive() {
+			booked[tk.Symbol] = true
 		}
-		for _, key := range []string{"timestamp", "bid", "ask", "bidVolume", "askVolume"} {
-			switch entry[key].(type) {
-			case int64, float64:
-			default:
-				t.Errorf("book cache %s: %q is a %T, want a number", symbol, key, entry[key])
-			}
+	}
+	if !booked[quiet] {
+		t.Errorf("%s, 150th of %d by volume, had no book in %s", quiet, len(symbols), everyContractWindow)
+	}
+	var silent []string
+	for _, symbol := range ranked[:200] {
+		if !booked[symbol] {
+			silent = append(silent, symbol)
 		}
-		raw := ccxt.NewTicker(cached)
-		mapped := mapRawBook(c, raw)
-		if err := venuetest.ValidateBidAsk(raw, mapped); err != nil {
-			t.Errorf("book cache %s: %v", symbol, err)
-		}
-		if err := venuetest.CheckTopOfBookSizes(exchangeID, raw, mapped, c.markets.ContractSize(symbol)); err != nil {
-			t.Errorf("book cache %s: %v", symbol, err)
-		}
-		if mapped.Symbol != symbol {
-			t.Errorf("book cache %s: entry is for %q", symbol, mapped.Symbol)
-		}
-		if first := mapRawBook(c, returned).SourceTime; mapped.SourceTime.Before(first) {
-			t.Errorf("book cache %s: source time %s is older than the returned update %s", symbol, mapped.SourceTime, first)
-		}
+	}
+	t.Logf("%d of the %d contracts had a book in %s; %d of the 200 most traded had none: %v", len(booked), len(symbols), everyContractWindow, len(silent), silent)
+	if len(silent) > 10 {
+		t.Errorf("%d of the 200 most traded contracts had no book in %s, want at most 10 (a connection that Binance closed, or never subscribed): %v",
+			len(silent), everyContractWindow, silent)
 	}
 }
 

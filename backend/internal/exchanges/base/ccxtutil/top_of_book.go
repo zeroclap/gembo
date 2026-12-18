@@ -11,7 +11,7 @@ import (
 // verified (issue #174). All four state them in contracts, which CCXT passes on
 // as they are in BidVolume and AskVolume:
 //
-//   - binance: B and A of !bookTicker; a contract is one unit of the base asset
+//   - binance: B and A of <symbol>@bookTicker; a contract is one unit of the base asset
 //   - bybit:   bid1Size and ask1Size of tickers; the same
 //   - gate:    B and A of book_ticker; a BTC contract is 0.0001 BTC
 //   - okx:     bidSz and askSz of tickers; a BTC contract is 0.01 BTC

@@ -156,6 +156,9 @@ func htxPublicOpts(e config.ExchangeCfg) []htxex.Option {
 
 func binancePublicOpts(e config.ExchangeCfg) []binanceex.Option {
 	var opts []binanceex.Option
+	if e.BookConnectionBudget > 0 {
+		opts = append(opts, binanceex.WithBookConnectionBudget(e.BookConnectionBudget))
+	}
 	if e.FundingPollInterval > 0 {
 		opts = append(opts, binanceex.WithFundingPollInterval(e.FundingPollInterval))
 	}

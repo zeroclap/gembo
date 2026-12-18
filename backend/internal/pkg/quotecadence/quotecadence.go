@@ -30,8 +30,9 @@
 // The gap is the cadence of the quotes, not of the messages: a venue that repeats
 // its quote ten times a second and moves it once a second has a gap of a second.
 // It is also what the adapter did with the venue's channel, not the channel
-// alone: Binance's book is read from CCXT's cache every 100 ms, so its gaps
-// include that wait.
+// alone: Binance's connections hand on the newest book of a contract that has
+// changed since the last they gave, so changes that come faster than that are
+// folded into one.
 package quotecadence
 
 import (

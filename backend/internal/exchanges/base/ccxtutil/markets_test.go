@@ -42,6 +42,31 @@ func TestMarketLoaderLoadsOnce(t *testing.T) {
 	}
 }
 
+// A contract's venue id names its streams (Binance's <symbol>@bookTicker), so the
+// loader keeps it, and a symbol it does not know has none.
+func TestMarketLoaderKnowsEachContractsVenueID(t *testing.T) {
+	var loader MarketLoader
+	if got := loader.ID("BTC/USDT:USDT"); got != "" {
+		t.Fatalf("ID before the markets are loaded = %q, want none", got)
+	}
+	btc, eth := "BTCUSDT", "1000PEPEUSDT"
+	if err := loader.Load(func(...any) (map[string]ccxt.MarketInterface, error) {
+		return map[string]ccxt.MarketInterface{
+			"BTC/USDT:USDT":      {Id: &btc},
+			"1000PEPE/USDT:USDT": {Id: &eth},
+			"NOID/USDT:USDT":     {},
+		}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for symbol, want := range map[string]string{"BTC/USDT:USDT": "BTCUSDT", "1000PEPE/USDT:USDT": "1000PEPEUSDT", "NOID/USDT:USDT": "", "ETH/USDT:USDT": ""} {
+		if got := loader.ID(symbol); got != want {
+			t.Errorf("ID(%s) = %q, want %q", symbol, got, want)
+		}
+	}
+}
+
 // CCXT marks a failed first load as done and answers no markets and no error
 // from then on; only a forced reload fetches again.
 func TestMarketLoaderForcesAReloadAfterAFailure(t *testing.T) {

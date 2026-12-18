@@ -33,6 +33,9 @@ WebSocket, runs with the unit tests:
 4. Watches for 60 s after the last outage ends.
 
 A venue with separate price and book streams (Binance, Gate) is judged on both.
+Binance's books are one stream for each contract on a few connections of their own
+(issue #267, `internal/exchanges/binance/bookstream.go`), so the cuts take down
+every one of them, and each is dialled, and asks for its streams, again.
 
 ## What fails it
 
@@ -44,7 +47,7 @@ A venue with separate price and book streams (Binance, Gate) is judged on both.
   after the outages being more than 5 points below the share heard from in the
   45 s control window. The 15 s difference is the allowance to reconnect and
   subscribe again. This covers the quiet contracts, which cannot be judged one
-  by one, and the Binance books, pushed at most once in 5 s and so never busy.
+  by one: Binance and Gate send a quiet contract's book only when it next changes.
 - A race report on CCXT's market loading (`LoadMarkets`, `SetMarkets`) or
   reconnect backoff (`CalculateWsBackoffDelay`), or one whose racing access is
   in this repository. Other reports are listed, not failed.
