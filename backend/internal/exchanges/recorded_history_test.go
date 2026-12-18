@@ -29,6 +29,7 @@ var statedSettlement = map[string]struct {
 	rate, time string
 	unit       time.Duration
 }{
+	"aster":   {"fundingRate", "fundingTime", time.Millisecond},
 	"binance": {"fundingRate", "fundingTime", time.Millisecond},
 	"bybit":   {"fundingRate", "fundingRateTimestamp", time.Millisecond},
 	"gate":    {"r", "t", time.Second},

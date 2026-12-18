@@ -24,6 +24,7 @@ var fundingHistoryFields = map[string]struct {
 	// stock dividend.
 	kind string
 }{
+	"aster":   {rate: "fundingRate"},
 	"binance": {rate: "fundingRate", kind: "rateType"},
 	"bybit":   {rate: "fundingRate"},
 	"gate":    {rate: "r"},

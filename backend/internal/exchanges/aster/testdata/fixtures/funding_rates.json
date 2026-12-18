@@ -1,0 +1,60 @@
+{
+  "BTC/USDT:USDT": {
+    "Symbol": "BTC/USDT:USDT",
+    "Info": {
+      "estimatedSettlePrice": "45113.60936377",
+      "indexPrice": "45255.29565217",
+      "interestRate": "0.00010000",
+      "lastFundingRate": "0.00006060",
+      "markPrice": "45234.68635145",
+      "nextFundingTime": 1797638400000,
+      "symbol": "BTCUSDT",
+      "time": 1797610775000
+    },
+    "Timestamp": 1797610775000,
+    "Datetime": "2026-12-18T16:19:35.000Z",
+    "FundingRate": 0.0000606,
+    "MarkPrice": 45234.68635145,
+    "IndexPrice": 45255.29565217,
+    "InterestRate": 0.0001,
+    "EstimatedSettlePrice": 45113.60936377,
+    "FundingTimestamp": null,
+    "FundingDatetime": null,
+    "NextFundingTimestamp": 1797638400000,
+    "NextFundingRate": null,
+    "NextFundingDatetime": "2026-12-19T00:00:00.000Z",
+    "PreviousFundingTimestamp": null,
+    "PreviousFundingDatetime": null,
+    "PreviousFundingRate": null,
+    "Interval": "8h"
+  },
+  "ETH/USDT:USDT": {
+    "Symbol": "ETH/USDT:USDT",
+    "Info": {
+      "estimatedSettlePrice": "1481.14926370",
+      "indexPrice": "1490.67511628",
+      "interestRate": "0.00010000",
+      "lastFundingRate": "0.00008953",
+      "markPrice": "1489.93420737",
+      "nextFundingTime": 1797638400000,
+      "symbol": "ETHUSDT",
+      "time": 1797610775000
+    },
+    "Timestamp": 1797610775000,
+    "Datetime": "2026-12-18T16:19:35.000Z",
+    "FundingRate": 0.00008953,
+    "MarkPrice": 1489.93420737,
+    "IndexPrice": 1490.67511628,
+    "InterestRate": 0.0001,
+    "EstimatedSettlePrice": 1481.1492637,
+    "FundingTimestamp": null,
+    "FundingDatetime": null,
+    "NextFundingTimestamp": 1797638400000,
+    "NextFundingRate": null,
+    "NextFundingDatetime": "2026-12-19T00:00:00.000Z",
+    "PreviousFundingTimestamp": null,
+    "PreviousFundingDatetime": null,
+    "PreviousFundingRate": null,
+    "Interval": "8h"
+  }
+}

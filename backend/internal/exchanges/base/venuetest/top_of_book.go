@@ -22,6 +22,7 @@ var (
 // topOfBookFields are each venue's own names for the sizes at the best bid and
 // ask, in contracts, as RawField paths: KuCoin's are inside the message's data.
 var topOfBookFields = map[string][2]string{
+	"aster":   {"B", "A"},
 	"binance": {"B", "A"},
 	"bybit":   {"bid1Size", "ask1Size"},
 	"gate":    {"B", "A"},

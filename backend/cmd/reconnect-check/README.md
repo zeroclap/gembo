@@ -1,12 +1,12 @@
 # reconnect-check
 
-Runs the Binance, Bybit, Gate, KuCoin and OKX adapters on live public data, cuts their
+Runs the Aster, Binance, Bybit, Gate, KuCoin and OKX adapters on live public data, cuts their
 connections five times, and checks that the ticker streams come back (issue
 #40). HTX is not covered: its adapter still shares one CCXT instance. Built with the race detector, it also checks CCXT for the data races that
 crashed the collector (issue #42).
 
 ```bash
-make reconnect-check                          # all five venues
+make reconnect-check                          # all six venues
 make reconnect-check RECONNECT_EXCHANGES=gate # one venue
 ```
 
@@ -32,8 +32,11 @@ WebSocket, runs with the unit tests:
    ones for 5 s.
 4. Watches for 60 s after the last outage ends.
 
-A venue with separate price and book streams (Binance, Gate) is judged on both.
-Binance's books are one stream for each contract on a few connections of their own
+A venue with separate price and book streams (Binance, Gate, KuCoin, Aster) is
+judged on both. Aster's books are one aggregate stream on one connection of its
+own (issue #243, `internal/exchanges/aster/bookstream.go`), so a cut takes down
+the only connection that carries any of them, and it is dialled again. Binance's
+books are one stream for each contract on a few connections of their own
 (issue #267, `internal/exchanges/binance/bookstream.go`), so the cuts take down
 every one of them, and each is dialled, and asks for its streams, again.
 
@@ -92,3 +95,17 @@ If a busy stream does lose it, the collector logs `streams stalled` after 5
 minutes of silence and replaces the session, at most once in 30 minutes.
 With the race detector the share of price streams heard from also fell more
 than the rule allows (89.3% to 79.5%); without it, it did not (95.3% to 98.1%).
+
+### Known shortfall: Aster
+
+Aster's books are one connection, dialled again about 7 s after the last outage
+(a busy contract's first update comes 8 s after it, at the median). There are no
+race reports, the goroutines are the same before and after (27), and 98 to 99% of
+the quote streams are heard from after the outages. The rule on busy streams still
+failed: 4 of 397 on the first run and 1 of 433 on the second (2026-12-18), and
+each time other contracts (MEITUAN, NULLMASK, RED and 币安人生; then MERL). These
+books move in bursts: RED sent nothing for 15 s, then frames seconds apart with a
+cluster of a dozen in one. The adapter does not lose them. A plain reader of the stream and the
+adapter, started together and read for 100 s with no outage, heard the same 549
+contracts, and each one's newest quote was the same frame on both. So the rule is
+read as Gate's is, as a contract that went quiet.

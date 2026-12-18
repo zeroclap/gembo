@@ -84,9 +84,31 @@ func TestAssetClassOf(t *testing.T) {
 		{"kucoin new value is unknown", "kucoin", map[string]any{"assetClass": "FOREX"}, unknown},
 		{"kucoin symbolType is not read", "kucoin", map[string]any{"symbolType": ""}, unknown},
 
+		// Aster: symbolType 0/1, with underlyingSubType as the check on it. The
+		// values are those of the live reply (CCXT keeps the number as an int64) and
+		// of a recording (a float64).
+		{"aster crypto", "aster", map[string]any{"symbolType": int64(0), "underlyingType": "COIN", "underlyingSubType": []any{"Top"}}, crypto},
+		{"aster crypto, no sub-type", "aster", map[string]any{"symbolType": int64(0), "underlyingSubType": []any{}}, crypto},
+		{"aster crypto, several tags", "aster", map[string]any{"symbolType": int64(0), "underlyingSubType": []any{"AI", "Meme"}}, crypto},
+		{"aster crypto from a recording", "aster", map[string]any{"symbolType": float64(0), "underlyingSubType": []any{"Meme"}}, crypto},
+		{"aster stock", "aster", map[string]any{"symbolType": int64(1), "underlyingType": "COIN", "underlyingSubType": []any{"STOCK"}}, tradfi},
+		{"aster etf and semiconductor", "aster", map[string]any{"symbolType": float64(1), "underlyingSubType": []any{"ETF", "Semiconductor"}}, tradfi},
+		{"aster commodity", "aster", map[string]any{"symbolType": int64(1), "underlyingSubType": []any{"Commodities"}}, tradfi},
+		{"aster stock with the RWA tags", "aster", map[string]any{"symbolType": int64(1), "underlyingSubType": []any{"STOCK", "AOS2", "USD1-RWA"}}, tradfi},
+		{"aster markers are matched in any case", "aster", map[string]any{"symbolType": int64(1), "underlyingSubType": []any{"stock"}}, tradfi},
+		// POLYMARKETUSD1 on 2026-12-18: a stock that symbolType calls crypto.
+		{"aster fields disagree: crypto type, stock tag", "aster", map[string]any{"symbolType": int64(0), "underlyingSubType": []any{"pre-launch", "STOCK"}}, unknown},
+		{"aster fields disagree: TradFi type, no tag", "aster", map[string]any{"symbolType": int64(1), "underlyingSubType": []any{"Meme"}}, unknown},
+		{"aster new symbolType is unknown", "aster", map[string]any{"symbolType": int64(2), "underlyingSubType": []any{"STOCK"}}, unknown},
+		{"aster fractional symbolType is unknown", "aster", map[string]any{"symbolType": float64(0.5), "underlyingSubType": []any{}}, unknown},
+		{"aster symbolType as text", "aster", map[string]any{"symbolType": "0", "underlyingSubType": []any{"Top"}}, crypto},
+		{"aster no symbolType is unknown", "aster", map[string]any{"underlyingSubType": []any{"Top"}}, unknown},
+		{"aster no sub-type list is unknown", "aster", map[string]any{"symbolType": int64(0)}, unknown},
+		{"aster sub-type that is not a list is unknown", "aster", map[string]any{"symbolType": int64(0), "underlyingSubType": "Top"}, unknown},
+		{"aster underlyingType alone is not read", "aster", map[string]any{"underlyingType": "COIN"}, unknown},
+
 		// Venues with no rule are unverified, whatever their metadata says.
 		{"htx", "htx", map[string]any{"contract_type": ""}, unknown},
-		{"aster", "aster", map[string]any{"underlyingType": "COIN"}, unknown},
 		{"no exchange", "", map[string]any{"symbolType": ""}, unknown},
 	}
 	for _, tt := range tests {

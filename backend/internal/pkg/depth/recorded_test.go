@@ -25,6 +25,7 @@ var recordedUnits = map[string]struct{ min, max string }{
 
 // contractSizes is what one BTC and one ETH contract hold at each venue.
 var contractSizes = map[string]map[string]string{
+	"aster":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
 	"binance": {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
 	"bybit":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
 	"gate":    {"BTC/USDT:USDT": "0.0001", "ETH/USDT:USDT": "0.01"},

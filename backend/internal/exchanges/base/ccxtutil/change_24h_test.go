@@ -18,6 +18,7 @@ func TestMapTickerChange24h(t *testing.T) {
 		percentage *float64
 		want       string // the JSON value of change_24h
 	}{
+		{name: "aster", exchange: "aster", percentage: pct(-0.968), want: `"-0.968"`},
 		{name: "binance", exchange: "binance", percentage: pct(-0.47), want: `"-0.47"`},
 		{name: "bybit", exchange: "bybit", percentage: pct(1.2489), want: `"1.2489"`},
 		{name: "gate", exchange: "gate", percentage: pct(1.0978), want: `"1.0978"`},
@@ -25,7 +26,7 @@ func TestMapTickerChange24h(t *testing.T) {
 		{name: "a real zero is served", exchange: "okx", percentage: pct(0), want: `"0"`},
 		{name: "verified venue without a value", exchange: "binance", percentage: nil, want: `null`},
 		{name: "unverified htx", exchange: "htx", percentage: pct(0.49), want: `null`},
-		{name: "unverified aster", exchange: "aster", percentage: pct(370.1), want: `null`},
+		{name: "unverified kucoin", exchange: "kucoin", percentage: pct(370.1), want: `null`},
 		{name: "unknown venue", exchange: "newex", percentage: pct(2), want: `null`},
 	}
 	for _, tt := range tests {

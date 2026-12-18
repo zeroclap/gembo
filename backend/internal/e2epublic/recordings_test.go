@@ -28,7 +28,7 @@ var recordingPending = map[string]string{}
 
 // twoStreamVenues deliver prices and the top of book as separate streams, so
 // their recording also holds bids_asks.json (see internal/exchanges/replay).
-var twoStreamVenues = map[string]bool{"binance": true, "gate": true, "kucoin": true}
+var twoStreamVenues = map[string]bool{"aster": true, "binance": true, "gate": true, "kucoin": true}
 
 func requiredFixtureFiles(venue string) []string {
 	files := []string{"markets.json", "tickers.json", "funding_rates.json", "order_book.json"}

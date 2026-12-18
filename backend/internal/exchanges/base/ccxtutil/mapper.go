@@ -136,13 +136,22 @@ func MapTicker(t ccxt.Ticker, exchangeID string, updatedAt time.Time) domain.Tic
 	}
 }
 
-// MapFundingRate converts a CCXT FundingRate to a domain.FundingRate.
+// MapFundingRate converts a CCXT FundingRate to a domain.FundingRate. The time of
+// the next settlement is FundingTimestamp, which every parser but one fills.
+// CCXT's Aster parser states it as NextFundingTimestamp and leaves
+// FundingTimestamp empty (checked against 4.5.92, issue #243), so a row with
+// only that is read from it. Where both are filled FundingTimestamp is the one
+// read: OKX's NextFundingTimestamp is the settlement after it.
 func MapFundingRate(fr ccxt.FundingRate, exchangeID string, updatedAt time.Time) domain.FundingRate {
+	settlement := fr.FundingTimestamp
+	if settlement == nil {
+		settlement = fr.NextFundingTimestamp
+	}
 	return domain.FundingRate{
 		ExchangeID:          exchangeID,
 		Symbol:              DerefString(fr.Symbol),
 		Rate:                FloatToDecimal(fr.FundingRate),
-		NextFundingTime:     TimestampToTime(fr.FundingTimestamp),
+		NextFundingTime:     TimestampToTime(settlement),
 		IntervalHours:       IntervalFromString(fr.Interval),
 		MarkPrice:           FloatToDecimal(fr.MarkPrice),
 		IndexPrice:          FloatToDecimal(fr.IndexPrice),

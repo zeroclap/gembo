@@ -11,6 +11,8 @@ import (
 // verified (issue #174). All four state them in contracts, which CCXT passes on
 // as they are in BidVolume and AskVolume:
 //
+//   - aster:   B and A of !bookTicker; a contract is one unit of the base asset (it states none: the
+//     minimum order of BTC is 0.001, and 24 h volume times price is its quote volume)
 //   - binance: B and A of <symbol>@bookTicker; a contract is one unit of the base asset
 //   - bybit:   bid1Size and ask1Size of tickers; the same
 //   - gate:    B and A of book_ticker; a BTC contract is 0.0001 BTC
@@ -19,9 +21,10 @@ import (
 //
 // Read as base units, OKX's BTC would be 100 times deeper than it is, KuCoin's
 // 1,000 times and Gate's 10,000 times. A venue is added only once its unit is checked, and its tickers
-// integration test must call venuetest.CheckTopOfBookSizes. HTX and Aster, like
-// any other venue, have no sizes.
+// integration test must call venuetest.CheckTopOfBookSizes. HTX, like any other
+// venue, has no sizes.
 var topOfBookVenues = map[string]bool{
+	"aster":   true,
 	"binance": true,
 	"bybit":   true,
 	"gate":    true,

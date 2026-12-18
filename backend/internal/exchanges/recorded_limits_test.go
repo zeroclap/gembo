@@ -68,46 +68,9 @@ var statedLimitReaders = map[string]readStatedLimits{
 
 	// LOT_SIZE gives minQty and stepSize; MIN_NOTIONAL (or NOTIONAL) gives the
 	// cost floor, as minNotional or notional. MapMarket carries it as both
-	// MinCost and MinNotional.
-	"binance": func(info map[string]any) (statedLimits, error) {
-		filters, ok := info["filters"].([]any)
-		if !ok {
-			return statedLimits{}, fmt.Errorf("info has no filters list (a parsed struct, not the venue's reply?)")
-		}
-		byType := map[string]map[string]any{}
-		for _, f := range filters {
-			if fm, ok := f.(map[string]any); ok {
-				if t, _ := fm["filterType"].(string); t != "" {
-					byType[t] = fm
-				}
-			}
-		}
-		lot, ok := byType["LOT_SIZE"]
-		if !ok {
-			return statedLimits{}, fmt.Errorf("filters have no LOT_SIZE")
-		}
-		cost, ok := byType["MIN_NOTIONAL"]
-		if !ok {
-			if cost, ok = byType["NOTIONAL"]; !ok {
-				return statedLimits{}, fmt.Errorf("filters have neither MIN_NOTIONAL nor NOTIONAL")
-			}
-		}
-		minAmount, err := rawPositive(lot, "minQty")
-		if err != nil {
-			return statedLimits{}, fmt.Errorf("LOT_SIZE: %w", err)
-		}
-		step, err := rawPositive(lot, "stepSize")
-		if err != nil {
-			return statedLimits{}, fmt.Errorf("LOT_SIZE: %w", err)
-		}
-		floor, err := rawPositive(cost, "notional")
-		if err != nil {
-			if floor, err = rawPositive(cost, "minNotional"); err != nil {
-				return statedLimits{}, fmt.Errorf("cost filter: %w", err)
-			}
-		}
-		return statedLimits{minAmount: minAmount, amountStep: step, minCost: &floor, minNotional: &floor}, nil
-	},
+	// MinCost and MinNotional. Aster's filters are Binance's.
+	"binance": readFilterLimits,
+	"aster":   readFilterLimits,
 
 	// limits.amount.min = order_size_min. precision.amount is 1 contract, or
 	// order_size_min when the contract is decimal (enable_decimal). Gate states
@@ -288,6 +251,48 @@ func TestRecordedOrderLimitsAreWhatTheVenueStates(t *testing.T) {
 	}
 }
 
+// readFilterLimits reads the order limits of a market from the filters list that
+// Binance and Aster state them in.
+func readFilterLimits(info map[string]any) (statedLimits, error) {
+	filters, ok := info["filters"].([]any)
+	if !ok {
+		return statedLimits{}, fmt.Errorf("info has no filters list (a parsed struct, not the venue's reply?)")
+	}
+	byType := map[string]map[string]any{}
+	for _, f := range filters {
+		if fm, ok := f.(map[string]any); ok {
+			if t, _ := fm["filterType"].(string); t != "" {
+				byType[t] = fm
+			}
+		}
+	}
+	lot, ok := byType["LOT_SIZE"]
+	if !ok {
+		return statedLimits{}, fmt.Errorf("filters have no LOT_SIZE")
+	}
+	cost, ok := byType["MIN_NOTIONAL"]
+	if !ok {
+		if cost, ok = byType["NOTIONAL"]; !ok {
+			return statedLimits{}, fmt.Errorf("filters have neither MIN_NOTIONAL nor NOTIONAL")
+		}
+	}
+	minAmount, err := rawPositive(lot, "minQty")
+	if err != nil {
+		return statedLimits{}, fmt.Errorf("LOT_SIZE: %w", err)
+	}
+	step, err := rawPositive(lot, "stepSize")
+	if err != nil {
+		return statedLimits{}, fmt.Errorf("LOT_SIZE: %w", err)
+	}
+	floor, err := rawPositive(cost, "notional")
+	if err != nil {
+		if floor, err = rawPositive(cost, "minNotional"); err != nil {
+			return statedLimits{}, fmt.Errorf("cost filter: %w", err)
+		}
+	}
+	return statedLimits{minAmount: minAmount, amountStep: step, minCost: &floor, minNotional: &floor}, nil
+}
+
 // doctoredReplies are the failures behind issue #44, each made from a venue's
 // recorded reply and each of which the venue's reader must refuse.
 var doctoredReplies = map[string]map[string]func(info map[string]any){
@@ -297,6 +302,27 @@ var doctoredReplies = map[string]map[string]func(info map[string]any){
 		},
 		"no amount step": func(info map[string]any) {
 			delete(info["lotSizeFilter"].(map[string]any), "qtyStep")
+		},
+	},
+	"aster": {
+		"no filters": func(info map[string]any) { delete(info, "filters") },
+		"no minimum notional": func(info map[string]any) {
+			var kept []any
+			for _, f := range info["filters"].([]any) {
+				if t := f.(map[string]any)["filterType"]; t != "MIN_NOTIONAL" && t != "NOTIONAL" {
+					kept = append(kept, f)
+				}
+			}
+			info["filters"] = kept
+		},
+		"no lot size": func(info map[string]any) {
+			var kept []any
+			for _, f := range info["filters"].([]any) {
+				if f.(map[string]any)["filterType"] != "LOT_SIZE" {
+					kept = append(kept, f)
+				}
+			}
+			info["filters"] = kept
 		},
 	},
 	"binance": {

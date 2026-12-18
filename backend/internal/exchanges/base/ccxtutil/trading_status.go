@@ -39,14 +39,20 @@ import (
 //	kucoin   status          Open; Init, BeingSettled, Settled, Paused, Closed, CancelOnly (not trading).
 //	                         marketStage PRE_MARKET marks a pre-market contract, whose status is Open;
 //	                         NORMAL marks an ordinary one (issue #242).
+//	aster    status          TRADING; PENDING_TRADING, PRE_SETTLE, SETTLING, CLOSE (not trading).
+//	                         "pre-launch" among underlyingSubType marks a pre-market contract, whose status
+//	                         is TRADING; the list is there on every contract, and empty on most (issue #243).
 //
 // The pre-market marker is required on a trading contract: when the field is
 // missing the contract cannot be told from a pre-market one, so it is unknown.
 //
 // What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
 // SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
-// live; KuCoin (2026-12-18) Open with marketStage NORMAL and PRE_MARKET. The other values above come from the venues' API documentation, and the
-// markets integration tests report any value outside these lists.
+// live; KuCoin (2026-12-18) Open with marketStage NORMAL and PRE_MARKET; Aster
+// (2026-12-18) TRADING with and without pre-launch, SETTLING and PENDING_TRADING
+// (the documented statuses; its underlyingSubType is not documented). The other
+// values above come from the venues' API documentation, and the markets
+// integration tests report any value outside these lists.
 func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingStatus, string) {
 	info, ok := m.Info.(map[string]any)
 	if !ok {
@@ -63,6 +69,8 @@ func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingS
 		return gateTradingStatus(info)
 	case "kucoin":
 		return kucoinTradingStatus(info)
+	case "aster":
+		return asterTradingStatus(info)
 	default:
 		return domain.TradingStatusUnknown, ""
 	}
@@ -113,6 +121,10 @@ var (
 		trading:    []string{"trading"},
 		preMarket:  []string{"prelaunch"},
 		notTrading: []string{"delisting", "delisted", "circuit_breaker"},
+	}
+	asterStatuses = statusValues{
+		trading:    []string{"trading"},
+		notTrading: []string{"pending_trading", "pre_settle", "settling", "close"},
 	}
 	kucoinStatuses = statusValues{
 		trading:    []string{"open"},
@@ -189,6 +201,18 @@ func kucoinTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 		return domain.TradingStatusPreMarket, native
 	}
 	return domain.TradingStatusUnknown, native
+}
+
+func asterTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	st, native := asterStatuses.read(info, "status")
+	if st != domain.TradingStatusTrading {
+		return st, native
+	}
+	// The marker is a tag among others. A contract that lists none is ordinary,
+	// and one whose list is missing cannot be told from a pre-market one.
+	tags, ok := infoStrings(info, "underlyingSubType")
+	preMarket := slices.ContainsFunc(tags, func(tag string) bool { return strings.EqualFold(tag, "pre-launch") })
+	return preMarketFlag(preMarket, ok), native
 }
 
 // preMarketFlag turns a venue's pre-market marker into the status of a contract

@@ -1,6 +1,10 @@
 package ccxtutil
 
 import (
+	"encoding/json"
+	"math"
+	"slices"
+	"strconv"
 	"strings"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -23,6 +27,8 @@ import (
 //	                         from the instruments that carry them, not from OKX documentation
 //	gate     contract_type   "" is crypto; stocks, indices, metals, commodities, forex are TradFi
 //	kucoin   assetClass      CRYPTO is crypto; STOCK, METAL, COMMODITY are TradFi (observed 2026-12-18, issue #242)
+//	aster    symbolType      0 is crypto, 1 is TradFi, and underlyingSubType must agree: a TradFi contract lists
+//	                         STOCK, ETF or Commodities, a crypto one none of them (observed 2026-12-18, issue #243)
 //
 // Bybit and Gate mark crypto with an empty string, so a field that is absent
 // is unknown, not crypto: the two cases are told apart by whether the key is
@@ -43,6 +49,8 @@ func AssetClassOf(exchangeID string, m ccxt.MarketInterface) domain.AssetClass {
 		return gateAssetClass(info)
 	case "kucoin":
 		return kucoinAssetClass(info)
+	case "aster":
+		return asterAssetClass(info)
 	default:
 		return domain.AssetClassUnknown
 	}
@@ -126,6 +134,84 @@ func kucoinAssetClass(info map[string]any) domain.AssetClass {
 		return domain.AssetClassTradFi
 	}
 	return domain.AssetClassUnknown
+}
+
+// asterAssetClass reads Aster's two fields together. underlyingType says COIN for
+// every contract, stocks included, so it tells nothing. symbolType is 0 for 498
+// contracts and 1 for 156 (each of which also lists STOCK, ETF or Commodities in
+// underlyingSubType), and the two agreed on every contract but one: POLYMARKETUSD1
+// is symbolType 0 with STOCK and pre-launch, and a contract on which they disagree
+// is unknown. So is a symbolType that is neither 0 nor 1, or a list that is missing.
+// A TradFi contract of a kind the list does not name (it would be symbolType 1
+// without a marker) is unknown too, but a crypto one that is really something
+// else cannot be told.
+func asterAssetClass(info map[string]any) domain.AssetClass {
+	kind, ok := infoInteger(info, "symbolType")
+	if !ok {
+		return domain.AssetClassUnknown
+	}
+	subtypes, ok := infoStrings(info, "underlyingSubType")
+	if !ok {
+		return domain.AssetClassUnknown
+	}
+	tradfi := slices.ContainsFunc(subtypes, func(s string) bool {
+		switch strings.ToLower(s) {
+		case "stock", "etf", "commodities":
+			return true
+		}
+		return false
+	})
+	switch {
+	case kind == 0 && !tradfi:
+		return domain.AssetClassCrypto
+	case kind == 1 && tradfi:
+		return domain.AssetClassTradFi
+	}
+	return domain.AssetClassUnknown
+}
+
+// infoInteger returns info[key] as a whole number and whether the key holds one.
+// CCXT keeps a JSON number of a live reply as an int64 and a recording holds it
+// as a float64; a number the venue wrote as text is read too.
+func infoInteger(info map[string]any, key string) (int64, bool) {
+	switch v := info[key].(type) {
+	case int64:
+		return v, true
+	case int:
+		return int64(v), true
+	case float64:
+		if v != math.Trunc(v) {
+			return 0, false
+		}
+		return int64(v), true
+	case json.Number:
+		n, err := v.Int64()
+		return n, err == nil
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		return n, err == nil
+	}
+	return 0, false
+}
+
+// infoStrings returns info[key] as a list of strings and whether the key holds
+// one. An empty list is a real value.
+func infoStrings(info map[string]any, key string) ([]string, bool) {
+	switch v := info[key].(type) {
+	case []string:
+		return v, true
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, e := range v {
+			s, ok := e.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, strings.TrimSpace(s))
+		}
+		return out, true
+	}
+	return nil, false
 }
 
 // infoString returns info[key] lower-cased and whether the key holds a string.

@@ -19,8 +19,8 @@ import (
 // verified only when both contracts are ordinary trading ones (issue #50), are
 // known, are not on the deny list, and report the same asset class. Anything
 // else is unverified and produces no opportunity: the rule fails safe, so a
-// venue that reports no state or class (HTX, Aster) is not paired until its
-// fields are mapped.
+// venue that reports no state or class (HTX) is not paired until its fields are
+// mapped.
 //
 // A contract is ordinary when its venue lists it as trading and does not mark it
 // pre-market. A pre-market contract is live on its venue (OKX state "live", Gate
@@ -107,6 +107,14 @@ var defaultDenied = []DeniedInstrument{
 	{
 		ExchangeID: "gate", NativeID: "KR200_USDT",
 		Reason: "quotes the KOSPI 200 in USD (about 0.62) where OKX quotes index points (about 836): the same index in another unit",
+	},
+	{
+		ExchangeID: "aster", NativeID: "AIUSDT",
+		Reason: "book mid 0.0294 against 0.01075 on OKX's AI-USDT-SWAP (2.7x), the same class on both; OKX's index (0.01067) and " +
+			"Binance's, for its AIUSDT that is now settling (0.0098), agree with each other and not with Aster's (0.0287). " +
+			"Checked on 2026-12-18 with live books (issue #243): of 540 Aster USDT contracts that trade on Binance, Bybit or OKX, 535 were " +
+			"within 5% of every counterpart; ON, BB and QNT differ from OKX's stocks of those names (another class) and OPENAI from OKX's, " +
+			"which is denied below",
 	},
 	{
 		ExchangeID: "okx", NativeID: "OPENAI-USDT-SWAP",
