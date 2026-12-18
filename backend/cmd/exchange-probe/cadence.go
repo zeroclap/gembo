@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,11 +11,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges"
+	"github.com/zeroclap/gembo/internal/pkg/quotecadence"
 )
 
 // The cadence mode (issue #254) listens to each venue's tickers through Gembo's
@@ -43,76 +41,6 @@ type cadenceOptions struct {
 	filter   domain.MarketFilter
 }
 
-// quoteTrack follows what one symbol's messages said.
-type quoteTrack struct {
-	messages int // every ticker message, whether or not it carried a quote
-	changes  int // quotes whose bid or ask differs from the quote before
-
-	haveQuote  bool
-	bid, ask   decimal.Decimal
-	lastChange time.Time
-	gaps       []time.Duration // between one change and the next
-	ages       []time.Duration // exchange time to receipt, of messages that brought a quote
-
-}
-
-// cadence accumulates the messages of one venue. It is not safe for concurrent
-// use: the loop that reads the stream is its only user.
-type cadence struct {
-	tracks map[string]*quoteTrack
-	now    func() time.Time // for a message that carries no receipt time
-}
-
-func newCadence() *cadence {
-	return &cadence{tracks: make(map[string]*quoteTrack), now: time.Now}
-}
-
-// observe takes in one ticker message.
-//
-// A change is a bid or an ask that differs from the quote the symbol held
-// before, so a venue that repeats its quote in every message (a price update, a
-// heartbeat) has many messages and few changes. The first quote of a symbol is
-// only remembered: it is the venue's state when we joined, not a change. The gap
-// between two changes is the time between the messages that brought them, by the
-// time the adapter received each; the first change has no gap before it.
-func (c *cadence) observe(t domain.Ticker) {
-	tr := c.tracks[t.Symbol]
-	if tr == nil {
-		tr = &quoteTrack{}
-		c.tracks[t.Symbol] = tr
-	}
-	tr.messages++
-	// A message with no bid or no ask, such as a price update before the book
-	// has arrived, is not a quote.
-	if !t.Bid.IsPositive() || !t.Ask.IsPositive() {
-		return
-	}
-	at := t.ReceivedAt
-	if at.IsZero() {
-		at = c.now()
-	}
-
-	// The same rule as the collector's exchange_to_collector stage: only a
-	// message that brought the quote it carries says how long a quote took.
-	if !t.SourceTime.IsZero() && !t.ReceivedAt.IsZero() && t.QuoteReceivedAt.Equal(t.ReceivedAt) {
-		tr.ages = append(tr.ages, t.ReceivedAt.Sub(t.SourceTime))
-	}
-
-	if !tr.haveQuote {
-		tr.haveQuote, tr.bid, tr.ask = true, t.Bid, t.Ask
-		return
-	}
-	if t.Bid.Equal(tr.bid) && t.Ask.Equal(tr.ask) {
-		return
-	}
-	tr.bid, tr.ask = t.Bid, t.Ask
-	tr.changes++
-	if !tr.lastChange.IsZero() {
-		tr.gaps = append(tr.gaps, at.Sub(tr.lastChange))
-	}
-	tr.lastChange = at
-}
-
 // symbolCadence is what the messages of one symbol came to.
 type symbolCadence struct {
 	symbol    string
@@ -120,35 +48,38 @@ type symbolCadence struct {
 	changes   int
 	perSecond float64 // messages a second over the window
 
-	gaps         int // how many gaps the percentiles are of
-	gap50, gap95 time.Duration
-	ages         int
-	age50, age95 time.Duration
+	gaps                int // how many gaps the percentiles are of
+	gap10, gap50, gap95 time.Duration
+	ages                int
+	age50, age95        time.Duration
 }
 
-// rows summarises every symbol seen over a window, in order of symbol.
-func (c *cadence) rows(window time.Duration) []symbolCadence {
-	out := make([]symbolCadence, 0, len(c.tracks))
-	for symbol, tr := range c.tracks {
+// cadenceRows summarises every symbol a tracker saw over a window, in order of
+// symbol.
+func cadenceRows(c *quotecadence.Tracker, window time.Duration) []symbolCadence {
+	symbols := c.Symbols()
+	out := make([]symbolCadence, 0, len(symbols))
+	for _, symbol := range symbols {
+		tr := c.Track(symbol)
 		r := symbolCadence{
 			symbol:   symbol,
-			messages: tr.messages,
-			changes:  tr.changes,
-			gaps:     len(tr.gaps),
-			ages:     len(tr.ages),
+			messages: tr.Messages,
+			changes:  tr.Changes,
+			gaps:     len(tr.Gaps),
+			ages:     len(tr.Ages),
 		}
 		if window > 0 {
-			r.perSecond = float64(tr.messages) / window.Seconds()
+			r.perSecond = float64(tr.Messages) / window.Seconds()
 		}
-		if len(tr.gaps) > 0 {
-			r.gap50, r.gap95, _ = agePercentiles(tr.gaps)
+		if len(tr.Gaps) > 0 {
+			r.gap10 = quotecadence.Percentile(tr.Gaps, quotecadence.FastGapPercentile)
+			r.gap50, r.gap95, _ = agePercentiles(tr.Gaps)
 		}
-		if len(tr.ages) > 0 {
-			r.age50, r.age95, _ = agePercentiles(tr.ages)
+		if len(tr.Ages) > 0 {
+			r.age50, r.age95, _ = agePercentiles(tr.Ages)
 		}
 		out = append(out, r)
 	}
-	slices.SortFunc(out, func(a, b symbolCadence) int { return cmp.Compare(a.symbol, b.symbol) })
 	return out
 }
 
@@ -333,7 +264,7 @@ func measureCadence(ctx context.Context, ex quoteSource, o cadenceOptions) caden
 		return rep
 	}
 
-	acc := newCadence()
+	acc := quotecadence.New()
 	var (
 		first    time.Time
 		waitTime = time.NewTimer(o.timeout)
@@ -364,7 +295,7 @@ listen:
 				deadline = time.After(o.duration)
 				waitC = nil
 			}
-			acc.observe(t)
+			acc.Observe(t)
 		}
 	}
 	if first.IsZero() {
@@ -373,7 +304,7 @@ listen:
 	}
 
 	rep.window = time.Since(first)
-	rep.all = acc.rows(rep.window)
+	rep.all = cadenceRows(acc, rep.window)
 	named := o.symbols
 	if len(named) == 0 {
 		named = liquidSymbols
@@ -423,12 +354,12 @@ func writeCadenceReport(w io.Writer, o cadenceOptions, reports []cadenceReport) 
 		if len(r.shown) == 0 {
 			continue
 		}
-		p("| symbol | msg/s | changes | gap p50 | gap p95 | exchange→received p50 | exchange→received p95 |\n")
-		p("|---|---:|---:|---:|---:|---:|---:|\n")
+		p("| symbol | msg/s | changes | gap p10 | gap p50 | gap p95 | exchange→received p50 | exchange→received p95 |\n")
+		p("|---|---:|---:|---:|---:|---:|---:|---:|\n")
 		for _, s := range r.shown {
-			p("| %s | %.1f | %d | %s | %s | %s | %s |\n",
+			p("| %s | %.1f | %d | %s | %s | %s | %s | %s |\n",
 				s.symbol, s.perSecond, s.changes,
-				fmtDuration(s.gap50, s.gaps), fmtDuration(s.gap95, s.gaps),
+				fmtDuration(s.gap10, s.gaps), fmtDuration(s.gap50, s.gaps), fmtDuration(s.gap95, s.gaps),
 				fmtDuration(s.age50, s.ages), fmtDuration(s.age95, s.ages))
 		}
 		p("\n")
@@ -436,7 +367,7 @@ func writeCadenceReport(w io.Writer, o cadenceOptions, reports []cadenceReport) 
 	if len(o.symbols) == 0 {
 		p("Without -symbols every venue's USDT perpetuals are read, as the collector reads them, and the table is %s: the contracts with the deepest books everywhere. Name others with -symbols.\n\n", strings.Join(shortNames(liquidSymbols), ", "))
 	}
-	p("A gap is the time between one change of a symbol's bid or ask and the next, so `-` means it changed fewer than twice. exchange→received compares the venue's clock with this host's.\n")
+	p("A gap is the time between one change of a symbol's bid or ask and the next, so `-` means it changed fewer than twice. gap p10 is the fastest tenth of them, which is what the venue rule reads: a channel that cannot deliver two changes within a second is slow, whatever the market does. exchange→received compares the venue's clock with this host's.\n")
 }
 
 // shortNames are the base assets of symbols such as BTC/USDT:USDT.

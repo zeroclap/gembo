@@ -13,6 +13,7 @@ import (
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges"
+	"github.com/zeroclap/gembo/internal/pkg/quotecadence"
 )
 
 var t0 = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
@@ -30,21 +31,21 @@ func quoteMsg(symbol, bid, ask string, at, sourceAge time.Duration) domain.Ticke
 	}
 }
 
-func rowOf(t *testing.T, c *cadence, symbol string, window time.Duration) symbolCadence {
+func rowOf(t *testing.T, c *quotecadence.Tracker, symbol string, window time.Duration) symbolCadence {
 	t.Helper()
-	for _, r := range c.rows(window) {
+	for _, r := range cadenceRows(c, window) {
 		if r.symbol == symbol {
 			return r
 		}
 	}
-	t.Fatalf("no row for %s in %+v", symbol, c.rows(window))
+	t.Fatalf("no row for %s in %+v", symbol, cadenceRows(c, window))
 	return symbolCadence{}
 }
 
 const btc = "BTC/USDT:USDT"
 
 func TestGapsAreBetweenChangesNotBetweenMessages(t *testing.T) {
-	c := newCadence()
+	c := quotecadence.New()
 	for _, m := range []domain.Ticker{
 		quoteMsg(btc, "100", "101", 0, 50*time.Millisecond),                         // joins: remembered, not a change
 		quoteMsg(btc, "100", "101", 100*time.Millisecond, 50*time.Millisecond),      // same quote again
@@ -54,7 +55,7 @@ func TestGapsAreBetweenChangesNotBetweenMessages(t *testing.T) {
 		quoteMsg(btc, "100.5", "101.5", 1000*time.Millisecond, 70*time.Millisecond), // change 2, 700 ms after 1
 		quoteMsg(btc, "100.5", "101.6", 1100*time.Millisecond, 90*time.Millisecond), // change 3, 100 ms after 2
 	} {
-		c.observe(m)
+		c.Observe(m)
 	}
 
 	r := rowOf(t, c, btc, 2*time.Second)
@@ -62,8 +63,8 @@ func TestGapsAreBetweenChangesNotBetweenMessages(t *testing.T) {
 		t.Fatalf("messages = %d, changes = %d, want 7 and 3", r.messages, r.changes)
 	}
 	// The gaps are 700 ms and 100 ms. Between messages they would be 100 ms and 600 ms.
-	if r.gaps != 2 || r.gap50 != 100*time.Millisecond || r.gap95 != 700*time.Millisecond {
-		t.Fatalf("gaps = %d, p50 %s, p95 %s, want 2, 100ms, 700ms", r.gaps, r.gap50, r.gap95)
+	if r.gaps != 2 || r.gap10 != 100*time.Millisecond || r.gap50 != 100*time.Millisecond || r.gap95 != 700*time.Millisecond {
+		t.Fatalf("gaps = %d, p10 %s, p50 %s, p95 %s, want 2, 100ms, 100ms, 700ms", r.gaps, r.gap10, r.gap50, r.gap95)
 	}
 	if r.perSecond != 3.5 {
 		t.Fatalf("msg/s = %v, want 7 messages over 2 s = 3.5", r.perSecond)
@@ -71,13 +72,13 @@ func TestGapsAreBetweenChangesNotBetweenMessages(t *testing.T) {
 }
 
 func TestASymbolWithNoChangeHasMessagesAndNoGap(t *testing.T) {
-	c := newCadence()
+	c := quotecadence.New()
 	for i := range 6 {
-		c.observe(quoteMsg(btc, "100", "101", time.Duration(i)*time.Second, 10*time.Millisecond))
+		c.Observe(quoteMsg(btc, "100", "101", time.Duration(i)*time.Second, 10*time.Millisecond))
 	}
 	// One change is not a gap: nothing before it to measure from.
-	c.observe(quoteMsg("ETH/USDT:USDT", "10", "11", 0, 10*time.Millisecond))
-	c.observe(quoteMsg("ETH/USDT:USDT", "10.5", "11", time.Second, 10*time.Millisecond))
+	c.Observe(quoteMsg("ETH/USDT:USDT", "10", "11", 0, 10*time.Millisecond))
+	c.Observe(quoteMsg("ETH/USDT:USDT", "10.5", "11", time.Second, 10*time.Millisecond))
 
 	still := rowOf(t, c, btc, 10*time.Second)
 	if still.messages != 6 || still.changes != 0 || still.gaps != 0 {
@@ -90,22 +91,22 @@ func TestASymbolWithNoChangeHasMessagesAndNoGap(t *testing.T) {
 	if got := fmtDuration(still.gap50, still.gaps); got != "-" {
 		t.Fatalf("a symbol with no gap prints %q, want -", got)
 	}
-	rep := cadenceReport{all: c.rows(10 * time.Second)}
+	rep := cadenceReport{all: cadenceRows(c, 10*time.Second)}
 	if rep.quiet() != 1 {
 		t.Fatalf("quiet symbols = %d, want 1 (BTC)", rep.quiet())
 	}
 }
 
 func TestOnlyABidOrAnAskMovingIsAChange(t *testing.T) {
-	c := newCadence()
-	c.observe(quoteMsg(btc, "100", "101", 0, 0))
+	c := quotecadence.New()
+	c.Observe(quoteMsg(btc, "100", "101", 0, 0))
 
 	sizes := quoteMsg(btc, "100", "101", 100*time.Millisecond, 0)
 	sizes.BidQty = decimal.NewNullDecimal(dec("7")) // another size at the same price
-	c.observe(sizes)
+	c.Observe(sizes)
 
 	priceOnly := domain.Ticker{ExchangeID: "okx", Symbol: btc, Price: dec("100.4"), Volume24h: dec("5"), ReceivedAt: t0.Add(200 * time.Millisecond)}
-	c.observe(priceOnly) // no bid or ask: not a quote
+	c.Observe(priceOnly) // no bid or ask: not a quote
 
 	r := rowOf(t, c, btc, time.Second)
 	if r.messages != 3 || r.changes != 0 {
@@ -114,10 +115,10 @@ func TestOnlyABidOrAnAskMovingIsAChange(t *testing.T) {
 }
 
 func TestAPriceUpdateBeforeTheFirstQuoteIsNotABaseline(t *testing.T) {
-	c := newCadence()
-	c.observe(domain.Ticker{ExchangeID: "gate", Symbol: btc, Price: dec("100"), ReceivedAt: t0})
-	c.observe(quoteMsg(btc, "100", "101", 100*time.Millisecond, 0)) // the first quote: remembered
-	c.observe(quoteMsg(btc, "100", "102", 200*time.Millisecond, 0)) // the first change
+	c := quotecadence.New()
+	c.Observe(domain.Ticker{ExchangeID: "gate", Symbol: btc, Price: dec("100"), ReceivedAt: t0})
+	c.Observe(quoteMsg(btc, "100", "101", 100*time.Millisecond, 0)) // the first quote: remembered
+	c.Observe(quoteMsg(btc, "100", "102", 200*time.Millisecond, 0)) // the first change
 
 	r := rowOf(t, c, btc, time.Second)
 	if r.messages != 3 || r.changes != 1 {
@@ -126,18 +127,18 @@ func TestAPriceUpdateBeforeTheFirstQuoteIsNotABaseline(t *testing.T) {
 }
 
 func TestExchangeTimeToReceiptCountsOnlyAMessageThatBroughtItsQuote(t *testing.T) {
-	c := newCadence()
-	c.observe(quoteMsg(btc, "100", "101", 0, 40*time.Millisecond))
-	c.observe(quoteMsg(btc, "100", "102", time.Second, 120*time.Millisecond))
+	c := quotecadence.New()
+	c.Observe(quoteMsg(btc, "100", "101", 0, 40*time.Millisecond))
+	c.Observe(quoteMsg(btc, "100", "102", time.Second, 120*time.Millisecond))
 	// A price update on a venue with separate streams repeats a quote received
 	// four seconds ago: it says nothing about how long a quote took.
 	repeated := quoteMsg(btc, "100", "102", 2*time.Second, 4*time.Second)
 	repeated.QuoteReceivedAt = t0.Add(time.Second)
-	c.observe(repeated)
+	c.Observe(repeated)
 	// A quote with no exchange time has no age.
 	noSource := quoteMsg(btc, "100", "103", 3*time.Second, 0)
 	noSource.SourceTime = time.Time{}
-	c.observe(noSource)
+	c.Observe(noSource)
 
 	r := rowOf(t, c, btc, 4*time.Second)
 	if r.ages != 2 || r.age50 != 40*time.Millisecond || r.age95 != 120*time.Millisecond {
@@ -149,13 +150,13 @@ func TestExchangeTimeToReceiptCountsOnlyAMessageThatBroughtItsQuote(t *testing.T
 }
 
 func TestAMessageWithNoReceiptTimeIsStampedWhenItIsRead(t *testing.T) {
-	c := newCadence()
+	c := quotecadence.New()
 	clock := t0
-	c.now = func() time.Time { clock = clock.Add(250 * time.Millisecond); return clock }
+	c.Now = func() time.Time { clock = clock.Add(250 * time.Millisecond); return clock }
 	for _, ask := range []string{"101", "102", "103"} {
 		m := quoteMsg(btc, "100", ask, 0, 0)
 		m.ReceivedAt, m.QuoteReceivedAt = time.Time{}, time.Time{}
-		c.observe(m)
+		c.Observe(m)
 	}
 	r := rowOf(t, c, btc, time.Second)
 	if r.changes != 2 || r.gaps != 1 || r.gap50 != 250*time.Millisecond {
@@ -432,19 +433,19 @@ func TestACadenceRunWithABadDurationIsRefused(t *testing.T) {
 }
 
 func TestTheReportIsMarkdownWithADashForWhatWasNotMeasured(t *testing.T) {
-	c := newCadence()
+	c := quotecadence.New()
 	for _, m := range []domain.Ticker{
 		quoteMsg(btc, "100", "101", 0, 30*time.Millisecond),
 		quoteMsg(btc, "100", "102", 200*time.Millisecond, 30*time.Millisecond),
 		quoteMsg(btc, "100", "103", 1700*time.Millisecond, 30*time.Millisecond),
 		quoteMsg(btc, "100", "104", 3700*time.Millisecond, 30*time.Millisecond), // gaps of 1.5 s and 2 s
 	} {
-		c.observe(m)
+		c.Observe(m)
 	}
 	never := quoteMsg("ETH/USDT:USDT", "10", "11", 0, 0) // joins and never moves
 	never.SourceTime = time.Time{}
-	c.observe(never)
-	rows := c.rows(10 * time.Second)
+	c.Observe(never)
+	rows := cadenceRows(c, 10*time.Second)
 	reports := []cadenceReport{
 		{venue: "okx", window: 10 * time.Second, subscribed: 3, all: rows, shown: rows},
 		{venue: "ghost", err: errors.New("exchange \"ghost\" not found")},
@@ -456,8 +457,8 @@ func TestTheReportIsMarkdownWithADashForWhatWasNotMeasured(t *testing.T) {
 	for _, want := range []string{
 		"### okx",
 		"5 messages in 10.0 s from 2 of 3 symbols: **0.5 msg/s**; 1 of them never moved their quote.",
-		"| BTC/USDT:USDT | 0.4 | 3 | 1.50 s | 2.00 s | 30 ms | 30 ms |",
-		"| ETH/USDT:USDT | 0.1 | 0 | - | - | - | - |",
+		"| BTC/USDT:USDT | 0.4 | 3 | 1.50 s | 1.50 s | 2.00 s | 30 ms | 30 ms |",
+		"| ETH/USDT:USDT | 0.1 | 0 | - | - | - | - | - |",
 		"### ghost\n\nNot measured: exchange \"ghost\" not found.",
 		"the table is BTC, ETH, SOL, XRP, DOGE: the contracts with the deepest books everywhere",
 	} {
