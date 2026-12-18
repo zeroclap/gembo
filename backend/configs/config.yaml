@@ -52,6 +52,11 @@ exchanges:
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 
+  - id: kucoin
+    enabled: true
+    markets_poll_interval: 60s
+    funding_poll_interval: 60s
+
   - id: htx
     enabled: true
     markets_poll_interval: 60s

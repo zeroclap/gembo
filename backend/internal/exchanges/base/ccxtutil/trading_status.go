@@ -36,13 +36,16 @@ import (
 //	okx      state           live; preopen, suspend, test (not trading).
 //	                         ruleType pre_market marks a pre-market contract, whose state is "live";
 //	                         normal marks an ordinary one.
+//	kucoin   status          Open; Init, BeingSettled, Settled, Paused, Closed, CancelOnly (not trading).
+//	                         marketStage PRE_MARKET marks a pre-market contract, whose status is Open;
+//	                         NORMAL marks an ordinary one (issue #242).
 //
 // The pre-market marker is required on a trading contract: when the field is
 // missing the contract cannot be told from a pre-market one, so it is unknown.
 //
 // What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
 // SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
-// live. The other values above come from the venues' API documentation, and the
+// live; KuCoin (2026-12-18) Open with marketStage NORMAL and PRE_MARKET. The other values above come from the venues' API documentation, and the
 // markets integration tests report any value outside these lists.
 func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingStatus, string) {
 	info, ok := m.Info.(map[string]any)
@@ -58,6 +61,8 @@ func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingS
 		return okxTradingStatus(info)
 	case "gate":
 		return gateTradingStatus(info)
+	case "kucoin":
+		return kucoinTradingStatus(info)
 	default:
 		return domain.TradingStatusUnknown, ""
 	}
@@ -109,6 +114,10 @@ var (
 		preMarket:  []string{"prelaunch"},
 		notTrading: []string{"delisting", "delisted", "circuit_breaker"},
 	}
+	kucoinStatuses = statusValues{
+		trading:    []string{"open"},
+		notTrading: []string{"init", "beingsettled", "settled", "paused", "closed", "cancelonly"},
+	}
 	okxStatuses = statusValues{
 		trading:    []string{"live"},
 		notTrading: []string{"preopen", "suspend", "test"},
@@ -159,6 +168,21 @@ func okxTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 	// Unlike the other venues, OKX names both kinds, so a value other than the
 	// two it has is unknown rather than ordinary.
 	switch rule, _ := infoString(info, "ruleType"); rule {
+	case "normal":
+		return domain.TradingStatusTrading, native
+	case "pre_market":
+		return domain.TradingStatusPreMarket, native
+	}
+	return domain.TradingStatusUnknown, native
+}
+
+func kucoinTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	st, native := kucoinStatuses.read(info, "status")
+	if st != domain.TradingStatusTrading {
+		return st, native
+	}
+	// Like OKX, KuCoin names both kinds.
+	switch stage, _ := infoString(info, "marketStage"); stage {
 	case "normal":
 		return domain.TradingStatusTrading, native
 	case "pre_market":

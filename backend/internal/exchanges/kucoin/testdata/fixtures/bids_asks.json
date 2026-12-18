@@ -1,0 +1,78 @@
+{
+  "BTC/USDT:USDT": {
+    "Symbol": "BTC/USDT:USDT",
+    "Timestamp": 1797604397799,
+    "Datetime": "2026-12-18T14:33:17.799Z",
+    "High": null,
+    "Low": null,
+    "Bid": 44306.4,
+    "BidVolume": 171,
+    "Ask": 44306.5,
+    "AskVolume": 24,
+    "Vwap": null,
+    "Open": null,
+    "Close": null,
+    "Last": null,
+    "PreviousClose": null,
+    "Change": null,
+    "Percentage": null,
+    "Average": null,
+    "BaseVolume": null,
+    "QuoteVolume": null,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "data": {
+        "bestAskPrice": "44306.5",
+        "bestAskSize": 24,
+        "bestBidPrice": "44306.4",
+        "bestBidSize": 171,
+        "sequence": 1751883782316,
+        "symbol": "XBTUSDTM",
+        "ts": 1797604397799000000
+      },
+      "sn": 1751883782316,
+      "subject": "tickerV2",
+      "topic": "/contractMarket/tickerV2:XBTUSDTM",
+      "type": "message"
+    }
+  },
+  "ETH/USDT:USDT": {
+    "Symbol": "ETH/USDT:USDT",
+    "Timestamp": 1797604398068,
+    "Datetime": "2026-12-18T14:33:18.068Z",
+    "High": null,
+    "Low": null,
+    "Bid": 1441.87,
+    "BidVolume": 145,
+    "Ask": 1441.88,
+    "AskVolume": 900,
+    "Vwap": null,
+    "Open": null,
+    "Close": null,
+    "Last": null,
+    "PreviousClose": null,
+    "Change": null,
+    "Percentage": null,
+    "Average": null,
+    "BaseVolume": null,
+    "QuoteVolume": null,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "data": {
+        "bestAskPrice": "1441.88",
+        "bestAskSize": 900,
+        "bestBidPrice": "1441.87",
+        "bestBidSize": 145,
+        "sequence": 1739257585731,
+        "symbol": "ETHUSDTM",
+        "ts": 1797604398068000000
+      },
+      "sn": 1739257585731,
+      "subject": "tickerV2",
+      "topic": "/contractMarket/tickerV2:ETHUSDTM",
+      "type": "message"
+    }
+  }
+}

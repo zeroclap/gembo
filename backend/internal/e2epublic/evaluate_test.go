@@ -264,3 +264,25 @@ func TestSpecValidate(t *testing.T) {
 		})
 	}
 }
+
+// A venue whose 24 h change is not verified serves none, and none is missing
+// (KuCoin, issue #242); a verified one that serves none fails.
+func TestChange24hIsRequiredOnlyOfAVerifiedVenue(t *testing.T) {
+	for _, tc := range []struct {
+		exchange string
+		missing  bool
+	}{{"kucoin", false}, {"bybit", true}} {
+		spec := testSpec()
+		spec.Exchange = tc.exchange
+		d := goodData(spec)
+		for _, sym := range spec.Symbols {
+			for i := range d.Tickers[sym] {
+				d.Tickers[sym][i].View.Change24h = decimal.NullDecimal{}
+			}
+		}
+		rep := Evaluate(spec, d)
+		if got := hasKind(rep.Violations, KindChangeMissing); got != tc.missing {
+			t.Errorf("%s: change_24h_missing = %v, want %v (%v)", tc.exchange, got, tc.missing, kinds(rep.Violations))
+		}
+	}
+}

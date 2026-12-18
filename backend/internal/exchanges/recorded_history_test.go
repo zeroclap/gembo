@@ -32,6 +32,7 @@ var statedSettlement = map[string]struct {
 	"binance": {"fundingRate", "fundingTime", time.Millisecond},
 	"bybit":   {"fundingRate", "fundingRateTimestamp", time.Millisecond},
 	"gate":    {"r", "t", time.Second},
+	"kucoin":  {"fundingRate", "timepoint", time.Millisecond},
 	"okx":     {"realizedRate", "fundingTime", time.Millisecond},
 }
 
@@ -71,10 +72,13 @@ func statedLines(t *testing.T, venue string, rows []ccxt.FundingRateHistory) []s
 		default:
 			t.Fatalf("%s: %s is a %T, not a time", venue, where.time, v)
 		}
-		rate, ok := row.Info[where.rate].(string)
-		if !ok {
+		// KuCoin states its rates as JSON numbers, which the recording holds
+		// as text or as numbers.
+		stated, ok := row.Info[where.rate]
+		if !ok || stated == nil {
 			t.Fatalf("%s: a row has no %s", venue, where.rate)
 		}
+		rate := fmt.Sprint(stated)
 		at := time.Unix(0, stamp*int64(where.unit)).Truncate(time.Second)
 		out = append(out, settlementLine(at, canonical(t, rate)))
 	}

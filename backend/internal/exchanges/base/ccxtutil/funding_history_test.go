@@ -264,6 +264,7 @@ func TestMapFundingHistoryReadsEachVenuesPaidRate(t *testing.T) {
 		"binance": {"fundingRate": "0.00012345", "rateType": "Regular"},
 		"bybit":   {"fundingRate": "0.00012345"},
 		"gate":    {"r": "0.00012345"},
+		"kucoin":  {"fundingRate": "1.2345E-4"},
 		// OKX states the rate it announced and the rate it paid.
 		"okx": {"fundingRate": "0.00099", "realizedRate": "0.00012345"},
 	} {
@@ -283,6 +284,37 @@ func TestMapFundingHistoryReadsEachVenuesPaidRate(t *testing.T) {
 
 // Binance's times carry milliseconds, which differ between two reads of one
 // settlement in nothing but the venue's own clock.
+// KuCoin sends its rates as JSON numbers, which CCXT keeps in three forms
+// (checked against CCXT 4.5.92 on 2026-12-18). Each must read as the venue
+// wrote it.
+func TestMapFundingHistoryReadsARateInEveryFormCCXTKeeps(t *testing.T) {
+	w := window(historyBase, historyBase+999)
+	for _, tt := range []struct {
+		stated any
+		want   string
+	}{
+		{"9.3E-5", "0.000093"},
+		{"-1.0E-4", "-0.0001"},
+		{float64(0.0012), "0.0012"},
+		{float64(-0.003), "-0.003"},
+		{int64(0), "0"},
+	} {
+		got, err := MapFundingHistory([]ccxt.FundingRateHistory{historyRow("BTC/USDT:USDT", historyBase, map[string]any{"fundingRate": tt.stated})}, "kucoin", w)
+		if err != nil {
+			t.Errorf("%#v: %v", tt.stated, err)
+			continue
+		}
+		if len(got) != 1 || got[0].Rate.String() != tt.want {
+			t.Errorf("%#v: got %+v, want %s", tt.stated, got, tt.want)
+		}
+	}
+	for _, bad := range []any{nil, "", "n/a", true} {
+		if _, err := MapFundingHistory([]ccxt.FundingRateHistory{historyRow("BTC/USDT:USDT", historyBase, map[string]any{"fundingRate": bad})}, "kucoin", w); err == nil {
+			t.Errorf("%#v: no error, want one: a row that states no rate is not nothing paid", bad)
+		}
+	}
+}
+
 func TestMapFundingHistoryOrdersAndDeduplicates(t *testing.T) {
 	const eth, btc = "ETH/USDT:USDT", "BTC/USDT:USDT"
 	regular := func(symbol string, at int64, rate string) ccxt.FundingRateHistory {

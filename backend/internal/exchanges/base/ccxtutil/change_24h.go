@@ -14,13 +14,18 @@ import "github.com/shopspring/decimal"
 // Each venue's integration test, and a test over its recording, compare the
 // served value with those raw fields (venuetest.CheckChange24h). HTX and Aster
 // are not verified (their baseline values did not match the other venues'), so
-// theirs is not served.
+// theirs is not served. Nor is KuCoin's: BTC's matched its candle from 24 h
+// earlier and ETH, SOL and XRP matched none within ten minutes (issue #242).
 var change24hVenues = map[string]bool{
 	"binance": true,
 	"bybit":   true,
 	"gate":    true,
 	"okx":     true,
 }
+
+// HasChange24h reports whether this venue's 24 h change is served: it is null
+// for every ticker of a venue that is not verified.
+func HasChange24h(exchangeID string) bool { return change24hVenues[exchangeID] }
 
 // change24hOf returns a ticker's 24 h change, or null when the venue is not
 // verified or reported none. It is never zero by default: zero is a real change.

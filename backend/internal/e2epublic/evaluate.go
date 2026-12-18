@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 )
 
 // Dist summarises a set of durations.
@@ -189,7 +190,9 @@ func evaluateTickers(spec Spec, symbol string, obs []TickerObs, misses int) (Tic
 		vs = append(vs, violation(AreaTickers, symbol, KindTickerTooFew,
 			"%d distinct valid observations in the window, want at least %d", ev.Valid, spec.MinTickers))
 	}
-	if len(obs) > 0 && !hasChange {
+	// A venue whose change is not verified serves none (issue #31), so
+	// none is missing.
+	if len(obs) > 0 && !hasChange && ccxtutil.HasChange24h(spec.Exchange) {
 		vs = append(vs, violation(AreaTickers, symbol, KindChangeMissing,
 			"no change_24h served in %d readings", len(obs)))
 	}

@@ -2,6 +2,7 @@ package venuetest
 
 import (
 	"fmt"
+	"strings"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 	"github.com/shopspring/decimal"
@@ -19,12 +20,29 @@ var (
 )
 
 // topOfBookFields are each venue's own names for the sizes at the best bid and
-// ask, in contracts.
+// ask, in contracts, as RawField paths: KuCoin's are inside the message's data.
 var topOfBookFields = map[string][2]string{
 	"binance": {"B", "A"},
 	"bybit":   {"bid1Size", "ask1Size"},
 	"gate":    {"B", "A"},
+	"kucoin":  {"data.bestBidSize", "data.bestAskSize"},
 	"okx":     {"bidSz", "askSz"},
+}
+
+// RawField is the value at path in a venue's raw reply: a key, or keys joined
+// by dots for a value inside an object. It reports false where there is none.
+func RawField(info map[string]any, path string) (any, bool) {
+	var value any = info
+	for key := range strings.SplitSeq(path, ".") {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if value, ok = object[key]; !ok {
+			return nil, false
+		}
+	}
+	return value, true
 }
 
 // CheckTopOfBookSizes asserts the sizes of a mapped BTC or ETH ticker (issue
@@ -50,9 +68,10 @@ func CheckTopOfBookSizes(exchangeID string, raw ccxt.Ticker, mapped domain.Ticke
 		name string
 		qty  decimal.NullDecimal
 	}{{"bid_qty", mapped.BidQty}, {"ask_qty", mapped.AskQty}} {
-		contracts, err := decimal.NewFromString(fmt.Sprint(info[fields[i]]))
+		value, _ := RawField(info, fields[i])
+		contracts, err := decimal.NewFromString(fmt.Sprint(value))
 		if err != nil {
-			return fmt.Errorf("top of book %s: raw info has no number in %q (got %v)", mapped.Symbol, fields[i], info[fields[i]])
+			return fmt.Errorf("top of book %s: raw info has no number in %q (got %v)", mapped.Symbol, fields[i], value)
 		}
 		if want := contracts.Mul(contractSize); !side.qty.Decimal.Equal(want) {
 			return fmt.Errorf("top of book %s: %s is %s, the venue's %s contracts of %s are %s",

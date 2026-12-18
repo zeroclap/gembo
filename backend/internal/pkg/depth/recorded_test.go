@@ -28,6 +28,7 @@ var contractSizes = map[string]map[string]string{
 	"binance": {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
 	"bybit":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
 	"gate":    {"BTC/USDT:USDT": "0.0001", "ETH/USDT:USDT": "0.01"},
+	"kucoin":  {"BTC/USDT:USDT": "0.001", "ETH/USDT:USDT": "0.01"},
 	"okx":     {"BTC/USDT:USDT": "0.01", "ETH/USDT:USDT": "0.1"},
 }
 

@@ -81,6 +81,16 @@ func TestTradingStatusOf(t *testing.T) {
 		{"okx new state is unknown", "okx", map[string]any{"state": "frozen", "ruleType": "normal"}, unknown, "frozen"},
 		{"okx no state is unknown", "okx", map[string]any{"ruleType": "normal"}, unknown, ""},
 
+		// KuCoin: pre-market contracts are status "Open" with marketStage PRE_MARKET.
+		{"kucoin open (seen)", "kucoin", map[string]any{"status": "Open", "marketStage": "NORMAL"}, trading, "Open"},
+		{"kucoin pre-market (seen)", "kucoin", map[string]any{"status": "Open", "marketStage": "PRE_MARKET"}, preMarket, "Open"},
+		{"kucoin not yet open", "kucoin", map[string]any{"status": "Init", "marketStage": "NORMAL"}, notTrading, "Init"},
+		{"kucoin cancel only", "kucoin", map[string]any{"status": "CancelOnly", "marketStage": "NORMAL"}, notTrading, "CancelOnly"},
+		{"kucoin settled", "kucoin", map[string]any{"status": "Settled"}, notTrading, "Settled"},
+		{"kucoin new stage is unknown", "kucoin", map[string]any{"status": "Open", "marketStage": "AUCTION"}, unknown, "Open"},
+		{"kucoin open without stage is unknown", "kucoin", map[string]any{"status": "Open"}, unknown, "Open"},
+		{"kucoin new status is unknown", "kucoin", map[string]any{"status": "Halted", "marketStage": "NORMAL"}, unknown, "Halted"},
+
 		// A value is matched whatever its case, and a value that is not a string
 		// is not a status.
 		{"case is ignored", "okx", map[string]any{"state": "LIVE", "ruleType": "NORMAL"}, trading, "LIVE"},
@@ -89,7 +99,6 @@ func TestTradingStatusOf(t *testing.T) {
 		// Venues with no rule are unknown, whatever their metadata says.
 		{"htx", "htx", map[string]any{"contract_status": 1}, unknown, ""},
 		{"aster", "aster", map[string]any{"status": "TRADING", "underlyingType": "COIN"}, unknown, ""},
-		{"kucoin", "kucoin", map[string]any{"status": "Open"}, unknown, ""},
 		{"no exchange", "", map[string]any{"status": "TRADING"}, unknown, ""},
 	}
 	for _, tt := range tests {

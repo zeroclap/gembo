@@ -322,18 +322,19 @@ so.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
   (`infra/ci-egress/`), on push to `main` for code the e2e covers and on manual
   dispatch. One image is built from the commit under test and then run once per
-  venue (Bybit, OKX, Gate, Binance, one after the other). There is no schedule.
+  venue (Bybit, OKX, Gate, Binance, KuCoin, one after the other). There is no schedule.
   A failed run dispatched with `report_issue=true` opens or updates an issue
   labelled `e2e-live-failure` with the evidence, one issue per venue. It does not
   run on PRs; see `infra/ci-egress/README.md`.
 
 ## Not covered
 
-Venues without integration tests (HTX, Aster, KuCoin), what the worker computes
+Venues without integration tests (HTX, Aster), what the worker computes
 other than the opportunities' spreads and book round trip (fees, APRs, funding
 history, depth, ranking), a live run of the opportunities in CI, and anything
-private or account-related. Bybit, OKX, Gate and
-Binance have recorded fixtures. The OKX leg of the live job has run and passed
+private or account-related. Bybit, OKX, Gate,
+Binance and KuCoin have recorded fixtures. KuCoin serves no `change_24h` (not
+verified, issue #242), so it is not required of it. The OKX leg of the live job has run and passed
 (issue #28). Replay serves only complete quotes, so a passing
 replay says nothing about the zero or stale quotes a live venue can serve (issue
 #31).

@@ -74,6 +74,9 @@ func TestGatherPassesCleanRecording(t *testing.T) {
 func TestGatherFailsDoctoredRecordings(t *testing.T) {
 	for _, rec := range allRecordings(t) {
 		for _, sc := range scenarios {
+			if !sc.appliesTo(rec.exchange) {
+				continue
+			}
 			t.Run(rec.name+"/"+sc.name, func(t *testing.T) {
 				t.Parallel()
 				spec := fastSpec()

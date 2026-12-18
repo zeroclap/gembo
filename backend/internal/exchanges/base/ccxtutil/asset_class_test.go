@@ -74,10 +74,19 @@ func TestAssetClassOf(t *testing.T) {
 		{"gate absent is unknown", "gate", map[string]any{"type": "direct"}, unknown},
 		{"gate new value is unknown", "gate", map[string]any{"contract_type": "bonds"}, unknown},
 
+		// KuCoin names every class, crypto included.
+		{"kucoin crypto", "kucoin", map[string]any{"assetClass": "CRYPTO", "marketType": "CRYPTO"}, crypto},
+		{"kucoin stock", "kucoin", map[string]any{"assetClass": "STOCK", "marketType": "NASDAQ"}, tradfi},
+		{"kucoin metal", "kucoin", map[string]any{"assetClass": "METAL", "marketType": "CRYPTO"}, tradfi},
+		{"kucoin commodity", "kucoin", map[string]any{"assetClass": "COMMODITY", "marketType": "CRYPTO"}, tradfi},
+		{"kucoin empty is unknown", "kucoin", map[string]any{"assetClass": ""}, unknown},
+		{"kucoin absent is unknown", "kucoin", map[string]any{"marketType": "CRYPTO"}, unknown},
+		{"kucoin new value is unknown", "kucoin", map[string]any{"assetClass": "FOREX"}, unknown},
+		{"kucoin symbolType is not read", "kucoin", map[string]any{"symbolType": ""}, unknown},
+
 		// Venues with no rule are unverified, whatever their metadata says.
 		{"htx", "htx", map[string]any{"contract_type": ""}, unknown},
 		{"aster", "aster", map[string]any{"underlyingType": "COIN"}, unknown},
-		{"kucoin", "kucoin", map[string]any{"symbolType": ""}, unknown},
 		{"no exchange", "", map[string]any{"symbolType": ""}, unknown},
 	}
 	for _, tt := range tests {
