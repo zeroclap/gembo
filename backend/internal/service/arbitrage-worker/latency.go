@@ -15,19 +15,21 @@ const workerScope = "worker"
 
 // Timings measures the worker's recomputes and how long a quote takes to show in
 // an opportunity (issue #33). It is a store.Store, which is how it sees every
-// opportunity written: the worker stores through it. It is not safe for
-// concurrent use; the worker's loop is its only user.
+// opportunity written and removed: the worker stores through it. It is not safe
+// for concurrent use; the worker's loop is its only user.
 type Timings struct {
 	store.Store
 
 	set   *latency.Set
 	every time.Duration
 
-	// What a pass has spent so far, by strategy.
-	compute, write map[domain.ArbitrageType]time.Duration
-	lastPass       time.Time
-	seen           map[reflected]time.Time // newest quote each opportunity side has carried
-	read           map[contract]time.Time  // newest quote of each contract a recompute has read
+	// What a pass has spent so far: computing, by strategy, and storing.
+	compute  map[domain.ArbitrageType]time.Duration
+	write    time.Duration
+	wrote    bool // the pass stored something, however fast
+	lastPass time.Time
+	seen     map[reflected]time.Time // newest quote each opportunity side has carried
+	read     map[contract]time.Time  // newest quote of each contract a recompute has read
 }
 
 // contract is one venue's market for one symbol.
@@ -46,7 +48,6 @@ func NewTimings(st store.Store, every time.Duration) *Timings {
 	t := &Timings{
 		Store: st, every: every,
 		compute: make(map[domain.ArbitrageType]time.Duration),
-		write:   make(map[domain.ArbitrageType]time.Duration),
 		seen:    make(map[reflected]time.Time),
 		read:    make(map[contract]time.Time),
 	}
@@ -114,21 +115,25 @@ func (t *Timings) computed(kind domain.ArbitrageType, d time.Duration) {
 	}
 }
 
-// SetArbitrage times the write, measures the quotes the opportunity carries and
-// counts the write and the publish it is. The store does both in one call, so
-// the two counts are equal until the worker writes and publishes apart
-// (issue #250).
-func (t *Timings) SetArbitrage(ctx context.Context, a domain.Arbitrage) error {
+// WriteArbitrage times the write of a pass's batch, measures the quotes each
+// opportunity in it carries, and counts what it stored, removed and published: an
+// opportunity stored is one write and one publish, a removal a publish and a
+// removal (issue #250).
+func (t *Timings) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) error {
 	start := time.Now()
-	err := t.Store.SetArbitrage(ctx, a)
+	err := t.Store.WriteArbitrage(ctx, b)
 	end := time.Now()
 	if t.enabled() {
-		t.write[a.Type] += end.Sub(start)
+		t.write += end.Sub(start)
+		t.wrote = true
 	}
 	if err == nil && t.enabled() {
-		t.observe(a, end)
-		t.set.Count("opportunity_writes", workerScope, 1, end)
-		t.set.Count("opportunity_publishes", workerScope, 1, end)
+		for _, a := range b.Set {
+			t.observe(a, end)
+		}
+		t.set.Count("opportunity_writes", workerScope, len(b.Set), end)
+		t.set.Count("opportunity_removals", workerScope, len(b.Remove), end)
+		t.set.Count("opportunity_publishes", workerScope, len(b.Set)+len(b.Remove), end)
 	}
 	return err
 }
@@ -176,10 +181,13 @@ func (t *Timings) passDone(start time.Time, symbols int) {
 	}
 	for _, kind := range []domain.ArbitrageType{domain.ArbitrageTypeFunding, domain.ArbitrageTypeSpread} {
 		t.set.Add(string(kind)+"_compute", workerScope, t.compute[kind])
-		t.set.Add(string(kind)+"_write", workerScope, t.write[kind])
+	}
+	// A pass that stored nothing has no write to time.
+	if t.wrote {
+		t.set.Add("pass_write", workerScope, t.write)
 	}
 	clear(t.compute)
-	clear(t.write)
+	t.write, t.wrote = 0, false
 	t.set.Add("pass_total", workerScope, time.Since(start))
 	t.set.AddLevel("pass_symbols", workerScope, symbols)
 	if !t.lastPass.IsZero() {
@@ -194,6 +202,7 @@ func (t *Timings) log(logger *slog.Logger) {
 		// the line out.
 		now := time.Now()
 		t.set.Count("opportunity_writes", workerScope, 0, now)
+		t.set.Count("opportunity_removals", workerScope, 0, now)
 		t.set.Count("opportunity_publishes", workerScope, 0, now)
 		t.set.Count("updates", workerScope, 0, now)
 		t.set.Count("updates_unchanged", workerScope, 0, now)

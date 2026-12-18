@@ -45,10 +45,31 @@ func TestArbitrageKeys(t *testing.T) {
 		t.Errorf("expected %q, got %q", expected, got)
 	}
 
-	got = ArbitragePubSub()
-	expected = "gembo:arbitrage:updates"
+}
+
+func TestArbitragePairPubSub(t *testing.T) {
+	got := ArbitragePairPubSub("funding", "BTC/USDT:USDT", "bybit", "okx")
+	expected := "gembo:arbitrage:updates:funding:BTC/USDT:USDT:bybit:okx"
 	if got != expected {
 		t.Errorf("expected %q, got %q", expected, got)
+	}
+
+	// The same pair, named the other way round, is the same channel.
+	if other := ArbitragePairPubSub("funding", "BTC/USDT:USDT", "okx", "bybit"); other != got {
+		t.Errorf("the pair the other way round is %q, want %q", other, got)
+	}
+
+	// Each strategy, symbol and pair has a channel of its own.
+	seen := map[string]bool{got: true}
+	for _, ch := range []string{
+		ArbitragePairPubSub("spread", "BTC/USDT:USDT", "bybit", "okx"),
+		ArbitragePairPubSub("funding", "ETH/USDT:USDT", "bybit", "okx"),
+		ArbitragePairPubSub("funding", "BTC/USDT:USDT", "bybit", "gate"),
+	} {
+		if seen[ch] {
+			t.Errorf("channel %q is shared", ch)
+		}
+		seen[ch] = true
 	}
 }
 

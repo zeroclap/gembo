@@ -70,6 +70,10 @@ func (m *mockStore) SetArbitrage(_ context.Context, a domain.Arbitrage) error {
 	return nil
 }
 
+func (m *mockStore) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) error {
+	return storetest.WriteArbitrage(ctx, m, b)
+}
+
 func (m *mockStore) ListArbitrage(_ context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

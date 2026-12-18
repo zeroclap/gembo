@@ -95,6 +95,64 @@ func TestSetTickerReportsOnlyAChangeOfTheQuote(t *testing.T) {
 	})
 }
 
+// A quote that aged past its limit and is sent again with the same bid and ask
+// and a later time is usable again, which changes what the pairs it is in can be
+// (issue #250: they were removed when it aged). It reports a change, and so does
+// the same book sent late enough to be unusable.
+func TestSetTickerReportsAQuoteThatBecomesUsableOrStopsBeingUsable(t *testing.T) {
+	now := time.Now()
+	policy := domain.DefaultQualityPolicy()
+	in := inputsOf(now)
+	held, _ := in.Ticker("bybit", "BTC/USDT:USDT")
+
+	later := now.Add(policy.MaxTickerAge + time.Second)
+	if got := in.Aged(now); len(got) != 0 {
+		t.Fatalf("Aged took note of %v at the start", got)
+	}
+	aged := in.Aged(later)
+	if !slices.Contains(aged, Venue{"bybit", "BTC/USDT:USDT"}) {
+		t.Fatalf("Aged = %v, want bybit's quote among those that aged", aged)
+	}
+
+	// The venue sends the same book again, a moment ago by its own clock.
+	again := held
+	again.SourceTime, again.ReceivedAt, again.QuoteReceivedAt = later, later, later
+	if !in.SetTicker(again, later) {
+		t.Error("a quote that was past its limit and is fresh again with the same book reports no change")
+	}
+	// A quote that is fresh and stays so does not.
+	again.SourceTime = later.Add(time.Second)
+	if in.SetTicker(again, later.Add(time.Second)) {
+		t.Error("a quote that was usable and stays usable reports a change")
+	}
+	// The same book with a time so old that it cannot be used takes the quote out.
+	stale := again
+	stale.SourceTime = later.Add(-policy.MaxTickerAge - time.Minute)
+	if !in.SetTicker(stale, later.Add(time.Second)) {
+		t.Error("a quote that was usable and is not reports no change")
+	}
+}
+
+func TestSetFundingRateReportsARateThatBecomesUsable(t *testing.T) {
+	now := time.Now()
+	policy := domain.DefaultQualityPolicy()
+	in := inputsOf(now)
+	held := in.venues["gate"].funding["BTC/USDT:USDT"]
+
+	later := now.Add(policy.MaxFundingAge + time.Second)
+	in.Aged(now)
+	in.Aged(later)
+	again := held
+	again.FetchedAt = later
+	if !in.SetFundingRate(again, later) {
+		t.Error("a rate that was past its limit and is fetched again, unchanged, reports no change")
+	}
+	again.FetchedAt = later.Add(time.Minute)
+	if in.SetFundingRate(again, later.Add(time.Minute)) {
+		t.Error("a rate that was usable and stays so reports a change")
+	}
+}
+
 func TestSetFundingRateReportsOnlyAChangeOfTheRateOrTheSchedule(t *testing.T) {
 	now := time.Now()
 	held := inputsOf(now).venues["gate"].funding["BTC/USDT:USDT"]

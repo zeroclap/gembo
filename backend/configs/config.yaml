@@ -128,6 +128,11 @@ arbitrage_worker:
   # The least time between two recomputes of one symbol. A symbol that changes
   # faster waits for it, then is recomputed once from its newest quote.
   min_symbol_interval: 100ms  # ARBITRAGE_MIN_SYMBOL_INTERVAL
+  # The least time between two writes of a row that only time has changed (a venue
+  # sends the same book again with a later time). A stored opportunity is never
+  # more than this behind the quotes it was made from, which is what
+  # max_offer_age_ms reads. A row whose terms changed is written at once.
+  refresh_interval: 1s  # ARBITRAGE_REFRESH_INTERVAL
 
 # Order books, read by the API for one pair's simulation and open preflight.
 depth:

@@ -82,13 +82,25 @@ type QuoteQualityConfig struct {
 // set.
 const DefaultMinSymbolInterval = 100 * time.Millisecond
 
-// ArbitrageWorkerConfig is what arbitrage-worker is set to (issue #249).
+// DefaultRefreshInterval is arbitrage_worker.refresh_interval when none is set.
+const DefaultRefreshInterval = time.Second
+
+// ArbitrageWorkerConfig is what arbitrage-worker is set to (issues #249 and #250).
 type ArbitrageWorkerConfig struct {
 	// MinSymbolInterval is the least time between two recomputes of one symbol, so
 	// that a contract whose quote changes many times a second cannot take the
 	// worker's whole loop. A symbol that changed meanwhile waits and is recomputed
 	// once, from its newest inputs, when the interval is over.
 	MinSymbolInterval time.Duration `yaml:"min_symbol_interval"`
+	// RefreshInterval is the least time between two writes of a row that nothing
+	// but time has changed: a venue that sends its book again, with a later time and
+	// the same prices, or the same funding rate fetched again, moves the quote times
+	// a row carries and no input. The worker writes such a row once per interval, so
+	// that a stored opportunity is never more than this behind the quotes it was
+	// made from, which is what max_offer_age_ms reads. A row whose terms changed is
+	// written at once, and one that did not change at all is not written again
+	// before it.
+	RefreshInterval time.Duration `yaml:"refresh_interval"`
 }
 
 // MinInterval is MinSymbolInterval, or the default when it is not positive.
@@ -97,6 +109,14 @@ func (c ArbitrageWorkerConfig) MinInterval() time.Duration {
 		return c.MinSymbolInterval
 	}
 	return DefaultMinSymbolInterval
+}
+
+// Refresh is RefreshInterval, or the default when it is not positive.
+func (c ArbitrageWorkerConfig) Refresh() time.Duration {
+	if c.RefreshInterval > 0 {
+		return c.RefreshInterval
+	}
+	return DefaultRefreshInterval
 }
 
 // DepthConfig is what the API does with order books (issue #176).
@@ -261,7 +281,7 @@ func defaults() Config {
 			MaxBookAge:    domain.DefaultMaxBookAge,
 		},
 		Depth:           DepthConfig{WarnImpactPct: domain.DefaultWarnImpactPct},
-		ArbitrageWorker: ArbitrageWorkerConfig{MinSymbolInterval: DefaultMinSymbolInterval},
+		ArbitrageWorker: ArbitrageWorkerConfig{MinSymbolInterval: DefaultMinSymbolInterval, RefreshInterval: DefaultRefreshInterval},
 	}
 }
 
@@ -406,6 +426,12 @@ func applyEnv(cfg *Config) {
 	if v := os.Getenv("ARBITRAGE_MIN_SYMBOL_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
 			cfg.ArbitrageWorker.MinSymbolInterval = d
+		}
+	}
+
+	if v := os.Getenv("ARBITRAGE_REFRESH_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			cfg.ArbitrageWorker.RefreshInterval = d
 		}
 	}
 

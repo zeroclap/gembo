@@ -71,6 +71,7 @@ func main() {
 	w := arbitrageworker.New(rc, st, calc, spreadCalc, exchangeIDs, log,
 		arbitrageworker.WithTimings(timings),
 		arbitrageworker.WithMinSymbolInterval(cfg.ArbitrageWorker.MinInterval()),
+		arbitrageworker.WithRefreshInterval(cfg.ArbitrageWorker.Refresh()),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

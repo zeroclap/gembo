@@ -123,6 +123,7 @@ func (m *mockMarketStore) SetArbitrage(_ context.Context, a domain.Arbitrage) er
 	m.offers[offerKey(a.Type, a.Symbol, long, short)] = a
 	return nil
 }
+func (m *mockMarketStore) WriteArbitrage(context.Context, store.ArbitrageBatch) error { return nil }
 func (m *mockMarketStore) GetArbitrage(_ context.Context, kind domain.ArbitrageType, symbol, a, b string) (*domain.Arbitrage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

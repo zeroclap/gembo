@@ -34,10 +34,14 @@ type memStore struct {
 	tickers     map[string]map[string]domain.Ticker
 	funding     map[string]map[string]domain.FundingRate
 	rows        map[string]domain.Arbitrage // by type, symbol and pair
-	writes      int
-	snaps       int                   // snapshot reads: one per venue per reload
-	marketReads int                   // reads of a venue\'s markets
-	onList      func(exchange string) // runs as a snapshot reads tickers, to land an update in the gap
+	writes      int                         // rows stored
+	removals    int                         // rows removed
+	batches     int                         // calls of WriteArbitrage: one pipeline each
+	events      []published                 // what was published, in order
+	writeErr    error                       // fails WriteArbitrage while set
+	snaps       int                         // snapshot reads: one per venue per reload
+	marketReads int                         // reads of a venue\'s markets
+	onList      func(exchange string)       // runs as a snapshot reads tickers, to land an update in the gap
 	listErr     error
 }
 
@@ -102,13 +106,87 @@ func (m *memStore) ListFundingRates(_ context.Context, exchange string) ([]domai
 	return slices.Collect(maps.Values(m.funding[exchange])), nil
 }
 
+// published is one thing sent on a pair's channel.
+type published struct {
+	removal bool
+	key     string // the row's key
+	row     domain.Arbitrage
+	at      time.Time // the removal's time
+}
+
+// rowKeyOf is how the Redis store keys a row: by the pair, whichever way round it
+// trades.
+func rowKeyOf(arbType domain.ArbitrageType, symbol, a, b string) string {
+	return string(arbType) + "|" + symbol + "|" + min(a, b) + "|" + max(a, b)
+}
+
 func (m *memStore) SetArbitrage(_ context.Context, a domain.Arbitrage) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// As the Redis store keys a row: by the pair, whichever way round it trades.
-	m.rows[string(a.Type)+"|"+a.Symbol+"|"+min(a.ExchangeA, a.ExchangeB)+"|"+max(a.ExchangeA, a.ExchangeB)] = a
-	m.writes++
+	m.set(a)
 	return nil
+}
+
+func (m *memStore) set(a domain.Arbitrage) {
+	key := rowKeyOf(a.Type, a.Symbol, a.ExchangeA, a.ExchangeB)
+	m.rows[key] = a
+	m.writes++
+	m.events = append(m.events, published{key: key, row: a})
+}
+
+func (m *memStore) RemoveArbitrage(_ context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.remove(arbType, symbol, exchangeA, exchangeB, time.Time{})
+	return nil
+}
+
+func (m *memStore) remove(arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string, at time.Time) {
+	key := rowKeyOf(arbType, symbol, exchangeA, exchangeB)
+	delete(m.rows, key)
+	m.removals++
+	m.events = append(m.events, published{removal: true, key: key, at: at})
+}
+
+// WriteArbitrage stores and removes what the batch says, as one pipeline.
+func (m *memStore) WriteArbitrage(_ context.Context, b store.ArbitrageBatch) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.writeErr != nil {
+		return m.writeErr
+	}
+	m.batches++
+	for _, a := range b.Set {
+		m.set(a)
+	}
+	for _, r := range b.Remove {
+		m.remove(r.Type, r.Symbol, r.ExchangeA, r.ExchangeB, b.At)
+	}
+	return nil
+}
+
+func (m *memStore) removed() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.removals
+}
+
+func (m *memStore) pipelines() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.batches
+}
+
+func (m *memStore) published() []published {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.events)
+}
+
+func (m *memStore) setWriteErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.writeErr = err
 }
 
 func (m *memStore) ListArbitrage(_ context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
@@ -236,13 +314,14 @@ func newWorker(st *memStore, venues []string, t0 time.Time, opts ...Option) (*Wo
 }
 
 // settle recomputes everything that is dirty, as the loop would, moving the clock
-// past the minimum interval between rounds.
+// past the minimum interval between rounds. A symbol that waits only for the refresh
+// interval is left, still dirty.
 func settle(t *testing.T, w *Worker, clk *clock) {
 	t.Helper()
 	for range 1000 {
 		done, next := w.computeDue(context.Background())
-		if done == 0 && next.IsZero() {
-			return
+		if done == 0 && (next.IsZero() || len(changed(w)) == 0) {
+			return // nothing is dirty, or only what waits for the refresh interval
 		}
 		clk.advance(w.minInterval + time.Millisecond)
 	}
@@ -251,6 +330,20 @@ func settle(t *testing.T, w *Worker, clk *clock) {
 
 func dirtySymbols(w *Worker) []string {
 	return slices.Sorted(maps.Keys(w.dirty))
+}
+
+// changed are the symbols that wait for a recompute because an input changed (or
+// aged, or a reload asked for it), as opposed to those that only wait for a stored
+// row to be refreshed: an update that changes no input marks the latter once a row
+// of the symbol is stored, and they are not due before the refresh interval.
+func changed(w *Worker) []string {
+	var out []string
+	for _, symbol := range dirtySymbols(w) {
+		if !w.dirty[symbol].quiet {
+			out = append(out, symbol)
+		}
+	}
+	return out
 }
 
 var venues3 = []string{"bybit", "okx", "gate"}
@@ -294,8 +387,13 @@ func TestAMessageThatChangesNoInputMarksNothing(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w.apply(tc.msg, clk.now())
-			if got := len(w.dirty) > 0; got != tc.want {
-				t.Errorf("dirty = %v (%v), want %v", got, dirtySymbols(w), tc.want)
+			if got := len(changed(w)) > 0; got != tc.want {
+				t.Errorf("marked for a recompute = %v (%v), want %v", got, changed(w), tc.want)
+			}
+			// What changes no input still marks the symbol, for the refresh of the rows
+			// stored of it, which waits for the refresh interval.
+			if e := w.dirty[sym]; !tc.want && (e == nil || !e.quiet) {
+				t.Errorf("an update that changes no input left %+v, want a mark for a refresh", e)
 			}
 			clear(w.dirty)
 		})
@@ -315,15 +413,15 @@ func TestAMessageThatChangesNoInputIsStillKept(t *testing.T) {
 	held, _ := w.inputs.Ticker("bybit", sym)
 	later := held
 	later.Price = later.Price.Add(decimal.NewFromInt(7))
-	later.SourceTime = later.SourceTime.Add(5 * time.Second)
+	later.SourceTime = later.SourceTime.Add(400 * time.Millisecond)
 	w.apply(tickerMsg(later), clk.now())
 
 	got, _ := w.inputs.Ticker("bybit", sym)
 	if !got.Price.Equal(later.Price) || !got.SourceTime.Equal(later.SourceTime) {
 		t.Errorf("memory has price %s at %s, want the message's %s at %s", got.Price, got.SourceTime, later.Price, later.SourceTime)
 	}
-	if len(w.dirty) != 0 {
-		t.Errorf("marked %v", dirtySymbols(w))
+	if len(changed(w)) != 0 {
+		t.Errorf("marked %v for a recompute", changed(w))
 	}
 }
 
@@ -356,8 +454,8 @@ func TestAFundingRateMarksItsSymbolOnlyWhenTheRateOrTheScheduleChanges(t *testin
 			fr := base
 			tc.change(&fr)
 			w.apply(fundingMsg(fr), clk.now())
-			if got := len(w.dirty) > 0; got != tc.want {
-				t.Errorf("dirty = %v (%v), want %v", got, dirtySymbols(w), tc.want)
+			if got := len(changed(w)) > 0; got != tc.want {
+				t.Errorf("marked for a recompute = %v (%v), want %v", got, changed(w), tc.want)
 			}
 			if got := w.dirty[sym]; tc.want && (got == nil || len(got.venues) != 1 || !got.venues.Has("okx") || got.venues.Has("bybit")) {
 				t.Errorf("dirty entry = %+v, want okx alone", got)
@@ -445,7 +543,6 @@ func TestTheSweepFindsInputsThatAgedWithNoMessage(t *testing.T) {
 	})
 
 	t.Run("a funding rate past its limit", func(t *testing.T) {
-		clear(w.refreshed) // the refresh of a symbol's rows has its own test
 		// The rates were fetched a second before t0: this is when they are 148 s old.
 		clk.advance(policy.MaxFundingAge - 3*time.Second - clk.now().Sub(t0))
 		for _, venue := range venues3 {
@@ -463,7 +560,6 @@ func TestTheSweepFindsInputsThatAgedWithNoMessage(t *testing.T) {
 			held.SourceTime = clk.now()
 			w.inputs.SetTicker(held, clk.now())
 		}
-		clear(w.refreshed)
 		w.sweep(clk.now())
 		e := w.dirty[sym]
 		if e == nil {
@@ -617,7 +713,14 @@ func TestADroppedSubscriptionLeadsToAFullReload(t *testing.T) {
 	events <- &goredis.Subscription{Kind: "psubscribe", Channel: patterns[1], Count: 2}
 
 	waitFor(t, "a full reload", func() bool { return st.snapshots() == 2*snaps })
-	waitFor(t, "every symbol recomputed from it", func() bool { return st.written() >= written+2*3*2 })
+	// Every symbol is recomputed from it, and what it stores is what changed: the
+	// two pairs of okx's symbol that carry the quote, in both strategies. ETH's
+	// rows are the same as they were.
+	waitFor(t, "every symbol recomputed from it", func() bool { return st.written() >= written+2*2 })
+	time.Sleep(50 * time.Millisecond)
+	if got := st.written() - written; got != 2*2 {
+		t.Errorf("the reload stored %d rows, want only the 4 that changed", got)
+	}
 	got := false
 	for _, a := range st.all() {
 		if a.Symbol == sym && a.Spread != nil && (a.Spread.BuyAsk.Equal(missed.Ask) || a.Spread.SellBid.Equal(missed.Bid)) {
@@ -653,8 +756,17 @@ func TestAReloadMakesWhatTheStoreHoldsTheOnlyInputs(t *testing.T) {
 	if _, ok := w.inputs.Ticker("bybit", "ETH/USDT:USDT"); !ok {
 		t.Error("a ticker the store holds was not read")
 	}
-	if got := dirtySymbols(w); !slices.Equal(got, []string{"ETH/USDT:USDT"}) {
-		t.Errorf("dirty after the reload = %v, want the one symbol the store holds", got)
+	// Both are recomputed: the one the store holds, and the one it no longer does,
+	// whose stored rows the worker has to remove.
+	if got := dirtySymbols(w); !slices.Equal(got, []string{sym, "ETH/USDT:USDT"}) {
+		t.Errorf("dirty after the reload = %v, want the symbol the store holds and the one it lost", got)
+	}
+	settle(t, w, clk)
+	if rows := st.all(); len(rows) != 0 {
+		t.Errorf("rows of a symbol the store no longer holds are still stored: %v", slices.Sorted(maps.Keys(rows)))
+	}
+	if got := st.removed(); got != 3*2 {
+		t.Errorf("%d rows were removed, want the 6 of %s", got, sym)
 	}
 }
 
@@ -870,54 +982,6 @@ func TestAChangeIsRecomputedBeforeAReloadsBacklog(t *testing.T) {
 	}
 	if !w.last[symbols[39]].After(time.Time{}) {
 		t.Error("the changed symbol was not the one recomputed")
-	}
-}
-
-func TestARowIsWrittenAgainBeforeItExpires(t *testing.T) {
-	t0 := time.Now()
-	st := newMemStore()
-	world(st, t0, venues3, sym)
-	w, clk := newWorker(st, venues3, t0)
-	w.reload(context.Background())
-	settle(t, w, clk)
-	written := st.written()
-
-	// A venue whose quote is fresh but does not change: it sends the same bid and
-	// ask with a later time, which changes no input. Nothing marks the symbol, and
-	// the rows stored would run out (30 s for a spread).
-	heartbeat := func() {
-		for _, venue := range venues3 {
-			held, _ := w.inputs.Ticker(venue, sym)
-			held.SourceTime = clk.now()
-			w.apply(tickerMsg(held), clk.now())
-		}
-		for _, venue := range venues3 {
-			fr := st.funding[venue][sym]
-			fr.FetchedAt = clk.now()
-			w.apply(fundingMsg(fr), clk.now())
-		}
-	}
-	for range int(refreshEvery/time.Second) - 1 {
-		clk.advance(time.Second)
-		heartbeat()
-		w.sweep(clk.now())
-		settle(t, w, clk)
-	}
-	if st.written() != written {
-		t.Fatalf("%d rows were written with no input changed and %s not passed", st.written()-written, refreshEvery)
-	}
-
-	clk.advance(time.Second)
-	heartbeat()
-	w.sweep(clk.now())
-	settle(t, w, clk)
-	if got, want := st.written()-written, 3*2; got != want {
-		t.Fatalf("after %s the symbol's opportunities were written %d times, want %d (every pair, both strategies)", refreshEvery, got, want)
-	}
-	for _, a := range st.all() {
-		if age, _ := a.OldestQuoteAge(clk.now()); age > time.Second {
-			t.Errorf("%s %s-%s still carries a quote %s old", a.Type, a.ExchangeA, a.ExchangeB, age)
-		}
 	}
 }
 

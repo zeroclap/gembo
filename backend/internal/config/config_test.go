@@ -189,5 +189,41 @@ func TestArbitrageWorkerConfig(t *testing.T) {
 		if got := cfg.ArbitrageWorker.MinSymbolInterval; got != DefaultMinSymbolInterval {
 			t.Errorf("configs/config.yaml sets min_symbol_interval to %v, want %v", got, DefaultMinSymbolInterval)
 		}
+		if got := cfg.ArbitrageWorker.RefreshInterval; got != DefaultRefreshInterval {
+			t.Errorf("configs/config.yaml sets refresh_interval to %v, want %v", got, DefaultRefreshInterval)
+		}
+	})
+}
+
+func TestArbitrageWorkerRefreshInterval(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		cfg := defaults()
+		if got := cfg.ArbitrageWorker.Refresh(); got != time.Second {
+			t.Errorf("refresh_interval = %v, want 1s", got)
+		}
+	})
+
+	t.Run("env override", func(t *testing.T) {
+		setenv(t, map[string]string{"ARBITRAGE_REFRESH_INTERVAL": "500ms"})
+		cfg := defaults()
+		applyEnv(&cfg)
+		if got := cfg.ArbitrageWorker.Refresh(); got != 500*time.Millisecond {
+			t.Errorf("refresh_interval = %v, want 500ms", got)
+		}
+	})
+
+	t.Run("an unreadable value is ignored", func(t *testing.T) {
+		setenv(t, map[string]string{"ARBITRAGE_REFRESH_INTERVAL": "bogus"})
+		cfg := defaults()
+		applyEnv(&cfg)
+		if got := cfg.ArbitrageWorker.Refresh(); got != DefaultRefreshInterval {
+			t.Errorf("refresh_interval = %v, want the default", got)
+		}
+	})
+
+	t.Run("a value that is not positive is the default", func(t *testing.T) {
+		if got := (ArbitrageWorkerConfig{RefreshInterval: -time.Second}).Refresh(); got != DefaultRefreshInterval {
+			t.Errorf("refresh_interval = %v, want the default", got)
+		}
 	})
 }
