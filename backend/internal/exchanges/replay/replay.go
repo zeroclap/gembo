@@ -53,6 +53,10 @@
 //	emitted source time = now - (recorded_at - recorded source time)
 //	emitted next funding = now + (recorded next funding - recorded_at)
 //
+// where the recorded next funding is FundingTimestamp and, for a parser that
+// states only that (CCXT's Aster), NextFundingTimestamp: both are moved, each
+// by its own lead.
+//
 // Settlements of the funding history are moved by one offset, fixed when the
 // adapter is made, so that a settlement has the same time on every call:
 //
@@ -419,14 +423,32 @@ func (c *Client) recordedTickerAt(state map[string]*domain.Ticker, symbol string
 
 // fundingAt maps the fixture for symbol, re-stamped to now.
 func (c *Client) fundingAt(symbol string, now time.Time) domain.FundingRate {
+	return ccxtutil.MapFundingRate(c.fundingRaw(symbol, now), c.id, now)
+}
+
+// fundingRaw is the fixture for symbol with its times moved to now.
+func (c *Client) fundingRaw(symbol string, now time.Time) ccxt.FundingRate {
 	raw := c.fx.Funding[symbol]
 	raw.Timestamp = c.restampMillis(raw.Timestamp, now)
-	if raw.FundingTimestamp != nil && *raw.FundingTimestamp > 0 && !c.fx.RecordedAt.IsZero() {
-		lead := time.UnixMilli(int64(*raw.FundingTimestamp)).Sub(c.fx.RecordedAt)
-		v := float64(now.Add(lead).UnixMilli())
-		raw.FundingTimestamp = &v
+	// Both settlement times a parser may state, each by its own lead: the mapper
+	// reads FundingTimestamp and, where a parser leaves that empty, as CCXT's
+	// Aster does, NextFundingTimestamp. Only one of them moved leaves a recording
+	// that goes stale as soon as the settlement it holds has passed.
+	raw.FundingTimestamp = c.restampLead(raw.FundingTimestamp, now)
+	raw.NextFundingTimestamp = c.restampLead(raw.NextFundingTimestamp, now)
+	return raw
+}
+
+// restampLead moves a recorded settlement time so that it is as far ahead of now
+// as it was ahead of recorded_at. Nil and non-positive times are returned
+// unchanged, like restampMillis'.
+func (c *Client) restampLead(ts *float64, now time.Time) *float64 {
+	if ts == nil || *ts <= 0 || c.fx.RecordedAt.IsZero() {
+		return ts
 	}
-	return ccxtutil.MapFundingRate(raw, c.id, now)
+	lead := time.UnixMilli(int64(*ts)).Sub(c.fx.RecordedAt)
+	v := float64(now.Add(lead).UnixMilli())
+	return &v
 }
 
 // restampMillis moves a recorded exchange timestamp so that it is as old
