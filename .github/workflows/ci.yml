@@ -22,6 +22,7 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       cli: ${{ steps.filter.outputs.cli }}
       frontend: ${{ steps.filter.outputs.frontend }}
+      browser: ${{ steps.filter.outputs.browser }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,8 +46,26 @@ jobs:
             cli:
               - 'cli/**'
               - '.github/**'
+            # frontend: lint, typecheck and the production build need nothing
+            # outside frontend/. .github is in it for the reason it is in the
+            # others.
             frontend:
               - 'frontend/**'
+              - '.github/**'
+            # browser: the browser tests run the app against the real API
+            # handlers over recorded data, so they also run for what that stack is
+            # made of: the harness, the stack it starts (e2epublic), the handlers
+            # themselves, and the recordings. A change to the backend elsewhere
+            # does not run them: the backend job has its own checks of what the
+            # API serves.
+            browser:
+              - 'frontend/**'
+              - '.github/**'
+              - 'backend/cmd/e2e-browser/**'
+              - 'backend/internal/e2ebrowser/**'
+              - 'backend/internal/e2epublic/**'
+              - 'backend/internal/service/api/**'
+              - 'backend/internal/exchanges/*/testdata/**'
 
   # This job is main's required check, and GitHub counts a skipped job as
   # passed. So it is skipped only for a pull request whose filter ran and found
@@ -279,6 +298,9 @@ jobs:
           E2E_BIN_DIR: ${{ github.workspace }}/backend/bin/e2e
         run: make test-e2e
 
+  # The name still says lint and typecheck, and the job also builds the app
+  # (issue #273): keep the job name unchanged, or update the protection rule with
+  # it, as for the jobs above. The browser tests are the job below.
   frontend:
     name: Frontend (lint, typecheck)
     needs: changes
@@ -289,10 +311,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Node version of the repository: frontend/.nvmrc, which package.json's
+      # engines holds the install to.
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22"
+          node-version-file: frontend/.nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: npm ci
@@ -301,6 +325,67 @@ jobs:
       - name: npm run lint
         working-directory: frontend
         run: npm run lint
-      - name: tsc --noEmit
+      - name: npm run typecheck
         working-directory: frontend
-        run: npx tsc --noEmit
+        run: npm run typecheck
+      # A clean checkout builds for production: the proxy, the Content Security
+      # Policy's nonces and the pages that are rendered for each request all show
+      # up here and nowhere in lint.
+      - name: npm run build
+        working-directory: frontend
+        run: npm run build
+
+  # The operator's app in a real browser, against the real API handlers over
+  # recorded market data, with no order sent and no venue read (issue #273,
+  # backend/cmd/e2e-browser/README.md): Playwright starts the Go harness and the
+  # built app itself. A pull request that adds a route lists it in
+  # route_coverage_test.go, and a route that is counted as covered names the test
+  # here that does it (issue #272).
+  frontend-browser:
+    name: Frontend browser tests (Playwright)
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Set up Go
+        id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      # A cache of its own: see the backend job.
+      - name: Cache Go modules and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-browser-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('backend/go.sum') }}
+          restore-keys: go-browser-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+      - name: Install redis-server
+        run: |
+          command -v redis-server >/dev/null || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends redis-server
+          }
+          redis-server --version
+      - name: npm ci
+        working-directory: frontend
+        run: npm ci
+      # The browser Playwright of this version drives, with the libraries it needs.
+      - name: Install the browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests
+        working-directory: frontend
+        run: npm run test:e2e
