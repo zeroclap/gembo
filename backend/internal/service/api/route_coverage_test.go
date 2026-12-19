@@ -135,7 +135,8 @@ var browserPendingRoutes = map[string]int{
 	"GET /v1/account/workspaces":            276,
 	"PUT /v1/account/workspaces":            276,
 	"GET /v1/account/credentials":           276,
-	"PUT /v1/account/credentials/{id}":      276, // the title and the default; the key stays CLI only, see browser_workflows_test.go
+	"POST /v1/account/credentials":          276, // the key, secret and passphrase in no log, URL, cached form state or error: the CLI reads them without echo
+	"PUT /v1/account/credentials/{id}":      276, // the title, the default and a new key, under the same rule
 	"DELETE /v1/account/credentials/{id}":   276,
 	"GET /v1/balances":                      276,
 	"GET /v1/exchanges/{exchange}/balances": 276,
@@ -181,6 +182,11 @@ var browserPendingRoutes = map[string]int{
 	"POST /v1/positions/{id}/size":   282,
 	"POST /v1/positions/{id}/margin": 282,
 	"DELETE /v1/positions/{id}":      282,
+	// Resume lifts the stop that Halt sets, so it needs the permission the API
+	// checks (users.can_resume), says so, and reads the guard back. Flush shows
+	// the returned deletion count and the data's recovery.
+	"POST /v1/order-guard/resume": 282,
+	"DELETE /v1/flush":            282,
 
 	// Task 12, #283: deals, P&L and reconciliation views.
 	"GET /v1/deals":                         283,
@@ -190,38 +196,23 @@ var browserPendingRoutes = map[string]int{
 	"GET /v1/pnl/summary":                   283,
 	"GET /v1/positions/{id}/reconciliation": 283,
 	"GET /v1/pnl/reconciliation":            283,
+	"POST /v1/pnl/recompute":                283, // stores every P&L again: shows what it changed, and asks first
 }
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not
-// to have: the owner confirms the list on #270, and a route the owner wants in
-// the browser moves to browserPendingRoutes with the task that builds it (#276,
-// #282 or #283). Until then no task builds it.
+// to have: the owner confirms it on #270, and a route the owner wants in the
+// browser stays on browserPendingRoutes with the task that builds it. Four were
+// proposed in #272 (credential entry, P&L recompute, flush, and resuming the
+// order guard) and the owner kept them in the browser, so each is pending under
+// the task that builds it and nothing is proposed now.
 const proposedCLIOnly = "CLI only, proposed for the owner to confirm on #270: "
 
 // browserNotCountedRoutes are the routes the browser does not have, each with
-// the reason. Every write in the browser is something a script on the page
-// could send, and the browser is the surface that will send orders, so a route
-// is kept out when it needs a secret the browser should never hold, or is an
-// operator's repair rather than a step of a trade.
-var browserNotCountedRoutes = map[string]string{
-	"POST /v1/account/credentials": proposedCLIOnly + "it takes an exchange key, secret and passphrase. " +
-		"`gembo credentials add` reads them without echo or from stdin, so they are in no page, form state, " +
-		"history or memory a script on the page could read; a browser form would hold them there, in the " +
-		"surface that sends orders. The browser lists, edits the title and the default of, and removes an " +
-		"account (#276); the key is entered and rotated with gembo.",
-	"POST /v1/pnl/recompute": proposedCLIOnly + "it stores every position's P&L again from the stored fills and " +
-		"funding in one call: an operator's repair after a change to how P&L is computed, not a step of any " +
-		"trade, and it changes every figure that both clients show. The browser shows each P&L and whether " +
-		"it is complete (#283); the repair is run with `gembo pnl recompute`.",
-	"DELETE /v1/flush": proposedCLIOnly + "it deletes the market data that every reader of the API depends " +
-		"on, until the collectors have read it again: an operator's repair, not a step of any workflow, " +
-		"and the one write whose effect on the whole stack a click cannot take back. The browser shows " +
-		"health and the age of the data (#279); the repair is run with `gembo flush`.",
-	"POST /v1/order-guard/resume": proposedCLIOnly + "halting only holds opening back, and resuming lifts that, " +
-		"so a script on the page, or a click in a stale tab, could re-enable opening after an operator " +
-		"stopped it. `resume` also needs a permission (`users.can_resume`) that the browser would have " +
-		"to explain. The browser halts (#279) and reads the guard back; it resumes with `gembo resume`.",
-}
+// the reason. It is empty: every route is built, or will be, by a task of #270.
+// A route goes here only when the browser should not have it (a secret it should
+// not hold, an operator's repair that is not a step of a trade), and the owner
+// confirms it on #270 before it does.
+var browserNotCountedRoutes = map[string]string{}
 
 // ---- the checks -----------------------------------------------------------------
 
