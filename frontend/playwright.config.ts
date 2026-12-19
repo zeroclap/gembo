@@ -37,7 +37,7 @@ export default defineConfig({
       // since it stops its own processes and a kill would leave them behind.
       command:
         `make -s e2e-browser-build && exec ./bin/e2e-browser -bin-dir bin/e2e ` +
-        `-listen 127.0.0.1:${apiPort} -session-file ${sessionFile}`,
+        `-listen 127.0.0.1:${apiPort} -web-origin ${appURL} -session-file ${sessionFile}`,
       cwd: "../backend",
       url: `${apiURL}/v1/health`,
       timeout: 240_000,

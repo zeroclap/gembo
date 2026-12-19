@@ -42,6 +42,16 @@ func main() {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}
+	// The origins of the browser app that may hold a session (issue #275). A bad
+	// one is a mistake that would let the wrong page in or lock the right one out.
+	webOrigins, err := cfg.WebOriginList()
+	if err != nil {
+		log.Error("refusing to start", "error", err)
+		os.Exit(1)
+	}
+	if len(webOrigins) == 0 {
+		log.Info("no web origins: the browser app cannot sign in (set GEMBO_WEB_ORIGINS)")
+	}
 	if cfg.SetEphemeralJWTSecret() {
 		log.Warn("AUTH_JWT_SECRET is not set: using a random secret, so logins end when the api stops")
 	}
@@ -63,6 +73,8 @@ func main() {
 	handlerOpts = append(handlerOpts, serviceapi.WithRedis(rc))
 	handlerOpts = append(handlerOpts, serviceapi.WithJWTSecret(cfg.Auth.JWTSecret))
 	handlerOpts = append(handlerOpts, serviceapi.WithTokenTTL(cfg.Auth.TokenTTL))
+	// Where this API says it is: the browser shows it, and never works it out.
+	handlerOpts = append(handlerOpts, serviceapi.WithEnvironment(cfg.Env), serviceapi.WithWebOrigins(webOrigins...))
 	// Logout ends a token by writing its id here, so the api refuses every token
 	// until this is set (issue #112).
 	handlerOpts = append(handlerOpts, serviceapi.WithTokenDenylist(st))

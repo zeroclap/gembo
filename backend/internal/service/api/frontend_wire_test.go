@@ -37,6 +37,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
@@ -101,7 +102,11 @@ func defaultWirePairs() wirePairs {
 			// of a refusal.
 			"OpenPreflightIssue": reflect.TypeFor[openPreflightItem](),
 
-			"LoginResponse": reflect.TypeFor[loginResponse](),
+			// The browser's session (issue #275): sign-in sets a cookie and says who
+			// and where, and health says where.
+			"Session":     reflect.TypeFor[sessionView](),
+			"SessionUser": reflect.TypeFor[sessionUser](),
+			"Health":      reflect.TypeFor[healthView](),
 			// GET /v1/account serves the user itself.
 			"Account": reflect.TypeFor[domain.User](),
 			"Balance": reflect.TypeFor[domain.Balance](),
@@ -154,6 +159,8 @@ func defaultWirePairs() wirePairs {
 				string(domain.PositionSideLong), string(domain.PositionSideShort),
 			}},
 			"SizeAction": {values: []string{domain.SizeActionIncrease, domain.SizeActionReduce}},
+			// The API's own GEMBO_ENV: what a screen says of where it is signed in.
+			"Env": {values: []string{string(config.EnvDev), string(config.EnvCI), string(config.EnvProd)}},
 		},
 		constants: map[string]string{
 			"PreflightMissingMarginCapital": codeMissingMarginCapital,
@@ -1079,6 +1086,25 @@ func TestFrontendWireCheckFailsOnDrift(t *testing.T) {
 			want: `domain.CloseReason has the constant "stop_loss"`,
 		},
 		{
+			name: "an environment the backend writes and the union lacks",
+			src: func(t *testing.T) string {
+				return replace(t, `export type Env = "dev" | "ci" | "prod";`, `export type Env = "dev" | "prod";`)
+			},
+			want: `the backend writes "ci" for Env, which the union lacks`,
+		},
+		{
+			name: "the session's user renamed in the API",
+			src:  func(t *testing.T) string { return replace(t, "  user: SessionUser;", "  account: SessionUser;") },
+			want: `Session.account is not a field of sessionView`,
+		},
+		{
+			name: "a token in the session reply: a field the API does not write",
+			src: func(t *testing.T) string {
+				return replace(t, "  user: SessionUser;", "  user: SessionUser;\n  token: string;")
+			},
+			want: `Session.token is not a field of sessionView`,
+		},
+		{
 			name: "a renamed value of a union",
 			src:  func(t *testing.T) string { return replace(t, `  | "auto_close"`, `  | "autoclose"`) },
 			want: `union CloseReason lists "autoclose", which the backend does not write`,
@@ -1147,7 +1173,9 @@ func TestFrontendWireCheckFailsOnDrift(t *testing.T) {
 		},
 		{
 			name: "something wire.ts may not hold: a union of types in a field",
-			src:  func(t *testing.T) string { return replace(t, "  token: string;", "  token: string | number;") },
+			src: func(t *testing.T) string {
+				return replace(t, "  expires_at: string;", "  expires_at: string | number;")
+			},
 			want: `a field has one type, or that type or null`,
 		},
 	}

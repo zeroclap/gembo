@@ -439,13 +439,37 @@ export interface OpenPreflight {
 // Account
 // ---------------------------------------------------------------------------
 
+/** The environment an API runs in, as its GEMBO_ENV says (issue #275). The app
+ * shows this word and never works it out from the address it was opened at. */
+export type Env = "dev" | "ci" | "prod";
+
+/** GET /v1/health: only what the app reads of it, which is where it is. */
+export interface Health {
+  status: string;
+  environment: Env;
+}
+
+/** The body of the sign-in: POST /v1/auth/session. There is no token in its
+ * reply, which is the point: the session is a cookie that no script can read. */
 export interface LoginRequest {
   email: string;
   password: string;
 }
 
-export interface LoginResponse {
-  token: string;
+/** Who a session is for. */
+export interface SessionUser {
+  id: string;
+  email: string;
+}
+
+/** POST /v1/auth/session and GET /v1/auth/session: who is signed in, to which
+ * environment, and until when the session ends by itself. It can end sooner, by
+ * logout, by logout everywhere or by the user's removal, which the app learns by
+ * a 401. */
+export interface Session {
+  user: SessionUser;
+  environment: Env;
+  expires_at: string;
 }
 
 /** GET /v1/account. */

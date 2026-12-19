@@ -16,6 +16,8 @@ func TestRealMainRefusesWhatItCannotRun(t *testing.T) {
 		{"no session file", nil, "-session-file is required", 2},
 		{"an argument it does not take", []string{"-session-file", "s.json", "extra"}, "-session-file is required, and takes no other argument", 2},
 		{"a flag it does not have", []string{"-no-such-flag"}, "flag provided but not defined", 2},
+		{"a web origin that is a wildcard", []string{"-session-file", "s.json", "-web-origin", "https://*.example.com"}, "wildcard", 2},
+		{"a web origin that is plain http off this machine", []string{"-session-file", "s.json", "-web-origin", "http://gembo.example.com"}, "plain http", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

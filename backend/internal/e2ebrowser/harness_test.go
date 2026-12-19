@@ -40,7 +40,10 @@ func TestRecordedExchangesAreTheVenuesWithAMarketsFile(t *testing.T) {
 // whole, and without anything left beside it.
 func TestWriteSessionMakesItsDirectoryAndTheFilePrivate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".e2e", "session.json")
-	want := Session{URL: "http://127.0.0.1:1", Email: OperatorEmail, Password: "pw", Exchanges: []string{"bybit", "okx"}}
+	want := Session{
+		URL: "http://127.0.0.1:1", Email: OperatorEmail, Password: "pw", Exchanges: []string{"bybit", "okx"},
+		Second: Account{Email: SecondEmail, Password: "pw2"}, Environment: Environment,
+	}
 	if err := writeSession(path, want); err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +63,9 @@ func TestWriteSessionMakesItsDirectoryAndTheFilePrivate(t *testing.T) {
 	var got Session
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
+	}
+	if got.Second != want.Second || got.Environment != "dev" {
+		t.Errorf("session = %+v, want the second user and the environment kept", got)
 	}
 	if got.URL != want.URL || got.Email != want.Email || got.Password != want.Password || strings.Join(got.Exchanges, ",") != "bybit,okx" {
 		t.Errorf("session = %+v, want %+v", got, want)

@@ -5,9 +5,8 @@ import { Geist_Mono, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { Providers } from "@/components/providers";
-import { AppHeader } from "@/components/app-header";
-import { ServiceWorkerRegistrar } from "@/components/service-worker-registrar";
-import { AuthGuard } from "@/components/auth-guard";
+import { LegacyCleanup } from "@/components/legacy-cleanup";
+import { SessionGate } from "@/components/session-gate";
 
 const spaceGrotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-sans" });
 
@@ -60,13 +59,8 @@ export default async function RootLayout({
     >
       <body className="h-full flex flex-col">
         <Providers nonce={nonce}>
-          <AuthGuard>
-            <AppHeader />
-            <ServiceWorkerRegistrar />
-            <div className="flex-1 min-h-0 flex flex-col pb-14 md:pb-0">
-              {children}
-            </div>
-          </AuthGuard>
+          <LegacyCleanup />
+          <SessionGate>{children}</SessionGate>
         </Providers>
       </body>
     </html>

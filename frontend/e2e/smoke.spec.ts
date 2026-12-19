@@ -2,9 +2,10 @@ import { expect, test } from "@playwright/test";
 import { readSession } from "./support/stack";
 import { watchPage } from "./support/watch";
 
-// The one smoke test of the browser harness (issue #273): the app, built for
-// production, loads and an operator signs in to the real API, which is the
-// route POST /v1/auth/login of the coverage lists (route_coverage_test.go).
+// The smoke test of the browser harness (issue #273): the app, built for
+// production, loads and an operator signs in to the real API. The browser's
+// sign-in is POST /v1/auth/session, which keeps the token in a cookie that no
+// script can read (issue #275); e2e/session.spec.ts tests the session itself.
 
 test("the app loads and an operator signs in", async ({ page }) => {
   // No response of the API may be an error, and nothing may be logged: the
@@ -29,10 +30,9 @@ test("the app loads and an operator signs in", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Arbitrage" }).first()).toBeVisible();
   await expect(page.getByLabel("Password")).toHaveCount(0);
 
-  // The API accepts what the app sends as its token: a route that needs one.
+  // The API accepts the session the browser holds, on a route that needs one.
   const account = await page.evaluate(async () => {
-    const token = (JSON.parse(localStorage.getItem("gembo-auth") ?? "{}") as { state?: { token?: string } }).state?.token;
-    const res = await fetch("/api/v1/account", { headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetch("/api/v1/account");
     return { status: res.status, body: (await res.json()) as { data?: { email?: string } } };
   });
   expect(account.status).toBe(200);
@@ -44,7 +44,7 @@ test("the app loads and an operator signs in", async ({ page }) => {
 });
 
 test("a wrong password is refused and the operator stays at the sign-in", async ({ page }) => {
-  const watch = await watchPage(page, [/^401 POST \/api\/v1\/auth\/login$/]);
+  const watch = await watchPage(page, [/^401 POST \/api\/v1\/auth\/session$/]);
   const session = readSession();
 
   await page.goto("/login");

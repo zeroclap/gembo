@@ -43,6 +43,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -54,6 +55,13 @@ import (
 // OperatorEmail is the user the tests sign in as. The address is not one that
 // anything can deliver to.
 const OperatorEmail = "operator@gembo.invalid"
+
+// SecondEmail is another user of the run, for what one user never receives of
+// another's (issue #275).
+const SecondEmail = "second@gembo.invalid"
+
+// Environment is what the API of the harness says it is: a development stack.
+const Environment = config.EnvDev
 
 // dataTimeout is how long the stack has to have stored its first data: six
 // venues at once, from a cold start.
@@ -74,6 +82,9 @@ type Config struct {
 	// is built to forward /api to one address (GEMBO_API_URL), so a run for it
 	// names the same.
 	Listen string
+	// WebOrigins are the origins of the app under test, which the API accepts a
+	// session cookie from (issue #275). With none, nobody can sign in.
+	WebOrigins []string
 	// RedisServer is the redis-server executable (default "redis-server").
 	RedisServer string
 	// SessionFile is where the harness writes what a test needs to sign in
@@ -83,13 +94,24 @@ type Config struct {
 	Log io.Writer
 }
 
+// Account is a user of the run and the password made for it.
+type Account struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
 // Session is what a test reads from Config.SessionFile.
 type Session struct {
 	// URL is the origin of the API.
 	URL string `json:"url"`
-	// Email and Password are of the one user the run has.
+	// Email and Password are of the user a test signs in as.
 	Email    string `json:"email"`
 	Password string `json:"password"`
+	// Second is another user of the run, for a test of what one user never
+	// receives of another's (issue #275).
+	Second Account `json:"second"`
+	// Environment is what the API says it is.
+	Environment config.Env `json:"environment"`
 	// Exchanges are the venues whose recording is being replayed.
 	Exchanges []string `json:"exchanges"`
 }
@@ -162,8 +184,15 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	secondPassword, err := randomToken(18)
+	if err != nil {
+		return err
+	}
 	users := NewUsers()
 	if err := seedOperator(ctx, users, OperatorEmail, password); err != nil {
+		return err
+	}
+	if err := seedOperator(ctx, users, SecondEmail, secondPassword); err != nil {
 		return err
 	}
 
@@ -176,6 +205,9 @@ func Run(ctx context.Context, cfg Config) error {
 		serviceapi.WithFundingHistory(st),
 		serviceapi.WithUserStore(users),
 		serviceapi.WithQualityPolicy(domain.DefaultQualityPolicy()),
+		// The harness is a development stack, and says so: the app shows it.
+		serviceapi.WithEnvironment(Environment),
+		serviceapi.WithWebOrigins(cfg.WebOrigins...),
 	)
 
 	listen := cfg.Listen
@@ -188,7 +220,11 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	// Written before the API answers its first request, so that whoever waits
 	// for it to answer finds the session there.
-	session := Session{URL: "http://" + ln.Addr().String(), Email: OperatorEmail, Password: password, Exchanges: ids}
+	session := Session{
+		URL: "http://" + ln.Addr().String(), Email: OperatorEmail, Password: password,
+		Second:      Account{Email: SecondEmail, Password: secondPassword},
+		Environment: Environment, Exchanges: ids,
+	}
 	if err := writeSession(cfg.SessionFile, session); err != nil {
 		_ = ln.Close()
 		return err

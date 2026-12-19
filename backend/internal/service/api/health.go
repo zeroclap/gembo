@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 )
@@ -31,6 +32,10 @@ func WithFundingHistoryStatus(r FundingHistoryStatusReader) HandlerOption {
 // nothing about the rest, which never changes it.
 type healthView struct {
 	Status string `json:"status"`
+	// Environment is the GEMBO_ENV this API runs in (issue #275), so that a
+	// client says where it is and never infers it from an address. It is no
+	// secret: the same word is on the API's logs and on every session.
+	Environment config.Env `json:"environment"`
 	// FundingHistory has a row for each venue whose funding history is read.
 	FundingHistory      []fundingHistoryView `json:"funding_history,omitempty"`
 	FundingHistoryError string               `json:"funding_history_error,omitempty"`
@@ -49,7 +54,7 @@ type fundingHistoryView struct {
 // handleHealth answers that the API is up, and says what the collector reports
 // of the funding history.
 func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
-	view := healthView{Status: "ok"}
+	view := healthView{Status: "ok", Environment: h.environment}
 	if h.fundingHistory != nil {
 		var err error
 		if view.FundingHistory, err = h.fundingHistoryViews(r.Context(), time.Now()); err != nil {

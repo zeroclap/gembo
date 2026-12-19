@@ -94,7 +94,9 @@ func TestHealthAnswersWhenTheFundingHistoryCannotBeRead(t *testing.T) {
 	}
 }
 
-func TestHealthWithoutAFundingHistoryIsOnlyTheStatus(t *testing.T) {
+// Without a funding history, health is the status and the environment, and
+// nothing else: it needs no sign-in.
+func TestHealthWithoutAFundingHistoryIsOnlyTheStatusAndTheEnvironment(t *testing.T) {
 	h := NewHandler(historyRegistry(), &mockStore{})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/health", nil))
@@ -104,7 +106,7 @@ func TestHealthWithoutAFundingHistoryIsOnlyTheStatus(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &reply); err != nil {
 		t.Fatal(err)
 	}
-	if len(reply.Data) != 1 || reply.Data["status"] != "ok" {
-		t.Errorf("health = %v", reply.Data)
+	if len(reply.Data) != 2 || reply.Data["status"] != "ok" || reply.Data["environment"] != "prod" {
+		t.Errorf("health = %v, want only the status and the environment (prod, as a handler told nothing says)", reply.Data)
 	}
 }
