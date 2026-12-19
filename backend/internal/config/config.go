@@ -169,6 +169,12 @@ type ServerConfig struct {
 	Port         int           `yaml:"port"`
 	ReadTimeout  time.Duration `yaml:"read_timeout"`
 	WriteTimeout time.Duration `yaml:"write_timeout"`
+	// WebOrigins are the origins of the browser app that may hold a session with
+	// this API (issue #275), such as http://localhost:3000. It has no default:
+	// with none the API issues no session cookie and accepts none, and only a
+	// bearer token signs a request in. Env override: GEMBO_WEB_ORIGINS
+	// (comma-separated). WebOriginList checks them.
+	WebOrigins []string `yaml:"web_origins"`
 }
 
 // RedisConfig holds Redis connection settings.
@@ -404,6 +410,11 @@ func applyEnv(cfg *Config) {
 	// Database override.
 	if v := os.Getenv("DATABASE_URL"); v != "" {
 		cfg.Database.URL = v
+	}
+
+	// The browser app's origins (issue #275).
+	if v := os.Getenv("GEMBO_WEB_ORIGINS"); v != "" {
+		cfg.Server.WebOrigins = splitCSV(v)
 	}
 
 	// Auth overrides.

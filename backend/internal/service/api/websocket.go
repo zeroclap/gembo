@@ -14,12 +14,29 @@ import (
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	CheckOrigin: func(r *http.Request) bool {
-		return true // Allow all origins in development; tighten for production.
-	},
+// The close codes of a socket whose session is over (issue #275), in the range
+// WebSocket keeps for applications and numbered as the HTTP status that the same
+// news has: 4401 for a session that ended or expired, and 4503 for one that
+// could not be checked. A browser tells the two apart as it does a 401 from a
+// 503, and signs in again only after the first.
+const (
+	wsCloseSessionEnded    = 4401
+	wsCloseAuthUnavailable = 4503
+)
+
+// socketSessionRecheck is how often an open socket asks whether its session still
+// stands. A revoked session is heard by the feed at the latest this long after.
+const socketSessionRecheck = 5 * time.Second
+
+// upgrader accepts a request that comes from no browser, or from the browser
+// app. A page of any other origin cannot open the feed, with or without a
+// cookie: a WebSocket is not held to the same-origin policy, so the API is.
+func (h *Handler) upgrader() *websocket.Upgrader {
+	return &websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		CheckOrigin:     h.checkSocketOrigin,
+	}
 }
 
 // wsMessage is the envelope for all WebSocket messages (both directions).
@@ -59,7 +76,7 @@ func (h *Handler) handleArbitrageWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := h.upgrader().Upgrade(w, r, nil)
 	if err != nil {
 		slog.Error("websocket upgrade", "error", err)
 		return
@@ -68,6 +85,12 @@ func (h *Handler) handleArbitrageWS(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+
+	// The session the socket was opened with ends the socket when it ends, and
+	// not when the next request is made, since there is none.
+	if au, ok := userFromContext(r.Context()); ok {
+		go h.watchSession(ctx, conn, au, cancel)
+	}
 
 	// The read loop hands each subscription to the loop below, which writes to the
 	// connection alone. One that has not been taken is replaced by a newer one.
@@ -124,6 +147,56 @@ func (h *Handler) handleArbitrageWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			feed.forward(conn, msg.Payload)
+		}
+	}
+}
+
+// watchSession closes the socket when the session it was opened with ends: at the
+// time the token expires, or when a check, every socketSessionRecheck, finds that
+// it was ended by logout, by logout everywhere or by the user's removal (the same
+// checks as for a request, sessionStillValid). When the check itself cannot be
+// made the socket is closed as well, for the reason requireAuth refuses a request
+// then: nothing is accepted on the strength of an outage. It ends when ctx does.
+func (h *Handler) watchSession(ctx context.Context, conn *websocket.Conn, au authUser, end context.CancelFunc) {
+	closeSocket := func(code int, reason string) {
+		// WriteControl may run beside the feed's own writes. A client that has
+		// stopped reading is closed by the deferred Close all the same.
+		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason), time.Now().Add(time.Second))
+		end()
+	}
+
+	expiry := time.NewTimer(time.Until(au.ExpiresAt))
+	defer expiry.Stop()
+	every := h.socketRecheck
+	if every <= 0 {
+		every = socketSessionRecheck
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-expiry.C:
+			closeSocket(wsCloseSessionEnded, "session expired")
+			return
+		case <-tick.C:
+			_, fail := h.sessionStillValid(ctx, au)
+			if fail == nil {
+				continue
+			}
+			if ctx.Err() != nil {
+				return // the client left, and the read failed with it
+			}
+			if fail.status == http.StatusUnauthorized {
+				slog.Info("websocket closed: session ended", "user_id", au.ID, "token_id", au.TokenID)
+				closeSocket(wsCloseSessionEnded, "session ended")
+			} else {
+				slog.Warn("websocket closed: session cannot be checked", "user_id", au.ID, "token_id", au.TokenID)
+				closeSocket(wsCloseAuthUnavailable, "session cannot be checked")
+			}
+			return
 		}
 	}
 }

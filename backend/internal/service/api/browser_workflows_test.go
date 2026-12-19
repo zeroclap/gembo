@@ -67,9 +67,9 @@ type browserWorkflow struct {
 // gemboWorkflows is every workflow of gembo and its place in the browser.
 var gemboWorkflows = []browserWorkflow{
 	// ---- Access and accounts
-	{name: "auth login", kind: commandWorkflow, task: 275, routes: []string{"POST /v1/auth/login"},
-		what: "sign in to an API with an email and a password"},
-	{name: "auth status", kind: commandWorkflow, task: 275, routes: []string{"GET /v1/account"},
+	{name: "auth login", kind: commandWorkflow, task: 275, routes: []string{"POST /v1/auth/session"},
+		what: "sign in to an API with an email and a password; the browser's session is a cookie that no script can read, so it signs in with POST /v1/auth/session and not with the route that hands the token to its caller"},
+	{name: "auth status", kind: commandWorkflow, task: 275, routes: []string{"GET /v1/account", "GET /v1/auth/session"},
 		what: "who is signed in, until when, and whether the API still accepts the session"},
 	{name: "auth logout", kind: commandWorkflow, task: 275, routes: []string{"POST /v1/auth/logout", "POST /v1/auth/logout-all"},
 		what: "end this session at the API, or every session of the user (-everywhere); -all, every stored API's, has no counterpart: the browser has one origin and one environment"},

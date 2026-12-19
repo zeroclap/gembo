@@ -25,47 +25,62 @@ import type {
   UpsertExchangeCredentialRequest,
 } from "@/lib/wire";
 
+import { reportUnauthorized, reportUnavailable, sessionGeneration, sessionSignal } from "@/lib/session";
+
 const API_BASE = "/api/v1";
 
-/** Retrieve the stored JWT token (works outside React components). */
-function getToken(): string | null {
-  try {
-    const raw = localStorage.getItem("gembo-auth");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { state?: { token?: string | null } };
-    return parsed?.state?.token ?? null;
-  } catch {
-    return null;
+/** The API answered a request with an error, or its answer could not be read. */
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    /** The HTTP status. */
+    readonly status: number,
+    /** The code of the API's error, when it gave one. */
+    readonly code: string | null = null,
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
   }
 }
 
-/** Redirect to login, clearing the stored token. */
-function redirectToLogin(): never {
-  try {
-    localStorage.removeItem("gembo-auth");
-  } catch {
-    // ignore
+/**
+ * The answer to a request came after the session changed, and belongs to the one
+ * before: it is dropped, and never reaches a screen of the next one.
+ */
+export class SessionChangedError extends Error {
+  constructor() {
+    super("The session changed while this was asked.");
+    this.name = "SessionChangedError";
   }
-  window.location.replace("/login");
-  throw new Error("Redirecting to login");
 }
 
+/**
+ * Asks the API for something with the session the browser holds as a cookie: the
+ * app has no token to send, and none to leak. The request is cancelled when the
+ * session changes, and an answer that arrives after it is dropped. A 401 means
+ * the session is over, which signs the app out (lib/session.ts), and a 503 from
+ * the session check means it cannot be told, which does not.
+ */
 async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getToken();
+  const generation = sessionGeneration();
+  const signal = init?.signal ? AbortSignal.any([init.signal, sessionSignal()]) : sessionSignal();
+  const stale = () => generation !== sessionGeneration();
 
-  const headers = new Headers(init?.headers);
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
-
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const res = await fetch(`${API_BASE}${path}`, { ...init, signal, cache: "no-store" });
+  if (stale()) throw new SessionChangedError();
 
   if (res.status === 401) {
-    redirectToLogin();
+    // Its body is not read below, and a reply that is not read keeps its request open.
+    await res.arrayBuffer().catch(() => undefined);
+    reportUnauthorized();
+    throw new ApiRequestError("Your session ended.", 401, "unauthorized");
   }
 
   if (!res.ok) {
-    throw new Error(`API error: ${res.status} ${res.statusText}`);
+    const code = await errorCode(res);
+    if (stale()) throw new SessionChangedError();
+    if (res.status === 503 && code === "auth_unavailable") reportUnavailable();
+    throw new ApiRequestError(`API error: ${res.status} ${res.statusText}`, res.status, code);
   }
 
   if (res.status === 204) {
@@ -73,10 +88,20 @@ async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const json: ApiResponse<T> = await res.json();
+  if (stale()) throw new SessionChangedError();
   if (json.error) {
-    throw new Error(json.error.message);
+    throw new ApiRequestError(json.error.message, res.status, json.error.code);
   }
   return json.data;
+}
+
+/** The code of the error envelope of a reply, when it has one. */
+async function errorCode(res: Response): Promise<string | null> {
+  try {
+    return ((await res.json()) as ApiResponse<unknown>).error?.code ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function fetchTicker(

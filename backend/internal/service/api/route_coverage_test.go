@@ -87,6 +87,8 @@ var notCountedRoutes = map[string]string{
 	"GET /v1/account/workspaces": "web UI only: the layout of its workspaces",
 	"PUT /v1/account/workspaces": "web UI only: the layout of its workspaces",
 	"/v1/arbitrage/ws":           `the web UI's live feed of one pair; "gembo opportunities ... -watch" shows the same data by polling`,
+	"POST /v1/auth/session":      `web UI only: signs the browser in with a cookie that no script can read (issue #275); gembo signs in with POST /v1/auth/login and keeps the token`,
+	"GET /v1/auth/session":       `web UI only: who the browser's session is for, in which environment and until when; "gembo auth status" reads the same from its own token and GET /v1/account`,
 }
 
 // The browser column (issue #272, task 1 of epic #270). The app in frontend/ is
@@ -118,7 +120,14 @@ type browserEntry struct {
 // browserCoveredRoutes are the routes the browser serves an operator with, each
 // with where and the test that shows it.
 var browserCoveredRoutes = map[string]browserEntry{
-	"POST /v1/auth/login": {Screen: "/login", Test: "e2e/smoke.spec.ts"},
+	// Task 4, #275: the session. The browser signs in with POST /v1/auth/session
+	// (the token goes into a cookie that no script can read), says who and where
+	// it is signed in on every page, and signs out of one session or of all.
+	"POST /v1/auth/session":    {Screen: "/login", Test: "e2e/session.spec.ts"},
+	"GET /v1/auth/session":     {Screen: "/dashboard", Test: "e2e/session.spec.ts"},
+	"GET /v1/account":          {Screen: "/account", Test: "e2e/session.spec.ts"},
+	"POST /v1/auth/logout":     {Screen: "/account", Test: "e2e/session.spec.ts"},
+	"POST /v1/auth/logout-all": {Screen: "/account", Test: "e2e/session.spec.ts"},
 }
 
 // browserPendingRoutes are the routes that have no browser entry point yet, each
@@ -126,11 +135,6 @@ var browserCoveredRoutes = map[string]browserEntry{
 // A route leaves this list for browserCoveredRoutes with the browser test of its
 // task, and the list is empty when the last task is done (issue #285).
 var browserPendingRoutes = map[string]int{
-	// Task 4, #275: sign-in, session isolation and environment identity.
-	"POST /v1/auth/logout":     275,
-	"POST /v1/auth/logout-all": 275,
-	"GET /v1/account":          275,
-
 	// Task 5, #276: navigation, saved workspaces, credentials and balances.
 	"GET /v1/account/workspaces":            276,
 	"PUT /v1/account/workspaces":            276,
@@ -208,11 +212,16 @@ var browserPendingRoutes = map[string]int{
 const proposedCLIOnly = "CLI only, proposed for the owner to confirm on #270: "
 
 // browserNotCountedRoutes are the routes the browser does not have, each with
-// the reason. It is empty: every route is built, or will be, by a task of #270.
-// A route goes here only when the browser should not have it (a secret it should
-// not hold, an operator's repair that is not a step of a trade), and the owner
+// the reason. Every other route is built, or will be, by a task of #270. A route
+// goes here only when the browser should not have it (a secret it should not
+// hold, an operator's repair that is not a step of a trade), and the owner
 // confirms it on #270 before it does.
-var browserNotCountedRoutes = map[string]string{}
+var browserNotCountedRoutes = map[string]string{
+	// The owner's decision on #275: no API token in the browser's JavaScript or
+	// storage. Login hands the token to its caller, which is what gembo and
+	// scripts need and what a page must not hold.
+	"POST /v1/auth/login": `the browser signs in with POST /v1/auth/session, which keeps the token in an HttpOnly cookie: this route returns the token to the caller, for gembo and scripts (issue #275)`,
+}
 
 // ---- the checks -----------------------------------------------------------------
 

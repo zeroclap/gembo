@@ -84,6 +84,8 @@ Bybit and Binance block US IP addresses.
 
 `AUTH_JWT_SECRET` has no default. In `dev`, an `api` without it signs logins with a random secret of its own.
 
+The browser app signs in with a session cookie that the `api` sets and no script can read, and only from the origins named in `GEMBO_WEB_ORIGINS` (`http://localhost:3000` for `npm run dev`); without it nobody can sign in from the browser. `gembo` and scripts sign in with a token. The `api` says which environment it is in `GET /v1/health`, and the app shows it. See [`frontend/README.md`](frontend/README.md#the-session).
+
 The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` itself. The operator tools (`create-user` and the others above) do not check it.
 
 ## Order guard

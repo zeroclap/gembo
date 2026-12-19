@@ -25,10 +25,9 @@ test("the pair picker lists the opportunities the API serves", async ({ page }) 
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
 
-  // What the API serves, read as the app reads it: with the app's own token.
+  // What the API serves, read as the app reads it: with the app's own session.
   const served = await page.evaluate(async () => {
-    const token = (JSON.parse(localStorage.getItem("gembo-auth") ?? "{}") as { state?: { token?: string } }).state?.token;
-    const res = await fetch("/api/v1/arbitrage/funding", { headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetch("/api/v1/arbitrage/funding");
     return ((await res.json()) as { data: ServedRow[] }).data;
   });
   const symbols = new Set(served.filter((row) => row.funding).map((row) => row.symbol));

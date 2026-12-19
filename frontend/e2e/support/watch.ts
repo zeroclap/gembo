@@ -14,13 +14,24 @@ export interface PageWatch {
 const reportBinding = "gemboReportProblem";
 
 /**
+ * What the API answers by design, and the page is not at fault for (issue #275):
+ * a page that is not signed in asks who it is signed in as, and is told that
+ * nobody is, which is a 401. It is how the app finds out that it must show the
+ * sign-in.
+ */
+const byDesign = [/^401 GET \/api\/v1\/auth\/session$/];
+
+/**
  * Starts watching a page. A response the API gives with an error status is not
  * a problem of the page unless the test says so with `expected`: the harness has
  * no database, so the routes that need one answer 503 until the task that builds
- * their screen gives it a store (backend/internal/e2ebrowser).
+ * their screen gives it a store (backend/internal/e2ebrowser). A request that the
+ * page itself cancels (it leaves, or its session changes, which cancels what is
+ * in flight) is not a failure.
  */
 export async function watchPage(page: Page, expected: RegExp[] = []): Promise<PageWatch> {
   const watch: PageWatch = { problems: [] };
+  expected = [...byDesign, ...expected];
 
   await page.exposeFunction(reportBinding, (line: string) => {
     watch.problems.push(line);
@@ -47,6 +58,7 @@ export async function watchPage(page: Page, expected: RegExp[] = []): Promise<Pa
     if (!expected.some((pattern) => pattern.test(line))) watch.problems.push(`unexpected response: ${line}`);
   });
   page.on("requestfailed", (request) => {
+    if (request.failure()?.errorText === "net::ERR_ABORTED") return;
     watch.problems.push(`request failed: ${request.method()} ${request.url()} (${request.failure()?.errorText})`);
   });
   return watch;

@@ -11,6 +11,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/zeroclap/gembo/internal/domain"
 )
 
 type loginRequest struct {
@@ -36,60 +38,89 @@ func newTokenID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// handleLogin authenticates a user by email/password and returns a JWT.
+// handleLogin authenticates a user by email/password and returns a JWT. It is
+// the sign-in of gembo and of scripts, which keep the token themselves; the
+// browser signs in with POST /v1/auth/session, which keeps the token out of its
+// reach (session.go).
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
-	var req loginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_body", "request body must be valid JSON")
+	user, ok := h.checkLogin(w, r)
+	if !ok {
 		return
 	}
-	if req.Email == "" || req.Password == "" {
-		writeErr(w, http.StatusBadRequest, "missing_fields", "email and password are required")
-		return
-	}
-
-	if h.userStore == nil {
-		writeErr(w, http.StatusServiceUnavailable, "auth_unavailable", "authentication requires a database connection")
-		return
-	}
-
-	user, err := h.userStore.GetUserByEmail(r.Context(), req.Email)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to look up user")
-		return
-	}
-	if user == nil {
-		writeErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
-		return
-	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		writeErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
-		return
-	}
-
-	tokenID, err := newTokenID()
+	issued, err := h.issueToken(user.ID, user.Email, time.Now())
 	if err != nil {
 		slog.Error("login", "error", err)
 		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to sign token")
 		return
 	}
-	now := time.Now()
-	claims := jwt.MapClaims{
-		"sub":   user.ID,
-		"email": user.Email,
-		"jti":   tokenID,
-		"exp":   now.Add(h.tokenTTL).Unix(),
-		"iat":   now.Unix(),
+	writeOK(w, loginResponse{Token: issued.token})
+}
+
+// checkLogin reads the email and password of a sign-in and returns the user they
+// belong to. When it returns false it has answered the request, with what is
+// wrong: the same words whichever of the two sign-ins asked.
+func (h *Handler) checkLogin(w http.ResponseWriter, r *http.Request) (*domain.User, bool) {
+	var req loginRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_body", "request body must be valid JSON")
+		return nil, false
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	signed, err := token.SignedString([]byte(h.jwtSecret))
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to sign token")
-		return
+	if req.Email == "" || req.Password == "" {
+		writeErr(w, http.StatusBadRequest, "missing_fields", "email and password are required")
+		return nil, false
 	}
 
-	writeOK(w, loginResponse{Token: signed})
+	if h.userStore == nil {
+		writeErr(w, http.StatusServiceUnavailable, "auth_unavailable", "authentication requires a database connection")
+		return nil, false
+	}
+
+	user, err := h.userStore.GetUserByEmail(r.Context(), req.Email)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to look up user")
+		return nil, false
+	}
+	if user == nil {
+		writeErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
+		return nil, false
+	}
+
+	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+		writeErr(w, http.StatusUnauthorized, "invalid_credentials", "invalid email or password")
+		return nil, false
+	}
+	return user, true
+}
+
+// issuedToken is a token the API has just signed, and what it says of itself.
+type issuedToken struct {
+	token     string
+	id        string
+	issuedAt  time.Time
+	expiresAt time.Time
+}
+
+// issueToken signs a token for a user who has been let in: an id of its own, the
+// time it was issued, and the time it expires (the claims requireAuth needs).
+func (h *Handler) issueToken(userID, email string, now time.Time) (issuedToken, error) {
+	tokenID, err := newTokenID()
+	if err != nil {
+		return issuedToken{}, err
+	}
+	issuedAt := time.Unix(now.Unix(), 0) // the claim is in whole seconds
+	expiresAt := time.Unix(now.Add(h.tokenTTL).Unix(), 0)
+	claims := jwt.MapClaims{
+		"sub":   userID,
+		"email": email,
+		"jti":   tokenID,
+		"exp":   expiresAt.Unix(),
+		"iat":   issuedAt.Unix(),
+	}
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(h.jwtSecret))
+	if err != nil {
+		return issuedToken{}, fmt.Errorf("sign token: %w", err)
+	}
+	return issuedToken{token: signed, id: tokenID, issuedAt: issuedAt, expiresAt: expiresAt}, nil
 }
 
 // handleLogout ends the token the request came with, and only that one: the
@@ -111,6 +142,9 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("token revoked", "user_id", au.ID, "token_id", au.TokenID)
+	if au.ViaCookie {
+		clearSessionCookie(w)
+	}
 	writeOK(w, logoutResponse{Revoked: true})
 }
 
@@ -136,5 +170,8 @@ func (h *Handler) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Warn("every token of a user ended", "user_id", au.ID, "token_id", au.TokenID)
+	if au.ViaCookie {
+		clearSessionCookie(w)
+	}
 	writeOK(w, logoutResponse{Revoked: true})
 }

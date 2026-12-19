@@ -197,7 +197,7 @@ func assertEveryAuthenticatedRouteRefuses(t *testing.T, f *authFixture, token, w
 	t.Helper()
 	protected, public := routesOf(f.h)
 
-	wantPublic := map[string]bool{"GET /v1/health": true, "POST /v1/auth/login": true}
+	wantPublic := map[string]bool{"GET /v1/health": true, "POST /v1/auth/login": true, "POST /v1/auth/session": true}
 	for _, r := range public {
 		if !wantPublic[r.method+" "+r.path] {
 			t.Errorf("%s %s is registered without auth: if it is meant to be public, say so here", r.method, r.path)

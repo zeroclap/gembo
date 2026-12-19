@@ -20,11 +20,21 @@ export const apiURL = `http://127.0.0.1:${apiPort}`;
 /** The file the harness writes the sign-in of its run to, and removes when it stops. */
 export const sessionFile = path.join(__dirname, "..", "..", ".e2e", "session.json");
 
-/** What the harness says about its run: who to sign in as, and which venues it replays. */
+/** A user of the run and the password made for it. */
+export interface Account {
+  email: string;
+  password: string;
+}
+
+/** What the harness says about its run: who to sign in as, another user for what
+ * one user never receives of another's, the environment the API says it is, and
+ * which venues it replays. */
 export interface Session {
   url: string;
   email: string;
   password: string;
+  second: Account;
+  environment: "dev" | "ci" | "prod";
   exchanges: string[];
 }
 

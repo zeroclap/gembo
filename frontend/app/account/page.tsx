@@ -1,4 +1,5 @@
 import { AccountDetailsSection } from "@/components/account/account-details-section";
+import { SessionSection } from "@/components/account/session-section";
 import { ExchangeCredentialsSection } from "@/components/account/exchange-credentials-section";
 
 export default function AccountPage() {
@@ -11,6 +12,7 @@ export default function AccountPage() {
         </p>
       </div>
       <AccountDetailsSection />
+      <SessionSection />
       <ExchangeCredentialsSection />
     </div>
   );

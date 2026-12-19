@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useState, useSyncExternalStore } from "react";
 import { Sun, Moon, RefreshCw, Activity, User, LayoutDashboard, LogOut } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { useAuthStore } from "@/lib/auth-store";
+import { IdentityChip } from "@/components/identity";
+import { signOut } from "@/lib/session";
 
 const emptySubscribe = () => () => {};
 const getTrue = () => true;
@@ -27,17 +28,22 @@ const mobileTabs = [
 
 export function AppHeader() {
   const pathname = usePathname();
-  const router = useRouter();
   const { theme, setTheme } = useTheme();
   const queryClient = useQueryClient();
   const mounted = useSyncExternalStore(emptySubscribe, getTrue, getFalse);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const clearToken = useAuthStore((s) => s.clearToken);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
-  function handleLogout() {
-    clearToken();
-    queryClient.clear();
-    router.replace("/login");
+  // Signing out ends the session at the API first. The session module then moves
+  // the app to the sign-in and forgets what it held; if the API cannot say that
+  // the session ended, the operator is still signed in and is told so.
+  async function handleLogout() {
+    setSignOutError(null);
+    try {
+      await signOut();
+    } catch (err) {
+      setSignOutError(err instanceof Error ? err.message : "Signing out failed. You are still signed in.");
+    }
   }
 
   return (
@@ -71,6 +77,12 @@ export function AppHeader() {
           </nav>
 
           <div className="flex items-center gap-1">
+            {signOutError && (
+              <span role="alert" className="mr-2 max-w-md truncate text-xs text-destructive" title={signOutError}>
+                {signOutError}
+              </span>
+            )}
+            <IdentityChip className="mr-2 max-w-[18rem]" />
             <Button
               variant="ghost"
               size="icon"
@@ -121,7 +133,7 @@ export function AppHeader() {
               variant="ghost"
               size="icon"
               className="h-8 w-8"
-              onClick={handleLogout}
+              onClick={() => void handleLogout()}
               aria-label="Sign out"
             >
               <LogOut className="h-3.5 w-3.5" />

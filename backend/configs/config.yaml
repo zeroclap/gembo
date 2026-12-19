@@ -9,6 +9,12 @@ server:
   port: 8080             # SERVER_PORT
   read_timeout: 10s
   write_timeout: 10s
+  # Origins of the browser app that may hold a session with this API (issue
+  # #275), such as http://localhost:3000. With none the API issues no session
+  # cookie and takes none, and only a bearer token signs a request in. http is
+  # accepted only for localhost and loopback addresses; no wildcards.
+  # Env override: GEMBO_WEB_ORIGINS (comma-separated).
+  web_origins: []
 
 redis:
   addr: "localhost:6379" # REDIS_ADDR

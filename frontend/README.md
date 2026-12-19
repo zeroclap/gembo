@@ -36,6 +36,7 @@ Nothing about where the app runs is committed. What differs between machines is 
 |---|---|---|
 | `GEMBO_API_URL` | `next build`, `next dev` | The origin of the Gembo API that `/api` is forwarded to. Default `http://localhost:8080`. It is fixed when the app is built: `next start` does not read it again, so build for the API you serve with. |
 | `GEMBO_DEV_ORIGINS` | `next dev` | Hostnames other than `localhost`, comma-separated, that may open the dev server, such as a tailnet name. |
+| `GEMBO_WEB_ORIGINS` | the **API**, not the app | The origin the app is opened at, such as `http://localhost:3000` (comma-separated for several). The API issues a session cookie to a request from these origins and to none other; with none set, nobody can sign in from the browser. `http` is accepted only for `localhost` and loopback addresses, since the cookie is `Secure`. |
 | `E2E_API_PORT`, `E2E_APP_PORT` | `npm run test:e2e` | Ports of the harness and of the app under test. Default 18080 and 13000. |
 | `E2E_CHROMIUM_PATH` | `npm run test:e2e` | A browser to drive instead of the one Playwright downloads. |
 
@@ -47,16 +48,16 @@ The app signs in to a Gembo API with the account of an operator. Two ways to hav
 
 ```bash
 cd backend
-make e2e-browser SESSION_FILE=/tmp/gembo-session.json E2E_BROWSER_ARGS="-listen 127.0.0.1:18080"
+make e2e-browser SESSION_FILE=/tmp/gembo-session.json E2E_BROWSER_ARGS="-listen 127.0.0.1:18080 -web-origin http://localhost:3000"
 # in another terminal, once it says it is serving:
-cat /tmp/gembo-session.json        # the email and the password of this run
+cat /tmp/gembo-session.json        # the emails and the passwords of this run
 cd ../frontend
 GEMBO_API_URL=http://127.0.0.1:18080 npm run dev
 ```
 
-It serves markets, tickers, funding rates, opportunities, balances, credentials and workspaces. Positions, deals, P&L and the order guard answer as the API does without a database (`503`), since the harness has no store for them yet. It sends no order and reads no venue.
+It says it is `dev`, has two users (the second is for the tests of what one user never receives of another's), and serves markets, tickers, funding rates, opportunities, balances, credentials and workspaces. Positions, deals, P&L and the order guard answer as the API does without a database (`503`), since the harness has no store for them yet. It sends no order and reads no venue.
 
-**2. The full stack, as the backend's README sets it up** ([Getting started](../README.md#getting-started)): Redis, Postgres, the collector, `arbitrage-worker` and `api` from `backend/` (or `make docker-up`), then a user with `go run ./cmd/create-user -email … -password …`, and `GEMBO_API_URL=http://localhost:8080 npm run dev`. This is the stack that holds positions and the order guard. Use `GEMBO_ENV=dev` and no real exchange credentials unless you mean to trade: the API refuses to send an order with the guard `off`, which is how the repository ships.
+**2. The full stack, as the backend's README sets it up** ([Getting started](../README.md#getting-started)): Redis, Postgres, the collector, `arbitrage-worker` and `api` from `backend/` (or `make docker-up`), then a user with `go run ./cmd/create-user -email … -password …`, `GEMBO_WEB_ORIGINS=http://localhost:3000` for the `api`, and `GEMBO_API_URL=http://localhost:8080 npm run dev`. This is the stack that holds positions and the order guard. Use `GEMBO_ENV=dev` and no real exchange credentials unless you mean to trade: the API refuses to send an order with the guard `off`, which is how the repository ships.
 
 ## Browser tests
 
@@ -73,7 +74,9 @@ npm run test:e2e
 - **A test that opens a page watches it** (`e2e/support/watch.ts`): a CSP violation, a script error, an error in the console, a failed request or an unexpected `4xx`/`5xx` from the API fails it. A test of a screen whose route the harness cannot serve says which answers it expects.
 - Traces are off. Run a failing test again with `npx playwright test --trace on e2e/…`.
 
-`e2e/smoke.spec.ts` is the smoke test: the app loads and an operator signs in. It is what makes `POST /v1/auth/login` covered in the route lists.
+`e2e/smoke.spec.ts` is the smoke test: the app loads and an operator signs in.
+
+`e2e/session.spec.ts` is the session (below): what holds it, what ends it, what a second user or environment never receives, and what another origin cannot do. It is what makes `POST` and `GET /v1/auth/session`, `GET /v1/account` and the two logouts covered in the route lists.
 
 `e2e/pair-picker.spec.ts` reads the opportunities the API serves as `lib/wire.ts` says they are shaped (a row for a pair, its funding part nested in it): the pair picker lists them with no script error. It is a guard on the wire types and does not cover a route, which waits for the screen of #277.
 
@@ -85,6 +88,18 @@ npm run test:e2e
 - The file holds interfaces, unions of strings and string constants, and nothing else (its header says what exactly): the test reads it without running TypeScript, and fails on what it does not read.
 - A screen does no arithmetic on figures, and the code that still does is named in the header of the file with the task of #270 that removes it.
 - The messages of the live feed are not in it yet: they join it with #278.
+
+## The session
+
+The app holds no token (issue #275). The API sets the session as a cookie that no script on the page can read, and the app asks it who is signed in:
+
+- **Sign-in** is `POST /v1/auth/session`: the checks and the token of `POST /v1/auth/login`, but the token goes into `__Host-gembo_session` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`) and the reply says only who, which environment and until when. `POST /v1/auth/login`, which hands the token to its caller, is for `gembo` and scripts and is not used here. Browsers keep a `Secure` cookie from `http://localhost` and `http://127.0.0.1` (Chromium and Firefox do; Safari does not, so use another browser for a local stack).
+- **Same origin.** The app reaches the API through its own `/api` (`next.config.ts`), so the cookie is sent without any cross-origin setting. The API takes the cookie only from the origins it was given (`GEMBO_WEB_ORIGINS`) and refuses a write or a WebSocket upgrade from any other, because a browser sends the cookie whoever asked it to. The live feed opens at the app's own `/api/v1/arbitrage/ws`: Next forwards the upgrade.
+- **What the app knows** is in `lib/session.ts`: signed in (with who, where and until when), signed out (and whether the session expired or was ended), or unable to check. A 401 from any request signs the app out; a 503 from the check does not, and the app says that what it shows is not verified until it can ask again. It asks every 30 s, when the tab is shown, when the network returns, at the time the session expires, and when another tab signs in or out.
+- **A change of who or where** (a sign-in or sign-out in this tab or another, another user, another environment) cancels what is in flight, empties the query cache, forgets what the app keeps in the browser (`lib/client-state.ts`: workspaces are kept only for the user and environment that wrote them) and builds the screens again from nothing.
+- **The environment** (`DEV`, `CI`, `PROD`) and the user are on every screen, as the API says them (`GET /v1/health` before sign-in, the session after). The app never infers the environment from the address it was opened at.
+- **No service worker, no cache.** An older version cached the API's replies and served them when the network failed. `public/sw.js` is now a worker that deletes every cache and unregisters itself, for the browsers that still have the old one; the app does the same when it loads. Remove the file once installs have had time to update.
+- **Workspaces** are still also kept in `localStorage`, under the rule above, until [#276](https://github.com/zeroclap/gembo/issues/276) makes the server's copy the only one.
 
 ## Content Security Policy
 

@@ -28,6 +28,10 @@ type errorPayload struct {
 // writeJSON encodes v as JSON to w with the given HTTP status code.
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	// Nothing the API says is kept by a browser, a proxy or a worker to be shown
+	// again: what an account holds, or what is served while signed in, must not
+	// outlive the session it was for (issue #275).
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		// Nothing useful we can do at this point.

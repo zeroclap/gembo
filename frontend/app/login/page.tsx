@@ -1,30 +1,30 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { useAuthStore } from "@/lib/auth-store";
-import type { ApiResponse, LoginRequest, LoginResponse } from "@/lib/wire";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { EnvironmentBadge } from "@/components/identity";
+import { SessionError, fetchEnvironment, signIn, useSession, type SessionEnd } from "@/lib/session";
 
-async function login(email: string, password: string): Promise<string> {
-  const body: LoginRequest = { email, password };
-  const res = await fetch("/api/v1/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const json = (await res.json()) as ApiResponse<LoginResponse | null>;
-  if (!res.ok || json.error || !json.data) {
-    throw new Error(json.error?.message ?? "Login failed");
-  }
-  return json.data.token;
-}
+/** What the operator is told when the app is here because a session is over. */
+const WHY_SIGNED_OUT: Record<SessionEnd, string> = {
+  "signed-out": "You signed out.",
+  expired: "Your session expired. Sign in again to continue.",
+  ended: "Your session was ended: you signed out in another place, or every session of this user was ended. Sign in again to continue.",
+};
 
 export default function LoginPage() {
-  const router = useRouter();
-  const setToken = useAuthStore((s) => s.setToken);
+  const ended = useSession((s) => s.ended);
+
+  // Where the password is about to go, as the API says it, before there is a
+  // session to say it. The app never works it out from the address it was opened at.
+  const environment = useQuery({
+    queryKey: ["environment"],
+    queryFn: fetchEnvironment,
+    retry: false,
+  });
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -36,12 +36,15 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const token = await login(email, password);
-      setToken(token);
-      router.replace("/dashboard");
+      // The session gate moves the app on once the API has said who is signed in.
+      await signIn(email, password);
+      setPassword("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
-    } finally {
+      if (err instanceof SessionError && err.kind === "refused") {
+        setError(`${err.message}. Open the app at the address its API was given.`);
+      } else {
+        setError(err instanceof Error ? err.message : "Sign-in failed");
+      }
       setLoading(false);
     }
   }
@@ -51,8 +54,25 @@ export default function LoginPage() {
       <div className="w-full max-w-sm space-y-6">
         <div className="space-y-1 text-center">
           <h1 className="text-2xl font-semibold tracking-tight">Gembo</h1>
-          <p className="text-sm text-muted-foreground">Sign in to your account</p>
+          <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+            Sign in to
+            {environment.isSuccess ? (
+              <EnvironmentBadge env={environment.data} />
+            ) : environment.isError ? (
+              <span data-testid="environment" data-environment="unknown" className="text-destructive">
+                an API that did not say where it is
+              </span>
+            ) : (
+              <span className="text-muted-foreground">…</span>
+            )}
+          </p>
         </div>
+
+        {ended && (
+          <p role="status" data-testid="signed-out-reason" className="rounded-md border bg-muted/50 px-3 py-2 text-xs">
+            {WHY_SIGNED_OUT[ended]}
+          </p>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
@@ -82,7 +102,9 @@ export default function LoginPage() {
           </div>
 
           {error && (
-            <p className="text-sm text-destructive">{error}</p>
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
           )}
 
           <Button type="submit" className="w-full" disabled={loading}>

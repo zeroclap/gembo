@@ -7,6 +7,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/shopspring/decimal"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
@@ -30,6 +31,14 @@ type Handler struct {
 	ledger     store.LedgerStore     // nil if PostgreSQL is not configured.
 	jwtSecret  string
 	tokenTTL   time.Duration
+	// environment is the GEMBO_ENV this API runs in, served in health and with
+	// the session; prod when none was given. webOrigins are the origins of the
+	// browser app that may hold a session (session.go): none, no session.
+	environment config.Env
+	webOrigins  map[string]bool
+	// socketRecheck is how often an open feed asks whether its session stands;
+	// zero is socketSessionRecheck. Tests set it.
+	socketRecheck time.Duration
 	// denylist holds the tokens that were logged out. Without one no token is
 	// accepted: a token that cannot be ended is not one this API issues.
 	denylist store.TokenDenylist
@@ -57,6 +66,7 @@ func NewHandler(registry *base.Registry, st store.Store, opts ...HandlerOption) 
 		quality:         domain.DefaultQualityPolicy(),
 		identity:        arbitrage.DefaultIdentityRules(),
 		depthWarnImpact: domain.DefaultWarnImpactPct,
+		environment:     config.EnvProd,
 	}
 	for _, o := range opts {
 		o(h)
@@ -159,8 +169,10 @@ func (h *Handler) routes() []route {
 		// Public routes — no authentication required.
 		public("GET /v1/health", h.handleHealth),
 		public("POST /v1/auth/login", h.handleLogin),
+		public("POST /v1/auth/session", h.handleCreateSession),
 
 		// Protected routes.
+		auth("GET /v1/auth/session", h.handleGetSession),
 		auth("POST /v1/auth/logout", h.handleLogout),
 		auth("POST /v1/auth/logout-all", h.handleLogoutAll),
 		auth("GET /v1/exchanges", h.handleExchanges),
@@ -219,7 +231,9 @@ func (h *Handler) routes() []route {
 		auth("POST /v1/order-guard/halt", h.handleHaltOrderGuard),
 		auth("POST /v1/order-guard/resume", h.handleResumeOrderGuard),
 
-		// WebSocket — JWT validated inside the handler via query param or header.
+		// WebSocket: authenticated by requireAuth before the upgrade, with a bearer
+		// token or the browser's session cookie and its origin (issue #275); the
+		// handler closes the socket when the session ends.
 		auth("/v1/arbitrage/ws", h.handleArbitrageWS),
 
 		// Admin

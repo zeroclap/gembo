@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/e2ebrowser"
 )
 
@@ -47,14 +48,16 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	var (
-		cfg       e2ebrowser.Config
-		exchanges string
+		cfg        e2ebrowser.Config
+		exchanges  string
+		webOrigins string
 	)
 	fs.StringVar(&cfg.BinDir, "bin-dir", "bin/e2e", "directory with the built market-data-collector-replay and arbitrage-worker")
 	fs.StringVar(&cfg.ConfigPath, "config", "configs/config.yaml", "gembo config.yaml for the processes of the stack")
 	fs.StringVar(&cfg.ExchangesRoot, "exchanges-root", "internal/exchanges", "directory with each venue's package, which holds its recording")
 	fs.StringVar(&exchanges, "exchanges", "", "venues to replay, comma-separated (default: every venue with a recording)")
 	fs.StringVar(&cfg.Listen, "listen", "127.0.0.1:0", "address the API serves on; the app is built to forward /api to one address (GEMBO_API_URL)")
+	fs.StringVar(&webOrigins, "web-origin", "http://localhost:3000", "origin of the app under test, comma-separated for several: the API takes a session cookie only from these (issue #275)")
 	fs.StringVar(&cfg.RedisServer, "redis-server", "redis-server", "redis-server executable")
 	fs.StringVar(&cfg.SessionFile, "session-file", "", "file to write the URL and the sign-in of the run to, once the API answers (required)")
 	if err := fs.Parse(args); err != nil {
@@ -68,6 +71,17 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		if id = strings.TrimSpace(id); id != "" {
 			cfg.Exchanges = append(cfg.Exchanges, id)
 		}
+	}
+	for _, o := range strings.Split(webOrigins, ",") {
+		if o = strings.TrimSpace(o); o == "" {
+			continue
+		}
+		origin, err := config.NormalizeWebOrigin(o)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "e2e-browser: -web-origin:", err)
+			return 2
+		}
+		cfg.WebOrigins = append(cfg.WebOrigins, origin)
 	}
 	cfg.Log = stdout
 
