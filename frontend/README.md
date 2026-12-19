@@ -1,36 +1,93 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Gembo web app
 
-## Getting Started
+The operator's browser workspace for Gembo: a private Next.js app (Next 16, React 19, Tailwind v4, shadcn/ui) that is a client of Gembo's API, as `gembo` is. It is being restored under [epic #270](https://github.com/zeroclap/gembo/issues/270) to cover every operator workflow; `gembo` stays for scripts, CI and direct operator access.
 
-First, run the development server:
+**What it does not do yet.** It is a client of the API and decides nothing: trading decisions, permissions and the order guard stay in the backend. Its order-sending screens are built behind the owner's sign-off on #270 ([#281](https://github.com/zeroclap/gembo/issues/281)), and nothing here authorizes live trading or a production deployment ([#158](https://github.com/zeroclap/gembo/issues/158)).
+
+## Which route has a screen
+
+Every API route has a browser entry point, or a stated reason, and every `gembo` workflow has a browser task or a stated reason (issue #272). The lists are Go tests, so a pull request that adds a route cannot go without one:
+
+- `backend/internal/service/api/route_coverage_test.go`: the routes. A route is **covered** when an operator can complete it in the browser and a test in `e2e/` shows it, **pending** with the issue of #270 that builds it, or **not counted** with the reason the browser does not have it. The same rule holds after #270 closes.
+- `backend/internal/service/api/browser_workflows_test.go`: the workflows of `gembo` that are not routes (waits, flatten, the `api` commands, `-watch`), with the task that builds each, checked against the command table of `cli/cmd/gembo/README.md`.
+
+A route you add to the app moves from pending to covered together with the browser test that does it.
+
+## Setup from a clean checkout
+
+You need the Node version in [`.nvmrc`](.nvmrc) (`engines` in `package.json` refuses another major) and npm. Every dependency is at an exact version, `package-lock.json` is the record, and `npm ci` is the install:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd frontend
+nvm use            # or any way to get the version in .nvmrc
+npm ci
+npm run lint
+npm run typecheck
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`next build` fetches the two fonts of the app from Google Fonts once, and the app then serves them itself: a built app loads nothing from another origin (see [Content Security Policy](#content-security-policy)).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Settings
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Nothing about where the app runs is committed. What differs between machines is read from the environment:
 
-## Learn More
+| Variable | Read by | Meaning |
+|---|---|---|
+| `GEMBO_API_URL` | `next build`, `next dev` | The origin of the Gembo API that `/api` is forwarded to. Default `http://localhost:8080`. It is fixed when the app is built: `next start` does not read it again, so build for the API you serve with. |
+| `GEMBO_DEV_ORIGINS` | `next dev` | Hostnames other than `localhost`, comma-separated, that may open the dev server, such as a tailnet name. |
+| `E2E_API_PORT`, `E2E_APP_PORT` | `npm run test:e2e` | Ports of the harness and of the app under test. Default 18080 and 13000. |
+| `E2E_CHROMIUM_PATH` | `npm run test:e2e` | A browser to drive instead of the one Playwright downloads. |
 
-To learn more about Next.js, take a look at the following resources:
+### Against a private local stack
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The app signs in to a Gembo API with the account of an operator. Two ways to have one on your machine:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+**1. The harness: recorded market data, no database, no keys.** The same stack as the browser tests (below), kept running for you to use by hand. It replays the venues' recordings behind the real collector, worker and API handlers, and has one user. Needs Go and `redis-server`:
 
-## Deploy on Vercel
+```bash
+cd backend
+make e2e-browser SESSION_FILE=/tmp/gembo-session.json E2E_BROWSER_ARGS="-listen 127.0.0.1:18080"
+# in another terminal, once it says it is serving:
+cat /tmp/gembo-session.json        # the email and the password of this run
+cd ../frontend
+GEMBO_API_URL=http://127.0.0.1:18080 npm run dev
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+It serves markets, tickers, funding rates, opportunities, balances, credentials and workspaces. Positions, deals, P&L and the order guard answer as the API does without a database (`503`), since the harness has no store for them yet. It sends no order and reads no venue.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+**2. The full stack, as the backend's README sets it up** ([Getting started](../README.md#getting-started)): Redis, Postgres, the collector, `arbitrage-worker` and `api` from `backend/` (or `make docker-up`), then a user with `go run ./cmd/create-user -email … -password …`, and `GEMBO_API_URL=http://localhost:8080 npm run dev`. This is the stack that holds positions and the order guard. Use `GEMBO_ENV=dev` and no real exchange credentials unless you mean to trade: the API refuses to send an order with the guard `off`, which is how the repository ships.
+
+## Browser tests
+
+```bash
+cd frontend
+npx playwright install chromium     # once, with --with-deps on a machine that has none of its libraries
+npm run test:e2e
+```
+
+`npm run test:e2e` is the whole of it: Playwright builds and starts the harness (`backend/cmd/e2e-browser`, its package is `backend/internal/e2ebrowser`) and the app built for production against it, runs the tests in `e2e/` in Chromium, and stops both. It needs the Go toolchain and `redis-server`. The first run also builds the Go binaries and the app, which takes a few minutes on a cold cache; later runs take well under a minute.
+
+- **Real handlers, recorded data.** The API is Gembo's own handler. The data is what `market-data-collector` and `arbitrage-worker` stored from the recordings that `make test-integration` writes for each venue (`internal/exchanges/<venue>/testdata/fixtures`), so it is the same on every run. A task that builds a screen on positions, deals or the guard gives the harness its store from the fake world of `internal/e2eprivate`, not a new engine.
+- **No live orders, no production.** The harness holds no exchange credential, runs no `position-manager`, and reads no venue. The user is made for the run, with a password that is written to a file for the owner alone (`.e2e/`, git-ignored) and removed when it stops.
+- **A test that opens a page watches it** (`e2e/support/watch.ts`): a CSP violation, a script error, an error in the console, a failed request or an unexpected `4xx`/`5xx` from the API fails it. A test of a screen whose route the harness cannot serve says which answers it expects.
+- Traces are off. Run a failing test again with `npx playwright test --trace on e2e/…`.
+
+`e2e/smoke.spec.ts` is the smoke test: the app loads and an operator signs in. It is what makes `POST /v1/auth/login` covered in the route lists.
+
+## Content Security Policy
+
+Every page is served with a strict policy (`lib/csp.ts`, set by `proxy.ts`): scripts run only with the nonce of the request, there is no inline script without it and no third-party origin, and nothing can be framed or submit a form elsewhere. A nonce is made for each request, so every page is rendered on the request (`app/layout.tsx`). `e2e/csp.spec.ts` checks the header on the page as served, and that injected markup does not run. A new script, style or connection to another origin is a change to that policy, in review, not a setting.
+
+`proxy.ts` is what Next 16 calls what used to be `middleware.ts`. Read `node_modules/next/dist/docs/` before writing code that touches routing, rendering or headers: this is not the Next.js of older documentation.
+
+## Layout
+
+```
+app/          routes (App Router) and the root layout
+components/   screens and shadcn/ui components (components/ui)
+hooks/        data and feed hooks
+lib/          API client, formatting, the CSP
+e2e/          Playwright tests and their support
+proxy.ts      the nonce and the Content Security Policy of each page
+```

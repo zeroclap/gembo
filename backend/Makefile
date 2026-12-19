@@ -1,6 +1,6 @@
 .PHONY: bench-gate build market-data-collector account-data-collector api arbitrage-worker position-manager \
         run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
-        tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-opportunities e2e-public-build clean \
+        tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-opportunities e2e-public-build e2e-browser e2e-browser-build clean \
         reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
         docker-build-private-reconnect-check docker-build-private-integration \
@@ -201,6 +201,30 @@ e2e-public-replay-all: e2e-public-build
 OPPORTUNITIES_MODE = $(if $(filter-out file default,$(origin MODE)),$(MODE),replay)
 e2e-public-opportunities: e2e-public-build
 	./$(BIN_DIR)/e2e-public -opportunities -mode $(OPPORTUNITIES_MODE) $(if $(EXCHANGES),-exchanges "$(EXCHANGES)") -bin-dir $(E2E_BIN) $(E2E_ARGS)
+
+# ---- e2e: the API the browser tests run against (issue #273) -----------------
+#
+#   make e2e-browser SESSION_FILE=/tmp/gembo-session.json
+#
+# Replays every venue that has a recording behind the real collector, worker and
+# API handlers, with one user to sign in as, and serves until interrupted. The
+# frontend's Playwright tests start it themselves (frontend/playwright.config.ts);
+# this target is for running the app against the same data by hand. It needs
+# redis-server in PATH, sends no order and holds no exchange credential. Its
+# README is cmd/e2e-browser/README.md.
+E2E_BROWSER_ARGS ?=
+
+# Only what the harness starts: the replay collector (its own file, see the note
+# above e2e-public-build), the worker, and the harness, which serves the API.
+e2e-browser-build:
+	@mkdir -p $(E2E_BIN)
+	go build -trimpath -ldflags="-s -w" -o $(E2E_BIN)/arbitrage-worker ./cmd/arbitrage-worker
+	go build -trimpath -tags e2ereplay -ldflags="-s -w" -o $(E2E_BIN)/market-data-collector-replay ./cmd/market-data-collector
+	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/e2e-browser ./cmd/e2e-browser
+
+e2e-browser: e2e-browser-build
+	@test -n "$(SESSION_FILE)" || { echo "SESSION_FILE is required: where the sign-in of the run is written" >&2; exit 1; }
+	./$(BIN_DIR)/e2e-browser -bin-dir $(E2E_BIN) -session-file $(SESSION_FILE) $(E2E_BROWSER_ARGS)
 
 # ---- e2e: private, real orders on the CI test accounts (issue #74) ------
 #

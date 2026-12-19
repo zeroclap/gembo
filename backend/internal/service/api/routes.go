@@ -144,8 +144,9 @@ type route struct {
 }
 
 // routes is every endpoint the API serves: NewHandler builds its mux from this
-// table and nothing else. A new route also needs its gembo command, or another
-// place on the lists in route_coverage_test.go (issue #141).
+// table and nothing else. A new route also needs its gembo command and its
+// browser entry point (the app in frontend/), or another place on the lists of
+// each in route_coverage_test.go (issues #141 and #272).
 func (h *Handler) routes() []route {
 	public := func(pattern string, handler http.HandlerFunc) route {
 		return route{pattern: pattern, handler: handler, public: true}

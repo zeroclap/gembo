@@ -69,6 +69,11 @@ type StackConfig struct {
 	// by exchange id, which must then name every one of Exchanges.
 	FixturesDir  string
 	FixturesDirs map[string]string
+	// NoAPI leaves the API process out: the caller serves the API itself, in its
+	// own process, from the Redis of the stack (the browser harness does, with a
+	// user store of its own so that an operator can sign in, issue #273). The
+	// stack then has no APIURL or Token, and does not wait for a health answer.
+	NoAPI bool
 	// Worker starts arbitrage-worker beside the collector and the API. A stack
 	// of one exchange has no pair for it to find, so only a run of several has
 	// a use for it.
@@ -259,7 +264,10 @@ func startStackOnce(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	}
 	collectorPath, apiPath := filepath.Join(binDir, collector), filepath.Join(binDir, apiBinary)
 	workerPath := filepath.Join(binDir, workerBinary)
-	binaries := []string{collectorPath, apiPath}
+	binaries := []string{collectorPath}
+	if !cfg.NoAPI {
+		binaries = append(binaries, apiPath)
+	}
 	if cfg.Worker {
 		binaries = append(binaries, workerPath)
 	}
@@ -351,11 +359,13 @@ func startStackOnce(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		return fail(err)
 	}
 	s.add(collectorProc)
-	apiProc, err := startProc("api", apiPath, nil, env, dir)
-	if err != nil {
-		return fail(err)
+	if !cfg.NoAPI {
+		apiProc, err := startProc("api", apiPath, nil, env, dir)
+		if err != nil {
+			return fail(err)
+		}
+		s.add(apiProc)
 	}
-	s.add(apiProc)
 	if cfg.Worker {
 		workerEnv := append(append([]string(nil), env...), cfg.WorkerEnv...)
 		workerProc, err := startProc(workerBinary, workerPath, nil, workerEnv, dir)
@@ -365,6 +375,9 @@ func startStackOnce(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		s.add(workerProc)
 	}
 
+	if cfg.NoAPI {
+		return s, nil
+	}
 	s.APIURL = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(apiPort))
 	if s.Token, err = MintToken(secret, 2*time.Hour, time.Now()); err != nil {
 		return fail(err)

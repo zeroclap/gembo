@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
+import { connection } from "next/server";
 import { Geist_Mono, Space_Grotesk } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
@@ -39,11 +41,17 @@ export const viewport: Viewport = {
   minimumScale: 1,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Every page is rendered for its request: the Content Security Policy carries
+  // a nonce that proxy.ts makes for each one (lib/csp.ts), and a page built
+  // ahead of time has none to give the scripts it needs.
+  await connection();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
     <html
       lang="en"
@@ -51,7 +59,7 @@ export default function RootLayout({
       className={cn("h-full antialiased", geistMono.variable, spaceGrotesk.variable, "font-sans")}
     >
       <body className="h-full flex flex-col">
-        <Providers>
+        <Providers nonce={nonce}>
           <AuthGuard>
             <AppHeader />
             <ServiceWorkerRegistrar />

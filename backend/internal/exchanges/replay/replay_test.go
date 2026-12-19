@@ -232,6 +232,99 @@ func TestFundingNextTimeKeepsLeadAndInterval(t *testing.T) {
 	}
 }
 
+// CCXT's Aster parser states the next settlement as NextFundingTimestamp and
+// leaves FundingTimestamp empty (issue #243), and the mapper reads that one when
+// it is the only one. It is moved with the clock like the other, so that a
+// recording does not go stale when the settlement it holds has passed.
+func TestFundingNextTimeOfARowThatStatesOnlyNextFundingKeepsItsLead(t *testing.T) {
+	dir := copyFixtures(t)
+	rewrite(t, dir, fundingFile, func(m map[string]ccxt.FundingRate) {
+		f := m[btc]
+		f.NextFundingTimestamp, f.FundingTimestamp = f.FundingTimestamp, nil
+		m[btc] = f
+	})
+	// A clock years after the recording: a settlement that was copied as it was
+	// recorded is long past.
+	now := time.Date(2040, 1, 1, 12, 0, 0, 0, time.UTC)
+	c := newClient(t, dir, fixedClock(now))
+
+	fr := c.fundingAt(btc, now)
+
+	// The same lead as TestFundingNextTimeKeepsLeadAndInterval, from the other field.
+	wantLead := time.Duration(1793923200000-1793896321221) * time.Millisecond
+	if got := fr.NextFundingTime.Sub(now); got != wantLead {
+		t.Errorf("next funding lead = %s, want %s: the settlement was not moved with the clock", got, wantLead)
+	}
+}
+
+// Where both are stated, the mapper reads FundingTimestamp and the other is the
+// settlement after it (OKX): each keeps the lead it had, so the one read is
+// still ahead and the one after it is still after.
+func TestFundingKeepsTheLeadOfBothSettlementsItStates(t *testing.T) {
+	dir := copyFixtures(t)
+	rewrite(t, dir, fundingFile, func(m map[string]ccxt.FundingRate) {
+		f := m[btc]
+		after := *f.FundingTimestamp + float64((8 * time.Hour).Milliseconds())
+		f.NextFundingTimestamp = &after
+		m[btc] = f
+	})
+	now := time.Date(2040, 1, 1, 12, 0, 0, 0, time.UTC)
+	c := newClient(t, dir, fixedClock(now))
+
+	fr := c.fundingAt(btc, now)
+	wantLead := time.Duration(1793923200000-1793896321221) * time.Millisecond
+	if got := fr.NextFundingTime.Sub(now); got != wantLead {
+		t.Errorf("next funding lead = %s, want %s (FundingTimestamp is the one read)", got, wantLead)
+	}
+	raw := c.fundingRaw(btc, now)
+	if raw.NextFundingTimestamp == nil {
+		t.Fatal("the settlement after it was dropped")
+	}
+	if gap := time.Duration(*raw.NextFundingTimestamp-*raw.FundingTimestamp) * time.Millisecond; gap != 8*time.Hour {
+		t.Errorf("the settlement after it is %s after the one read, want 8h", gap)
+	}
+	if got := time.UnixMilli(int64(*raw.NextFundingTimestamp)); !got.After(now) {
+		t.Errorf("the settlement after it = %s, not after now (%s): it was not moved with the clock", got, now)
+	}
+}
+
+// What a recording replays as does not depend on the day it is replayed: for
+// every committed recording, on a clock years after any of them, a funding row
+// that states when it settles next still settles after now. A recording whose
+// settlement is copied as it was recorded passes until that settlement has
+// passed, and then every e2e of the venue fails with it (Aster, 2026-12-19).
+func TestEveryCommittedRecordingReplaysItsNextSettlementAhead(t *testing.T) {
+	dirs, err := filepath.Glob(filepath.Join("..", "*", "testdata", "fixtures", "funding_rates.json"))
+	if err != nil || len(dirs) == 0 {
+		t.Fatalf("no committed recording found (%v): the glob is wrong or the checkout is partial", err)
+	}
+	now := time.Date(2040, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, file := range dirs {
+		dir := filepath.Dir(file)
+		venue := filepath.Base(filepath.Dir(filepath.Dir(dir)))
+		t.Run(venue, func(t *testing.T) {
+			c, err := New(discard(), venue, dir, fixedClock(now))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			stated := 0
+			for symbol := range c.fx.Funding {
+				fr := c.fundingAt(symbol, now)
+				if fr.NextFundingTime.IsZero() {
+					continue // not stated: replayed as unknown, never guessed
+				}
+				stated++
+				if !fr.NextFundingTime.After(now) {
+					t.Fatalf("%s settles next at %s, not after now (%s): the recording's settlement time is replayed as recorded", symbol, fr.NextFundingTime, now)
+				}
+			}
+			if stated == 0 {
+				t.Errorf("%s: no funding row states when it settles, so this checks nothing", venue)
+			}
+		})
+	}
+}
+
 func TestMissingTimestampStaysMissing(t *testing.T) {
 	dir := copyFixtures(t)
 	rewrite(t, dir, tickersFile, func(m map[string]ccxt.Ticker) {
