@@ -3,7 +3,7 @@
 import { useEffect, useRef, useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ArbitragePair } from "@/hooks/use-arbitrage-data";
-import type { FundingArbitrage, SpreadArbitrage } from "@/lib/api";
+import type { Arbitrage } from "@/lib/wire";
 
 /** Connection status for UI indicators. */
 export type WSStatus = "connecting" | "connected" | "disconnected";
@@ -11,11 +11,6 @@ export type WSStatus = "connecting" | "connected" | "disconnected";
 interface WSMessage {
   type: string;
   data: unknown;
-}
-
-interface ArbitrageUpdate {
-  funding: FundingArbitrage | null;
-  spread: SpreadArbitrage | null;
 }
 
 function getWSUrl(): string {
@@ -64,49 +59,26 @@ export function useArbitrageWebSocket(pair: ArbitragePair | null) {
         const p = pairRef.current;
         if (!p || msg.type !== "arbitrage") return;
 
-        const data = msg.data as ArbitrageUpdate;
-        if (data.funding) {
-          queryClient.setQueryData<FundingArbitrage[]>(
-            ["funding-arbitrage"],
-            (old) => {
-              if (!old) return [data.funding!];
-              const idx = old.findIndex(
-                (a) =>
-                  a.symbol === p.symbol &&
-                  a.long.exchange_id === p.longExchange &&
-                  a.short.exchange_id === p.shortExchange
-              );
-              if (idx >= 0) {
-                const next = [...old];
-                next[idx] = data.funding!;
-                return next;
-              }
-              return [...old, data.funding!];
-            }
-          );
-        }
-        if (data.spread) {
-          queryClient.setQueryData<SpreadArbitrage[]>(
-            ["spread-arbitrage"],
-            (old) => {
-              if (!old) return [data.spread!];
-              const idx = old.findIndex(
-                (a) =>
-                  a.symbol === p.symbol &&
-                  ((a.buy_exchange_id === p.longExchange &&
-                    a.sell_exchange_id === p.shortExchange) ||
-                    (a.buy_exchange_id === p.shortExchange &&
-                      a.sell_exchange_id === p.longExchange))
-              );
-              if (idx >= 0) {
-                const next = [...old];
-                next[idx] = data.spread!;
-                return next;
-              }
-              return [...old, data.spread!];
-            }
-          );
-        }
+        // An "arbitrage" message is one opportunity as the API stores it, of
+        // the pair that was subscribed. #278 rebuilds this feed (what to do
+        // with a removal, with an older message, and with a reconnect).
+        const row = msg.data as Arbitrage;
+        queryClient.setQueryData<Arbitrage[]>(
+          row.type === "funding" ? ["funding-arbitrage"] : ["spread-arbitrage"],
+          (old) => {
+            if (!old) return [row];
+            const idx = old.findIndex(
+              (a) =>
+                a.symbol === row.symbol &&
+                a.exchange_a === row.exchange_a &&
+                a.exchange_b === row.exchange_b
+            );
+            if (idx < 0) return [...old, row];
+            const next = [...old];
+            next[idx] = row;
+            return next;
+          }
+        );
       } catch {
         // Ignore malformed messages.
       }

@@ -4,12 +4,8 @@ import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import {
-  fetchFundingArbitrage,
-  fetchPositions,
-  type FundingArbitrage,
-  type Position,
-} from "@/lib/api";
+import { fetchFundingArbitrage, fetchPositions } from "@/lib/api";
+import type { Arbitrage, Position } from "@/lib/wire";
 import { formatPrice, formatCountdown } from "@/lib/format";
 import { ExchangeBadge } from "@/components/arbitrage/shared";
 import {
@@ -67,18 +63,20 @@ interface DirectionalPair {
 }
 
 function buildDirectionalPairs(
-  arbitrages: FundingArbitrage[]
+  rows: Arbitrage[]
 ): DirectionalPair[] {
   const pairs: DirectionalPair[] = [];
 
-  for (const arb of arbitrages) {
+  for (const row of rows) {
+    const arb = row.funding;
+    if (!arb) continue; // a funding opportunity always has its funding part
     const lcm = parseFloat(arb.full_loop.net_pct_per_loop) * 100;
     const next = parseFloat(arb.next_payment.payment_pct) * 100;
     const openSpread = parseFloat(arb.open_spread);
 
     // Direction A: as-is (long = arb.long, short = arb.short)
     pairs.push({
-      symbol: arb.symbol,
+      symbol: row.symbol,
       longExchange: arb.long.exchange_id,
       shortExchange: arb.short.exchange_id,
       fundingSpread: lcm,
@@ -98,7 +96,7 @@ function buildDirectionalPairs(
 
     // Direction B: swapped (long = arb.short, short = arb.long)
     pairs.push({
-      symbol: arb.symbol,
+      symbol: row.symbol,
       longExchange: arb.short.exchange_id,
       shortExchange: arb.long.exchange_id,
       fundingSpread: -lcm,

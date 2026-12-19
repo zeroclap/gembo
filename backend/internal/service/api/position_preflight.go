@@ -460,6 +460,15 @@ func validateInstrumentIdentity(rules arbitrage.IdentityRules, symbol string, lo
 	}}
 }
 
+// The codes of two preflight warnings that the browser reads by value (issue
+// #274): its open form asks for the margin on a field of its own and leaves them
+// out of the list of warnings it shows. frontend/lib/wire.ts holds the same
+// values, and TestFrontendWireConstantsMatchTheBackend keeps the two together.
+const (
+	codeMissingMarginCapital = "missing_margin_capital"
+	codeIsolatedNoCapital    = "isolated_no_capital"
+)
+
 func warnMarginConfig(req preflightOpenRequest) []openPreflightItem {
 	warns := make([]openPreflightItem, 0, 2)
 
@@ -467,7 +476,7 @@ func warnMarginConfig(req preflightOpenRequest) []openPreflightItem {
 	// use full notional collateral which is inefficient for isolated margin.
 	if req.Leverage > 1 && req.MarginCapital == "" {
 		warns = append(warns, openPreflightItem{
-			Code:    "missing_margin_capital",
+			Code:    codeMissingMarginCapital,
 			Field:   "margin_capital",
 			Message: fmt.Sprintf("leverage %d is set but margin_capital is not provided; isolated margin will default to full notional, which is inefficient", req.Leverage),
 		})
@@ -476,7 +485,7 @@ func warnMarginConfig(req preflightOpenRequest) []openPreflightItem {
 	// Warn when isolated margin mode is requested but no margin_capital is given.
 	if req.MarginMode == "isolated" && req.MarginCapital == "" {
 		warns = append(warns, openPreflightItem{
-			Code:    "isolated_no_capital",
+			Code:    codeIsolatedNoCapital,
 			Field:   "margin_capital",
 			Message: "margin_mode is 'isolated' but margin_capital is not provided; position may open with unintended collateral",
 		})

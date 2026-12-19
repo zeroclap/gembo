@@ -39,10 +39,15 @@ jobs:
           # checkout against the real handlers (issue #114).
           # cli: .github for the same reason as above. Nothing under backend/ is in
           # it: the CLI's module requires none of the backend.
+          # backend: frontend/lib/wire.ts is in it because the browser's wire
+          # types are checked against the domain by a backend test
+          # (frontend_wire_test.go, issue #274), so a change to that one file runs
+          # the backend job and not only the frontend's.
           filters: |
             backend:
               - 'backend/**'
               - '.github/**'
+              - 'frontend/lib/wire.ts'
             cli:
               - 'cli/**'
               - '.github/**'

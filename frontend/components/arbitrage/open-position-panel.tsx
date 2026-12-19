@@ -7,14 +7,16 @@ import {
   fetchExchangeCredentials,
   preflightOpenPosition,
   simulateArbitrage,
-  type CreatePositionRequest,
-  type ExchangeCredential,
-  type OpenPreflight,
-  type OpenPreflightIssue,
-  type OpenPreflightLeg,
-  type SizeType,
-  type SimulationResult,
 } from "@/lib/api";
+import type {
+  CreatePositionRequest,
+  ExchangeCredential,
+  OpenPreflight,
+  OpenPreflightIssue,
+  OpenPreflightLeg,
+  SizeType,
+  SimulationResult,
+} from "@/lib/wire";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -317,8 +319,8 @@ export function OpenPositionPanel({
     if (slippageEnabled && slippagePct.trim()) req.slippage_pct = slippagePct;
 
     if (longLeverage > 1) req.leverage = longLeverage;
-    req.long_margin_mode = longMarginMode;
-    req.short_margin_mode = shortMarginMode;
+    // The margin mode is not part of the create: the API reads it from the
+    // preflight only (#281 builds the open screen on what the API takes).
     if (marginCapital.trim()) req.margin_capital = marginCapital;
 
     if (strategy === "price_spread") {
@@ -345,8 +347,6 @@ export function OpenPositionPanel({
     slippagePct,
     longLeverage,
     shortLeverage,
-    longMarginMode,
-    shortMarginMode,
     marginCapital,
     priceSpreadEnabled,
     strategy,
@@ -1010,7 +1010,7 @@ function SimSummary({ result, estimatedSteps }: { result: SimulationResult; esti
     return () => clearInterval(id);
   }, []);
 
-  const breakevenHours = parseFloat(result.breakeven_hours);
+  const breakevenHours = result.breakeven_hours === null ? null : parseFloat(result.breakeven_hours);
   const spreadPct = parseFloat(result.open_spread_pct);
 
   const actualNotional = parseFloat(result.actual_position_size || result.position_size) || 0;
@@ -1041,7 +1041,7 @@ function SimSummary({ result, estimatedSteps }: { result: SimulationResult; esti
         {/* Fees — single line */}
         <span className="text-muted-foreground">Total fees</span>
         <span className="font-mono tabular-nums text-right text-red-600 dark:text-red-400">
-          {formatUsdPlain(result.total_cost)}
+          {result.total_cost === null ? "—" : formatUsdPlain(result.total_cost)}
         </span>
 
         {/* Spread */}
@@ -1060,7 +1060,7 @@ function SimSummary({ result, estimatedSteps }: { result: SimulationResult; esti
         <SimPnl value={result.funding_8h} />
         <span className="text-muted-foreground">Breakeven</span>
         <span className="font-mono tabular-nums text-right">
-          {breakevenHours < 0 ? "never" : `${breakevenHours.toFixed(1)}h`}
+          {breakevenHours === null ? "—" : breakevenHours < 0 ? "never" : `${breakevenHours.toFixed(1)}h`}
         </span>
         <span className="text-muted-foreground">
           Next funding

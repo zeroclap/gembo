@@ -4,7 +4,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { PositionHistory } from "@/components/arbitrage/position-history";
 import { ActivityTimeline } from "@/components/arbitrage/activity-timeline";
-import type { Position } from "@/lib/api";
+import type { Position } from "@/lib/wire";
 import { History, ArrowRightLeft } from "lucide-react";
 
 // ---------------------------------------------------------------------------

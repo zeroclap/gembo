@@ -2,7 +2,13 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { adjustPositionSize, closePosition, fetchExchangeCredentials, transferMargin, type Position, type FundingArbitrage } from "@/lib/api";
+import {
+  adjustPositionSize,
+  closePosition,
+  fetchExchangeCredentials,
+  transferMargin,
+} from "@/lib/api";
+import type { Position, FundingArbitrage } from "@/lib/wire";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
@@ -548,7 +554,7 @@ function PositionDetail({
 
                 {/* Setup */}
                 <div className="flex items-center justify-between gap-1">
-                  {leverage > 0 && (
+                  {parseFloat(leverage) > 0 && (
                     <span className="text-[0.625rem] font-mono text-muted-foreground">{leverage}×</span>
                   )}
                   {marginMode && (

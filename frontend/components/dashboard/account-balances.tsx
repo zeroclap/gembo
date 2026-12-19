@@ -3,7 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Minus } from "lucide-react";
 
-import { fetchBalances, type Balance } from "@/lib/api";
+import { fetchBalances } from "@/lib/api";
+import type { Balance } from "@/lib/wire";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 

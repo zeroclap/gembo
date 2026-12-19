@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { PairSelection } from "@/components/pair-command";
 import { fetchWorkspaces, saveWorkspaces } from "@/lib/api";
-import type { RemoteWorkspace } from "@/lib/api";
+import type { RemoteWorkspace } from "@/lib/wire";
 
 // ---------------------------------------------------------------------------
 // Types

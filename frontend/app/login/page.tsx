@@ -3,21 +3,23 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/lib/auth-store";
+import type { ApiResponse, LoginRequest, LoginResponse } from "@/lib/wire";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 async function login(email: string, password: string): Promise<string> {
+  const body: LoginRequest = { email, password };
   const res = await fetch("/api/v1/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify(body),
   });
-  const json = await res.json();
-  if (!res.ok || json.error) {
+  const json = (await res.json()) as ApiResponse<LoginResponse | null>;
+  if (!res.ok || json.error || !json.data) {
     throw new Error(json.error?.message ?? "Login failed");
   }
-  return json.data.token as string;
+  return json.data.token;
 }
 
 export default function LoginPage() {
