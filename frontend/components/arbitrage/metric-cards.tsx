@@ -11,6 +11,7 @@ import {
 } from "@/lib/format";
 import { ArrowUp, ArrowDown } from "lucide-react";
 import type { ArbitrageTickers, ArbitrageFundingRates } from "@/hooks/use-arbitrage-data";
+import type { FundingRate, Ticker } from "@/lib/wire";
 
 // ---------------------------------------------------------------------------
 // Countdown that ticks every second
@@ -92,8 +93,8 @@ function Sep() {
 export interface ExchangeStatusRowProps {
   exchangeId: string;
   side: "long" | "short";
-  ticker: { price: string; bid: string; ask: string; volume_24h: string } | undefined;
-  fundingRate: { rate: string; interval_hours: number; next_funding_time: string } | undefined;
+  ticker: Ticker | undefined;
+  fundingRate: FundingRate | undefined;
 }
 
 export function ExchangeStatusRow({ exchangeId, side, ticker, fundingRate }: ExchangeStatusRowProps) {

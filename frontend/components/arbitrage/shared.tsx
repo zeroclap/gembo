@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { ArrowUp, ArrowDown } from "lucide-react";
-import type { PositionStatus } from "@/lib/api";
+import type { PositionStatus } from "@/lib/wire";
 import { Badge } from "@/components/ui/badge";
 import { formatUsd } from "@/lib/format";
 

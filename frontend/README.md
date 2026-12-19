@@ -75,6 +75,17 @@ npm run test:e2e
 
 `e2e/smoke.spec.ts` is the smoke test: the app loads and an operator signs in. It is what makes `POST /v1/auth/login` covered in the route lists.
 
+`e2e/pair-picker.spec.ts` reads the opportunities the API serves as `lib/wire.ts` says they are shaped (a row for a pair, its funding part nested in it): the pair picker lists them with no script error. It is a guard on the wire types and does not cover a route, which waits for the screen of #277.
+
+## Wire types
+
+`lib/wire.ts` is the one module of what the app sends to the API and reads from it (issue #274). It holds only the fields a screen reads, with the JSON names and types the backend writes, and `backend/internal/service/api/frontend_wire_test.go` checks it against the backend's `internal/domain` in the backend job, as `gembocli_wire_test.go` does for the CLI: a field renamed in the API, a type changed, a value of a status that is added or removed, or a type here with nothing behind it fails there. A change to `lib/wire.ts` runs that job too.
+
+- Add a field with the name and type the backend writes it with: a decimal is a `string`, a decimal the API can leave unknown is `string | null`, a field the API leaves out when empty is `field?:`. Then pair a new interface, union or constant in `defaultWirePairs` of the test, which says what it is read from.
+- The file holds interfaces, unions of strings and string constants, and nothing else (its header says what exactly): the test reads it without running TypeScript, and fails on what it does not read.
+- A screen does no arithmetic on figures, and the code that still does is named in the header of the file with the task of #270 that removes it.
+- The messages of the live feed are not in it yet: they join it with #278.
+
 ## Content Security Policy
 
 Every page is served with a strict policy (`lib/csp.ts`, set by `proxy.ts`): scripts run only with the nonce of the request, there is no inline script without it and no third-party origin, and nothing can be framed or submit a form elsewhere. A nonce is made for each request, so every page is rendered on the request (`app/layout.tsx`). `e2e/csp.spec.ts` checks the header on the page as served, and that injected markup does not run. A new script, style or connection to another origin is a change to that policy, in review, not a setting.
@@ -87,7 +98,7 @@ Every page is served with a strict policy (`lib/csp.ts`, set by `proxy.ts`): scr
 app/          routes (App Router) and the root layout
 components/   screens and shadcn/ui components (components/ui)
 hooks/        data and feed hooks
-lib/          API client, formatting, the CSP
+lib/          API client, wire types (wire.ts), formatting, the CSP
 e2e/          Playwright tests and their support
 proxy.ts      the nonce and the Content Security Policy of each page
 ```

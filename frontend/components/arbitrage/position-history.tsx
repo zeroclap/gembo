@@ -17,7 +17,7 @@ import {
   formatDuration,
 } from "@/lib/format";
 import { usePositionOrders, usePositionFunding } from "@/hooks/use-arbitrage-data";
-import type { Position } from "@/lib/api";
+import type { Position } from "@/lib/wire";
 import {
   ChevronDown,
   ChevronUp,

@@ -10,14 +10,16 @@ import {
   fetchPositions,
   fetchPositionOrders,
   fetchPositionFunding,
-  type Ticker,
-  type FundingRate,
-  type FundingArbitrage,
-  type SpreadArbitrage,
-  type Position,
-  type ExchangeOrder,
-  type FundingPayment,
 } from "@/lib/api";
+import type {
+  Ticker,
+  FundingRate,
+  FundingArbitrage,
+  SpreadArbitrage,
+  Position,
+  ExchangeOrder,
+  FundingPayment,
+} from "@/lib/wire";
 
 /** Pair selection state from URL query params. */
 export interface ArbitragePair {
@@ -132,30 +134,36 @@ export function useArbitrageData(
 
   const funding = useMemo(() => {
     if (!pair || !fundingQuery.data) return null;
-    return (
-      fundingQuery.data.find(
-        (a) =>
-          a.symbol === pair.symbol &&
-          ((a.long.exchange_id === pair.longExchange &&
-            a.short.exchange_id === pair.shortExchange) ||
-           (a.long.exchange_id === pair.shortExchange &&
-            a.short.exchange_id === pair.longExchange))
-      ) ?? null
-    );
+    for (const row of fundingQuery.data) {
+      const a = row.funding;
+      if (!a || row.symbol !== pair.symbol) continue;
+      if (
+        (a.long.exchange_id === pair.longExchange &&
+          a.short.exchange_id === pair.shortExchange) ||
+        (a.long.exchange_id === pair.shortExchange &&
+          a.short.exchange_id === pair.longExchange)
+      ) {
+        return a;
+      }
+    }
+    return null;
   }, [pair, fundingQuery.data]);
 
   const spread = useMemo(() => {
     if (!pair || !spreadQuery.data) return null;
-    return (
-      spreadQuery.data.find(
-        (a) =>
-          a.symbol === pair.symbol &&
-          ((a.buy_exchange_id === pair.longExchange &&
-            a.sell_exchange_id === pair.shortExchange) ||
-            (a.buy_exchange_id === pair.shortExchange &&
-              a.sell_exchange_id === pair.longExchange))
-      ) ?? null
-    );
+    for (const row of spreadQuery.data) {
+      const a = row.spread;
+      if (!a || row.symbol !== pair.symbol) continue;
+      if (
+        (a.buy_exchange_id === pair.longExchange &&
+          a.sell_exchange_id === pair.shortExchange) ||
+        (a.buy_exchange_id === pair.shortExchange &&
+          a.sell_exchange_id === pair.longExchange)
+      ) {
+        return a;
+      }
+    }
+    return null;
   }, [pair, spreadQuery.data]);
 
   return {

@@ -243,8 +243,10 @@ export function ExchangeCredentialsSection() {
           exchangeId,
           title: item.title,
           apiKey: item.api_key,
-          apiSecret: item.api_secret,
-          passphrase: item.passphrase,
+          // The API never serves the secret or the passphrase of a stored key
+          // (the key is masked): an edit that leaves them empty keeps them.
+          apiSecret: "",
+          passphrase: undefined,
           isDefault: item.is_default,
         });
       }

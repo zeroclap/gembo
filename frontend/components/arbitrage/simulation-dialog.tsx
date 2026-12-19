@@ -1,14 +1,14 @@
 "use client";
 
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
-import {
-  simulateArbitrage,
-  type SimulationResult,
-  type SimulationRow,
-  type SimulationEvent,
-  type LoopSimulation,
-  type SimSizeType,
-} from "@/lib/api";
+import { simulateArbitrage } from "@/lib/api";
+import type {
+  SimulationResult,
+  SimulationRow,
+  SimulationEvent,
+  LoopSimulation,
+  SizeType,
+} from "@/lib/wire";
 import { Button } from "@/components/ui/button";
 import { ExchangeBadge } from "@/components/arbitrage/shared";
 import { formatUsd, formatPct } from "@/lib/format";
@@ -36,7 +36,7 @@ interface SimulationPanelViewProps {
   longExchange: string;
   shortExchange: string;
   /** "price" = position_size (USDT), "quantity" = base quantity */
-  sizeType: SimSizeType;
+  sizeType: SizeType;
   size: string;
   slippagePct: string;
   autoRun?: boolean;
@@ -187,7 +187,7 @@ function SimulationBreakdown({
   rows: SimulationRow[];
 }) {
   const fundingCount = rows.filter((r) => r.kind === "funding").length;
-  const netPnlPct = parseFloat(loop.net_pnl_pct) * 100;
+  const netPnlPct = loop.net_pnl_pct === null ? null : parseFloat(loop.net_pnl_pct) * 100;
 
   return (
     <>
@@ -199,15 +199,17 @@ function SimulationBreakdown({
           <span
             className={cn(
               "font-mono",
-              netPnlPct >= 0
-                ? "text-emerald-600 dark:text-emerald-400"
-                : "text-red-600 dark:text-red-400"
+              netPnlPct === null
+                ? "text-muted-foreground"
+                : netPnlPct >= 0
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-red-600 dark:text-red-400"
             )}
           >
-            {formatPct(String(netPnlPct))}
+            {netPnlPct === null ? "—" : formatPct(String(netPnlPct))}
           </span>
           <span className="ml-1 text-muted-foreground font-mono">
-            ({formatUsd(loop.net_pnl_usd)})
+            ({loop.net_pnl_usd === null ? "—" : formatUsd(loop.net_pnl_usd)})
           </span>
         </div>
       </div>
