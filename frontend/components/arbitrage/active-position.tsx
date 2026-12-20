@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { positionHref } from "@/lib/links";
+
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -193,6 +196,7 @@ function PositionDetail({
             Active Position
           </SectionHeader>
           <StatusBadge status={position.status} />
+          <Link className="text-xs underline" href={positionHref(position.id)}>View position</Link>
         </div>
         <div className="flex items-center gap-1.5">
           {canModify && (

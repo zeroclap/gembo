@@ -16,11 +16,7 @@ interface WSMessage {
 
 function getWSUrl(): string {
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  // Connect directly to Go backend (Next.js rewrites don't support WS).
-  // In development, the API runs on port 8080.
-  const host =
-    process.env.NEXT_PUBLIC_WS_HOST ?? `${window.location.hostname}:8080`;
-  return `${proto}//${host}/v1/arbitrage/ws`;
+  return `${proto}//${window.location.host}/api/v1/arbitrage/ws`;
 }
 
 /**

@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { positionHref } from "@/lib/links";
+
 import { useState, useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -340,6 +343,7 @@ function ExpandedDetail({ position }: { position: Position }) {
         </div>
       )}
 
+      <Link className="mx-4 my-2 inline-block text-xs underline" href={positionHref(position.id)}>View position</Link>
       {tab === "orders" && <OrdersPanel positionId={position.id} />}
       {tab === "funding" && <FundingPanel positionId={position.id} />}
     </div>

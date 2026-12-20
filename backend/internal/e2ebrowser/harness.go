@@ -19,11 +19,9 @@
 //     tests through a file, never printed.
 //
 // What is not there, so that nothing a test does can send an order: no venue
-// credential, no account-data-collector, no position-manager and no store of
-// positions, deals, P&L or the order guard, so the routes that need them answer
-// as the API does without a database. A task that builds a screen on one of
-// them puts its store here, from the fake world of internal/e2eprivate and not
-// from a new engine.
+// credential for a real venue, no account-data-collector and no
+// position-manager. Synthetic balances and the read-only position and deal
+// records let the browser test account workflows and follow detail links.
 package e2ebrowser
 
 import (
@@ -41,10 +39,12 @@ import (
 	"slices"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/e2eprivate"
 	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	serviceapi "github.com/zeroclap/gembo/internal/service/api"
@@ -196,10 +196,19 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 
-	handler := serviceapi.NewHandler(idRegistry(ids), st,
+	operator, err := users.GetUserByEmail(ctx, OperatorEmail)
+	if err != nil {
+		return fmt.Errorf("e2e browser get operator: %w", err)
+	}
+	if err := seedBalances(ctx, users, st, operator.ID, ids); err != nil {
+		return err
+	}
+
+	registry := idRegistry(ids)
+	options := []serviceapi.HandlerOption{
 		serviceapi.WithRedis(stack.Redis),
 		serviceapi.WithJWTSecret(secret),
-		serviceapi.WithTokenTTL(2*time.Hour),
+		serviceapi.WithTokenTTL(2 * time.Hour),
 		serviceapi.WithTokenDenylist(st),
 		serviceapi.WithFundingHistoryStatus(st),
 		serviceapi.WithFundingHistory(st),
@@ -208,7 +217,16 @@ func Run(ctx context.Context, cfg Config) error {
 		// The harness is a development stack, and says so: the app shows it.
 		serviceapi.WithEnvironment(Environment),
 		serviceapi.WithWebOrigins(cfg.WebOrigins...),
-	)
+	}
+	records := e2eprivate.NewLinkRecords(operator.ID)
+	details := serviceapi.NewHandler(registry, st, append(slices.Clone(options),
+		serviceapi.WithPositionStore(records), serviceapi.WithDealStore(records))...)
+	mux := http.NewServeMux()
+	mux.Handle("GET /v1/positions/{id}", details)
+	mux.Handle("GET /v1/deals/{id}", details)
+	ordinary := serviceapi.NewHandler(registry, st, options...)
+	mux.Handle("GET /v1/deals/report", ordinary)
+	mux.Handle("/", ordinary)
 
 	listen := cfg.Listen
 	if listen == "" {
@@ -231,7 +249,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer func() { _ = os.Remove(cfg.SessionFile) }()
 
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	logf("serving the API at %s as %s", session.URL, OperatorEmail)
@@ -310,6 +328,41 @@ func seedOperator(ctx context.Context, users *Users, email, password string) err
 	// can_resume is false: the user a browser test signs in as holds no right
 	// that the operator of a real stack has to give by hand.
 	return users.CreateUser(ctx, &domain.User{Email: email, PasswordHash: string(hash)})
+}
+
+// seedBalances gives the operator two separate readings at one venue and a
+// third at another. The API reads them through Redis and the credential store.
+func seedBalances(ctx context.Context, users *Users, st store.Store, userID string, ids []string) error {
+	fixtures := []struct {
+		exchange, title, currency string
+		amount                    decimal.Decimal
+		age                       time.Duration
+	}{
+		{"bybit", "Collateral", "USDT", decimal.New(123456789, -8), 3 * time.Minute},
+		{"bybit", "Reserve", "USDT", decimal.NewFromInt(31), 2 * time.Hour},
+		{"okx", "Treasury", "USDC", decimal.NewFromInt(60), time.Minute},
+	}
+	for _, fixture := range fixtures {
+		if !slices.Contains(ids, fixture.exchange) {
+			continue
+		}
+		credential := domain.ExchangeCredential{
+			UserID: userID, ExchangeID: fixture.exchange, Title: fixture.title,
+			APIKey: "replay-placeholder", APISecret: "replay-placeholder", Passphrase: "replay-placeholder",
+			IsDefault: fixture.title != "Reserve",
+		}
+		if err := users.CreateExchangeCredential(ctx, &credential); err != nil {
+			return fmt.Errorf("e2e browser seed account: %w", err)
+		}
+		if err := st.SetBalance(ctx, domain.Balance{
+			UserID: userID, CredentialID: credential.ID, ExchangeID: fixture.exchange,
+			Currency: fixture.currency, Total: fixture.amount, Free: fixture.amount,
+			UpdatedAt: time.Now().Add(-fixture.age).UTC(),
+		}); err != nil {
+			return fmt.Errorf("e2e browser seed balance: %w", err)
+		}
+	}
+	return nil
 }
 
 // writeSession writes the file for the owner alone, whole or not at all.

@@ -1,14 +1,14 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
+import { create } from "zustand";
+import { useSearchParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PairSelection } from "@/components/pair-command";
 import { fetchWorkspaces, saveWorkspaces } from "@/lib/api";
+import { sessionGeneration, useSession } from "@/lib/session";
+import { opportunityHref } from "@/lib/links";
 import type { RemoteWorkspace } from "@/lib/wire";
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export interface ArbitrageWorkspace {
   id: string;
@@ -17,276 +17,142 @@ export interface ArbitrageWorkspace {
   shortExchange: string;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const workspacesKey = ["account", "workspaces"] as const;
+const previewId = "shared-opportunity";
 
-function makeId() {
-  return Math.random().toString(36).slice(2, 9);
-}
+type SaveState = "idle" | "saving" | "failed" | "saved";
 
-function blankWorkspace(): ArbitrageWorkspace {
-  return { id: makeId(), symbol: "", longExchange: "", shortExchange: "" };
-}
+// A draft survives navigating away within the session, including after a
+// failed write. A sign-out or change of identity discards it immediately.
+const useWorkspaceDraft = create<{ draft: ArbitrageWorkspace[] | null; saveState: SaveState }>()(() => ({
+  draft: null,
+  saveState: "idle",
+}));
+useSession.subscribe((next, prev) => {
+  if (next.generation !== prev.generation) useWorkspaceDraft.setState({ draft: null, saveState: "idle" });
+});
 
-const STORAGE_KEY = "arbitrage_workspaces_v1";
-const ACTIVE_KEY = "arbitrage_active_workspace_v1";
-
-function loadFromStorage(): ArbitrageWorkspace[] | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function loadActiveFromStorage(): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return localStorage.getItem(ACTIVE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function saveToStorage(workspaces: ArbitrageWorkspace[], activeId: string | null) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(workspaces));
-    if (activeId) localStorage.setItem(ACTIVE_KEY, activeId);
-    else localStorage.removeItem(ACTIVE_KEY);
-  } catch {
-    // ignore
-  }
-}
-
-function toRemote(ws: ArbitrageWorkspace): RemoteWorkspace {
-  return {
-    id: ws.id,
-    symbol: ws.symbol,
-    long_exchange: ws.longExchange,
-    short_exchange: ws.shortExchange,
-  };
+function blankWorkspace(id = crypto.randomUUID()): ArbitrageWorkspace {
+  return { id, symbol: "", longExchange: "", shortExchange: "" };
 }
 
 function fromRemote(ws: RemoteWorkspace): ArbitrageWorkspace {
-  return {
-    id: ws.id,
-    symbol: ws.symbol,
-    longExchange: ws.long_exchange,
-    shortExchange: ws.short_exchange,
-  };
+  return { id: ws.id, symbol: ws.symbol, longExchange: ws.long_exchange, shortExchange: ws.short_exchange };
 }
 
-// ---------------------------------------------------------------------------
-// Hook
-// ---------------------------------------------------------------------------
+function matches(workspace: ArbitrageWorkspace, pair: ArbitrageWorkspace) {
+  return workspace.symbol === pair.symbol &&
+    workspace.longExchange === pair.longExchange &&
+    workspace.shortExchange === pair.shortExchange;
+}
+
+function showPair(workspace?: ArbitrageWorkspace) {
+  window.history.replaceState(null, "", workspace?.symbol ? opportunityHref(workspace) : "/arbitrage");
+}
 
 export function useArbitrageWorkspaces() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
+  const params = useSearchParams();
+  const client = useQueryClient();
+  const loaded = useQuery({
+    queryKey: workspacesKey,
+    queryFn: ({ signal }) => fetchWorkspaces(signal),
+    staleTime: Infinity,
+    refetchInterval: false,
+  });
+  const { draft, saveState } = useWorkspaceDraft();
+  const setDraft = (next: ArbitrageWorkspace[]) => useWorkspaceDraft.setState({ draft: next });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // Whether we've hydrated from localStorage (avoid SSR mismatch)
-  const [hydrated, setHydrated] = useState(false);
+  const workspaces = draft ?? loaded.data?.map(fromRemote) ?? [];
+  const linked = {
+    id: previewId,
+    symbol: params.get("symbol") ?? "",
+    longExchange: params.get("long") ?? "",
+    shortExchange: params.get("short") ?? "",
+  };
+  const hasLink = linked.symbol && linked.longExchange && linked.shortExchange;
+  const selected = workspaces.find((ws) => ws.id === selectedId);
+  const activeWorkspace = hasLink
+    ? workspaces.find((ws) => ws.id === selectedId && matches(ws, linked)) ??
+      workspaces.find((ws) => matches(ws, linked)) ?? linked
+    : selected ?? workspaces[0] ?? null;
+  const activeId = activeWorkspace?.id ?? null;
 
-  // Initial blank state (SSR-safe)
-  const [workspaces, setWorkspaces] = useState<ArbitrageWorkspace[]>([blankWorkspace()]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  function selectWorkspace(id: string) {
+    setSelectedId(id);
+    showPair(workspaces.find((ws) => ws.id === id));
+  }
 
-  // Skip the first sync-to-URL (we read FROM URL on first mount)
-  const skipNextSync = useRef(true);
+  function addWorkspace() {
+    const ws = blankWorkspace();
+    setDraft([...workspaces, ws]);
+    setSelectedId(ws.id);
+    showPair();
+  }
 
-  // Debounce timer for remote save
-  const remoteSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Hydrate from backend (preferred) or localStorage + URL on client
-  useEffect(() => {
-    const urlSymbol = searchParams.get("symbol") || "";
-    const urlLong = searchParams.get("long") || "";
-    const urlShort = searchParams.get("short") || "";
-
-    async function hydrate() {
-      // Try fetching from backend first; fall back to localStorage on error.
-      let stored: ArbitrageWorkspace[] | null = null;
-      try {
-        const remote = await fetchWorkspaces();
-        if (remote.length > 0) {
-          stored = remote.map(fromRemote);
-        }
-      } catch {
-        // backend unavailable or unauthenticated — fall back to localStorage
-      }
-
-      if (!stored) {
-        stored = loadFromStorage();
-      }
-
-      const storedActive = loadActiveFromStorage();
-
-      if (stored) {
-        setWorkspaces(stored);
-        if (urlSymbol && urlLong && urlShort) {
-          const match = stored.find(
-            (w) =>
-              w.symbol === urlSymbol &&
-              w.longExchange === urlLong &&
-              w.shortExchange === urlShort
-          );
-          if (match) {
-            setActiveId(match.id);
-          } else {
-            const newWs: ArbitrageWorkspace = {
-              id: makeId(),
-              symbol: urlSymbol,
-              longExchange: urlLong,
-              shortExchange: urlShort,
-            };
-            setWorkspaces((prev) => [...prev, newWs]);
-            setActiveId(newWs.id);
-          }
-        } else if (storedActive && stored.find((w) => w.id === storedActive)) {
-          setActiveId(storedActive);
-        } else {
-          setActiveId(stored[0].id);
-        }
-      } else {
-        if (urlSymbol && urlLong && urlShort) {
-          const ws: ArbitrageWorkspace = {
-            id: makeId(),
-            symbol: urlSymbol,
-            longExchange: urlLong,
-            shortExchange: urlShort,
-          };
-          setWorkspaces([ws]);
-          setActiveId(ws.id);
-        } else {
-          const ws = blankWorkspace();
-          setWorkspaces([ws]);
-          setActiveId(ws.id);
-        }
-      }
-
-      setHydrated(true);
+  function closeWorkspace(id: string) {
+    const next = workspaces.filter((ws) => ws.id !== id);
+    setDraft(next);
+    if (activeId === id) {
+      const index = workspaces.findIndex((ws) => ws.id === id);
+      const adjacent = next[Math.min(index, next.length - 1)];
+      setSelectedId(adjacent?.id ?? null);
+      showPair(adjacent);
     }
+  }
 
-    hydrate();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Derived: active workspace
-  const activeWorkspace = workspaces.find((w) => w.id === activeId) ?? null;
-
-  // Sync URL whenever active workspace changes (but not on first render)
-  useEffect(() => {
-    if (!hydrated) return;
-    if (skipNextSync.current) {
-      skipNextSync.current = false;
+  function applyPairSelection(id: string | null, selection: PairSelection) {
+    const next = { id: id && id !== previewId ? id : crypto.randomUUID(), ...selection };
+    const existing = workspaces.find((ws) => ws.id !== id && matches(ws, next));
+    if (existing) {
+      // Keep a configured workspace when selecting another workspace's pair.
+      setDraft(workspaces.filter((ws) => ws.id !== id || ws.symbol));
+      selectWorkspace(existing.id);
       return;
     }
-    const ws = workspaces.find((w) => w.id === activeId);
-    if (ws && ws.symbol && ws.longExchange && ws.shortExchange) {
-      const params = new URLSearchParams();
-      params.set("symbol", ws.symbol);
-      params.set("long", ws.longExchange);
-      params.set("short", ws.shortExchange);
-      router.replace(`/arbitrage?${params.toString()}`);
-    } else {
-      router.replace("/arbitrage");
+    setDraft(workspaces.some((ws) => ws.id === id)
+      ? workspaces.map((ws) => ws.id === id ? next : ws)
+      : [...workspaces, next]);
+    setSelectedId(next.id);
+    showPair(next);
+  }
+
+  async function save() {
+    if (!draft || useWorkspaceDraft.getState().saveState === "saving") return;
+    const generation = sessionGeneration();
+    useWorkspaceDraft.setState({ saveState: "saving" });
+    try {
+      const saved = await saveWorkspaces(draft.map((ws) => ({
+        id: ws.id,
+        symbol: ws.symbol,
+        long_exchange: ws.longExchange,
+        short_exchange: ws.shortExchange,
+      })));
+      if (generation !== sessionGeneration()) return;
+      await client.cancelQueries({ queryKey: workspacesKey, exact: true });
+      if (generation !== sessionGeneration()) return;
+      client.setQueryData(workspacesKey, saved);
+      useWorkspaceDraft.setState((current) => ({
+        draft: current.draft === draft ? null : current.draft,
+        saveState: "saved",
+      }));
+    } catch {
+      if (generation === sessionGeneration()) useWorkspaceDraft.setState({ saveState: "failed" });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId, workspaces, hydrated]);
-
-  // Persist to localStorage + backend (debounced) whenever state changes
-  useEffect(() => {
-    if (!hydrated) return;
-    saveToStorage(workspaces, activeId);
-
-    // Debounce remote save to avoid hammering the API on rapid updates
-    if (remoteSaveTimer.current) clearTimeout(remoteSaveTimer.current);
-    remoteSaveTimer.current = setTimeout(() => {
-      saveWorkspaces(workspaces.map(toRemote)).catch(() => {
-        // ignore remote save errors silently
-      });
-    }, 500);
-  }, [workspaces, activeId, hydrated]);
-
-  // ---------------------------------------------------------------------------
-  // Actions
-  // ---------------------------------------------------------------------------
-
-  const selectWorkspace = useCallback((id: string) => {
-    setActiveId(id);
-  }, []);
-
-  const addWorkspace = useCallback(() => {
-    const ws = blankWorkspace();
-    setWorkspaces((prev) => [...prev, ws]);
-    setActiveId(ws.id);
-  }, []);
-
-  const closeWorkspace = useCallback(
-    (id: string) => {
-      setWorkspaces((prev) => {
-        const next = prev.filter((w) => w.id !== id);
-        // Always keep at least one
-        if (next.length === 0) {
-          const fresh = blankWorkspace();
-          if (id === activeId) setActiveId(fresh.id);
-          return [fresh];
-        }
-        // If we're closing the active one, pick adjacent
-        if (id === activeId) {
-          const closedIdx = prev.findIndex((w) => w.id === id);
-          const newActive = next[Math.min(closedIdx, next.length - 1)];
-          setActiveId(newActive.id);
-        }
-        return next;
-      });
-    },
-    [activeId]
-  );
-
-  const updateWorkspace = useCallback(
-    (id: string, patch: Partial<Omit<ArbitrageWorkspace, "id">>) => {
-      setWorkspaces((prev) =>
-        prev.map((w) => (w.id === id ? { ...w, ...patch } : w))
-      );
-    },
-    []
-  );
-
-  // Close one workspace and atomically activate another by id.
-  const closeAndActivate = useCallback((closeId: string, activateId: string) => {
-    setWorkspaces((prev) => prev.filter((w) => w.id !== closeId));
-    setActiveId(activateId);
-  }, []);
-
-  const applyPairSelection = useCallback(
-    (id: string, selection: PairSelection) => {
-      updateWorkspace(id, {
-        symbol: selection.symbol,
-        longExchange: selection.longExchange,
-        shortExchange: selection.shortExchange,
-      });
-    },
-    [updateWorkspace]
-  );
+  }
 
   return {
     workspaces,
     activeId,
     activeWorkspace,
-    hydrated,
+    isPreview: activeId === previewId,
+    loaded,
+    dirty: draft !== null,
+    saveState,
+    save,
     selectWorkspace,
     addWorkspace,
     closeWorkspace,
-    closeAndActivate,
-    updateWorkspace,
     applyPairSelection,
   };
 }

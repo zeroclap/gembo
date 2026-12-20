@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { AppHeader } from "@/components/app-header";
@@ -24,6 +24,8 @@ const PUBLIC_PATHS = ["/login"];
  */
 export function SessionGate({ children }: { children: React.ReactNode }) {
   const status = useSession((s) => s.status);
+  const ended = useSession((s) => s.ended);
+  const returnTo = useRef<string | null>(null);
   const generation = useSession((s) => s.generation);
   const unverified = useSession((s) => s.unverified);
   const router = useRouter();
@@ -33,9 +35,21 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
   useEffect(() => watchSession(), []);
 
   useEffect(() => {
-    if (status === "signed-out" && !isPublic) router.replace("/login");
-    if (status === "signed-in" && isPublic) router.replace("/dashboard");
-  }, [status, isPublic, router]);
+    if (status === "signed-out" && !isPublic) {
+      // Only carry an incoming link through the initial sign-in. A link from
+      // the previous operator must never be shown after ending their session.
+      if (!ended && (/^\/(positions|deals)\/[^/]+$/.test(pathname) ||
+          (pathname === "/arbitrage" && window.location.search))) {
+        returnTo.current = pathname + window.location.search;
+      }
+      router.replace("/login");
+    }
+    if (status === "signed-in" && isPublic) {
+      const destination = returnTo.current ?? "/dashboard";
+      returnTo.current = null;
+      router.replace(destination);
+    }
+  }, [status, isPublic, pathname, ended, router]);
 
   if (status === "loading") {
     return (

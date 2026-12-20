@@ -1,333 +1,169 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Pencil, Trash2, Star } from "lucide-react";
+import { create } from "zustand";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { AccountDialog } from "@/components/account/account-dialog";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import { Separator } from "@/components/ui/separator";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  type ExchangeId,
-  type ExchangeCredential,
-  EXCHANGE_META,
-  EXCHANGES,
-} from "@/lib/account-store";
-import {
-  createExchangeCredential,
-  deleteExchangeCredential,
-  fetchExchangeCredentials,
-  updateExchangeCredential,
+  ApiRequestError, deleteExchangeCredential, exchangeCredentialsKey, fetchExchangeCredentials,
 } from "@/lib/api";
+import { EXCHANGE_META, EXCHANGES, type ExchangeId } from "@/lib/account-store";
+import { sessionGeneration, useSession } from "@/lib/session";
+import type { ExchangeCredential } from "@/lib/wire";
 import { CredentialDialog } from "@/components/account/credential-dialog";
-import { cn } from "@/lib/utils";
 
-interface ExchangeRowProps {
-  exchangeId: ExchangeId;
-  credentials: ExchangeCredential[];
-  isPending: boolean;
-  onCreate: (data: Omit<ExchangeCredential, "id">) => void;
-  onUpdate: (id: string, data: Omit<ExchangeCredential, "id">) => void;
-  onDelete: (id: string) => void;
-}
-
-function ExchangeRow({
-  exchangeId,
-  credentials,
-  isPending,
-  onCreate,
-  onUpdate,
-  onDelete,
-}: ExchangeRowProps) {
-  const meta = EXCHANGE_META[exchangeId];
-  const defaultId = credentials.find((c) => c.isDefault)?.id ?? null;
-
-  const [addOpen, setAddOpen] = useState(false);
-  const [editTarget, setEditTarget] = useState<ExchangeCredential | null>(null);
-
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium">{meta.label}</span>
-          {meta.hasPassphrase && (
-            <Badge variant="secondary" className="text-[0.625rem] px-1.5 py-0">
-              passphrase
-            </Badge>
-          )}
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={isPending}
-          onClick={() => setAddOpen(true)}
-        >
-          <Plus data-icon="inline-start" />
-          Add
-        </Button>
-      </div>
-
-      {credentials.length === 0 ? (
-        <p className="text-xs text-muted-foreground italic">No credentials configured.</p>
-      ) : (
-        <div className="flex flex-col gap-1.5">
-          {credentials.map((cred) => {
-            const isDefault = cred.id === defaultId;
-            return (
-              <div
-                key={cred.id}
-                className={cn(
-                  "flex items-center gap-2 rounded-md border px-3 py-2 transition-colors",
-                  isDefault ? "border-primary/40 bg-primary/5" : "border-border bg-muted/30"
-                )}
-              >
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-medium truncate">{cred.title}</span>
-                    {isDefault && (
-                      <Badge variant="secondary" className="text-[0.625rem] px-1.5 py-0 shrink-0">
-                        default
-                      </Badge>
-                    )}
-                  </div>
-                  <span className="text-[0.625rem] text-muted-foreground font-mono truncate block">
-                    {cred.apiKey.slice(0, 8)}…{cred.apiKey.slice(-4)}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-0.5 shrink-0">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        onClick={() =>
-                          onUpdate(cred.id, {
-                            exchangeId: cred.exchangeId,
-                            title: cred.title,
-                            apiKey: cred.apiKey,
-                            apiSecret: cred.apiSecret,
-                            passphrase: cred.passphrase,
-                            isDefault: !isDefault,
-                          })
-                        }
-                        disabled={isPending}
-                        className={cn(isDefault && "text-primary")}
-                        aria-label={isDefault ? "Unset default" : "Set as default"}
-                      >
-                        <Star />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {isDefault ? "Unset default" : "Set as default"}
-                    </TooltipContent>
-                  </Tooltip>
-
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={isPending}
-                        onClick={() => setEditTarget(cred)}
-                        aria-label="Edit credential"
-                      >
-                        <Pencil />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Edit</TooltipContent>
-                  </Tooltip>
-
-                  <AlertDialog>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <AlertDialogTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            disabled={isPending}
-                            className="text-destructive hover:text-destructive"
-                            aria-label="Delete credential"
-                          >
-                            <Trash2 />
-                          </Button>
-                        </AlertDialogTrigger>
-                      </TooltipTrigger>
-                      <TooltipContent>Delete</TooltipContent>
-                    </Tooltip>
-                    <AlertDialogContent size="sm">
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>Delete credential?</AlertDialogTitle>
-                        <AlertDialogDescription>
-                          &ldquo;{cred.title}&rdquo; will be removed permanently.
-                        </AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <AlertDialogAction
-                          variant="destructive"
-                          onClick={() => onDelete(cred.id)}
-                        >
-                          Delete
-                        </AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Add dialog */}
-      <CredentialDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        exchangeId={exchangeId}
-        onSave={onCreate}
-      />
-
-      {/* Edit dialog */}
-      <CredentialDialog
-        open={!!editTarget}
-        onOpenChange={(open) => { if (!open) setEditTarget(null); }}
-        exchangeId={exchangeId}
-        credential={editTarget}
-        onSave={(data) => {
-          if (editTarget) onUpdate(editTarget.id, data);
-        }}
-      />
-    </div>
-  );
-}
-
-function normalizeExchangeId(value: string): ExchangeId | null {
-  if (value === "binance" || value === "bybit" || value === "gate" || value === "okx") {
-    return value;
-  }
-  return null;
-}
+const useCredentialRemoval = create<{ pending: boolean; unknown: ExchangeCredential | null }>()(() => ({
+  pending: false,
+  unknown: null,
+}));
+useSession.subscribe((next, prev) => {
+  if (next.generation !== prev.generation) useCredentialRemoval.setState({ pending: false, unknown: null });
+});
 
 export function ExchangeCredentialsSection() {
-  const queryClient = useQueryClient();
-
-  const credentialsQuery = useQuery({
-    queryKey: ["account", "credentials"],
+  const client = useQueryClient();
+  const credentials = useQuery({
+    queryKey: exchangeCredentialsKey,
     queryFn: fetchExchangeCredentials,
-    select: (items): ExchangeCredential[] => {
-      const result: ExchangeCredential[] = [];
-      for (const item of items) {
-        const exchangeId = normalizeExchangeId(item.exchange_id);
-        if (!exchangeId) continue;
-        result.push({
-          id: item.id,
-          exchangeId,
-          title: item.title,
-          apiKey: item.api_key,
-          // The API never serves the secret or the passphrase of a stored key
-          // (the key is masked): an edit that leaves them empty keeps them.
-          apiSecret: "",
-          passphrase: undefined,
-          isDefault: item.is_default,
-        });
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const [dialog, setDialog] = useState<{ exchange: ExchangeId; credential?: ExchangeCredential } | null>(null);
+  const { pending, unknown } = useCredentialRemoval();
+  const [confirming, setConfirming] = useState<ExchangeCredential | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
+
+  async function refresh() {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: exchangeCredentialsKey }),
+      client.invalidateQueries({ queryKey: ["balances"] }),
+    ]);
+  }
+
+  async function remove(credential: ExchangeCredential) {
+    const current = useCredentialRemoval.getState();
+    if (current.pending || current.unknown) return;
+    const generation = sessionGeneration();
+    useCredentialRemoval.setState({ pending: true });
+    setNotice(null);
+    try {
+      await deleteExchangeCredential(credential.id);
+      if (generation !== sessionGeneration()) return;
+      client.setQueryData<ExchangeCredential[]>(exchangeCredentialsKey, (items) =>
+        items?.filter((item) => item.id !== credential.id)
+      );
+      setNotice({ text: `${credential.title} was removed.` });
+      await refresh();
+    } catch (error) {
+      if (generation !== sessionGeneration()) return;
+      if (error instanceof ApiRequestError && error.code === "credential_in_use") {
+        setNotice({ text: "This credential is used by a position and cannot be removed.", error: true });
+      } else if (error instanceof ApiRequestError && error.status === 403) {
+        setNotice({ text: "Gembo refused to remove this credential.", error: true });
+      } else {
+        useCredentialRemoval.setState({ unknown: credential });
       }
-      return result;
-    },
-  });
+    } finally {
+      if (generation === sessionGeneration()) useCredentialRemoval.setState({ pending: false });
+    }
+  }
 
-  const createMutation = useMutation({
-    mutationFn: createExchangeCredential,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["account", "credentials"] });
-    },
-  });
-
-  const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Omit<ExchangeCredential, "id"> }) =>
-      updateExchangeCredential(id, {
-        exchange_id: data.exchangeId,
-        title: data.title,
-        api_key: data.apiKey,
-        api_secret: data.apiSecret,
-        passphrase: data.passphrase,
-        is_default: data.isDefault,
-      }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["account", "credentials"] });
-    },
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: deleteExchangeCredential,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["account", "credentials"] });
-    },
-  });
-
-  const isPending =
-    credentialsQuery.isLoading ||
-    createMutation.isPending ||
-    updateMutation.isPending ||
-    deleteMutation.isPending;
-
-  const credentials = credentialsQuery.data ?? [];
+  async function checkRemoval() {
+    if (!unknown || useCredentialRemoval.getState().pending) return;
+    const generation = sessionGeneration();
+    useCredentialRemoval.setState({ pending: true });
+    try {
+      const result = await credentials.refetch();
+      if (generation !== sessionGeneration() || !result.isSuccess) return;
+      const present = result.data.some((item) => item.id === unknown.id);
+      setNotice({ text: present ? `${unknown.title} is still listed.` : `${unknown.title} is no longer listed.` });
+      useCredentialRemoval.setState({ unknown: null });
+      await client.invalidateQueries({ queryKey: ["balances"] });
+    } finally {
+      if (generation === sessionGeneration()) useCredentialRemoval.setState({ pending: false });
+    }
+  }
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Exchange Credentials</CardTitle>
-        <CardDescription>
-          Manage API keys for each exchange. Mark one as default per exchange to
-          use it automatically.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-5">
-        {credentialsQuery.isError && (
-          <p className="text-xs text-destructive">Failed to load credentials.</p>
-        )}
-
-        {EXCHANGES.map((exchangeId, idx) => (
-          <div key={exchangeId}>
-            <ExchangeRow
-              exchangeId={exchangeId}
-              credentials={credentials.filter((c) => c.exchangeId === exchangeId)}
-              isPending={isPending}
-              onCreate={(data) =>
-                createMutation.mutate({
-                  exchange_id: data.exchangeId,
-                  title: data.title,
-                  api_key: data.apiKey,
-                  api_secret: data.apiSecret,
-                  passphrase: data.passphrase,
-                  is_default: data.isDefault,
-                })
-              }
-              onUpdate={(id, data) => updateMutation.mutate({ id, data })}
-              onDelete={(id) => deleteMutation.mutate(id)}
-            />
-            {idx < EXCHANGES.length - 1 && <Separator className="mt-5" />}
+      <CardHeader><CardTitle>Exchange credentials</CardTitle></CardHeader>
+      <CardContent className="space-y-4">
+        {credentials.isPending && <p role="status">Loading credentials…</p>}
+        {credentials.isError && (
+          <div className="flex items-center gap-2">
+            <p role="alert">Could not load credentials.</p>
+            <Button size="sm" variant="outline" onClick={() => void credentials.refetch()}>Refresh credentials</Button>
           </div>
-        ))}
+        )}
+        {notice && <p role={notice.error ? "alert" : "status"} className="text-sm">{notice.text}</p>}
+        {unknown && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border p-3 text-sm">
+            <p role="alert">Removal status unknown for {unknown.title}.</p>
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => void checkRemoval()}>Check again</Button>
+          </div>
+        )}
+        {credentials.data && EXCHANGES.map((exchange) => {
+          const label = EXCHANGE_META[exchange].label;
+          const items = credentials.data.filter((item) => item.exchange_id === exchange);
+          return (
+            <section key={exchange} aria-label={label} className="space-y-2 border-b pb-3 last:border-0">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold">{label}</h3>
+                <Button size="sm" variant="outline" disabled={pending || !!unknown} onClick={() => setDialog({ exchange })}>
+                  Add {label} credential
+                </Button>
+              </div>
+              {items.length === 0 && <p className="text-sm text-muted-foreground">No credentials added.</p>}
+              {items.map((credential) => (
+                <div key={credential.id} className="flex flex-wrap items-center gap-2 rounded-md bg-muted/40 p-2 text-sm">
+                  <span>{credential.title}</span>
+                  <span className="font-mono text-muted-foreground">{credential.api_key}</span>
+                  {credential.is_default && <Badge variant="secondary">Default</Badge>}
+                  <div className="ml-auto flex gap-1">
+                    <Button size="sm" variant="ghost" aria-label={`Edit ${credential.title}`} disabled={pending || !!unknown}
+                      onClick={() => setDialog({ exchange, credential })}>
+                      Edit
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label={`Remove ${credential.title}`} disabled={pending || !!unknown}
+                      onClick={() => setConfirming(credential)}>
+                      Remove
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </section>
+          );
+        })}
       </CardContent>
+      {confirming && (
+        <AccountDialog
+          confirm
+          title="Remove credential?"
+          description={`Remove ${confirming.title} from ${confirming.exchange_id}?`}
+          onCancel={() => setConfirming(null)}
+        >
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setConfirming(null)}>Cancel</Button>
+            <Button variant="destructive" onClick={() => {
+              setConfirming(null);
+              void remove(confirming);
+            }}>Remove</Button>
+          </div>
+        </AccountDialog>
+      )}
+      {dialog && (
+        <CredentialDialog
+          {...dialog}
+          onClose={() => setDialog(null)}
+          onSaved={async () => {
+            setNotice({ text: "Credential saved." });
+            await refresh();
+          }}
+        />
+      )}
     </Card>
   );
 }

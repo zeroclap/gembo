@@ -70,9 +70,6 @@
 //   components/arbitrage/shared.tsx, lib/format.ts: format a decimal string for
 //     display by way of a JavaScript number, which rounds it, and read its sign
 //     the same way. A formatter that keeps the string whole replaces them. #277.
-//   components/dashboard/account-balances.tsx: adds up a venue's balances and the
-//     venues' into totals, and shows an unrealised P&L of 0.00 that no figure of
-//     the API backs. The API serves each currency's balance. #276.
 //   components/dashboard/pnl-section.tsx, ongoing-activities.tsx: add up and sign
 //     the sample figures of the dashboard's mock, which are no API figure. They
 //     go with the mock, when the dashboard shows the API's P&L. #283.
@@ -272,6 +269,7 @@ export interface SimulationResult {
 
 export interface Position {
   id: string;
+  deal_id?: string;
   symbol: string;
   status: PositionStatus;
   size_type: SizeType;
@@ -478,6 +476,7 @@ export interface Account {
 }
 
 export interface Balance {
+  credential_id: string;
   exchange_id: string;
   currency: string;
   free: string;
@@ -499,8 +498,8 @@ export interface ExchangeCredential {
 export interface UpsertExchangeCredentialRequest {
   exchange_id: string;
   title: string;
-  api_key: string;
-  api_secret: string;
+  api_key?: string;
+  api_secret?: string;
   passphrase?: string;
   is_default: boolean;
 }
@@ -514,4 +513,18 @@ export interface RemoteWorkspace {
 
 export interface SaveWorkspacesRequest {
   workspaces: RemoteWorkspace[];
+}
+
+export type DealState = "proposed" | "armed" | "expired" | "entering" | "held" | "exiting" | "closed" | "cancelled" | "failed";
+
+export interface DealTrace {
+  deal: Deal;
+}
+
+export interface Deal {
+  id: string;
+  position_id?: string;
+  strategy: ArbitrageType;
+  state: DealState;
+  opportunity_key: string;
 }

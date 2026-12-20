@@ -22,6 +22,7 @@ interface WorkspaceNavProps {
   activeId: string | null;
   onSelect: (id: string) => void;
   onAdd: () => void;
+  canEdit: boolean;
   onClose: (id: string) => void;
   /** Layout orientation. Defaults to "vertical" (left sidebar). */
   orientation?: "vertical" | "horizontal";
@@ -32,6 +33,7 @@ export function WorkspaceNav({
   activeId,
   onSelect,
   onAdd,
+  canEdit,
   onClose,
   orientation = "vertical",
 }: WorkspaceNavProps) {
@@ -61,7 +63,7 @@ export function WorkspaceNav({
               workspace={ws}
               index={idx}
               isActive={ws.id === activeId}
-              canClose={true}
+              canClose={canEdit}
               orientation={orientation}
               onSelect={() => onSelect(ws.id)}
               onClose={(e) => handleClose(e, ws.id)}
@@ -72,6 +74,7 @@ export function WorkspaceNav({
           <button
             type="button"
             onClick={onAdd}
+            disabled={!canEdit}
             title="Add new workspace"
             className={cn(
               "group relative flex items-center justify-center rounded-xl transition-all duration-200 shrink-0",
@@ -130,7 +133,7 @@ export function WorkspaceNav({
           workspace={ws}
           index={idx}
           isActive={ws.id === activeId}
-          canClose={true}
+          canClose={canEdit}
           orientation={orientation}
           onSelect={() => onSelect(ws.id)}
           onClose={(e) => handleClose(e, ws.id)}
@@ -141,6 +144,7 @@ export function WorkspaceNav({
       <button
         type="button"
         onClick={onAdd}
+        disabled={!canEdit}
         title="Add new workspace"
         className={cn(
           "group relative flex items-center justify-center rounded-xl transition-all duration-200 shrink-0",
@@ -212,6 +216,7 @@ function WorkspaceButton({
       <button
         type="button"
         onClick={onSelect}
+        aria-current={isActive ? "true" : undefined}
         title={symbol ? `${symbol} — ${longExchange} / ${shortExchange}` : `Workspace ${index + 1}`}
         className={cn(
           "relative flex items-center justify-center rounded-xl transition-all duration-200 overflow-hidden",
