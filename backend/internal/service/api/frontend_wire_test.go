@@ -94,6 +94,8 @@ func defaultWirePairs() wirePairs {
 			"SimulationResult": reflect.TypeFor[domain.SimulationResult](),
 
 			"Position":         reflect.TypeFor[domain.Position](),
+			"Deal":             reflect.TypeFor[domain.Deal](),
+			"DealTrace":        reflect.TypeFor[domain.DealTrace](),
 			"ExchangeOrder":    reflect.TypeFor[domain.ExchangeOrder](),
 			"FundingPayment":   reflect.TypeFor[domain.FundingPayment](),
 			"OpenPreflight":    reflect.TypeFor[openPreflightResponse](),
@@ -128,6 +130,11 @@ func defaultWirePairs() wirePairs {
 		unions: map[string]wireUnion{
 			"ArbitrageType": {domainType: "ArbitrageType", values: []string{
 				string(domain.ArbitrageTypeFunding), string(domain.ArbitrageTypeSpread),
+			}},
+			"DealState": {domainType: "DealState", values: []string{
+				string(domain.DealStateProposed), string(domain.DealStateArmed), string(domain.DealStateExpired),
+				string(domain.DealStateEntering), string(domain.DealStateHeld), string(domain.DealStateExiting),
+				string(domain.DealStateClosed), string(domain.DealStateCancelled), string(domain.DealStateFailed),
 			}},
 			"PositionStatus": {domainType: "PositionStatus", values: []string{
 				string(domain.PositionStatusPending), string(domain.PositionStatusOpening),

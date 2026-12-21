@@ -1,255 +1,99 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Minus } from "lucide-react";
+import { fetchBalances, exchangeCredentialsKey, fetchExchangeCredentials } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-import { fetchBalances } from "@/lib/api";
-import type { Balance } from "@/lib/wire";
-import { cn } from "@/lib/utils";
-import { Skeleton } from "@/components/ui/skeleton";
-
-const USD_LIKE_CURRENCIES = new Set([
-  "USDT",
-  "USDC",
-  "USD",
-  "BUSD",
-  "USDE",
-  "FDUSD",
-]);
-
-export interface AccountBalance {
-  account: string;
-  exchange: string;
-  totalUsd: string;
-  available: string;
-  margin: string;
-  unrealizedPnl: string;
-  status: "connected" | "error" | "degraded";
+function readingAge(timestamp: string, now: number) {
+  const reading = Date.parse(timestamp);
+  if (!Number.isFinite(reading) || reading <= 0) return "Age unknown";
+  const seconds = Math.max(0, Math.floor((now - reading) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
 }
 
-function parseDecimal(value: string): number {
-  const n = Number.parseFloat(value);
-  return Number.isFinite(n) ? n : 0;
-}
+export function AccountBalances() {
+  const [venue, setVenue] = useState("");
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
-function formatMoney(value: number): string {
-  return value.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+  const all = useQuery({ queryKey: ["balances"], queryFn: () => fetchBalances(), refetchInterval: 15_000 });
+  const filtered = useQuery({
+    queryKey: ["balances", venue],
+    queryFn: () => fetchBalances(venue),
+    enabled: !!venue,
+    refetchInterval: 15_000,
   });
-}
-
-function statusFromUpdatedAt(updatedAt: string): AccountBalance["status"] {
-  const ts = Date.parse(updatedAt);
-  if (Number.isNaN(ts)) {
-    return "degraded";
-  }
-
-  const ageMs = Date.now() - ts;
-  if (ageMs <= 45_000) {
-    return "connected";
-  }
-  if (ageMs <= 5 * 60_000) {
-    return "degraded";
-  }
-  return "error";
-}
-
-function mapBalancesToRows(balances: Balance[]): AccountBalance[] {
-  const grouped = balances.reduce<Record<string, Balance[]>>((acc, b) => {
-    if (!acc[b.exchange_id]) {
-      acc[b.exchange_id] = [];
-    }
-    acc[b.exchange_id].push(b);
-    return acc;
-  }, {});
-
-  return Object.entries(grouped)
-    .map(([exchange, items]) => {
-      const usdLike = items.filter((b) => USD_LIKE_CURRENCIES.has(b.currency));
-      const selected = usdLike.length > 0 ? usdLike : items;
-
-      const total = selected.reduce((sum, b) => sum + parseDecimal(b.total), 0);
-      const available = selected.reduce(
-        (sum, b) => sum + parseDecimal(b.free),
-        0
-      );
-      const margin = selected.reduce((sum, b) => sum + parseDecimal(b.used), 0);
-      const latestUpdatedAt = selected.reduce((latest, b) => {
-        return b.updated_at > latest ? b.updated_at : latest;
-      }, "");
-
-      return {
-        account: usdLike.length > 0 ? "Collateral" : "Mixed assets",
-        exchange,
-        totalUsd: formatMoney(total),
-        available: formatMoney(available),
-        margin: formatMoney(margin),
-        unrealizedPnl: "0.00",
-        status: statusFromUpdatedAt(latestUpdatedAt),
-      };
-    })
-    .sort((a, b) => a.exchange.localeCompare(b.exchange));
-}
-
-interface BalanceRowProps {
-  balance: AccountBalance;
-}
-
-function BalanceRow({ balance }: BalanceRowProps) {
-  const pnl = parseFloat(balance.unrealizedPnl.replace(/[^0-9+\-.]/g, ""));
-  const isPositive = pnl > 0;
-  const isNegative = pnl < 0;
-
-  const statusDot = {
-    connected: "bg-emerald-500",
-    error: "bg-red-500",
-    degraded: "bg-amber-500",
-  }[balance.status];
+  const balances = venue ? filtered : all;
+  const credentials = useQuery({
+    queryKey: exchangeCredentialsKey,
+    queryFn: fetchExchangeCredentials,
+    enabled: !!balances.data?.length,
+  });
+  const accounts = new Map((credentials.data ?? []).map((credential) => [credential.id, credential.title]));
+  const venues = Array.from(new Set([venue, ...(all.data ?? []).map((balance) => balance.exchange_id)])).filter(Boolean).sort();
 
   return (
-    <div className="flex items-center gap-3 px-4 py-2.5 hover:bg-muted/30 transition-colors">
-      <div className="flex items-center gap-2 w-36 shrink-0">
-        <span className={cn("h-1.5 w-1.5 rounded-full shrink-0", statusDot)} />
-        <div className="min-w-0">
-          <div className="text-xs font-semibold capitalize truncate">
-            {balance.exchange}
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle>Balances</CardTitle>
+          <div className="flex items-center gap-2 text-sm">
+            <label htmlFor="balance-venue">Venue</label>
+            <select id="balance-venue" className="rounded-md border bg-background p-1" value={venue}
+              onChange={(event) => setVenue(event.target.value)}>
+              <option value="">All venues</option>
+              {venues.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
           </div>
-          <div className="text-[0.6rem] text-muted-foreground truncate">
-            {balance.account}
-          </div>
         </div>
-      </div>
-
-      <div className="flex-1 min-w-0">
-        <div className="text-xs font-mono tabular-nums font-medium">
-          ${balance.totalUsd}
-        </div>
-        <div className="text-[0.6rem] text-muted-foreground">total</div>
-      </div>
-
-      <div className="flex-1 min-w-0 hidden sm:block">
-        <div className="text-xs font-mono tabular-nums text-muted-foreground">
-          ${balance.available}
-        </div>
-        <div className="text-[0.6rem] text-muted-foreground">available</div>
-      </div>
-
-      <div className="flex-1 min-w-0 hidden md:block">
-        <div className="text-xs font-mono tabular-nums text-muted-foreground">
-          ${balance.margin}
-        </div>
-        <div className="text-[0.6rem] text-muted-foreground">margin</div>
-      </div>
-
-      <div className="shrink-0 flex items-center gap-1">
-        {isPositive && (
-          <ArrowUp className="h-3 w-3 text-emerald-500" strokeWidth={2.5} />
-        )}
-        {isNegative && (
-          <ArrowDown className="h-3 w-3 text-red-500" strokeWidth={2.5} />
-        )}
-        {!isPositive && !isNegative && (
-          <Minus className="h-3 w-3 text-muted-foreground" strokeWidth={2} />
-        )}
-        <span
-          className={cn(
-            "text-xs font-mono tabular-nums font-medium",
-            isPositive && "text-emerald-600 dark:text-emerald-400",
-            isNegative && "text-red-600 dark:text-red-400",
-            !isPositive && !isNegative && "text-muted-foreground"
-          )}
-        >
-          ${Math.abs(pnl).toFixed(2)}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-interface AccountBalancesProps {
-  isLoading?: boolean;
-}
-
-export function AccountBalances({ isLoading }: AccountBalancesProps) {
-  const balancesQuery = useQuery({
-    queryKey: ["balances"],
-    queryFn: fetchBalances,
-  });
-
-  const balances = mapBalancesToRows(balancesQuery.data ?? []);
-
-  if (isLoading || (balancesQuery.isLoading && !balancesQuery.data)) {
-    return (
-      <div className="rounded-lg border bg-card/50 overflow-hidden">
-        <div className="px-4 py-3 border-b">
-          <Skeleton className="h-3 w-32" />
-        </div>
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center gap-3 px-4 py-2.5">
-            <Skeleton className="h-3 w-24" />
-            <Skeleton className="h-3 w-20" />
-            <Skeleton className="h-3 w-16" />
-            <Skeleton className="h-3 w-12" />
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  const totalUsd = balances.reduce(
-    (sum, b) => sum + parseFloat(b.totalUsd.replace(/,/g, "")),
-    0
-  );
-
-  return (
-    <div className="rounded-lg border bg-card/50 overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-2.5 border-b">
-        <span className="text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground">
-          Cross-Exchange Balances
-        </span>
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-mono tabular-nums font-semibold">
-            $
-            {totalUsd.toLocaleString(undefined, {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
-          </span>
-          <span className="text-[0.6rem] text-muted-foreground">total</span>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-3 px-4 py-1.5 border-b bg-muted/20">
-        <div className="w-36 shrink-0 text-[0.6rem] font-medium uppercase tracking-wider text-muted-foreground">
-          Account
-        </div>
-        <div className="flex-1 text-[0.6rem] font-medium uppercase tracking-wider text-muted-foreground">
-          Total
-        </div>
-        <div className="flex-1 hidden sm:block text-[0.6rem] font-medium uppercase tracking-wider text-muted-foreground">
-          Available
-        </div>
-        <div className="flex-1 hidden md:block text-[0.6rem] font-medium uppercase tracking-wider text-muted-foreground">
-          Margin
-        </div>
-        <div className="shrink-0 text-[0.6rem] font-medium uppercase tracking-wider text-muted-foreground">
-          Unr. PnL
-        </div>
-      </div>
-
-      <div className="divide-y divide-border/40">
-        {balances.length === 0 && (
-          <div className="px-4 py-4 text-xs text-muted-foreground">
-            {balancesQuery.isError
-              ? "Failed to load balances from backend"
-              : "No balances received yet"}
+      </CardHeader>
+      <CardContent>
+        {balances.isPending && <p role="status" className="text-sm">Loading balances…</p>}
+        {balances.isError && (
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+            <p role="alert">{balances.data ? "Could not refresh balances. Showing the last readings." : "Could not load balances."}</p>
+            <Button variant="outline" size="sm" onClick={() => void balances.refetch()}>Try again</Button>
           </div>
         )}
-        {balances.map((b, i) => (
-          <BalanceRow key={`${b.exchange}-${i}`} balance={b} />
-        ))}
-      </div>
-    </div>
+        {balances.data?.length === 0 && <p className="text-sm text-muted-foreground">No balance readings yet.</p>}
+        {balances.data && balances.data.length > 0 && (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Account</TableHead>
+                <TableHead>Venue</TableHead>
+                <TableHead>Currency</TableHead>
+                <TableHead>Total</TableHead>
+                <TableHead>Available</TableHead>
+                <TableHead>Used</TableHead>
+                <TableHead>Reading age</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {balances.data.map((balance) => (
+                <TableRow key={`${balance.exchange_id}/${balance.credential_id}/${balance.currency}`}>
+                  <TableCell>{accounts.get(balance.credential_id) ?? balance.credential_id}</TableCell>
+                  <TableCell>{balance.exchange_id}</TableCell>
+                  <TableCell>{balance.currency}</TableCell>
+                  <TableCell className="font-mono">{balance.total}</TableCell>
+                  <TableCell className="font-mono">{balance.free}</TableCell>
+                  <TableCell className="font-mono">{balance.used}</TableCell>
+                  <TableCell><time dateTime={balance.updated_at} title={balance.updated_at}>{readingAge(balance.updated_at, now)}</time></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
   );
 }

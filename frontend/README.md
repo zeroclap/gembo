@@ -70,7 +70,7 @@ npm run test:e2e
 `npm run test:e2e` is the whole of it: Playwright builds and starts the harness (`backend/cmd/e2e-browser`, its package is `backend/internal/e2ebrowser`) and the app built for production against it, runs the tests in `e2e/` in Chromium, and stops both. It needs the Go toolchain and `redis-server`. The first run also builds the Go binaries and the app, which takes a few minutes on a cold cache; later runs take well under a minute.
 
 - **Real handlers, recorded data.** The API is Gembo's own handler. The data is what `market-data-collector` and `arbitrage-worker` stored from the recordings that `make test-integration` writes for each venue (`internal/exchanges/<venue>/testdata/fixtures`), so it is the same on every run. A task that builds a screen on positions, deals or the guard gives the harness its store from the fake world of `internal/e2eprivate`, not a new engine.
-- **No live orders, no production.** The harness holds no exchange credential, runs no `position-manager`, and reads no venue. The user is made for the run, with a password that is written to a file for the owner alone (`.e2e/`, git-ignored) and removed when it stops.
+- **No live orders, no production.** The harness uses synthetic credentials and balance readings, runs no `position-manager`, and reads no venue. The user is made for the run, with a password that is written to a file for the owner alone (`.e2e/`, git-ignored) and removed when it stops.
 - **A test that opens a page watches it** (`e2e/support/watch.ts`): a CSP violation, a script error, an error in the console, a failed request or an unexpected `4xx`/`5xx` from the API fails it. A test of a screen whose route the harness cannot serve says which answers it expects.
 - Traces are off. Run a failing test again with `npx playwright test --trace on e2e/…`.
 
@@ -96,10 +96,18 @@ The app holds no token (issue #275). The API sets the session as a cookie that n
 - **Sign-in** is `POST /v1/auth/session`: the checks and the token of `POST /v1/auth/login`, but the token goes into `__Host-gembo_session` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`) and the reply says only who, which environment and until when. `POST /v1/auth/login`, which hands the token to its caller, is for `gembo` and scripts and is not used here. Browsers keep a `Secure` cookie from `http://localhost` and `http://127.0.0.1` (Chromium and Firefox do; Safari does not, so use another browser for a local stack).
 - **Same origin.** The app reaches the API through its own `/api` (`next.config.ts`), so the cookie is sent without any cross-origin setting. The API takes the cookie only from the origins it was given (`GEMBO_WEB_ORIGINS`) and refuses a write or a WebSocket upgrade from any other, because a browser sends the cookie whoever asked it to. The live feed opens at the app's own `/api/v1/arbitrage/ws`: Next forwards the upgrade.
 - **What the app knows** is in `lib/session.ts`: signed in (with who, where and until when), signed out (and whether the session expired or was ended), or unable to check. A 401 from any request signs the app out; a 503 from the check does not, and the app says that what it shows is not verified until it can ask again. It asks every 30 s, when the tab is shown, when the network returns, at the time the session expires, and when another tab signs in or out.
-- **A change of who or where** (a sign-in or sign-out in this tab or another, another user, another environment) cancels what is in flight, empties the query cache, forgets what the app keeps in the browser (`lib/client-state.ts`: workspaces are kept only for the user and environment that wrote them) and builds the screens again from nothing.
+- **A change of who or where** (a sign-in or sign-out in this tab or another, another user, another environment) cancels what is in flight, empties the query cache, forgets what the app keeps in the browser (`lib/client-state.ts` removes data left by earlier versions) and builds the screens again from nothing.
 - **The environment** (`DEV`, `CI`, `PROD`) and the user are on every screen, as the API says them (`GET /v1/health` before sign-in, the session after). The app never infers the environment from the address it was opened at.
 - **No service worker, no cache.** An older version cached the API's replies and served them when the network failed. `public/sw.js` is now a worker that deletes every cache and unregisters itself, for the browsers that still have the old one; the app does the same when it loads. Remove the file once installs have had time to update.
-- **Workspaces** are still also kept in `localStorage`, under the rule above, until [#276](https://github.com/zeroclap/gembo/issues/276) makes the server's copy the only one.
+
+## Workspaces and account workflows
+
+- Open an opportunity through its symbol and venue link on `/arbitrage`. The link can be opened separately from the account’s saved workspaces. Use **Add to workspaces** to add a linked opportunity, and **Save workspaces** to replace the server’s list. A failed save keeps the draft in memory for retry during the same session.
+- Position and deal links open their own detail pages by ID. A link opened while signed out resumes after sign-in.
+- `/account` lists exchange credentials and supports editing the title, choosing the default, adding or rotating the key, and confirmed removal. If the removal response is lost, **Check again** reads the credential list before another removal can be attempted.
+- `/dashboard` shows each credential’s balance reading and its age. The venue filter reads the selected venue from the API.
+
+`e2e/workspaces.spec.ts`, `e2e/detail-links.spec.ts`, and `e2e/account-workflows.spec.ts` exercise these workflows against the browser harness.
 
 ## Content Security Policy
 

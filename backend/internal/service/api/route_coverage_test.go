@@ -128,6 +128,18 @@ var browserCoveredRoutes = map[string]browserEntry{
 	"GET /v1/account":          {Screen: "/account", Test: "e2e/session.spec.ts"},
 	"POST /v1/auth/logout":     {Screen: "/account", Test: "e2e/session.spec.ts"},
 	"POST /v1/auth/logout-all": {Screen: "/account", Test: "e2e/session.spec.ts"},
+
+	// Task 5, #276: saved workspaces, credentials, balances and stable detail links.
+	"GET /v1/account/workspaces":            {Screen: "/arbitrage", Test: "e2e/workspaces.spec.ts"},
+	"PUT /v1/account/workspaces":            {Screen: "/arbitrage", Test: "e2e/workspaces.spec.ts"},
+	"GET /v1/account/credentials":           {Screen: "/account", Test: "e2e/account-workflows.spec.ts"},
+	"POST /v1/account/credentials":          {Screen: "/account", Test: "e2e/account-workflows.spec.ts"},
+	"PUT /v1/account/credentials/{id}":      {Screen: "/account", Test: "e2e/account-workflows.spec.ts"},
+	"DELETE /v1/account/credentials/{id}":   {Screen: "/account", Test: "e2e/account-workflows.spec.ts"},
+	"GET /v1/balances":                      {Screen: "/dashboard", Test: "e2e/account-workflows.spec.ts"},
+	"GET /v1/exchanges/{exchange}/balances": {Screen: "/dashboard", Test: "e2e/account-workflows.spec.ts"},
+	"GET /v1/positions/{id}":                {Screen: "/positions/{id}", Test: "e2e/detail-links.spec.ts"},
+	"GET /v1/deals/{id}":                    {Screen: "/deals/{id}", Test: "e2e/detail-links.spec.ts"},
 }
 
 // browserPendingRoutes are the routes that have no browser entry point yet, each
@@ -135,16 +147,6 @@ var browserCoveredRoutes = map[string]browserEntry{
 // A route leaves this list for browserCoveredRoutes with the browser test of its
 // task, and the list is empty when the last task is done (issue #285).
 var browserPendingRoutes = map[string]int{
-	// Task 5, #276: navigation, saved workspaces, credentials and balances.
-	"GET /v1/account/workspaces":            276,
-	"PUT /v1/account/workspaces":            276,
-	"GET /v1/account/credentials":           276,
-	"POST /v1/account/credentials":          276, // the key, secret and passphrase in no log, URL, cached form state or error: the CLI reads them without echo
-	"PUT /v1/account/credentials/{id}":      276, // the title, the default and a new key, under the same rule
-	"DELETE /v1/account/credentials/{id}":   276,
-	"GET /v1/balances":                      276,
-	"GET /v1/exchanges/{exchange}/balances": 276,
-
 	// Task 6, #277: market discovery and opportunity comparison.
 	"GET /v1/exchanges":                                   277,
 	"GET /v1/exchanges/{exchange}/markets":                277,
@@ -163,7 +165,6 @@ var browserPendingRoutes = map[string]int{
 	// Task 8, #279: position and guard views, and Halt.
 	"GET /v1/health":                 279,
 	"GET /v1/positions":              279,
-	"GET /v1/positions/{id}":         279,
 	"GET /v1/positions/{id}/orders":  279,
 	"GET /v1/positions/{id}/funding": 279,
 	"GET /v1/order-guard":            279,
@@ -195,7 +196,6 @@ var browserPendingRoutes = map[string]int{
 	// Task 12, #283: deals, P&L and reconciliation views.
 	"GET /v1/deals":                         283,
 	"GET /v1/deals/report":                  283,
-	"GET /v1/deals/{id}":                    283,
 	"GET /v1/positions/{id}/pnl":            283,
 	"GET /v1/pnl/summary":                   283,
 	"GET /v1/positions/{id}/reconciliation": 283,

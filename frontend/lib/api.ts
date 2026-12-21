@@ -9,6 +9,7 @@ import type {
   Arbitrage,
   Balance,
   CreatePositionRequest,
+  DealTrace,
   ExchangeCredential,
   ExchangeOrder,
   FundingPayment,
@@ -72,6 +73,7 @@ async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 401) {
     // Its body is not read below, and a reply that is not read keeps its request open.
     await res.arrayBuffer().catch(() => undefined);
+    if (stale()) throw new SessionChangedError();
     reportUnauthorized();
     throw new ApiRequestError("Your session ended.", 401, "unauthorized");
   }
@@ -113,13 +115,15 @@ export function fetchTicker(
   );
 }
 
-export function fetchBalances(): Promise<Balance[]> {
-  return fetchApi<Balance[]>("/balances");
+export function fetchBalances(exchange?: string): Promise<Balance[]> {
+  return fetchApi<Balance[]>(exchange ? `/exchanges/${encodeURIComponent(exchange)}/balances` : "/balances");
 }
 
 export function fetchAccount(): Promise<Account> {
   return fetchApi<Account>("/account");
 }
+
+export const exchangeCredentialsKey = ["account", "credentials"] as const;
 
 export function fetchExchangeCredentials(): Promise<ExchangeCredential[]> {
   return fetchApi<ExchangeCredential[]>("/account/credentials");
@@ -194,7 +198,11 @@ export function fetchPositions(params?: {
 }
 
 export function fetchPosition(id: string): Promise<Position> {
-  return fetchApi<Position>(`/positions/${id}`);
+  return fetchApi<Position>(`/positions/${encodeURIComponent(id)}`);
+}
+
+export function fetchDeal(id: string): Promise<DealTrace> {
+  return fetchApi<DealTrace>(`/deals/${encodeURIComponent(id)}`);
 }
 
 export function createPosition(req: CreatePositionRequest): Promise<Position> {
@@ -241,8 +249,8 @@ export function adjustPositionSize(id: string, req: AdjustPositionSizeRequest): 
   });
 }
 
-export function fetchWorkspaces(): Promise<RemoteWorkspace[]> {
-  return fetchApi<RemoteWorkspace[]>("/account/workspaces");
+export function fetchWorkspaces(signal: AbortSignal): Promise<RemoteWorkspace[]> {
+  return fetchApi<RemoteWorkspace[]>("/account/workspaces", { signal });
 }
 
 export function saveWorkspaces(workspaces: RemoteWorkspace[]): Promise<RemoteWorkspace[]> {

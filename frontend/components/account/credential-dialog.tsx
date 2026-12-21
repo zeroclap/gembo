@@ -1,198 +1,125 @@
 "use client";
 
-import { useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import {
-  type ExchangeCredential,
-  type ExchangeId,
-  EXCHANGE_META,
-} from "@/lib/account-store";
+import { AccountDialog } from "@/components/account/account-dialog";
+import { createExchangeCredential, updateExchangeCredential, ApiRequestError } from "@/lib/api";
+import { sessionGeneration } from "@/lib/session";
+import { EXCHANGE_META, type ExchangeId } from "@/lib/account-store";
+import type { ExchangeCredential, UpsertExchangeCredentialRequest } from "@/lib/wire";
 
-interface CredentialFormProps {
-  exchangeId: ExchangeId;
-  credential?: ExchangeCredential | null;
-  onSave: (data: Omit<ExchangeCredential, "id">) => void;
-  onCancel: () => void;
+interface CredentialDialogProps {
+  exchange: ExchangeId;
+  credential?: ExchangeCredential;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
 }
 
-function CredentialForm({ exchangeId, credential, onSave, onCancel }: CredentialFormProps) {
-  const meta = EXCHANGE_META[exchangeId];
+export function CredentialDialog({ exchange, credential, onClose, onSaved }: CredentialDialogProps) {
+  const titleId = useId();
+  const keyId = useId();
+  const secretId = useId();
+  const passphraseId = useId();
+  const defaultId = useId();
+  const key = useRef<HTMLInputElement>(null);
+  const secret = useRef<HTMLInputElement>(null);
+  const passphrase = useRef<HTMLInputElement>(null);
+  const [rotate, setRotate] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const exchangeName = EXCHANGE_META[exchange].label;
+  const enterKey = !credential || rotate;
+  const hasPassphrase = EXCHANGE_META[exchange].hasPassphrase;
 
-  const [title, setTitle] = useState(credential?.title ?? "");
-  const [apiKey, setApiKey] = useState(credential?.apiKey ?? "");
-  const [apiSecret, setApiSecret] = useState(credential?.apiSecret ?? "");
-  const [passphrase, setPassphrase] = useState(credential?.passphrase ?? "");
-  const [isDefault, setIsDefault] = useState(credential?.isDefault ?? false);
-  const [showSecret, setShowSecret] = useState(false);
-  const [showPassphrase, setShowPassphrase] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const generation = sessionGeneration();
+    const fields = new FormData(event.currentTarget);
+    const request: UpsertExchangeCredentialRequest = {
+      exchange_id: exchange,
+      title: String(fields.get("title") ?? "").trim(),
+      is_default: fields.has("default"),
+    };
+    if (enterKey) {
+      // Read the password fields only at submit. Clear them before the request
+      // starts, and keep the request out of the query/mutation cache.
+      request.api_key = key.current?.value.trim() ?? "";
+      request.api_secret = secret.current?.value.trim() ?? "";
+      request.passphrase = passphrase.current?.value.trim();
+      for (const field of [key.current, secret.current, passphrase.current]) {
+        if (field) field.value = "";
+      }
+    }
 
-  const isValid =
-    title.trim() &&
-    apiKey.trim() &&
-    apiSecret.trim() &&
-    (!meta.hasPassphrase || passphrase.trim());
-
-  function handleSave() {
-    if (!isValid) return;
-    onSave({
-      exchangeId,
-      title: title.trim(),
-      apiKey: apiKey.trim(),
-      apiSecret: apiSecret.trim(),
-      ...(meta.hasPassphrase ? { passphrase: passphrase.trim() } : {}),
-      isDefault,
-    });
+    setError(null);
+    setSaving(true);
+    try {
+      if (credential) await updateExchangeCredential(credential.id, request);
+      else await createExchangeCredential(request);
+      if (generation !== sessionGeneration()) return;
+      await onSaved();
+      if (generation === sessionGeneration()) onClose();
+    } catch (failure) {
+      if (generation !== sessionGeneration()) return;
+      const invalid = failure instanceof ApiRequestError && failure.code === "invalid_credential";
+      const message = invalid ? "Gembo refused these credential details." : "Could not confirm the credential was saved.";
+      setError(enterKey ? `${message} Re-enter the key details to try again.` : message);
+    } finally {
+      if (generation === sessionGeneration()) setSaving(false);
+    }
   }
 
   return (
-    <>
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="cred-title">Title / Note</Label>
-          <Input
-            id="cred-title"
-            placeholder="e.g. Main account, Read-only…"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
+    <AccountDialog
+      title={`${credential ? "Edit" : "Add"} ${exchangeName} credential`}
+      description={credential
+        ? "Update the title or default, or enter replacement key details."
+        : "Enter the exchange account’s API credentials."}
+      onCancel={() => { if (!saving) onClose(); }}
+    >
+      <form onSubmit={submit} autoComplete="off" className="space-y-4">
+        <div className="space-y-1">
+          <Label htmlFor={titleId}>Title</Label>
+          <Input id={titleId} name="title" defaultValue={credential?.title} required disabled={saving} />
         </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="cred-key">API Key</Label>
-          <Input
-            id="cred-key"
-            placeholder="API key"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            autoComplete="off"
-          />
+        <div className="flex items-center gap-2">
+          <input id={defaultId} name="default" type="checkbox" defaultChecked={credential?.is_default} disabled={saving} />
+          <Label htmlFor={defaultId}>Set as default for {exchangeName}</Label>
         </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="cred-secret">Secret</Label>
-          <div className="relative">
-            <Input
-              id="cred-secret"
-              type={showSecret ? "text" : "password"}
-              placeholder="Secret key"
-              value={apiSecret}
-              onChange={(e) => setApiSecret(e.target.value)}
-              autoComplete="off"
-              className="pr-8"
-            />
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="absolute top-1/2 right-1 -translate-y-1/2"
-              onClick={() => setShowSecret((v) => !v)}
-              aria-label={showSecret ? "Hide secret" : "Show secret"}
-            >
-              {showSecret ? <EyeOff /> : <Eye />}
-            </Button>
-          </div>
-        </div>
-
-        {meta.hasPassphrase && (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="cred-passphrase">Passphrase</Label>
-            <div className="relative">
-              <Input
-                id="cred-passphrase"
-                type={showPassphrase ? "text" : "password"}
-                placeholder="Passphrase"
-                value={passphrase}
-                onChange={(e) => setPassphrase(e.target.value)}
-                autoComplete="off"
-                className="pr-8"
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="absolute top-1/2 right-1 -translate-y-1/2"
-                onClick={() => setShowPassphrase((v) => !v)}
-                aria-label={showPassphrase ? "Hide passphrase" : "Show passphrase"}
-              >
-                {showPassphrase ? <EyeOff /> : <Eye />}
-              </Button>
+        {credential && (
+          <Button type="button" variant="outline" aria-expanded={rotate} disabled={saving} onClick={() => setRotate(!rotate)}>
+            {rotate ? "Keep existing key" : "Rotate key"}
+          </Button>
+        )}
+        {enterKey && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor={keyId}>API key</Label>
+              <Input id={keyId} ref={key} type="password" autoComplete="off" required disabled={saving} />
             </div>
+            <div className="space-y-1">
+              <Label htmlFor={secretId}>API secret</Label>
+              <Input id={secretId} ref={secret} type="password" autoComplete="off" required disabled={saving} />
+            </div>
+            {hasPassphrase && (
+              <div className="space-y-1">
+                <Label htmlFor={passphraseId}>Passphrase</Label>
+                <Input id={passphraseId} ref={passphrase} type="password" autoComplete="off" required disabled={saving} />
+              </div>
+            )}
           </div>
         )}
-
-        <div className="flex items-center gap-2">
-          <input
-            id="cred-default"
-            type="checkbox"
-            checked={isDefault}
-            onChange={(e) => setIsDefault(e.target.checked)}
-          />
-          <Label htmlFor="cred-default">Set as default for {meta.label}</Label>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? "Saving…" : credential ? "Save changes" : "Add credential"}
+          </Button>
         </div>
-      </div>
-
-      <DialogFooter>
-        <Button variant="outline" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button onClick={handleSave} disabled={!isValid}>
-          {credential ? "Save changes" : "Add credential"}
-        </Button>
-      </DialogFooter>
-    </>
-  );
-}
-
-interface CredentialDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  exchangeId: ExchangeId;
-  credential?: ExchangeCredential | null;
-  onSave: (data: Omit<ExchangeCredential, "id">) => void;
-}
-
-export function CredentialDialog({
-  open,
-  onOpenChange,
-  exchangeId,
-  credential,
-  onSave,
-}: CredentialDialogProps) {
-  const meta = EXCHANGE_META[exchangeId];
-  const isEditing = !!credential;
-
-  // key forces form to remount with fresh state whenever dialog opens
-  const formKey = open ? `${exchangeId}-${credential?.id ?? "new"}` : "closed";
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            {isEditing ? "Edit" : "Add"} {meta.label} Credential
-          </DialogTitle>
-        </DialogHeader>
-        <CredentialForm
-          key={formKey}
-          exchangeId={exchangeId}
-          credential={credential}
-          onSave={(data) => {
-            onSave(data);
-            onOpenChange(false);
-          }}
-          onCancel={() => onOpenChange(false)}
-        />
-      </DialogContent>
-    </Dialog>
+      </form>
+    </AccountDialog>
   );
 }

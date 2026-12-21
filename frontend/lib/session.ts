@@ -89,8 +89,8 @@ export function sessionGeneration(): number {
  * Changes the session, in the one place it is changed. Who or where changing
  * (including signing in and out) cancels what is in flight and bumps the
  * generation, which builds the screens again. Whatever the app keeps in the
- * browser is kept only for the person it was written for (client-state.ts), on
- * every session it is given: a reload keeps it, and another user never reads it.
+ * browser by earlier versions is removed (client-state.ts), and transient
+ * storage is cleared on a change of identity.
  */
 function apply(next: { session: Session | null; ended?: SessionEnd | null }) {
   const prev = useSession.getState();
@@ -100,7 +100,7 @@ function apply(next: { session: Session | null; ended?: SessionEnd | null }) {
     controller.abort();
     controller = new AbortController();
   }
-  reconcileClientState(identity);
+  reconcileClientState(changed || identity === null);
   useSession.setState({
     status: next.session ? "signed-in" : "signed-out",
     session: next.session,

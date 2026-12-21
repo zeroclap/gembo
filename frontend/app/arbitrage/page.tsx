@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useCallback, Suspense } from "react";
+import Link from "next/link";
+import { useState, Suspense } from "react";
+import { opportunityHref } from "@/lib/links";
 import { useArbitrageTickers, useArbitrageFundingRates, useArbitrageData, useArbitragePositions, type ArbitragePair } from "@/hooks/use-arbitrage-data";
 import { useArbitrageWorkspaces } from "@/hooks/use-arbitrage-workspaces";
 import { useArbitrageWebSocket } from "@/hooks/use-arbitrage-websocket";
@@ -24,11 +26,14 @@ function ArbitrageContent() {
     workspaces,
     activeId,
     activeWorkspace,
-    hydrated,
+    loaded,
+    dirty,
+    isPreview,
+    saveState,
+    save,
     selectWorkspace,
     addWorkspace,
     closeWorkspace,
-    closeAndActivate,
     applyPairSelection,
   } = useArbitrageWorkspaces();
 
@@ -55,48 +60,33 @@ function ArbitrageContent() {
   const positions = useArbitragePositions(pair);
 
   // WebSocket for high-frequency updates — pushes data into React Query cache.
-  const { status: wsStatus } = useArbitrageWebSocket(pair);
+  useArbitrageWebSocket(pair);
 
-  const handlePairSelect = useCallback(
-    (selection: PairSelection) => {
-      if (!activeId) return;
-      // If another workspace already has this exact pair, close the current
-      // (newly-created blank) workspace and switch to the existing one.
-      const existing = workspaces.find(
-        (w) =>
-          w.id !== activeId &&
-          w.symbol === selection.symbol &&
-          w.longExchange === selection.longExchange &&
-          w.shortExchange === selection.shortExchange
-      );
-      if (existing) {
-        closeAndActivate(activeId, existing.id);
-      } else {
-        applyPairSelection(activeId, selection);
-      }
-    },
-    [activeId, workspaces, applyPairSelection, closeAndActivate]
-  );
+  const canEdit = loaded.data !== undefined;
 
-  const handleSwap = useCallback(() => {
-    if (!activeId || !activeWorkspace?.symbol) return;
+  function handlePairSelect(selection: PairSelection) {
+    if (canEdit) applyPairSelection(activeId, selection);
+    else window.history.replaceState(null, "", opportunityHref(selection));
+  }
+
+  function handleSwap() {
+    if (!activeWorkspace?.symbol) return;
     applyPairSelection(activeId, {
       symbol: activeWorkspace.symbol,
       longExchange: activeWorkspace.shortExchange,
       shortExchange: activeWorkspace.longExchange,
     });
-  }, [activeId, activeWorkspace, applyPairSelection]);
+  }
 
-  const handleAddAndOpen = useCallback(() => {
+  function handleAddAndOpen() {
     addWorkspace();
     setInitCommandOpen(true);
-  }, [addWorkspace]);
+  }
 
-  const hasPair = Boolean(pair);
-
-  if (!hydrated) {
+  if (loaded.isPending && !pair) {
     return (
-      <div className="flex-1 flex items-center justify-center">
+      <div role="status" className="flex-1 flex items-center justify-center">
+        <span className="sr-only">Loading workspaces…</span>
         <div className="w-4 h-4 rounded-full border-2 border-primary border-t-transparent animate-spin" />
       </div>
     );
@@ -113,6 +103,7 @@ function ArbitrageContent() {
           activeId={activeId}
           onSelect={selectWorkspace}
           onAdd={handleAddAndOpen}
+          canEdit={canEdit}
           onClose={closeWorkspace}
           orientation="vertical"
         />
@@ -129,6 +120,7 @@ function ArbitrageContent() {
             activeId={activeId}
             onSelect={selectWorkspace}
             onAdd={handleAddAndOpen}
+            canEdit={canEdit}
             onClose={closeWorkspace}
             orientation="horizontal"
           />
@@ -138,7 +130,7 @@ function ArbitrageContent() {
         <ArbitrageTopBar
           workspace={activeWorkspace}
           onPairSelect={handlePairSelect}
-          onSwap={handleSwap}
+          onSwap={canEdit ? handleSwap : undefined}
           tickers={tickers}
           fundingRates={fundingRates}
           arbitrage={arbitrage}
@@ -146,9 +138,34 @@ function ArbitrageContent() {
           onMobileTabChange={setMobileTab}
         />
 
+        {loaded.isError && (
+          <div className="flex items-center gap-2 border-b px-3 py-2 text-sm">
+            <p role="alert">Could not load saved workspaces.</p>
+            <Button size="sm" variant="outline" onClick={() => void loaded.refetch()}>Try again</Button>
+          </div>
+        )}
+        {(pair || (canEdit && (dirty || saveState !== "idle"))) && (
+          <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
+            {pair && <Link className="text-sm underline" href={opportunityHref(pair)}>Opportunity link</Link>}
+            {canEdit && isPreview && pair && (
+              <Button size="sm" variant="outline" onClick={() => handlePairSelect(pair)}>
+                Add to workspaces
+              </Button>
+            )}
+            {dirty && (
+              <Button size="sm" disabled={saveState === "saving"} onClick={() => void save()}>
+                {saveState === "failed" ? "Retry save" : "Save workspaces"}
+              </Button>
+            )}
+            {saveState === "failed" && <p role="alert">Could not save workspaces. Your edits are still here.</p>}
+            {saveState === "saving" && <p role="status">Saving workspaces…</p>}
+            {saveState === "saved" && !dirty && <p role="status">Workspaces saved.</p>}
+          </div>
+        )}
+
         {/* Scrollable center body */}
         <div className="flex-1 overflow-y-auto">
-          {!hasPair ? (
+          {!pair && canEdit && (
             /* Empty state */
             <div className="flex flex-col items-center justify-center h-full gap-4 py-20">
               <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-muted/60 border">
@@ -173,16 +190,17 @@ function ArbitrageContent() {
                 Select Pair
               </Button>
             </div>
-          ) : (
+          )}
+          {pair && (
             /* Main arbitrage content */
             <div className="p-3 md:p-4 space-y-4">
               {/* Mobile: Controls panel */}
               {mobileTab === "controls" && (
                 <div className="md:hidden">
                   <OpenPositionPanel
-                    symbol={pair!.symbol}
-                    longExchange={pair!.longExchange}
-                    shortExchange={pair!.shortExchange}
+                    symbol={pair.symbol}
+                    longExchange={pair.longExchange}
+                    shortExchange={pair.shortExchange}
                   />
                 </div>
               )}
@@ -192,8 +210,8 @@ function ArbitrageContent() {
                 <MetricCards
                   tickers={tickers}
                   fundingRates={fundingRates}
-                  longExchange={pair!.longExchange}
-                  shortExchange={pair!.shortExchange}
+                  longExchange={pair.longExchange}
+                  shortExchange={pair.shortExchange}
                 />
 
                 <div className="mt-4">
@@ -220,7 +238,7 @@ function ArbitrageContent() {
       {/* ------------------------------------------------------------------ */}
       {/* Right panel — position controls (desktop only, collapsible)         */}
       {/* ------------------------------------------------------------------ */}
-      {hasPair && (
+      {pair && (
         <div className="relative hidden md:flex shrink-0">
           <button
             type="button"
@@ -243,9 +261,9 @@ function ArbitrageContent() {
           {!rightCollapsed && (
             <div className="w-96 border-l overflow-y-auto bg-card/20 flex flex-col">
               <OpenPositionPanel
-                symbol={pair!.symbol}
-                longExchange={pair!.longExchange}
-                shortExchange={pair!.shortExchange}
+                symbol={pair.symbol}
+                longExchange={pair.longExchange}
+                shortExchange={pair.shortExchange}
                 embedded
               />
             </div>

@@ -199,9 +199,11 @@ test("signing out everywhere ends the sessions of every machine, after a confirm
 async function wipeDataOf(request: APIRequestContext, account: Account) {
   const headers = await bearerOf(request, account);
   const list = (await (await request.get(`${apiURL}/v1/account/credentials`, { headers })).json()) as {
-    data?: { id: string }[];
+    data?: { id: string; title: string }[];
   };
-  for (const c of list.data ?? []) await request.delete(`${apiURL}/v1/account/credentials/${c.id}`, { headers });
+  for (const c of list.data ?? []) {
+    if (c.title === "FIRST-USERS-ACCOUNT") await request.delete(`${apiURL}/v1/account/credentials/${c.id}`, { headers });
+  }
   await request.put(`${apiURL}/v1/account/workspaces`, { headers, data: { workspaces: [] } });
 }
 
