@@ -84,6 +84,30 @@ check "up ends the tunnel on a port other than 8080" 'grep -q "local-host-port=l
 run '' status
 check "status shows the state and asks the VM" 'grep -q "gembo-prod: RUNNING" "$work/out" && grep -q "compute ssh" "$work/calls"'
 
+# The runner exits non-zero when it cannot send its output to Cloud Logging,
+# which happened on the first run on the real VM, after the script had passed.
+echo 1 >"$work/ssh.status"
+printf '%s\n' 'startup-script: gembo-startup: the API answers at 10.10.0.2:8080' \
+	'startup-script exit status 0' \
+	'Cannot connect to cloud logging, skipping flush: rpc error: code = PermissionDenied' >"$work/ssh.out"
+run '' reconfigure
+check "reconfigure passes when the script says exit status 0, whatever the runner exits" 'grep -q "finished with exit status 0" "$work/out"'
+
+echo 0 >"$work/ssh.status"
+printf '%s\n' 'startup-script: gembo-startup: secret gembo-database-url has no value' 'startup-script exit status 1' >"$work/ssh.out"
+run '' reconfigure
+check "reconfigure fails when the script says exit status 1, whatever the runner exits" '! grep -q "finished with exit status 0" "$work/out" && grep -q "did not finish" "$work/out"'
+
+printf '%s\n' 'startup-script exit status 10' >"$work/ssh.out"
+run '' reconfigure
+check "reconfigure does not take exit status 10 for 0" 'grep -q "did not finish" "$work/out"'
+
+echo 255 >"$work/ssh.status"
+: >"$work/ssh.out"
+run '' reconfigure
+check "reconfigure fails when the VM could not be reached" 'grep -q "did not finish" "$work/out"'
+echo 0 >"$work/ssh.status"
+
 GEMBO_PROD_PORT=8080 run '' tunnel
 check "the tunnel refuses port 8080" 'grep -q "other than 8080" "$work/out" && ! grep -q start-iap-tunnel "$work/calls"'
 
