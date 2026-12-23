@@ -108,8 +108,18 @@ TEXT
 }
 
 # Runs startup.sh again, which is what to do after adding the value of a secret.
+# The runner ends by sending its own output to Cloud Logging, which the VM's
+# account may not write (it holds no logging role), and it exits non-zero when
+# that fails, after the script has succeeded. So the verdict is the line the
+# runner prints for the script itself, not its exit status.
 reconfigure() {
-	on_vm 'sudo google_metadata_script_runner startup'
+	out=$(mktemp)
+	trap 'rm -f "$out"' EXIT
+	on_vm 'sudo google_metadata_script_runner startup' >"$out" 2>&1 || true
+	cat "$out"
+	grep -Eq 'startup-script exit status 0([^0-9]|$)' "$out" ||
+		die "the startup script did not finish with exit status 0 (or the VM could not be reached). make startup-log"
+	echo "reconfigure: the startup script finished with exit status 0"
 }
 
 startup_log() {

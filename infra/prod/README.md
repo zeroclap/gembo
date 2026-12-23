@@ -101,7 +101,11 @@ is not ready yet, run the plan and the apply again.
    ```
 
    It writes `/etc/gembo/gembo.env`, unpacks `initial_release`, runs the
-   migration and starts the services. Then:
+   migration and starts the services. The VM's service account holds no logging
+   role, so the runner's last lines may be a `PermissionDenied` from Cloud
+   Logging: that is its own upload of its output failing, after the script has
+   finished. The command ends with `finished with exit status 0` when the script
+   passed, and fails when it did not. Then:
 
    ```bash
    make status
