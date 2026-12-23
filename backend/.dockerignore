@@ -1,6 +1,8 @@
 # The build context of deployments/Dockerfile. No image needs these, and a change
 # to anything left in the context invalidates every compile stage.
 bin/
+# A release is built from a directory of its own (deployments/release/build.sh).
+deployments/release/
 **/testdata/
 **/*_test.go
 # Except what the private-integration image compiles into its tests (issue #73).
