@@ -105,6 +105,9 @@ BACKUP_BUCKET=test-backups
 GEMBO_API_PORT=18080
 EXCHANGES=gate
 ENV
+step "how build.sh pushes"
+"$release/build_test.sh"
+
 docker run --detach --name "$registry" --publish 127.0.0.1:5055:5000 registry:2 >/dev/null
 
 step "build release test-1"

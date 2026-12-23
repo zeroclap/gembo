@@ -155,4 +155,9 @@ one with a new migration, rolls back, deploys one whose migration fails, backs u
 to a stand-in for Cloud Storage and restores into a scratch database. CI runs it
 before publishing, and on pull requests that change any of this.
 
-It does not cover the real VM, Neon or Cloud Storage.
+[`build_test.sh`](build_test.sh) runs first and needs no Docker: it checks, with a
+stand-in for `docker`, that `build.sh` signs in to the registry before every push
+and again for a retry, and stops at the image it cannot push.
+
+It does not cover the real VM, Neon or Cloud Storage, or the registry itself:
+that a push is accepted is shown only by a release on `main`.

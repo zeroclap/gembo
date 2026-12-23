@@ -84,6 +84,12 @@ jobs:
         run: echo "${TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
 
       - name: Build and push ${{ env.VERSION }}
+        env:
+          TOKEN: ${{ github.token }}
+          # build.sh runs it before every push, and before a retry: one sign-in
+          # at the start did not last through the build (ghcr denied the pushes
+          # of the third and fourth new package, some four minutes later).
+          GEMBO_REGISTRY_LOGIN: echo "${TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
         run: |
           set -euo pipefail
           backend/deployments/release/build.sh "${VERSION}" ghcr.io/zeroclap/gembo
