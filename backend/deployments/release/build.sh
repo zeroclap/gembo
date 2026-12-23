@@ -6,6 +6,10 @@
 #
 # The images are PREFIX-<service>:VERSION and PREFIX-release:VERSION. PLATFORM
 # (default linux/amd64, the VM's) and BACKEND (the source to build) can be set.
+#
+# GEMBO_REGISTRY_LOGIN, when set, is a shell command that signs in to the
+# registry. It runs before every push, and before each new attempt of one. CI
+# sets it (.github/workflows/release.yml); a local registry needs none.
 set -eu
 [ $# -eq 2 ] || {
 	echo "usage: build.sh VERSION PREFIX" >&2
@@ -34,6 +38,29 @@ cp "$release/compose.yml" "$release/compose.sh" "$release/deploy.sh" "$release/i
 echo "$version" >"$work/VERSION"
 : >"$work/images.env"
 
+# Pushes an image. A sign-in made once, before the build, was not enough on CI:
+# a build takes about 35 s an image, and ghcr denied ("error from registry:
+# denied") the pushes made some four minutes after the sign-in, the third and the
+# fourth new package of two releases in a row, while the earlier ones had worked.
+# So every push signs in again, and one that still fails is tried twice more
+# after a pause (GEMBO_PUSH_PAUSE seconds, 15 by default).
+push() {
+	attempt=1
+	while :; do
+		if [ -n "${GEMBO_REGISTRY_LOGIN:-}" ]; then
+			sh -c "$GEMBO_REGISTRY_LOGIN" >/dev/null || echo "build.sh: the registry sign-in failed" >&2
+		fi
+		docker push --quiet "$1" && return 0
+		if [ "$attempt" -ge 3 ]; then
+			echo "build.sh: cannot push $1" >&2
+			return 1
+		fi
+		echo "build.sh: push of $1 failed (attempt $attempt of 3), trying again" >&2
+		sleep "${GEMBO_PUSH_PAUSE:-15}"
+		attempt=$((attempt + 1))
+	done
+}
+
 label() {
 	printf '%s' "--label org.opencontainers.image.source=https://github.com/zeroclap/gembo --label org.opencontainers.image.revision=$revision --label org.opencontainers.image.version=$version"
 }
@@ -42,13 +69,13 @@ for service in migrate market-data-collector account-data-collector api arbitrag
 	image=$prefix-$service:$version
 	# shellcheck disable=SC2046 # the labels are separate words
 	docker build --platform "$platform" -f "$backend/deployments/Dockerfile" --target "$service" $(label) --tag "$image" "$backend"
-	docker push --quiet "$image"
+	push "$image"
 	digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -m1 "^$prefix-$service@sha256:")
 	echo "GEMBO_IMAGE_$(echo "$service" | tr 'a-z-' 'A-Z_')=$digest" >>"$work/images.env"
 done
 
 # shellcheck disable=SC2046
 docker build --platform "$platform" -f "$release/Dockerfile" $(label) --tag "$prefix-release:$version" "$work"
-docker push --quiet "$prefix-release:$version"
+push "$prefix-release:$version"
 echo "released $version:"
 cat "$work/images.env"
