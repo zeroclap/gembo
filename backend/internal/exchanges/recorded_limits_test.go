@@ -87,6 +87,17 @@ var statedLimitReaders = map[string]readStatedLimits{
 		return statedLimits{minAmount: minAmount, amountStep: step}, nil
 	},
 
+	// HTX states no limit of its own but the contract: an order is a whole number
+	// of them, from one (issue #49). CCXT's minimum is contract_size, in coins,
+	// which MapMarket replaces.
+	"htx": func(info map[string]any) (statedLimits, error) {
+		if _, err := rawPositive(info, "contract_size"); err != nil {
+			return statedLimits{}, err
+		}
+		one := decimal.NewFromInt(1)
+		return statedLimits{minAmount: one, amountStep: one}, nil
+	},
+
 	// limits.amount.min and precision.amount are both lotSize, in contracts.
 	// KuCoin states no cost floor.
 	"kucoin": func(info map[string]any) (statedLimits, error) {
@@ -340,6 +351,10 @@ var doctoredReplies = map[string]map[string]func(info map[string]any){
 	"gate": {
 		"minimum amount 0, as in the old recording": func(info map[string]any) { info["order_size_min"] = "0" },
 		"no minimum amount":                         func(info map[string]any) { delete(info, "order_size_min") },
+	},
+	"htx": {
+		"contract size 0":  func(info map[string]any) { info["contract_size"] = float64(0) },
+		"no contract size": func(info map[string]any) { delete(info, "contract_size") },
 	},
 	"kucoin": {
 		"lot size 0":  func(info map[string]any) { info["lotSize"] = float64(0) },

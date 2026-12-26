@@ -14,3 +14,9 @@ func WithFundingPollInterval(d time.Duration) Option {
 func WithMarketsPollInterval(d time.Duration) Option {
 	return func(c *Client) { c.marketsPollInterval = d }
 }
+
+// WithPricePollInterval sets how often the last price and the 24 h figures of
+// every contract are read. The best bid and ask are streamed, not polled.
+func WithPricePollInterval(d time.Duration) Option {
+	return func(c *Client) { c.pricePollInterval = d }
+}

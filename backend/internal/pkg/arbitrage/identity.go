@@ -19,8 +19,8 @@ import (
 // verified only when both contracts are ordinary trading ones (issue #50), are
 // known, are not on the deny list, and report the same asset class. Anything
 // else is unverified and produces no opportunity: the rule fails safe, so a
-// venue that reports no state or class (HTX) is not paired until its fields are
-// mapped.
+// contract whose venue reports no state or class (one HTX listed lately) is not
+// paired until the field that states it is mapped.
 //
 // A contract is ordinary when its venue lists it as trading and does not mark it
 // pre-market. A pre-market contract is live on its venue (OKX state "live", Gate

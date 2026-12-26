@@ -195,7 +195,7 @@ func TestRecompute_GenuinePairIsStillProduced(t *testing.T) {
 	}
 }
 
-// A venue that reports no class (HTX today), or a market stored
+// A venue that reports no class (HTX, for what it listed lately), or a market stored
 // before the class was kept, is unverified and pairs with nothing.
 func TestRecompute_UnknownAssetClassIsNotPaired(t *testing.T) {
 	const sym = "BTC/USDT:USDT"

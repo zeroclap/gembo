@@ -105,7 +105,7 @@ test-cli-contract:
 # direct egress to the exchanges (non-US for Bybit and Binance) and cgo. Run it
 # before accepting a CCXT release. exitcode=0 leaves the verdict to the command:
 # it judges the race reports itself and exits non-zero on the ones that count.
-RECONNECT_EXCHANGES ?= aster,binance,bybit,gate,kucoin,okx
+RECONNECT_EXCHANGES ?= aster,binance,bybit,gate,htx,kucoin,okx
 reconnect-check:
 	@mkdir -p $(BIN_DIR)
 	rm -f $(BIN_DIR)/reconnect-race.*

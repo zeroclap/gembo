@@ -19,6 +19,7 @@ func TestSetTopOfBook(t *testing.T) {
 		"contracts of one unit":     {"bybit", new(1.593), new(4.511), "1", "1.593", "4.511"},
 		"contracts of 0.01":         {"okx", new(660.55), new(536.57), "0.01", "6.6055", "5.3657"},
 		"contracts of 0.0001":       {"gate", new(266.0), new(15219.0), "0.0001", "0.0266", "1.5219"},
+		"htx":                       {"htx", new(38.0), new(205.0), "0.001", "0.038", "0.205"},
 		"binance":                   {"binance", new(10.599), new(0.983), "1", "10.599", "0.983"},
 		"an empty side is 0":        {"binance", new(0.0), new(2.0), "1", "0", "2"},
 		"a side the venue left out": {"okx", nil, new(2.0), "0.01", "", "0.02"},
@@ -26,7 +27,7 @@ func TestSetTopOfBook(t *testing.T) {
 		"an unknown market":         {"okx", new(660.55), new(536.57), "0", "", ""},
 		"aster":                     {"aster", new(0.067), new(0.598), "1", "0.067", "0.598"},
 		// Nobody has checked what unit these state.
-		"htx": {"htx", new(1.0), new(1.0), "1", "", ""},
+		"no rule": {"nosuch", new(1.0), new(1.0), "1", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			raw := ccxt.Ticker{Symbol: new(symbol), BidVolume: tc.bid, AskVolume: tc.ask}

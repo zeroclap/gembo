@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	ccxt "github.com/ccxt/ccxt/go/v4"
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
@@ -279,6 +280,46 @@ func assertCommonOrderQty(t *testing.T, res openPreflightResponse, long, short d
 			t.Errorf("required_base_qty %s is not the smallest, %s would do", got, q)
 			return
 		}
+	}
+}
+
+// HTX's smallest order is one contract, whatever the contract holds (issue #49).
+// CCXT states it in coins: taken for contracts, it asked for 100 contracts of 100
+// DOGE, 100 times too much, and let through a thousandth of a BTC contract.
+func TestPreflightOpenPosition_HTXMinimumIsOneContract(t *testing.T) {
+	for _, tc := range []struct {
+		symbol, price       string
+		contractSize        float64
+		request             string
+		contracts, required string
+	}{
+		{"DOGE/USDT:USDT", "0.2", 100, "500", "5", "500"},
+		{"DOGE/USDT:USDT", "0.2", 100, "1", "1", "100"},
+		{"XRP/USDT:USDT", "2", 10, "50", "5", "50"},
+		{preflightBTC, "61000", 0.001, "0.0005", "1", "0.001"},
+		{preflightBTC, "61000", 0.001, "0.0105", "11", "0.011"},
+	} {
+		t.Run(tc.symbol+" "+tc.request, func(t *testing.T) {
+			yes, one := true, 1.0
+			raw := ccxt.MarketInterface{
+				Id: new("X-USDT"), Symbol: &tc.symbol, Swap: &yes, Contract: &yes, Active: &yes,
+				ContractSize: &tc.contractSize,
+				Precision:    ccxt.Precision{Amount: &one},
+				// As CCXT 4.5.92 states it: the contract size, in coins.
+				Limits: ccxt.Limits{Amount: ccxt.MinMax{Min: &tc.contractSize}},
+				Info:   map[string]any{"contract_status": 1, "create_date": "20201021"},
+			}
+			htx := ccxtutil.MapMarket(raw, "htx", time.Now().UTC())
+			// The other leg takes any size, so that HTX's limits decide.
+			other := orderRules{contractSize: "1", amountStep: "0.0001"}.market("bybit", tc.symbol)
+			res := postPreflight(t, []domain.Market{htx, other}, tc.price, preflightOpenRequest{
+				Symbol: tc.symbol, LongExchangeID: "htx", ShortExchangeID: "bybit",
+				SizeType: string(domain.SizeTypeQuantity), RequestedSize: tc.request,
+			})
+			wantDecimal(t, "required contracts", res.Long.RequiredContracts, tc.contracts)
+			wantDecimal(t, "required base quantity", res.Long.RequiredBaseQty, tc.required)
+			wantDecimal(t, "required_base_qty", res.RequiredBaseQty, tc.required)
+		})
 	}
 }
 

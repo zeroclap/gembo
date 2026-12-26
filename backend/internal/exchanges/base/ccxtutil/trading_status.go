@@ -2,6 +2,7 @@ package ccxtutil
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -42,9 +43,15 @@ import (
 //	aster    status          TRADING; PENDING_TRADING, PRE_SETTLE, SETTLING, CLOSE (not trading).
 //	                         "pre-launch" among underlyingSubType marks a pre-market contract, whose status
 //	                         is TRADING; the list is there on every contract, and empty on most (issue #243).
+//	htx     contract_status  1; 0 and 2 to 9 (not trading): delisting, pending listing, suspension, suspending
+//	                         of listing, in settlement, delivering, settlement completed, delivered,
+//	                         suspending of trade. From HTX's documentation and CCXT, not observed (issue #244).
 //
 // The pre-market marker is required on a trading contract: when the field is
-// missing the contract cannot be told from a pre-market one, so it is unknown.
+// missing the contract cannot be told from a pre-market one, so it is unknown. HTX is the
+// exception: it documents no marker, so its pre-market contracts, if it has any,
+// read as trading. They still pair with nothing, since a contract listed lately
+// has no asset class there (AssetClassOf).
 //
 // What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
 // SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
@@ -71,6 +78,8 @@ func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingS
 		return kucoinTradingStatus(info)
 	case "aster":
 		return asterTradingStatus(info)
+	case "htx":
+		return htxTradingStatus(info)
 	default:
 		return domain.TradingStatusUnknown, ""
 	}
@@ -213,6 +222,21 @@ func asterTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 	tags, ok := infoStrings(info, "underlyingSubType")
 	preMarket := slices.ContainsFunc(tags, func(tag string) bool { return strings.EqualFold(tag, "pre-launch") })
 	return preMarketFlag(preMarket, ok), native
+}
+
+func htxTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	status, ok := infoInteger(info, "contract_status")
+	if !ok {
+		return domain.TradingStatusUnknown, ""
+	}
+	native := strconv.FormatInt(status, 10)
+	switch {
+	case status == 1:
+		return domain.TradingStatusTrading, native
+	case status >= 0 && status <= 9:
+		return domain.TradingStatusNotTrading, native
+	}
+	return domain.TradingStatusUnknown, native
 }
 
 // preMarketFlag turns a venue's pre-market marker into the status of a contract
