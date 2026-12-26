@@ -1,12 +1,12 @@
 # reconnect-check
 
-Runs the Aster, Binance, Bybit, Gate, KuCoin and OKX adapters on live public data, cuts their
+Runs the Aster, Binance, Bybit, Gate, HTX, KuCoin and OKX adapters on live public data, cuts their
 connections five times, and checks that the ticker streams come back (issue
-#40). HTX is not covered: its adapter still shares one CCXT instance. Built with the race detector, it also checks CCXT for the data races that
+#40). HTX has not been run yet (issue #244). Built with the race detector, it also checks CCXT for the data races that
 crashed the collector (issue #42).
 
 ```bash
-make reconnect-check                          # all six venues
+make reconnect-check                          # all seven venues
 make reconnect-check RECONNECT_EXCHANGES=gate # one venue
 ```
 
@@ -32,7 +32,7 @@ WebSocket, runs with the unit tests:
    ones for 5 s.
 4. Watches for 60 s after the last outage ends.
 
-A venue with separate price and book streams (Binance, Gate, KuCoin, Aster) is
+A venue with separate price and book streams (Binance, Gate, HTX, KuCoin, Aster) is
 judged on both. Aster's books are one aggregate stream on one connection of its
 own (issue #243, `internal/exchanges/aster/bookstream.go`), so a cut takes down
 the only connection that carries any of them, and it is dialled again. Binance's

@@ -107,13 +107,26 @@ func TestTradingStatusOf(t *testing.T) {
 		{"aster new status is unknown", "aster", map[string]any{"status": "HALTED", "underlyingSubType": []any{}}, unknown, "HALTED"},
 		{"aster no status is unknown", "aster", map[string]any{"underlyingSubType": []any{}}, unknown, ""},
 
+		// HTX: a number, an int64 in a live reply and a float64 in a recording.
+		{"htx listing", "htx", map[string]any{"contract_status": int64(1)}, trading, "1"},
+		{"htx listing from a recording", "htx", map[string]any{"contract_status": float64(1)}, trading, "1"},
+		{"htx listing as text", "htx", map[string]any{"contract_status": "1"}, trading, "1"},
+		{"htx delisting", "htx", map[string]any{"contract_status": int64(0)}, notTrading, "0"},
+		{"htx pending listing", "htx", map[string]any{"contract_status": int64(2)}, notTrading, "2"},
+		{"htx suspension", "htx", map[string]any{"contract_status": int64(3)}, notTrading, "3"},
+		{"htx in settlement", "htx", map[string]any{"contract_status": int64(5)}, notTrading, "5"},
+		{"htx suspending of trade", "htx", map[string]any{"contract_status": int64(9)}, notTrading, "9"},
+		{"htx new status is unknown", "htx", map[string]any{"contract_status": int64(10)}, unknown, "10"},
+		{"htx negative status is unknown", "htx", map[string]any{"contract_status": int64(-1)}, unknown, "-1"},
+		{"htx no status is unknown", "htx", map[string]any{"contract_type": "swap"}, unknown, ""},
+
 		// A value is matched whatever its case, and a value that is not a string
 		// is not a status.
 		{"case is ignored", "okx", map[string]any{"state": "LIVE", "ruleType": "NORMAL"}, trading, "LIVE"},
 		{"status is not a string", "binance", map[string]any{"status": 1, "underlyingType": "COIN"}, unknown, ""},
 
 		// Venues with no rule are unknown, whatever their metadata says.
-		{"htx", "htx", map[string]any{"contract_status": 1}, unknown, ""},
+		{"no rule", "nosuch", map[string]any{"status": "TRADING"}, unknown, ""},
 		{"no exchange", "", map[string]any{"status": "TRADING"}, unknown, ""},
 	}
 	for _, tt := range tests {

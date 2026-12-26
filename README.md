@@ -50,7 +50,7 @@ gembo/
 
 The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, the order guard's halt and resume, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
 
-Exchanges configured in `backend/configs/config.yaml`: Bybit, OKX, Binance, Gate, KuCoin, HTX, Aster. KuCoin and Aster are public data only ([#242](https://github.com/zeroclap/gembo/issues/242), [#243](https://github.com/zeroclap/gembo/issues/243)); trading on them is not built.
+Exchanges configured in `backend/configs/config.yaml`: Bybit, OKX, Binance, Gate, KuCoin, HTX, Aster. KuCoin, Aster and HTX are public data only ([#242](https://github.com/zeroclap/gembo/issues/242), [#243](https://github.com/zeroclap/gembo/issues/243), [#244](https://github.com/zeroclap/gembo/issues/244)); trading on them is not built. HTX's adapter was written from its documentation and has not yet been checked on live data.
 
 ## Getting started
 

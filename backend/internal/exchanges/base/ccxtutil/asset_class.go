@@ -29,6 +29,8 @@ import (
 //	kucoin   assetClass      CRYPTO is crypto; STOCK, METAL, COMMODITY are TradFi (observed 2026-12-18, issue #242)
 //	aster    symbolType      0 is crypto, 1 is TradFi, and underlyingSubType must agree: a TradFi contract lists
 //	                         STOCK, ETF or Commodities, a crypto one none of them (observed 2026-12-18, issue #243)
+//	htx      create_date     before htxFirstTradFi is crypto; later or missing is unknown. NOT observed: HTX
+//	                         could not be reached (issue #244), and its documentation names no category field
 //
 // Bybit and Gate mark crypto with an empty string, so a field that is absent
 // is unknown, not crypto: the two cases are told apart by whether the key is
@@ -51,6 +53,8 @@ func AssetClassOf(exchangeID string, m ccxt.MarketInterface) domain.AssetClass {
 		return kucoinAssetClass(info)
 	case "aster":
 		return asterAssetClass(info)
+	case "htx":
+		return htxAssetClass(info)
 	default:
 		return domain.AssetClassUnknown
 	}
@@ -168,6 +172,27 @@ func asterAssetClass(info map[string]any) domain.AssetClass {
 		return domain.AssetClassTradFi
 	}
 	return domain.AssetClassUnknown
+}
+
+// htxFirstTradFi is a date, as HTX writes one, from before HTX listed its first
+// perpetual on a stock, an index or a commodity. Those were announced in February
+// 2026, and the tokenised stocks they resemble did not exist before the end of
+// June 2025.
+const htxFirstTradFi = 20250601
+
+// htxAssetClass goes by the day a contract was listed. HTX lists stocks and
+// commodities beside coins, under tickers that are coins elsewhere, and nothing
+// in its documented contract list tells them apart. Taking them all as crypto
+// would pair a stock with a coin, so a contract listed since is unknown, and
+// pairs with nothing, until the field that tells is found: HTX's markets
+// integration test prints every field that could be it.
+func htxAssetClass(info map[string]any) domain.AssetClass {
+	listed, ok := infoInteger(info, "create_date")
+	// A date written another way, such as a time in milliseconds, is not read.
+	if !ok || listed < 20130101 || listed >= htxFirstTradFi {
+		return domain.AssetClassUnknown
+	}
+	return domain.AssetClassCrypto
 }
 
 // infoInteger returns info[key] as a whole number and whether the key holds one.

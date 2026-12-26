@@ -28,7 +28,9 @@ var fundingHistoryFields = map[string]struct {
 	"binance": {rate: "fundingRate", kind: "rateType"},
 	"bybit":   {rate: "fundingRate"},
 	"gate":    {rate: "r"},
-	"kucoin":  {rate: "fundingRate"},
+	// HTX pays a "dividend_settlement" beside the "normal" one of a stock.
+	"htx":    {rate: "funding_rate", kind: "funding_fee_type"},
+	"kucoin": {rate: "fundingRate"},
 	// OKX's fundingRate is the rate it announced; realizedRate is what was paid.
 	"okx": {rate: "realizedRate"},
 }

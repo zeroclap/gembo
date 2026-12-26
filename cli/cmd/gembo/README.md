@@ -634,7 +634,7 @@ and asks no venue.
 - **A price has a size** where the API has one: `tickers EXCHANGE SYMBOL` shows
   how much of the base asset rests at the bid and at the ask, and `-json` has it
   as `bid_qty` and `ask_qty`. Venues that state contracts are converted. It is
-  null for HTX and KuCoin.
+  null for a venue whose unit is not known.
 - **A ticker is kept for 60 seconds**, so when the collector stops, tickers go
   stale and then disappear. Funding rates and markets are kept until they are
   replaced, so theirs only grow old.

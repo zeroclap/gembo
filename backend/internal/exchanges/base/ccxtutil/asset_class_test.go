@@ -107,8 +107,19 @@ func TestAssetClassOf(t *testing.T) {
 		{"aster sub-type that is not a list is unknown", "aster", map[string]any{"symbolType": int64(0), "underlyingSubType": "Top"}, unknown},
 		{"aster underlyingType alone is not read", "aster", map[string]any{"underlyingType": "COIN"}, unknown},
 
+		// HTX: the day of listing, a string as documented. Nothing names the class.
+		{"htx listed before any stock", "htx", map[string]any{"create_date": "20201021", "contract_type": "swap"}, crypto},
+		{"htx listed the day before the cutoff", "htx", map[string]any{"create_date": "20250531"}, crypto},
+		{"htx listed on the cutoff is unknown", "htx", map[string]any{"create_date": "20250601"}, unknown},
+		{"htx listed with the stocks is unknown", "htx", map[string]any{"create_date": "20260210"}, unknown},
+		{"htx date as a number", "htx", map[string]any{"create_date": int64(20201021)}, crypto},
+		{"htx no date is unknown", "htx", map[string]any{"contract_type": "swap"}, unknown},
+		{"htx empty date is unknown", "htx", map[string]any{"create_date": ""}, unknown},
+		{"htx date in milliseconds is unknown", "htx", map[string]any{"create_date": int64(1603238400000)}, unknown},
+		{"htx date in another order is unknown", "htx", map[string]any{"create_date": "21102020"}, unknown},
+
 		// Venues with no rule are unverified, whatever their metadata says.
-		{"htx", "htx", map[string]any{"contract_type": ""}, unknown},
+		{"no rule", "nosuch", map[string]any{"symbolType": ""}, unknown},
 		{"no exchange", "", map[string]any{"symbolType": ""}, unknown},
 	}
 	for _, tt := range tests {

@@ -47,12 +47,24 @@ func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) d
 		TakerFee:      FloatToDecimal(m.Taker),
 		MakerFee:      FloatToDecimal(m.Maker),
 		ContractSize:  FloatToDecimal(m.ContractSize),
-		MinAmount:     FloatToDecimal(m.Limits.Amount.Min),
+		MinAmount:     minAmount(exchangeID, m),
 		AmountStep:    FloatToDecimal(m.Precision.Amount),
 		MinCost:       FloatToDecimal(m.Limits.Cost.Min),
 		MinNotional:   minNotional,
 		UpdatedAt:     updatedAt,
 	}
+}
+
+// minAmount is the smallest order of m in contracts. For HTX's contracts CCXT
+// states it in coins (the contract size, htx.go in 4.5.92) while everything else
+// about the market is in contracts, so 100 DOGE read as 100 contracts of 100
+// (issue #49). HTX takes whole contracts and documents no other minimum, so its
+// smallest order is one step.
+func minAmount(exchangeID string, m ccxt.MarketInterface) decimal.Decimal {
+	if exchangeID == "htx" && DerefBool(m.Contract) {
+		return FloatToDecimal(m.Precision.Amount)
+	}
+	return FloatToDecimal(m.Limits.Amount.Min)
 }
 
 func decimalFromMarketNotional(m ccxt.MarketInterface) decimal.Decimal {

@@ -372,3 +372,29 @@ func TestMapFundingRate_SourceAndFetchTime(t *testing.T) {
 		t.Error("missing timestamp must map to zero SourceTime")
 	}
 }
+
+// Only HTX's contracts have their minimum in coins (issue #49): another venue's,
+// or an HTX spot market's, is left as CCXT states it.
+func TestMapMarketMinimumAmount(t *testing.T) {
+	for _, tt := range []struct {
+		name, exchange string
+		contract       bool
+		want           string
+	}{
+		{"an htx contract", "htx", true, "1"},
+		{"an htx spot market", "htx", false, "100"},
+		{"another venue", "gate", true, "100"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := ccxt.MarketInterface{
+				Contract:     ptrBool(tt.contract),
+				ContractSize: ptrFloat(100),
+				Precision:    ccxt.Precision{Amount: ptrFloat(1)},
+				Limits:       ccxt.Limits{Amount: ccxt.MinMax{Min: ptrFloat(100)}},
+			}
+			if got := MapMarket(m, tt.exchange, time.Now()).MinAmount; got.String() != tt.want {
+				t.Errorf("minimum %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
