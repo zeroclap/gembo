@@ -51,10 +51,24 @@ func TestCheckTopOfBookSizes(t *testing.T) {
 		})
 	}
 
-	if err := CheckTopOfBookSizes("htx", raw, ticker("6.6055", "5.3657"), size); err == nil {
+	if err := CheckTopOfBookSizes("nosuch", raw, ticker("6.6055", "5.3657"), size); err == nil {
 		t.Error("a venue with no verified source passed")
 	}
 	if err := CheckTopOfBookSizes("okx", raw, ticker("6.6055", "5.3657"), decimal.Zero); err == nil {
 		t.Error("an unknown contract size passed")
+	}
+}
+
+func TestRawFieldWalksObjectsAndLists(t *testing.T) {
+	raw := map[string]any{"data": map[string]any{"size": "3"}, "bid": []any{13064.0, 38.0}, "ask": false}
+	for path, want := range map[string]any{"data.size": "3", "bid.1": 38.0} {
+		if got, ok := RawField(raw, path); !ok || got != want {
+			t.Errorf("%s = %v, %v, want %v", path, got, ok, want)
+		}
+	}
+	for _, path := range []string{"nope", "data.nope", "bid.2", "bid.-1", "bid.x", "ask.1"} {
+		if got, ok := RawField(raw, path); ok {
+			t.Errorf("%s = %v, want nothing", path, got)
+		}
 	}
 }

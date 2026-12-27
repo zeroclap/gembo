@@ -265,6 +265,7 @@ func TestMapFundingHistoryReadsEachVenuesPaidRate(t *testing.T) {
 		"binance": {"fundingRate": "0.00012345", "rateType": "Regular"},
 		"bybit":   {"fundingRate": "0.00012345"},
 		"gate":    {"r": "0.00012345"},
+		"htx":     {"funding_rate": "0.00012345", "funding_fee_type": "normal"},
 		"kucoin":  {"fundingRate": "1.2345E-4"},
 		// OKX states the rate it announced and the rate it paid.
 		"okx": {"fundingRate": "0.00099", "realizedRate": "0.00012345"},
@@ -382,7 +383,7 @@ func TestMapFundingHistoryRefusesWhatItCannotRead(t *testing.T) {
 	if _, err := MapFundingHistory([]ccxt.FundingRateHistory{row}, "okx", w); err == nil {
 		t.Error("okx: a row without realizedRate was accepted")
 	}
-	if _, err := MapFundingHistory(nil, "htx", w); err == nil || HasFundingHistory("htx") {
+	if _, err := MapFundingHistory(nil, "nosuch", w); err == nil || HasFundingHistory("nosuch") {
 		t.Error("a venue with no mapping was accepted")
 	}
 }

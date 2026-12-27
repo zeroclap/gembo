@@ -165,7 +165,7 @@ func TestCheckAssetClasses(t *testing.T) {
 	})
 	t.Run("a venue with no mapping fails every contract", func(t *testing.T) {
 		var r fakeReporter
-		CheckAssetClasses(&r, "htx", []ccxt.MarketInterface{market("BTC-USDT", nil, "")})
+		CheckAssetClasses(&r, "nosuch", []ccxt.MarketInterface{market("BTC-USDT", nil, "")})
 		if len(r.errs) != 1 {
 			t.Errorf("errors = %v, want one", r.errs)
 		}
@@ -236,7 +236,7 @@ func TestCheckTradingStatuses(t *testing.T) {
 	})
 	t.Run("a venue with no mapping fails every contract", func(t *testing.T) {
 		var r fakeReporter
-		CheckTradingStatuses(&r, "htx", []ccxt.MarketInterface{market("BTC-USDT", gateInfo("trading", false, false), nil)})
+		CheckTradingStatuses(&r, "nosuch", []ccxt.MarketInterface{market("BTC-USDT", gateInfo("trading", false, false), nil)})
 		if len(r.errs) != 2 {
 			t.Errorf("errors = %v, want two (nothing trades, one unknown)", r.errs)
 		}

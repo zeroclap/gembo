@@ -162,7 +162,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        exchange: [bybit, okx, gate, binance, kucoin, aster]
+        exchange: [bybit, okx, gate, binance, kucoin, aster, htx]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: ci-egress

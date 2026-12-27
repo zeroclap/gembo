@@ -33,6 +33,7 @@ var statedSettlement = map[string]struct {
 	"binance": {"fundingRate", "fundingTime", time.Millisecond},
 	"bybit":   {"fundingRate", "fundingRateTimestamp", time.Millisecond},
 	"gate":    {"r", "t", time.Second},
+	"htx":     {"funding_rate", "funding_time", time.Millisecond},
 	"kucoin":  {"fundingRate", "timepoint", time.Millisecond},
 	"okx":     {"realizedRate", "fundingTime", time.Millisecond},
 }

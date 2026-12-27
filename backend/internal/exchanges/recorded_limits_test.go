@@ -87,6 +87,21 @@ var statedLimitReaders = map[string]readStatedLimits{
 		return statedLimits{minAmount: minAmount, amountStep: step}, nil
 	},
 
+	// HTX states the smallest order in contracts (min_order_volume), and takes
+	// whole contracts (volume_precision 0; issue #49). CCXT's minimum is
+	// contract_size, in coins, which MapMarket replaces.
+	"htx": func(info map[string]any) (statedLimits, error) {
+		minAmount, err := rawPositive(info, "min_order_volume")
+		if err != nil {
+			return statedLimits{}, err
+		}
+		precision, ok := info["volume_precision"].(float64)
+		if !ok {
+			return statedLimits{}, fmt.Errorf("volume_precision is a %T, want a number", info["volume_precision"])
+		}
+		return statedLimits{minAmount: minAmount, amountStep: decimal.New(1, -int32(precision))}, nil
+	},
+
 	// limits.amount.min and precision.amount are both lotSize, in contracts.
 	// KuCoin states no cost floor.
 	"kucoin": func(info map[string]any) (statedLimits, error) {
@@ -340,6 +355,10 @@ var doctoredReplies = map[string]map[string]func(info map[string]any){
 	"gate": {
 		"minimum amount 0, as in the old recording": func(info map[string]any) { info["order_size_min"] = "0" },
 		"no minimum amount":                         func(info map[string]any) { delete(info, "order_size_min") },
+	},
+	"htx": {
+		"minimum order 0":     func(info map[string]any) { info["min_order_volume"] = float64(0) },
+		"no volume precision": func(info map[string]any) { delete(info, "volume_precision") },
 	},
 	"kucoin": {
 		"lot size 0":  func(info map[string]any) { info["lotSize"] = float64(0) },

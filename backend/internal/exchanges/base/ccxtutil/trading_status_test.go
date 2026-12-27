@@ -22,6 +22,10 @@ func TestTradingStatusOf(t *testing.T) {
 		notTrading = domain.TradingStatusNotTrading
 		unknown    = domain.TradingStatusUnknown
 	)
+	// htxInfo is a contract of HTX's list with the bounds of its funding rate.
+	htxInfo := func(status any, floor, ceiling string) map[string]any {
+		return map[string]any{"contract_status": status, "funding_rate_floor": floor, "funding_rate_cap": ceiling}
+	}
 	tests := []struct {
 		name       string
 		exchange   string
@@ -107,13 +111,33 @@ func TestTradingStatusOf(t *testing.T) {
 		{"aster new status is unknown", "aster", map[string]any{"status": "HALTED", "underlyingSubType": []any{}}, unknown, "HALTED"},
 		{"aster no status is unknown", "aster", map[string]any{"underlyingSubType": []any{}}, unknown, ""},
 
+		// HTX: the status is a number, an int64 in a live reply and a float64 in
+		// a recording. The bounds of the funding rate are the pre-market marker.
+		{"htx listing (seen)", "htx", htxInfo(int64(1), "-0.02", "0.02"), trading, "1"},
+		{"htx listing from a recording", "htx", htxInfo(float64(1), "-0.003000000000000000", "0.003000000000000000"), trading, "1"},
+		{"htx listing as text", "htx", htxInfo("1", "-0.02", "0.02"), trading, "1"},
+		{"htx a rate fixed above zero is pre-market (seen: OPENAI)", "htx", htxInfo(int64(1), "0.000050000000000000", "0.000050000000000000"), preMarket, "1"},
+		{"htx a rate fixed at zero is pre-market (seen: POLYMARKET)", "htx", htxInfo(int64(1), "0", "0"), preMarket, "1"},
+		{"htx symmetric small bounds are not (seen: INIT)", "htx", htxInfo(int64(1), "-0.000050", "0.000050"), trading, "1"},
+		{"htx trading without the bounds is unknown", "htx", map[string]any{"contract_status": int64(1)}, unknown, "1"},
+		{"htx trading without a floor is unknown", "htx", map[string]any{"contract_status": int64(1), "funding_rate_cap": "0.02"}, unknown, "1"},
+		{"htx a bound that is no number is unknown", "htx", htxInfo(int64(1), "", "0.02"), unknown, "1"},
+		{"htx delisting", "htx", htxInfo(int64(0), "-0.02", "0.02"), notTrading, "0"},
+		{"htx pending listing", "htx", map[string]any{"contract_status": int64(2)}, notTrading, "2"},
+		{"htx suspension (seen)", "htx", htxInfo(int64(3), "0", "0"), notTrading, "3"},
+		{"htx in settlement", "htx", map[string]any{"contract_status": int64(5)}, notTrading, "5"},
+		{"htx suspending of trade", "htx", map[string]any{"contract_status": int64(9)}, notTrading, "9"},
+		{"htx new status is unknown", "htx", htxInfo(int64(10), "-0.02", "0.02"), unknown, "10"},
+		{"htx negative status is unknown", "htx", map[string]any{"contract_status": int64(-1)}, unknown, "-1"},
+		{"htx no status is unknown", "htx", map[string]any{"contract_type": "swap"}, unknown, ""},
+
 		// A value is matched whatever its case, and a value that is not a string
 		// is not a status.
 		{"case is ignored", "okx", map[string]any{"state": "LIVE", "ruleType": "NORMAL"}, trading, "LIVE"},
 		{"status is not a string", "binance", map[string]any{"status": 1, "underlyingType": "COIN"}, unknown, ""},
 
 		// Venues with no rule are unknown, whatever their metadata says.
-		{"htx", "htx", map[string]any{"contract_status": 1}, unknown, ""},
+		{"no rule", "nosuch", map[string]any{"status": "TRADING"}, unknown, ""},
 		{"no exchange", "", map[string]any{"status": "TRADING"}, unknown, ""},
 	}
 	for _, tt := range tests {

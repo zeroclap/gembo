@@ -23,12 +23,18 @@ var recordedUnits = map[string]struct{ min, max string }{
 	"ETH/USDT:USDT": {"1", "5000"},
 }
 
+// deeperCeilings replaces recordedUnits' ceiling for a book deeper than that.
+// HTX's fifty levels held 3,700 to 5,700 ETH (2026-12-27); its ETH contract is a
+// hundredth, so sizes read without it are still far over.
+var deeperCeilings = map[string]map[string]string{"htx": {"ETH/USDT:USDT": "20000"}}
+
 // contractSizes is what one BTC and one ETH contract hold at each venue.
 var contractSizes = map[string]map[string]string{
 	"aster":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
 	"binance": {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
 	"bybit":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
 	"gate":    {"BTC/USDT:USDT": "0.0001", "ETH/USDT:USDT": "0.01"},
+	"htx":     {"BTC/USDT:USDT": "0.001", "ETH/USDT:USDT": "0.01"},
 	"kucoin":  {"BTC/USDT:USDT": "0.001", "ETH/USDT:USDT": "0.01"},
 	"okx":     {"BTC/USDT:USDT": "0.01", "ETH/USDT:USDT": "0.1"},
 }
@@ -73,6 +79,10 @@ func recordedBooks(t *testing.T, venue string) map[string]Book {
 func TestRecordedBooks(t *testing.T) {
 	for venue, sizes := range contractSizes {
 		t.Run(venue, func(t *testing.T) {
+			if _, err := os.Stat(filepath.Join("..", "..", "exchanges", venue, "testdata", "fixtures")); os.IsNotExist(err) {
+				// internal/e2epublic requires a reason for that (recordingPending).
+				t.Skip("no recording yet")
+			}
 			books := recordedBooks(t, venue)
 			for symbol, bounds := range recordedUnits {
 				book, ok := books[symbol]
@@ -84,6 +94,9 @@ func TestRecordedBooks(t *testing.T) {
 				}
 				checkRecordedOrder(t, symbol, book)
 
+				if ceiling, ok := deeperCeilings[venue][symbol]; ok {
+					bounds.max = ceiling
+				}
 				held := decimal.Zero
 				for _, l := range append(append([]Level{}, book.Bids...), book.Asks...) {
 					held = held.Add(l.Amount.Mul(book.ContractSize))
