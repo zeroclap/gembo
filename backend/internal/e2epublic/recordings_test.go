@@ -24,9 +24,7 @@ import (
 
 // recordingPending maps a venue with integration tests but no recording yet to
 // why. Remove the entry in the PR that commits the recording.
-var recordingPending = map[string]string{
-	"hyperliquid": "the adapter was written without access to the venue (issue #246): record it with make test-integration INTEGRATION_EXCHANGES=hyperliquid",
-}
+var recordingPending = map[string]string{}
 
 // twoStreamVenues deliver prices and the top of book as separate streams, so
 // their recording also holds bids_asks.json (see internal/exchanges/replay).

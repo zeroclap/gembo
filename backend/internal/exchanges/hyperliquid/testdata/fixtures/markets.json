@@ -1,0 +1,202 @@
+{
+  "BTC/USDC:USDC": {
+    "Info": {
+      "baseId": 0,
+      "dayBaseVlm": "33562.98392",
+      "dayNtlVlm": "1665783134.1640388966",
+      "funding": "0.0000125",
+      "impactPxs": [
+        "50262.0",
+        "50263.0"
+      ],
+      "marginTableId": 56,
+      "markPx": "50262.0",
+      "maxLeverage": 40,
+      "midPx": "50262.5",
+      "name": "BTC",
+      "openInterest": "50773.6382200001",
+      "oraclePx": "50283.2",
+      "premium": "-0.0004017246",
+      "prevDayPx": "49406.0",
+      "szDecimals": 5
+    },
+    "Market": null,
+    "MarketType": null,
+    "ExecutionModel": null,
+    "Collateral": null,
+    "Resolved": null,
+    "ResolvedOutcome": null,
+    "Id": "0",
+    "UppercaseId": null,
+    "LowercaseId": null,
+    "Symbol": "BTC/USDC:USDC",
+    "BaseCurrency": "BTC",
+    "QuoteCurrency": "USDC",
+    "BaseId": "0",
+    "QuoteId": "USDC",
+    "Active": true,
+    "Type": "swap",
+    "Spot": false,
+    "Margin": null,
+    "Swap": true,
+    "Future": false,
+    "Option": false,
+    "Index": null,
+    "Stock": null,
+    "Contract": true,
+    "Settle": "USDC",
+    "SettleId": "USDC",
+    "ContractSize": 1,
+    "Linear": true,
+    "Inverse": false,
+    "Quanto": null,
+    "Expiry": null,
+    "ExpiryDatetime": null,
+    "Strike": null,
+    "OptionType": null,
+    "Taker": 0.00045,
+    "Maker": 0.00015,
+    "Precision": {
+      "Amount": 0.00001,
+      "Price": 1,
+      "Cost": null,
+      "Base": null,
+      "Quote": null
+    },
+    "Limits": {
+      "Amount": {
+        "Min": null,
+        "Max": null
+      },
+      "Cost": {
+        "Min": 10,
+        "Max": null
+      },
+      "Leverage": {
+        "Min": null,
+        "Max": 40
+      },
+      "Price": {
+        "Min": null,
+        "Max": null
+      },
+      "Market": null
+    },
+    "Created": null,
+    "BaseName": "BTC",
+    "Id2": null,
+    "InstIdCode": null,
+    "Tiers": null,
+    "NumericId": null,
+    "SubType": null,
+    "Prediction": null,
+    "Percentage": null,
+    "TierBased": null,
+    "FeeSide": null,
+    "MarginModes": {
+      "Cross": null,
+      "Isolated": null
+    },
+    "Outcomes": null
+  },
+  "ETH/USDC:USDC": {
+    "Info": {
+      "baseId": 1,
+      "dayBaseVlm": "210082.7042",
+      "dayNtlVlm": "334210655.3500701785",
+      "funding": "0.0000125",
+      "impactPxs": [
+        "1608.7",
+        "1608.8"
+      ],
+      "marginTableId": 55,
+      "markPx": "1608.8",
+      "maxLeverage": 25,
+      "midPx": "1608.75",
+      "name": "ETH",
+      "openInterest": "660741.9907999996",
+      "oraclePx": "1609.48",
+      "premium": "-0.0004224967",
+      "prevDayPx": "1577.2",
+      "szDecimals": 4
+    },
+    "Market": null,
+    "MarketType": null,
+    "ExecutionModel": null,
+    "Collateral": null,
+    "Resolved": null,
+    "ResolvedOutcome": null,
+    "Id": "1",
+    "UppercaseId": null,
+    "LowercaseId": null,
+    "Symbol": "ETH/USDC:USDC",
+    "BaseCurrency": "ETH",
+    "QuoteCurrency": "USDC",
+    "BaseId": "1",
+    "QuoteId": "USDC",
+    "Active": true,
+    "Type": "swap",
+    "Spot": false,
+    "Margin": null,
+    "Swap": true,
+    "Future": false,
+    "Option": false,
+    "Index": null,
+    "Stock": null,
+    "Contract": true,
+    "Settle": "USDC",
+    "SettleId": "USDC",
+    "ContractSize": 1,
+    "Linear": true,
+    "Inverse": false,
+    "Quanto": null,
+    "Expiry": null,
+    "ExpiryDatetime": null,
+    "Strike": null,
+    "OptionType": null,
+    "Taker": 0.00045,
+    "Maker": 0.00015,
+    "Precision": {
+      "Amount": 0.0001,
+      "Price": 0.1,
+      "Cost": null,
+      "Base": null,
+      "Quote": null
+    },
+    "Limits": {
+      "Amount": {
+        "Min": null,
+        "Max": null
+      },
+      "Cost": {
+        "Min": 10,
+        "Max": null
+      },
+      "Leverage": {
+        "Min": null,
+        "Max": 25
+      },
+      "Price": {
+        "Min": null,
+        "Max": null
+      },
+      "Market": null
+    },
+    "Created": null,
+    "BaseName": "ETH",
+    "Id2": null,
+    "InstIdCode": null,
+    "Tiers": null,
+    "NumericId": null,
+    "SubType": null,
+    "Prediction": null,
+    "Percentage": null,
+    "TierBased": null,
+    "FeeSide": null,
+    "MarginModes": {
+      "Cross": null,
+      "Isolated": null
+    },
+    "Outcomes": null
+  }
+}

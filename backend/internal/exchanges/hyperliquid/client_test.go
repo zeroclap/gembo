@@ -432,6 +432,63 @@ func TestTickersMergesTheStreamsAndRecoversFromADroppedConnection(t *testing.T) 
 	}
 }
 
+// The venue closes a connection that asks for a coin it does not know. Once a
+// markets read no longer lists the coin, the next connection leaves it out and
+// the other contracts' books come.
+func TestTickersLeavesOutACoinTheVenueNoLongerLists(t *testing.T) {
+	v := newInfoVenue(t)
+	stream := newFakeStream(t)
+	c := v.client()
+	quick(c)
+	c.bookURL = stream.url()
+	c.tickersPollInterval = 20 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, err := c.Tickers(ctx, []string{btc, eth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first *fakeDial
+	eventually(t, "a connection that subscribed", func() bool {
+		first = stream.dial(0)
+		return first != nil && len(first.subscribed()) == 2
+	})
+
+	// ETH leaves the venue's list: asking for it now ends the connection.
+	stream.forget("ETH")
+	v.reply("metaAndAssetCtxs", 200, `[{"universe":[{"name":"BTC","szDecimals":5,"maxLeverage":50}],"collateralToken":0},
+		[{"funding":"0.0000125","midPx":"100000.5","markPx":"100002","dayBaseVlm":"1234.5"}]]`)
+	if _, err := c.Markets(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first.drop()
+
+	var second *fakeDial
+	eventually(t, "a connection without ETH", func() bool {
+		for n := 1; stream.dial(n) != nil; n++ {
+			if got := stream.dial(n).subscribed(); slices.Equal(got, []string{"BTC"}) {
+				second = stream.dial(n)
+				return true
+			}
+		}
+		return false
+	})
+	at := time.Now().UnixMilli()
+	if err := second.send(bbo("BTC", at, "99999", "100001")); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if tk := next(t, ch, "BTC quoted"); tk.Symbol == btc && tk.SourceTime.UnixMilli() == at {
+			break
+		}
+	}
+
+	cancel()
+	for range ch { // closed once the sources have ended
+	}
+}
+
 func TestTickersNeedsSymbols(t *testing.T) {
 	if _, err := newInfoVenue(t).client().Tickers(context.Background(), nil); err == nil {
 		t.Error("no symbols: no error")

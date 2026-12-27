@@ -24,12 +24,11 @@ var (
 // ask, in contracts, as RawField paths: KuCoin's are inside the message's data,
 // and HTX's and Hyperliquid's are in a list.
 var topOfBookFields = map[string][2]string{
-	"aster":   {"B", "A"},
-	"binance": {"B", "A"},
-	"bybit":   {"bid1Size", "ask1Size"},
-	"gate":    {"B", "A"},
-	"htx":     {"bid.1", "ask.1"},
-	// Not verified against the venue (issue #246).
+	"aster":       {"B", "A"},
+	"binance":     {"B", "A"},
+	"bybit":       {"bid1Size", "ask1Size"},
+	"gate":        {"B", "A"},
+	"htx":         {"bid.1", "ask.1"},
 	"hyperliquid": {"bbo.0.sz", "bbo.1.sz"},
 	"kucoin":      {"data.bestBidSize", "data.bestAskSize"},
 	"okx":         {"bidSz", "askSz"},

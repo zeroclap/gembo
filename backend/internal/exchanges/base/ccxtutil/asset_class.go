@@ -34,8 +34,9 @@ import (
 //	                         with only those, or none, a contract listed (create_date) before htxFirstTradFi is
 //	                         crypto, and a later one unknown (observed 2026-12-27, issue #244)
 //	hyperliquid  no field   the venue states no class: an entry of its main dex, which lists crypto, is crypto; an
-//	                         entry of a builder-deployed dex (HIP-3), which can list anything, is unknown. Not
-//	                         observed: written from the venue's published API, issue #246
+//	                         entry of a builder-deployed dex (HIP-3), which can list anything, is unknown.
+//	                         Observed 2026-12-27, issue #246: every name of the main dex is a crypto token
+//	                         (PAXG and the meme token SPX among them)
 //
 // Bybit and Gate mark crypto with an empty string, so a field that is absent
 // is unknown, not crypto: the two cases are told apart by whether the key is

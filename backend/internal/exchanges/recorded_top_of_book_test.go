@@ -53,12 +53,11 @@ var statedSizes = map[string]struct {
 	bid, ask  string
 	separated bool // in bids_asks.json rather than tickers.json
 }{
-	"aster":   {bid: "B", ask: "A", separated: true},
-	"binance": {bid: "B", ask: "A", separated: true},
-	"bybit":   {bid: "bid1Size", ask: "ask1Size"},
-	"gate":    {bid: "B", ask: "A", separated: true},
-	"htx":     {bid: "bid.1", ask: "ask.1", separated: true},
-	// Not verified against the venue (issue #246).
+	"aster":       {bid: "B", ask: "A", separated: true},
+	"binance":     {bid: "B", ask: "A", separated: true},
+	"bybit":       {bid: "bid1Size", ask: "ask1Size"},
+	"gate":        {bid: "B", ask: "A", separated: true},
+	"htx":         {bid: "bid.1", ask: "ask.1", separated: true},
 	"hyperliquid": {bid: "bbo.0.sz", ask: "bbo.1.sz", separated: true},
 	"kucoin":      {bid: "data.bestBidSize", ask: "data.bestAskSize", separated: true},
 	"okx":         {bid: "bidSz", ask: "askSz"},

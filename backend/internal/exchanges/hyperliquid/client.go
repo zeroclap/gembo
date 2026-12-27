@@ -21,27 +21,35 @@
 // neither is taken. A contract that request does not state has an unknown
 // interval.
 //
-// NOT YET VERIFIED AGAINST THE VENUE. The adapter was written from the venue's
-// published API and client libraries, with no access to the venue, so there is
-// no recording and the integration tests have not run. To be checked by running
-// them (make test-integration INTEGRATION_EXCHANGES=hyperliquid):
+// Observed on 2026-12-27 (issue #246):
 //
-//   - the frames of the bbo subscription, and its ping and error replies;
-//   - that a size of bbo and of l2Book is in units of the base asset;
-//   - that predictedFundings states fundingIntervalHours for HlPerp;
-//   - that fundingHistory answers oldest first, at most 500 rows a page;
-//   - the request weights that the budgets of the API and collector assume.
+//   - A size is in units of the base asset: the trades of a minute add up to that
+//     minute's candle volume. 24 h volume (dayBaseVlm) counts a trade once.
+//   - fundingHistory answers oldest first, at most 500 rows a page, and
+//     predictedFundings states an interval of 1 h for every listed contract.
+//   - A coin the venue does not know ("btc" in lower case among them) closes the
+//     connection that asked for it, with no error frame, which stops the books of
+//     every contract on it. A delisted coin is accepted and sends nothing.
+//   - A contract whose best bid and ask do not move for a minute has no book yet:
+//     15 of 177.
+//
+// The request weights that the budgets of the API and the collector are stated
+// against are the venue's published ones, and have not been measured.
 //
 // What it cannot see:
 //
 //   - Builder-deployed (HIP-3) dexes, TradFi among them: they are not loaded.
+//   - That the contracts named with a k (kPEPE, kSHIB and others) are units of
+//     1,000 tokens. Their symbol is kPEPE/USDC:USDC, which matches no other
+//     venue's; pairing them would have to convert (epic D1).
 //   - A contract's asset class and trading status. The venue states neither: a
 //     contract of the main dex is taken to be crypto, and one that is not marked
 //     isDelisted to be trading (ccxtutil.AssetClassOf, TradingStatusOf). A
 //     pre-launch contract ("hyperp") carries no marker that is read here.
-//   - The change over 24 h, which is not served, and the 24 h high and low, which
-//     the venue does not state.
-//   - A book deeper than the 20 levels a side the venue returns.
+//   - The change over 24 h, which is not served (ccxtutil.HasChange24h), and the
+//     24 h high and low, which the venue does not state.
+//   - A book deeper than the 20 levels a side the venue returns. On BTC and ETH
+//     they reach about 0.04 % and 0.12 % from the best price.
 package hyperliquid
 
 import (
@@ -176,13 +184,17 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 	}
 
 	markets := make([]domain.Market, 0, len(raw))
+	listed := make([]ccxt.MarketInterface, 0, len(raw))
 	now := time.Now().UTC()
 	for _, m := range raw {
 		if ccxtutil.DerefString(m.Type) != swapType {
 			continue
 		}
-		c.coins.add(m)
+		listed = append(listed, m)
 		markets = append(markets, mapMarket(m, now))
+	}
+	if len(listed) > 0 {
+		c.coins.replace(listed)
 	}
 	return markets, nil
 }
@@ -374,24 +386,35 @@ func parsePrice(symbol string, context map[string]any) (ccxt.Ticker, bool) {
 
 // watchBooks keeps the connection to the book stream until ctx is cancelled,
 // which wsfeed replaces when it fails, goes quiet or stalls.
+//
+// Each connection asks again which contracts are listed. The venue closes a
+// connection, without a word, on a coin it does not know, so a coin that has
+// left its list and was still asked for would stop every contract's book.
 func (c *Client) watchBooks(ctx context.Context, symbols []string, out chan<- []bookUpdate) {
 	if !c.markets.Wait(ctx, c.logger, c.loadMarkets) {
 		return
 	}
+	if len(c.listedCoins(symbols)) == 0 {
+		return
+	}
+	wsfeed.Run(ctx, c.logger, c.wsTiming, func() wsfeed.Session {
+		return c.openBookSession(c.listedCoins(symbols), out)
+	})
+}
+
+// listedCoins is the venue's name of each of symbols that is listed, by symbol.
+// A delisted or unknown contract has no book to subscribe to.
+func (c *Client) listedCoins(symbols []string) map[string]string {
 	coins := make(map[string]string, len(symbols))
 	for _, symbol := range symbols {
 		coin, listed := c.coins.coinOf(symbol)
 		if !listed {
-			// Delisted, or unknown: there is no book to subscribe to.
 			c.logger.Debug("contract is not listed, so its book is not read", "symbol", symbol)
 			continue
 		}
 		coins[symbol] = coin
 	}
-	if len(coins) == 0 {
-		return
-	}
-	wsfeed.Run(ctx, c.logger, c.wsTiming, func() wsfeed.Session { return c.openBookSession(coins, out) })
+	return coins
 }
 
 // openBookSession starts a connection to the book stream and returns it as a
@@ -636,6 +659,18 @@ type coinIndex struct {
 	mu      sync.RWMutex
 	coins   map[string]string // by symbol
 	symbols map[string]string // by coin
+}
+
+// replace takes markets as the venue's whole list, so that a contract no longer
+// in it is forgotten. A reader sees the old index or the new, never a part.
+func (i *coinIndex) replace(markets []ccxt.MarketInterface) {
+	var next coinIndex
+	for _, m := range markets {
+		next.add(m)
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.coins, i.symbols = next.coins, next.symbols
 }
 
 // add notes m's coin, or forgets it when m is not listed.

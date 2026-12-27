@@ -120,7 +120,7 @@ type AssetClassReporter interface {
 	Errorf(format string, args ...any)
 }
 
-// CheckAssetClasses logs how a venue's active USDT perpetuals split by asset
+// CheckAssetClasses logs how a venue's active perpetuals split by asset
 // class and fails the test if any has none. The class comes from a field each
 // venue is free to extend, and a contract without one is silently left out of
 // every opportunity, so a new value has to fail here, where it can be mapped,
@@ -128,7 +128,8 @@ type AssetClassReporter interface {
 func CheckAssetClasses(t AssetClassReporter, exchangeID string, raw []ccxt.MarketInterface) {
 	t.Helper()
 	crypto, tradfi, unknown := AssetClassCoverage(exchangeID, raw)
-	t.Logf("%s active USDT perpetuals by asset class: %d crypto, %d tradfi, %d unknown", exchangeID, crypto, tradfi, len(unknown))
+	asset := ccxtutil.SettleAssetOf(exchangeID)
+	t.Logf("%s active %s perpetuals by asset class: %d crypto, %d tradfi, %d unknown", exchangeID, asset, crypto, tradfi, len(unknown))
 	if len(unknown) == 0 {
 		return
 	}
@@ -136,8 +137,8 @@ func CheckAssetClasses(t AssetClassReporter, exchangeID string, raw []ccxt.Marke
 	if len(first) > 5 {
 		first = first[:5]
 	}
-	t.Errorf("%s: %d active USDT perpetuals have an unknown asset class (first %v): %s",
-		exchangeID, len(unknown), first, assetClassHint)
+	t.Errorf("%s: %d active %s perpetuals have an unknown asset class (first %v): %s",
+		exchangeID, len(unknown), asset, first, assetClassHint)
 }
 
 // TradingStatusCoverage counts the perpetuals of a FetchMarkets response that
@@ -168,7 +169,7 @@ func TradingStatusCoverage(exchangeID string, raw []ccxt.MarketInterface) (tradi
 	return trading, preMarket, notTrading, unknown
 }
 
-// CheckTradingStatuses logs how a venue's USDT perpetuals split by trading
+// CheckTradingStatuses logs how a venue's perpetuals split by trading
 // status and fails the test if any has none. The state comes from fields each
 // venue is free to extend, and a contract without one is left out of every
 // opportunity, so a new value has to fail here, where it can be mapped, not go
@@ -177,10 +178,11 @@ func TradingStatusCoverage(exchangeID string, raw []ccxt.MarketInterface) (tradi
 func CheckTradingStatuses(t AssetClassReporter, exchangeID string, raw []ccxt.MarketInterface) {
 	t.Helper()
 	trading, preMarket, notTrading, unknown := TradingStatusCoverage(exchangeID, raw)
-	t.Logf("%s USDT perpetuals by trading status: %d trading, %d pre-market, %d not trading, %d unknown",
-		exchangeID, trading, preMarket, notTrading, len(unknown))
+	asset := ccxtutil.SettleAssetOf(exchangeID)
+	t.Logf("%s %s perpetuals by trading status: %d trading, %d pre-market, %d not trading, %d unknown",
+		exchangeID, asset, trading, preMarket, notTrading, len(unknown))
 	if trading == 0 {
-		t.Errorf("%s: no USDT perpetual maps to %q: %s", exchangeID, domain.TradingStatusTrading, tradingStatusHint)
+		t.Errorf("%s: no %s perpetual maps to %q: %s", exchangeID, asset, domain.TradingStatusTrading, tradingStatusHint)
 	}
 	if len(unknown) == 0 {
 		return
@@ -189,8 +191,8 @@ func CheckTradingStatuses(t AssetClassReporter, exchangeID string, raw []ccxt.Ma
 	if len(first) > 5 {
 		first = first[:5]
 	}
-	t.Errorf("%s: %d USDT perpetuals have an unknown trading status (first %v): %s",
-		exchangeID, len(unknown), first, tradingStatusHint)
+	t.Errorf("%s: %d %s perpetuals have an unknown trading status (first %v): %s",
+		exchangeID, len(unknown), asset, first, tradingStatusHint)
 }
 
 // ValidatePrice asserts a raw CCXT ticker from a venue whose ticker stream

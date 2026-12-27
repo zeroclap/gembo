@@ -89,10 +89,11 @@ var historyBudgets = map[string]struct {
 	"okx":     {3, 2 * time.Second},   // 10 in 2 s
 	"gate":    {60, 10 * time.Second}, // 200 in 10 s
 	"htx":     {72, 3 * time.Second},  // 240 in 3 s, shared with the funding rates
-	// 1,200 weight a minute, and a page costs 20 and more with its rows (up to
-	// 500, so about 45): 30 % of the limit is 8 pages a minute. Assumed from the
-	// venue's published limits, not checked against it.
-	"hyperliquid": {8, time.Minute},
+	// 1,200 weight a minute, and a call weighs 20 and more for every 20 rows it
+	// returns (the venue does not state how much more: taken as 1). A read here
+	// holds at most the window's 184 hourly settlements, so about 30, and 30 % of
+	// the limit is 12 reads a minute. None of it is measured.
+	"hyperliquid": {12, time.Minute},
 	"kucoin":      {120, 30 * time.Second}, // 400 in 30 s: 2,000 weight, 5 a page
 }
 

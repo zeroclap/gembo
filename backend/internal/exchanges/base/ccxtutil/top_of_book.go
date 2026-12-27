@@ -19,8 +19,8 @@ import (
 //   - htx:     the second number of bid and of ask in market.<contract>.bbo; a BTC contract is 0.001 BTC
 //     (contract_size). Unlike its volumes, not doubled: half the sizes of its books are odd (2026-12-27,
 //     issue #244)
-//   - hyperliquid: sz of bbo; a contract is one unit of the base asset. From the
-//     venue's published API and NOT verified against the venue (issue #246)
+//   - hyperliquid: sz of bbo; a contract is one unit of the base asset (the trades of a minute add up to
+//     its candle's volume, 2026-12-27, issue #246)
 //   - kucoin:  bestBidSize and bestAskSize of tickerV2; a BTC contract is 0.001 BTC (multiplier)
 //   - okx:     bidSz and askSz of tickers; a BTC contract is 0.01 BTC
 //
@@ -29,12 +29,11 @@ import (
 // integration test must call venuetest.CheckTopOfBookSizes. Any other venue
 // has no sizes.
 var topOfBookVenues = map[string]bool{
-	"aster":   true,
-	"binance": true,
-	"bybit":   true,
-	"gate":    true,
-	"htx":     true,
-	// Not verified against the venue: see above.
+	"aster":       true,
+	"binance":     true,
+	"bybit":       true,
+	"gate":        true,
+	"htx":         true,
 	"hyperliquid": true,
 	"kucoin":      true,
 	"okx":         true,

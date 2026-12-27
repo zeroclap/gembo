@@ -12,8 +12,8 @@ var historyStart = time.Unix(1_796_688_000, 0).UTC()
 
 // historyVenue is a fake venue holding four hourly settlements of BTC and ETH,
 // each a few ms late. It answers as the documentation says: the oldest rows from
-// startTime through endTime, oldest first, at most pageSize of them. That the
-// venue cuts a page at the newest end is assumed (issue #246).
+// startTime through endTime, oldest first, at most pageSize of them, so that an
+// over-full page is cut at the newest end (observed 2026-12-27, issue #246).
 func historyVenue(t *testing.T, pageSize int) *infoVenue {
 	t.Helper()
 	held := map[string][]int64{}

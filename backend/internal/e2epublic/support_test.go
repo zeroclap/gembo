@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -592,6 +593,28 @@ func (sc scenario) appliesTo(exchange string) bool {
 	return !sc.change24h || ccxtutil.HasChange24h(exchange)
 }
 
+// perpIn is the symbol of base's perpetual in the recording at dir. It settles
+// in USDT on every venue but Hyperliquid (ccxtutil.SettleAssetOf), and a
+// recording does not say which venue it is.
+func perpIn(t *testing.T, dir, base string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "markets.json"))
+	if err != nil {
+		t.Fatalf("read markets: %v", err)
+	}
+	var markets map[string]json.RawMessage
+	if err := json.Unmarshal(b, &markets); err != nil {
+		t.Fatalf("decode markets: %v", err)
+	}
+	for symbol := range markets {
+		if strings.HasPrefix(symbol, base+"/") {
+			return symbol
+		}
+	}
+	t.Fatalf("the recording at %s has no %s market", dir, base)
+	return ""
+}
+
 var scenarios = []scenario{
 	{
 		name: "stale-feed", wantKind: KindStale,
@@ -608,61 +631,62 @@ var scenarios = []scenario{
 	{
 		name: "zero-bid", wantKind: KindBidNotPositive,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[btc]["Bid"] = 0 })
+			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[perpIn(t, dir, "BTC")]["Bid"] = 0 })
 		},
 	},
 	{
 		name: "missing-btc", wantKind: KindMarketMissing,
 		doctor: func(t *testing.T, dir string) {
+			victim := perpIn(t, dir, "BTC") // before markets.json loses it
 			for _, f := range fixtureFiles {
 				if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 					continue
 				}
-				editFixture(t, dir, f, func(m map[string]any) { delete(m, btc) })
+				editFixture(t, dir, f, func(m map[string]any) { delete(m, victim) })
 			}
 		},
 	},
 	{
 		name: "no-exchange-timestamp", wantKind: KindNoSourceTime,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[eth]["Timestamp"] = nil })
+			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[perpIn(t, dir, "ETH")]["Timestamp"] = nil })
 		},
 	},
 	{
 		name: "unknown-funding-interval", wantKind: KindIntervalUnknown,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, "funding_rates.json", func(m map[string]map[string]any) { m[btc]["Interval"] = nil })
+			editFixture(t, dir, "funding_rates.json", func(m map[string]map[string]any) { m[perpIn(t, dir, "BTC")]["Interval"] = nil })
 		},
 	},
 	{
 		name: "missing-contract-size", wantKind: KindContractSize,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) { m[eth]["ContractSize"] = nil })
+			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) { m[perpIn(t, dir, "ETH")]["ContractSize"] = nil })
 		},
 	},
 	{
 		name: "missing-amount-step", wantKind: KindAmountStep,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) { m[eth]["Precision"] = nil })
+			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) { m[perpIn(t, dir, "ETH")]["Precision"] = nil })
 		},
 	},
 	{
 		name: "missing-change-24h", wantKind: KindChangeMissing, change24h: true,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[btc]["Percentage"] = nil })
+			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[perpIn(t, dir, "BTC")]["Percentage"] = nil })
 		},
 	},
 	{
 		// The value the baseline recorded for a venue whose unit was unknown.
 		name: "mixed-unit-change-24h", wantKind: KindChangeBounds, change24h: true,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[eth]["Percentage"] = 370.1 })
+			editFixture(t, dir, "tickers.json", func(m map[string]map[string]any) { m[perpIn(t, dir, "ETH")]["Percentage"] = 370.1 })
 		},
 	},
 	{
 		name: "size-removed", wantKind: KindSizeMissing,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[eth]["BidVolume"] = nil })
+			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) { m[perpIn(t, dir, "ETH")]["BidVolume"] = nil })
 		},
 	},
 	{
@@ -671,7 +695,7 @@ var scenarios = []scenario{
 		name: "size-scaled", wantKind: KindSizeBounds,
 		doctor: func(t *testing.T, dir string) {
 			editFixture(t, dir, quoteFile(dir), func(m map[string]map[string]any) {
-				m[btc]["AskVolume"] = m[btc]["AskVolume"].(float64) * 1e9
+				m[perpIn(t, dir, "BTC")]["AskVolume"] = m[perpIn(t, dir, "BTC")]["AskVolume"].(float64) * 1e9
 			})
 		},
 	},
@@ -707,5 +731,5 @@ var scenarios = []scenario{
 // editHistory applies edit to BTC's recorded settlements.
 func editHistory(t *testing.T, dir string, edit func([]map[string]any) []map[string]any) {
 	t.Helper()
-	editFixture(t, dir, "funding_history.json", func(m map[string][]map[string]any) { m[btc] = edit(m[btc]) })
+	editFixture(t, dir, "funding_history.json", func(m map[string][]map[string]any) { m[perpIn(t, dir, "BTC")] = edit(m[perpIn(t, dir, "BTC")]) })
 }

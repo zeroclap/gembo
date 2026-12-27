@@ -47,7 +47,7 @@ For each required symbol (default `BTC/USDT:USDT` and `ETH/USDT:USDT`):
 | markets | Present; the symbol's base/quote/settle match; active perpetual; contract size > 0; amount step > 0; taker fee > 0 and maker fee non-zero (a negative maker fee is a rebate, which Gate publishes; zero is indistinguishable from missing) |
 | tickers | At least `-min-tickers` (5) distinct valid observations in the window. Valid: `bid > 0`, `ask > 0`, `bid < ask`, exchange timestamp present, not in the future, age under `-max-ticker-age`. Any invalid or stale reading fails the run. `change_24h` (percent over a rolling 24 h) is served in at least one reading and every served value is within ±50. Every reading has a positive `bid_qty` and `ask_qty` (base units), each worth $1 to $50M at its price, which a size in contracts served as base units is not |
 | funding | `interval_hours` known (never guessed), next funding time known, after the time the rate was fetched and within one interval of it, fetched under `-max-funding-age` ago, rate within ±5 % |
-| history | The venue's funding settlements of the last 7 days, read through its adapter (see below): present, of this venue and symbol, at whole seconds inside the window, oldest first and one per time, rate within ±5 %, and no more than 8 h 15 min apart from the start of the window to its end. On Binance, which also serves every contract in one call, that call over a day must be in order and give the same settlements for each required symbol |
+| history | The venue's funding settlements of the last 7 days, read through its adapter (see below): present, of this venue and symbol, at whole seconds inside the window, oldest first and one per time, rate within ±5 %, and no more than 8 h 15 min apart (1 h 15 min on Hyperliquid, which settles every hour) from the start of the window to its end. On Binance, which also serves every contract in one call, that call over a day must be in order and give the same settlements for each required symbol |
 | history stored | What `market-data-collector` stored in Redis for each required symbol: a coverage of at least the last 7 days with no failed read, settlements that pass the same rules as the history above, and every settlement the e2e's own call returned (the same second live, within 2 min in replay, where each process moves the recording to its own start). `GET /v1/health` must report the venue; in replay every contract must be complete |
 | readback | The market, ticker and funding the API serves equal the values the collector stored in Redis, field by field |
 
@@ -322,21 +322,20 @@ so.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
   (`infra/ci-egress/`), on push to `main` for code the e2e covers and on manual
   dispatch. One image is built from the commit under test and then run once per
-  venue (Bybit, OKX, Gate, Binance, KuCoin, Aster, HTX, one after the other). There is no schedule.
+  venue (Bybit, OKX, Gate, Binance, KuCoin, Aster, HTX, Hyperliquid, one after the other). There is no schedule.
   A failed run dispatched with `report_issue=true` opens or updates an issue
   labelled `e2e-live-failure` with the evidence, one issue per venue. It does not
   run on PRs; see `infra/ci-egress/README.md`.
 
 ## Not covered
 
-A venue without a recording yet (Hyperliquid, issue #246; its live run is
-`make e2e-public EXCHANGE=hyperliquid`, on its USDC perpetuals, and it is not
-in the live job's matrix), what the worker computes
-other than the opportunities' spreads and book round trip (fees, APRs, funding
-history, depth, ranking), a live run of the opportunities in CI, and anything
-private or account-related. Bybit, OKX, Gate,
-Binance, KuCoin, Aster and HTX have recorded fixtures. KuCoin and HTX serve no
-`change_24h` (not verified, issues #242 and #31), so it is not required of them. The OKX leg of the live job has run and passed
+What the worker computes other than the opportunities' spreads and book round
+trip (fees, APRs, funding history, depth, ranking), a live run of the
+opportunities in CI, and anything private or account-related. Bybit, OKX, Gate,
+Binance, KuCoin, Aster, HTX and Hyperliquid have recorded fixtures; Hyperliquid
+is checked on its USDC perpetuals, and its live leg has not run in CI yet.
+KuCoin, HTX and Hyperliquid serve no `change_24h` (not verified, issues #242,
+#31 and #246), so it is not required of them. The OKX leg of the live job has run and passed
 (issue #28). Replay serves only complete quotes, so a passing
 replay says nothing about the zero or stale quotes a live venue can serve (issue
 #31).

@@ -297,10 +297,14 @@ func (b *bookConn) handle(msg []byte, at time.Time) {
 	}
 }
 
-// refusal takes the venue's error reply. One about a single subscription ("this
-// coin is not one of ours") leaves the other contracts' books coming, so it is
-// logged and the connection is kept. Any other, such as a limit, ends the
-// connection, which wsfeed opens again with backoff.
+// refusal takes the venue's error reply. A subscription asked for twice
+// ("Already subscribed") changes nothing. One named "Invalid subscription" is
+// about that request alone, so it is logged and the connection is kept. Any
+// other, such as a limit or a request it cannot read, ends the connection, which
+// wsfeed opens again with backoff.
+//
+// A coin the venue does not know gets no such reply: it closes the connection
+// (observed 2026-12-27), so only listed coins are asked for (watchBooks).
 func (b *bookConn) refusal(data json.RawMessage) {
 	var reason string
 	if err := json.Unmarshal(data, &reason); err != nil {

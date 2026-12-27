@@ -29,12 +29,11 @@ var statedSettlement = map[string]struct {
 	rate, time string
 	unit       time.Duration
 }{
-	"aster":   {"fundingRate", "fundingTime", time.Millisecond},
-	"binance": {"fundingRate", "fundingTime", time.Millisecond},
-	"bybit":   {"fundingRate", "fundingRateTimestamp", time.Millisecond},
-	"gate":    {"r", "t", time.Second},
-	"htx":     {"funding_rate", "funding_time", time.Millisecond},
-	// Not verified against the venue (issue #246).
+	"aster":       {"fundingRate", "fundingTime", time.Millisecond},
+	"binance":     {"fundingRate", "fundingTime", time.Millisecond},
+	"bybit":       {"fundingRate", "fundingRateTimestamp", time.Millisecond},
+	"gate":        {"r", "t", time.Second},
+	"htx":         {"funding_rate", "funding_time", time.Millisecond},
 	"hyperliquid": {"fundingRate", "time", time.Millisecond},
 	"kucoin":      {"fundingRate", "timepoint", time.Millisecond},
 	"okx":         {"realizedRate", "fundingTime", time.Millisecond},

@@ -7,9 +7,7 @@
 //
 //	go test -tags integration -count=1 -v ./internal/exchanges/hyperliquid/...
 //
-// The adapter was written from the venue's published API, so these tests are
-// also the check of what it assumes (see the package documentation). There is
-// one test per call the adapter makes (FetchMarkets, the metaAndAssetCtxs price
+// There is one test per call the adapter makes (FetchMarkets, the metaAndAssetCtxs price
 // list, FetchFundingRates with predictedFundings, FetchOrderBook,
 // FetchFundingRateHistory), each asserting the raw response and its mapping to
 // the domain model; one on the adapter's own connection to the bbo stream, which

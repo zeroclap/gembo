@@ -18,8 +18,8 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
 
-// The fakes follow the venue's published API (issue #246): nothing here was
-// captured from the venue.
+// The fakes follow the venue's published API and what it was observed to do
+// (issue #246, 2026-12-27). testdata/fixtures holds what it answered.
 
 const (
 	btc  = "BTC/USDC:USDC"
@@ -137,12 +137,14 @@ func quick(c *Client) {
 type fakeStream struct {
 	srv *httptest.Server
 
-	mu    sync.Mutex
-	dials []*fakeDial
+	mu      sync.Mutex
+	dials   []*fakeDial
+	unknown string // a coin the venue does not know: asking for it closes the connection
 }
 
 type fakeDial struct {
-	ws *websocket.Conn
+	ws      *websocket.Conn
+	unknown func(coin string) bool
 
 	writeMu sync.Mutex
 	mu      sync.Mutex
@@ -159,7 +161,7 @@ func newFakeStream(t *testing.T) *fakeStream {
 		if err != nil {
 			return
 		}
-		d := &fakeDial{ws: ws}
+		d := &fakeDial{ws: ws, unknown: f.unknows}
 		f.mu.Lock()
 		f.dials = append(f.dials, d)
 		f.mu.Unlock()
@@ -168,6 +170,19 @@ func newFakeStream(t *testing.T) *fakeStream {
 	}))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// forget makes the venue no longer know coin.
+func (f *fakeStream) forget(coin string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unknown = coin
+}
+
+func (f *fakeStream) unknows(coin string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return coin == f.unknown
 }
 
 func (f *fakeStream) url() string { return "ws" + strings.TrimPrefix(f.srv.URL, "http") }
@@ -203,6 +218,9 @@ func (d *fakeDial) serve() {
 			if req.Subscription.Type != "bbo" {
 				_ = d.send(`{"channel":"error","data":"Invalid subscription type"}`)
 				continue
+			}
+			if d.unknown(req.Subscription.Coin) {
+				return // the venue closes the connection, without a word
 			}
 			d.mu.Lock()
 			d.coins = append(d.coins, req.Subscription.Coin)

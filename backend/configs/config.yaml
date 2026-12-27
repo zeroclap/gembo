@@ -73,12 +73,10 @@ exchanges:
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 
-  # Off until it has been checked against the venue (issue #246): the adapter was
-  # written from the venue's published API. Its perpetuals are quoted and settled
-  # in USDC, so it has a market filter of its own, and nothing pairs it with the
-  # USDT venues.
+  # Its perpetuals are quoted and settled in USDC, so it has a market filter of
+  # its own, and nothing pairs it with the USDT venues (issue #246).
   - id: hyperliquid
-    enabled: false
+    enabled: true
     markets_poll_interval: 60s
     funding_poll_interval: 60s
     market_filter:

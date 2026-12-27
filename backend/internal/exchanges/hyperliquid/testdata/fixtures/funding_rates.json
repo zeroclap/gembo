@@ -1,0 +1,78 @@
+{
+  "BTC/USDC:USDC": {
+    "Symbol": "BTC/USDC:USDC",
+    "Info": {
+      "dayBaseVlm": "33562.9889",
+      "dayNtlVlm": "1665783384.4040589333",
+      "funding": "0.0000125",
+      "impactPxs": [
+        "50262.0",
+        "50263.0"
+      ],
+      "marginTableId": 56,
+      "markPx": "50263.0",
+      "maxLeverage": 40,
+      "midPx": "50262.5",
+      "name": "BTC",
+      "openInterest": "50773.6481800001",
+      "oraclePx": "50285.0",
+      "premium": "-0.0004375062",
+      "prevDayPx": "49406.0",
+      "szDecimals": 5
+    },
+    "Timestamp": null,
+    "Datetime": null,
+    "FundingRate": 0.0000125,
+    "MarkPrice": 50263,
+    "IndexPrice": 50285,
+    "InterestRate": null,
+    "EstimatedSettlePrice": null,
+    "FundingTimestamp": 1798405200000,
+    "FundingDatetime": null,
+    "NextFundingTimestamp": null,
+    "NextFundingRate": null,
+    "NextFundingDatetime": null,
+    "PreviousFundingTimestamp": null,
+    "PreviousFundingDatetime": null,
+    "PreviousFundingRate": null,
+    "Interval": "1h"
+  },
+  "ETH/USDC:USDC": {
+    "Symbol": "ETH/USDC:USDC",
+    "Info": {
+      "dayBaseVlm": "210082.7042",
+      "dayNtlVlm": "334210655.3500701785",
+      "funding": "0.0000125",
+      "impactPxs": [
+        "1608.7",
+        "1608.8"
+      ],
+      "marginTableId": 55,
+      "markPx": "1608.8",
+      "maxLeverage": 25,
+      "midPx": "1608.75",
+      "name": "ETH",
+      "openInterest": "660741.9907999996",
+      "oraclePx": "1609.5",
+      "premium": "-0.0004349177",
+      "prevDayPx": "1577.2",
+      "szDecimals": 4
+    },
+    "Timestamp": null,
+    "Datetime": null,
+    "FundingRate": 0.0000125,
+    "MarkPrice": 1608.8,
+    "IndexPrice": 1609.5,
+    "InterestRate": null,
+    "EstimatedSettlePrice": null,
+    "FundingTimestamp": 1798405200000,
+    "FundingDatetime": null,
+    "NextFundingTimestamp": null,
+    "NextFundingRate": null,
+    "NextFundingDatetime": null,
+    "PreviousFundingTimestamp": null,
+    "PreviousFundingDatetime": null,
+    "PreviousFundingRate": null,
+    "Interval": "1h"
+  }
+}

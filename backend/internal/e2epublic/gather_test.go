@@ -36,7 +36,7 @@ func TestGatherPassesCleanRecording(t *testing.T) {
 	for _, rec := range allRecordings(t) {
 		t.Run(rec.name, func(t *testing.T) {
 			spec := fastSpec()
-			spec.Exchange = rec.exchange
+			spec.Exchange, spec.Symbols = rec.exchange, SymbolsOf(rec.exchange)
 			ms := startMiniStack(t, spec, copyFixtureDir(t, rec.dir))
 
 			rep := run(t, spec, ms, nil, nil)
@@ -80,7 +80,7 @@ func TestGatherFailsDoctoredRecordings(t *testing.T) {
 			t.Run(rec.name+"/"+sc.name, func(t *testing.T) {
 				t.Parallel()
 				spec := fastSpec()
-				spec.Exchange = rec.exchange
+				spec.Exchange, spec.Symbols = rec.exchange, SymbolsOf(rec.exchange)
 				dir := copyFixtureDir(t, rec.dir)
 				sc.doctor(t, dir)
 				ms := startMiniStack(t, spec, dir)

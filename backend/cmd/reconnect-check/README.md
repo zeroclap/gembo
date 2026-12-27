@@ -34,8 +34,10 @@ WebSocket, runs with the unit tests:
 
 A venue with separate price and book streams (Binance, Gate, HTX, KuCoin, Aster,
 Hyperliquid) is judged on both. Hyperliquid's books are one connection with a
-`bbo` subscription per contract, and have not been run against the venue (issue
-#246). Aster's books are one aggregate stream on one connection of its
+`bbo` subscription per contract, so a cut takes down every book at once; it
+passed on 2026-12-27 (167 quote streams, every busy one heard again, a
+median of 11.6 s after the last outage and 23.5 s at most, issue #246).
+Aster's books are one aggregate stream on one connection of its
 own (issue #243, `internal/exchanges/aster/bookstream.go`), so a cut takes down
 the only connection that carries any of them, and it is dialled again. Binance's
 books are one stream for each contract on a few connections of their own

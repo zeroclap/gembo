@@ -27,8 +27,10 @@ var recordedUnits = map[string]struct{ min, max string }{
 
 // deeperCeilings replaces recordedUnits' ceiling for a book deeper than that.
 // HTX's fifty levels held 3,700 to 5,700 ETH (2026-12-27); its ETH contract is a
-// hundredth, so sizes read without it are still far over.
-var deeperCeilings = map[string]map[string]string{"htx": {"ETH": "20000"}}
+// hundredth, so sizes read without it are still far over. Hyperliquid's twenty
+// levels held 8,000 ETH (2026-12-27), and its sizes are in ETH: what traded in a
+// minute summed to the candle's volume.
+var deeperCeilings = map[string]map[string]string{"htx": {"ETH": "20000"}, "hyperliquid": {"ETH": "20000"}}
 
 // contractSizes is what one BTC and one ETH contract hold at each venue.
 var contractSizes = map[string]map[string]string{

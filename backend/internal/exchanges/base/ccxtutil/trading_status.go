@@ -51,7 +51,7 @@ import (
 //	                         swap_query_elements) is taken as one.
 //	hyperliquid  isDelisted   true (not trading); sent only when true. The venue states no status and no
 //	                         pre-market marker that is read here, so a contract of its list that is not marked
-//	                         delisted is trading. Not observed: written from the venue's published API, issue #246
+//	                         delisted is trading (observed 2026-12-27: 58 of 235 delisted, issue #246)
 //
 // The pre-market marker is required on a trading contract: when the field is
 // missing the contract cannot be told from a pre-market one, so it is unknown.
