@@ -2,6 +2,7 @@ package ccxtutil
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -42,6 +43,12 @@ import (
 //	aster    status          TRADING; PENDING_TRADING, PRE_SETTLE, SETTLING, CLOSE (not trading).
 //	                         "pre-launch" among underlyingSubType marks a pre-market contract, whose status
 //	                         is TRADING; the list is there on every contract, and empty on most (issue #243).
+//	htx     contract_status  1; 0 and 2 to 9 (not trading): delisting, pending listing, suspension, suspending
+//	                         of listing, in settlement, delivering, settlement completed, delivered,
+//	                         suspending of trade (documented; 1 and 3 observed 2026-12-27, issue #244).
+//	                         HTX states no pre-market field: a contract whose funding rate it has fixed
+//	                         (funding_rate_floor at least funding_rate_cap, which the adapter adds from
+//	                         swap_query_elements) is taken as one.
 //	hyperliquid  isDelisted   true (not trading); sent only when true. The venue states no status and no
 //	                         pre-market marker that is read here, so a contract of its list that is not marked
 //	                         delisted is trading. Not observed: written from the venue's published API, issue #246
@@ -75,6 +82,8 @@ func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingS
 		return kucoinTradingStatus(info)
 	case "aster":
 		return asterTradingStatus(info)
+	case "htx":
+		return htxTradingStatus(info)
 	case "hyperliquid":
 		return hyperliquidTradingStatus(info)
 	default:
@@ -219,6 +228,29 @@ func asterTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 	tags, ok := infoStrings(info, "underlyingSubType")
 	preMarket := slices.ContainsFunc(tags, func(tag string) bool { return strings.EqualFold(tag, "pre-launch") })
 	return preMarketFlag(preMarket, ok), native
+}
+
+// htxTradingStatus reads the contract's status and, since HTX marks no
+// pre-market contract, the bounds of its funding rate. Where there is no market
+// behind a contract yet (a company before its IPO), HTX holds the rate at one
+// value. On 2026-12-27 five of 440 contracts were held so: the five that some
+// other venue listed as pre-market, and no other (issue #244).
+func htxTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	status, ok := infoInteger(info, "contract_status")
+	if !ok {
+		return domain.TradingStatusUnknown, ""
+	}
+	native := strconv.FormatInt(status, 10)
+	switch {
+	case status == 1:
+		floor, floorErr := decimalFromAny(info["funding_rate_floor"])
+		ceiling, ceilingErr := decimalFromAny(info["funding_rate_cap"])
+		known := floorErr == nil && ceilingErr == nil
+		return preMarketFlag(known && floor.GreaterThanOrEqual(ceiling), known), native
+	case status >= 0 && status <= 9:
+		return domain.TradingStatusNotTrading, native
+	}
+	return domain.TradingStatusUnknown, native
 }
 
 // hyperliquidTradingStatus reads isDelisted, which the venue sends on a delisted

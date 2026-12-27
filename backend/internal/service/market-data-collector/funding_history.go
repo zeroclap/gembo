@@ -88,6 +88,7 @@ var historyBudgets = map[string]struct {
 	"binance": {150, 5 * time.Minute}, // 500 in 5 min, shared with fundingInfo
 	"okx":     {3, 2 * time.Second},   // 10 in 2 s
 	"gate":    {60, 10 * time.Second}, // 200 in 10 s
+	"htx":     {72, 3 * time.Second},  // 240 in 3 s, shared with the funding rates
 	// 1,200 weight a minute, and a page costs 20 and more with its rows (up to
 	// 500, so about 45): 30 % of the limit is 8 pages a minute. Assumed from the
 	// venue's published limits, not checked against it.

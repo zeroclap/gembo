@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"testing"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -31,6 +30,9 @@ var statedContractSize = map[string]func(info map[string]any) (decimal.Decimal, 
 	"gate": func(info map[string]any) (decimal.Decimal, error) {
 		return rawPositive(info, "quanto_multiplier")
 	},
+	"htx": func(info map[string]any) (decimal.Decimal, error) {
+		return rawPositive(info, "contract_size")
+	},
 	"hyperliquid": func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
 	"kucoin": func(info map[string]any) (decimal.Decimal, error) {
 		return rawPositive(info, "multiplier")
@@ -55,6 +57,7 @@ var statedSizes = map[string]struct {
 	"binance": {bid: "B", ask: "A", separated: true},
 	"bybit":   {bid: "bid1Size", ask: "ask1Size"},
 	"gate":    {bid: "B", ask: "A", separated: true},
+	"htx":     {bid: "bid.1", ask: "ask.1", separated: true},
 	// Not verified against the venue (issue #246).
 	"hyperliquid": {bid: "bbo.0.sz", ask: "bbo.1.sz", separated: true},
 	"kucoin":      {bid: "data.bestBidSize", ask: "data.bestAskSize", separated: true},
@@ -62,10 +65,14 @@ var statedSizes = map[string]struct {
 }
 
 func TestRecordedTopOfBookSizesAreInBaseUnits(t *testing.T) {
+	recorded := recordedVenues(t)
 	for venue, fields := range statedSizes {
 		t.Run(venue, func(t *testing.T) {
-			dir := filepath.Join(venue, "testdata", "fixtures")
-			skipUnrecorded(t, venue, dir)
+			dir := recorded[venue]
+			if dir == "" {
+				// internal/e2epublic requires a reason for that (recordingPending).
+				t.Skip("no recording yet")
+			}
 			fx, err := replay.LoadFixtures(dir)
 			if err != nil {
 				t.Fatalf("load recording: %v", err)

@@ -1,0 +1,630 @@
+{
+  "BTC/USDT:USDT": [
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000003859427871565",
+        "funding_time": "1797724800000",
+        "id": "16138"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797724800000,
+      "Datetime": "2026-12-20T00:00:00.000Z",
+      "FundingRate": -0.000003859427871565
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000010460169789831",
+        "funding_time": "1797753600000",
+        "id": "16140"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797753600000,
+      "Datetime": "2026-12-20T08:00:00.000Z",
+      "FundingRate": 0.000010460169789831
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000147930559183764",
+        "funding_time": "1797782400000",
+        "id": "16142"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797782400000,
+      "Datetime": "2026-12-20T16:00:00.000Z",
+      "FundingRate": -0.000147930559183764
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.00004993256206647",
+        "funding_time": "1797811200000",
+        "id": "16144"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797811200000,
+      "Datetime": "2026-12-21T00:00:00.000Z",
+      "FundingRate": -0.00004993256206647
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000092942817103122",
+        "funding_time": "1797840000000",
+        "id": "16146"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797840000000,
+      "Datetime": "2026-12-21T08:00:00.000Z",
+      "FundingRate": -0.000092942817103122
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000050323895018705",
+        "funding_time": "1797868800000",
+        "id": "16148"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797868800000,
+      "Datetime": "2026-12-21T16:00:00.000Z",
+      "FundingRate": -0.000050323895018705
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000110704568217261",
+        "funding_time": "1797897600000",
+        "id": "16150"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797897600000,
+      "Datetime": "2026-12-22T00:00:00.000Z",
+      "FundingRate": -0.000110704568217261
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000059946315298302",
+        "funding_time": "1797926400000",
+        "id": "16152"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797926400000,
+      "Datetime": "2026-12-22T08:00:00.000Z",
+      "FundingRate": -0.000059946315298302
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000066140805106242",
+        "funding_time": "1797955200000",
+        "id": "16154"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797955200000,
+      "Datetime": "2026-12-22T16:00:00.000Z",
+      "FundingRate": -0.000066140805106242
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797984000000",
+        "id": "16156"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797984000000,
+      "Datetime": "2026-12-23T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1798012800000",
+        "id": "16158"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798012800000,
+      "Datetime": "2026-12-23T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000070313352976875",
+        "funding_time": "1798041600000",
+        "id": "16160"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798041600000,
+      "Datetime": "2026-12-23T16:00:00.000Z",
+      "FundingRate": 0.000070313352976875
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000044975201102073",
+        "funding_time": "1798070400000",
+        "id": "16162"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798070400000,
+      "Datetime": "2026-12-24T00:00:00.000Z",
+      "FundingRate": 0.000044975201102073
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000029492450970121",
+        "funding_time": "1798099200000",
+        "id": "16164"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798099200000,
+      "Datetime": "2026-12-24T08:00:00.000Z",
+      "FundingRate": -0.000029492450970121
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000034170146355331",
+        "funding_time": "1798128000000",
+        "id": "16166"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798128000000,
+      "Datetime": "2026-12-24T16:00:00.000Z",
+      "FundingRate": 0.000034170146355331
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000014837310209341",
+        "funding_time": "1798156800000",
+        "id": "16168"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798156800000,
+      "Datetime": "2026-12-25T00:00:00.000Z",
+      "FundingRate": -0.000014837310209341
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000103585198445483",
+        "funding_time": "1798185600000",
+        "id": "16173"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798185600000,
+      "Datetime": "2026-12-25T08:00:00.000Z",
+      "FundingRate": -0.000103585198445483
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000000810103814372",
+        "funding_time": "1798214400000",
+        "id": "16177"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798214400000,
+      "Datetime": "2026-12-25T16:00:00.000Z",
+      "FundingRate": -8.10103814372e-7
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000002029087648905",
+        "funding_time": "1798243200000",
+        "id": "16179"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798243200000,
+      "Datetime": "2026-12-26T00:00:00.000Z",
+      "FundingRate": -0.000002029087648905
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000080513290758088",
+        "funding_time": "1798272000000",
+        "id": "16181"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798272000000,
+      "Datetime": "2026-12-26T08:00:00.000Z",
+      "FundingRate": -0.000080513290758088
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.00006104703081583",
+        "funding_time": "1798300800000",
+        "id": "16183"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798300800000,
+      "Datetime": "2026-12-26T16:00:00.000Z",
+      "FundingRate": -0.00006104703081583
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000070507040253225",
+        "funding_time": "1798329600000",
+        "id": "16185"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798329600000,
+      "Datetime": "2026-12-27T00:00:00.000Z",
+      "FundingRate": -0.000070507040253225
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000016667726207789",
+        "funding_time": "1798358400000",
+        "id": "16187"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798358400000,
+      "Datetime": "2026-12-27T08:00:00.000Z",
+      "FundingRate": 0.000016667726207789
+    },
+    {
+      "Info": {
+        "contract_code": "BTC-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000039874537412017",
+        "funding_time": "1798387200000",
+        "id": "16189"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798387200000,
+      "Datetime": "2026-12-27T16:00:00.000Z",
+      "FundingRate": -0.000039874537412017
+    }
+  ],
+  "ETH/USDT:USDT": [
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797724800000",
+        "id": "14686"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797724800000,
+      "Datetime": "2026-12-20T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797753600000",
+        "id": "14687"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797753600000,
+      "Datetime": "2026-12-20T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797782400000",
+        "id": "14688"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797782400000,
+      "Datetime": "2026-12-20T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797811200000",
+        "id": "14689"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797811200000,
+      "Datetime": "2026-12-21T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797840000000",
+        "id": "14690"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797840000000,
+      "Datetime": "2026-12-21T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000092142105131151",
+        "funding_time": "1797868800000",
+        "id": "14691"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797868800000,
+      "Datetime": "2026-12-21T16:00:00.000Z",
+      "FundingRate": 0.000092142105131151
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797897600000",
+        "id": "14692"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797897600000,
+      "Datetime": "2026-12-22T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797926400000",
+        "id": "14693"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797926400000,
+      "Datetime": "2026-12-22T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1797955200000",
+        "id": "14694"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797955200000,
+      "Datetime": "2026-12-22T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000098445569220951",
+        "funding_time": "1797984000000",
+        "id": "14695"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797984000000,
+      "Datetime": "2026-12-23T00:00:00.000Z",
+      "FundingRate": 0.000098445569220951
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000034852986299426",
+        "funding_time": "1798012800000",
+        "id": "14696"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798012800000,
+      "Datetime": "2026-12-23T08:00:00.000Z",
+      "FundingRate": 0.000034852986299426
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000058644611765035",
+        "funding_time": "1798041600000",
+        "id": "14697"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798041600000,
+      "Datetime": "2026-12-23T16:00:00.000Z",
+      "FundingRate": 0.000058644611765035
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1798070400000",
+        "id": "14698"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798070400000,
+      "Datetime": "2026-12-24T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000082162021924486",
+        "funding_time": "1798099200000",
+        "id": "14699"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798099200000,
+      "Datetime": "2026-12-24T08:00:00.000Z",
+      "FundingRate": 0.000082162021924486
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1798128000000",
+        "id": "14700"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798128000000,
+      "Datetime": "2026-12-24T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1798156800000",
+        "id": "14701"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798156800000,
+      "Datetime": "2026-12-25T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1798185600000",
+        "id": "14705"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798185600000,
+      "Datetime": "2026-12-25T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1798214400000",
+        "id": "14708"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798214400000,
+      "Datetime": "2026-12-25T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.0001",
+        "funding_time": "1798243200000",
+        "id": "14709"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798243200000,
+      "Datetime": "2026-12-26T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000087416127007225",
+        "funding_time": "1798272000000",
+        "id": "14710"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798272000000,
+      "Datetime": "2026-12-26T08:00:00.000Z",
+      "FundingRate": 0.000087416127007225
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "0.000045902559930727",
+        "funding_time": "1798300800000",
+        "id": "14711"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798300800000,
+      "Datetime": "2026-12-26T16:00:00.000Z",
+      "FundingRate": 0.000045902559930727
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000019120355620098",
+        "funding_time": "1798329600000",
+        "id": "14712"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798329600000,
+      "Datetime": "2026-12-27T00:00:00.000Z",
+      "FundingRate": -0.000019120355620098
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.00005819920486197",
+        "funding_time": "1798358400000",
+        "id": "14713"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798358400000,
+      "Datetime": "2026-12-27T08:00:00.000Z",
+      "FundingRate": -0.00005819920486197
+    },
+    {
+      "Info": {
+        "contract_code": "ETH-USDT",
+        "funding_fee_type": "normal",
+        "funding_rate": "-0.000012881954548599",
+        "funding_time": "1798387200000",
+        "id": "14714"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798387200000,
+      "Datetime": "2026-12-27T16:00:00.000Z",
+      "FundingRate": -0.000012881954548599
+    }
+  ]
+}

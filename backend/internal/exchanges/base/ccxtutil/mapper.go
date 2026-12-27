@@ -47,12 +47,41 @@ func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) d
 		TakerFee:      FloatToDecimal(m.Taker),
 		MakerFee:      FloatToDecimal(m.Maker),
 		ContractSize:  FloatToDecimal(m.ContractSize),
-		MinAmount:     FloatToDecimal(m.Limits.Amount.Min),
+		MinAmount:     minAmount(exchangeID, m),
 		AmountStep:    FloatToDecimal(m.Precision.Amount),
 		MinCost:       FloatToDecimal(m.Limits.Cost.Min),
 		MinNotional:   minNotional,
 		UpdatedAt:     updatedAt,
 	}
+}
+
+// minAmount is the smallest order of m in contracts. For HTX's contracts CCXT
+// states it in coins (the contract size, htx.go in 4.5.92) while everything else
+// about the market is in contracts, so 100 DOGE read as 100 contracts of 100
+// (issue #49). HTX's list states it in contracts (min_order_volume); where it
+// does not, the smallest order is one step, since HTX takes whole contracts.
+func minAmount(exchangeID string, m ccxt.MarketInterface) decimal.Decimal {
+	if exchangeID == "htx" && DerefBool(m.Contract) {
+		info, _ := m.Info.(map[string]any)
+		if stated, err := decimalFromAny(info["min_order_volume"]); err == nil && stated.IsPositive() {
+			return stated
+		}
+		return FloatToDecimal(m.Precision.Amount)
+	}
+	return FloatToDecimal(m.Limits.Amount.Min)
+}
+
+// volume24h is the base volume of a ticker, each trade counted once. HTX counts
+// both the buyer's side and the seller's: its documentation says so, and on
+// 2026-12-27 every one of 9,500 public trades and 2,200 one-minute candles held
+// an even number of contracts, while half the sizes in its books were odd
+// (issue #244).
+func volume24h(exchangeID string, baseVolume *float64) decimal.Decimal {
+	v := FloatToDecimal(baseVolume)
+	if exchangeID == "htx" {
+		return v.Div(decimal.NewFromInt(2))
+	}
+	return v
 }
 
 func decimalFromMarketNotional(m ccxt.MarketInterface) decimal.Decimal {
@@ -126,7 +155,7 @@ func MapTicker(t ccxt.Ticker, exchangeID string, updatedAt time.Time) domain.Tic
 		Ask:        FloatToDecimal(t.Ask),
 		High24h:    FloatToDecimal(t.High),
 		Low24h:     FloatToDecimal(t.Low),
-		Volume24h:  FloatToDecimal(t.BaseVolume),
+		Volume24h:  volume24h(exchangeID, t.BaseVolume),
 		Change24h:  change24hOf(exchangeID, t.Percentage),
 		UpdatedAt:  updatedAt,
 		SourceTime: MillisToTime(t.Timestamp),

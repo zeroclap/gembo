@@ -67,6 +67,7 @@ var depthBudgets = map[string]bookBudget{
 	"binance": {2, 10},  // 2,400 weight a minute, and a 50-level book weighs 2
 	"okx":     {2, 10},  // 40 requests in 2 s
 	"gate":    {2, 10},  // 200 requests in 10 s
+	"htx":     {10, 20}, // 800 market data requests a second documented, not measured (issue #244)
 	// 2,000 weight in 30 s, shared by every public call, and a book of up to
 	// 100 levels weighs 10.
 	"kucoin": {0.5, 5},

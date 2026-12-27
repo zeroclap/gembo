@@ -8,8 +8,8 @@ import (
 )
 
 // FundingHistoryReader reads the funding settlements a venue has published.
-// The public adapters of Bybit, Binance, OKX, Gate, KuCoin and Aster implement
-// it; HTX does not.
+// The public adapters of Bybit, Binance, OKX, Gate, HTX, KuCoin and Aster
+// implement it.
 type FundingHistoryReader interface {
 	// FundingSettlements returns the settlements of symbol from since through
 	// until, both included, oldest first and one per settlement time. Times are

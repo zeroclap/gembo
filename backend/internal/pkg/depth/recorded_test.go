@@ -2,8 +2,6 @@ package depth
 
 import (
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,12 +25,18 @@ var recordedUnits = map[string]struct{ min, max string }{
 	"ETH": {"1", "5000"},
 }
 
+// deeperCeilings replaces recordedUnits' ceiling for a book deeper than that.
+// HTX's fifty levels held 3,700 to 5,700 ETH (2026-12-27); its ETH contract is a
+// hundredth, so sizes read without it are still far over.
+var deeperCeilings = map[string]map[string]string{"htx": {"ETH": "20000"}}
+
 // contractSizes is what one BTC and one ETH contract hold at each venue.
 var contractSizes = map[string]map[string]string{
 	"aster":       {"BTC": "1", "ETH": "1"},
 	"binance":     {"BTC": "1", "ETH": "1"},
 	"bybit":       {"BTC": "1", "ETH": "1"},
 	"gate":        {"BTC": "0.0001", "ETH": "0.01"},
+	"htx":         {"BTC": "0.001", "ETH": "0.01"},
 	"hyperliquid": {"BTC": "1", "ETH": "1"},
 	"kucoin":      {"BTC": "0.001", "ETH": "0.01"},
 	"okx":         {"BTC": "0.01", "ETH": "0.1"},
@@ -78,10 +82,9 @@ func recordedBooks(t *testing.T, venue string) map[string]Book {
 func TestRecordedBooks(t *testing.T) {
 	for venue, sizes := range contractSizes {
 		t.Run(venue, func(t *testing.T) {
-			// Not recorded yet (issue #246); a recording that appears is checked.
-			dir := filepath.Join("..", "..", "exchanges", venue, "testdata", "fixtures")
-			if _, err := os.Stat(dir); venue == "hyperliquid" && errors.Is(err, fs.ErrNotExist) {
-				t.Skipf("%s has no recording yet", venue)
+			if _, err := os.Stat(filepath.Join("..", "..", "exchanges", venue, "testdata", "fixtures")); os.IsNotExist(err) {
+				// internal/e2epublic requires a reason for that (recordingPending).
+				t.Skip("no recording yet")
 			}
 			books := recordedBooks(t, venue)
 			for base, bounds := range recordedUnits {
@@ -95,6 +98,9 @@ func TestRecordedBooks(t *testing.T) {
 				}
 				checkRecordedOrder(t, symbol, book)
 
+				if ceiling, ok := deeperCeilings[venue][base]; ok {
+					bounds.max = ceiling
+				}
 				held := decimal.Zero
 				for _, l := range append(append([]Level{}, book.Bids...), book.Asks...) {
 					held = held.Add(l.Amount.Mul(book.ContractSize))

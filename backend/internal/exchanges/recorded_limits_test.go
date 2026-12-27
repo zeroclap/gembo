@@ -3,13 +3,10 @@ package exchanges
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"math"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -91,6 +88,21 @@ var statedLimitReaders = map[string]readStatedLimits{
 			step = minAmount
 		}
 		return statedLimits{minAmount: minAmount, amountStep: step}, nil
+	},
+
+	// HTX states the smallest order in contracts (min_order_volume), and takes
+	// whole contracts (volume_precision 0; issue #49). CCXT's minimum is
+	// contract_size, in coins, which MapMarket replaces.
+	"htx": func(info map[string]any) (statedLimits, error) {
+		minAmount, err := rawPositive(info, "min_order_volume")
+		if err != nil {
+			return statedLimits{}, err
+		}
+		precision, ok := info["volume_precision"].(float64)
+		if !ok {
+			return statedLimits{}, fmt.Errorf("volume_precision is a %T, want a number", info["volume_precision"])
+		}
+		return statedLimits{minAmount: minAmount, amountStep: decimal.New(1, -int32(precision))}, nil
 	},
 
 	// precision.amount = 10^-szDecimals. The venue states no minimum amount,
@@ -192,21 +204,6 @@ func limitProblems(got domain.Market, want statedLimits) []string {
 		check("min_notional", got.MinNotional, *want.minNotional)
 	}
 	return problems
-}
-
-// unrecorded are the venues that have no recording yet, which the tests naming
-// venues skip until one is committed. internal/e2epublic says why each is
-// without one (recordingPending) and fails once it has one and is still listed
-// there.
-var unrecorded = map[string]bool{"hyperliquid": true}
-
-// skipUnrecorded skips the test of an unrecorded venue whose recording, at dir,
-// does not exist yet. A recording that has appeared is checked.
-func skipUnrecorded(t *testing.T, venue, dir string) {
-	t.Helper()
-	if _, err := os.Stat(dir); unrecorded[venue] && errors.Is(err, fs.ErrNotExist) {
-		t.Skipf("%s has no recording yet", venue)
-	}
 }
 
 // recordedVenues are the venues with a recording, by their fixture directory.
@@ -377,6 +374,10 @@ var doctoredReplies = map[string]map[string]func(info map[string]any){
 	"gate": {
 		"minimum amount 0, as in the old recording": func(info map[string]any) { info["order_size_min"] = "0" },
 		"no minimum amount":                         func(info map[string]any) { delete(info, "order_size_min") },
+	},
+	"htx": {
+		"minimum order 0":     func(info map[string]any) { info["min_order_volume"] = float64(0) },
+		"no volume precision": func(info map[string]any) { delete(info, "volume_precision") },
 	},
 	"kucoin": {
 		"lot size 0":  func(info map[string]any) { info["lotSize"] = float64(0) },

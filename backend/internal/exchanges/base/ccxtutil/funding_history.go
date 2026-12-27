@@ -28,6 +28,8 @@ var fundingHistoryFields = map[string]struct {
 	"binance": {rate: "fundingRate", kind: "rateType"},
 	"bybit":   {rate: "fundingRate"},
 	"gate":    {rate: "r"},
+	// HTX pays a "dividend_settlement" beside the "normal" one of a stock.
+	"htx": {rate: "funding_rate", kind: "funding_fee_type"},
 	// Hyperliquid's rows are at the settlement's milliseconds, a few after the
 	// hour; they are kept to the second.
 	"hyperliquid": {rate: "fundingRate"},

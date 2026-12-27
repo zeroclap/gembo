@@ -22,12 +22,13 @@ var (
 
 // topOfBookFields are each venue's own names for the sizes at the best bid and
 // ask, in contracts, as RawField paths: KuCoin's are inside the message's data,
-// and Hyperliquid's in the two-element bbo list.
+// and HTX's and Hyperliquid's are in a list.
 var topOfBookFields = map[string][2]string{
 	"aster":   {"B", "A"},
 	"binance": {"B", "A"},
 	"bybit":   {"bid1Size", "ask1Size"},
 	"gate":    {"B", "A"},
+	"htx":     {"bid.1", "ask.1"},
 	// Not verified against the venue (issue #246).
 	"hyperliquid": {"bbo.0.sz", "bbo.1.sz"},
 	"kucoin":      {"data.bestBidSize", "data.bestAskSize"},
@@ -35,23 +36,22 @@ var topOfBookFields = map[string][2]string{
 }
 
 // RawField is the value at path in a venue's raw reply: a key, or keys joined
-// by dots for a value inside an object, where a number names an element of a
-// list. It reports false where there is none.
+// by dots for a value inside an object or, by its index, a list. It reports false where there is none.
 func RawField(info map[string]any, path string) (any, bool) {
 	var value any = info
 	for key := range strings.SplitSeq(path, ".") {
-		switch v := value.(type) {
+		switch holder := value.(type) {
 		case map[string]any:
 			var ok bool
-			if value, ok = v[key]; !ok {
+			if value, ok = holder[key]; !ok {
 				return nil, false
 			}
 		case []any:
 			i, err := strconv.Atoi(key)
-			if err != nil || i < 0 || i >= len(v) {
+			if err != nil || i < 0 || i >= len(holder) {
 				return nil, false
 			}
-			value = v[i]
+			value = holder[i]
 		default:
 			return nil, false
 		}

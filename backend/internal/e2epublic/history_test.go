@@ -108,7 +108,7 @@ func TestEvaluateRequiresHistory(t *testing.T) {
 		t.Errorf("unread history passed: %v", kinds(rep.Violations))
 	}
 
-	spec.Exchange = "htx"
+	spec.Exchange = "nosuch"
 	if evidence, vs := evaluateHistory(spec, HistoryData{}); evidence != nil || vs != nil {
 		t.Errorf("a venue without history was judged: %v %v", evidence, vs)
 	}
@@ -188,7 +188,7 @@ func TestEvaluateStoredHistory(t *testing.T) {
 		t.Errorf("a live venue still backfilling: %+v", vs)
 	}
 
-	spec.Exchange = "htx"
+	spec.Exchange = "nosuch"
 	if evidence, vs := evaluateStored(spec, StoredHistory{}, HistoryData{}); evidence != nil || vs != nil {
 		t.Errorf("a venue without history was judged: %v %v", evidence, vs)
 	}

@@ -8,7 +8,7 @@ import (
 )
 
 // topOfBookVenues are the venues whose sizes at the best bid and ask have been
-// verified (issue #174). They state them in contracts, which CCXT, or the
+// verified (issue #174). All of them state them in contracts, which CCXT, or the
 // adapter's own stream client, passes on as they are in BidVolume and AskVolume:
 //
 //   - aster:   B and A of !bookTicker; a contract is one unit of the base asset (it states none: the
@@ -16,20 +16,24 @@ import (
 //   - binance: B and A of <symbol>@bookTicker; a contract is one unit of the base asset
 //   - bybit:   bid1Size and ask1Size of tickers; the same
 //   - gate:    B and A of book_ticker; a BTC contract is 0.0001 BTC
+//   - htx:     the second number of bid and of ask in market.<contract>.bbo; a BTC contract is 0.001 BTC
+//     (contract_size). Unlike its volumes, not doubled: half the sizes of its books are odd (2026-12-27,
+//     issue #244)
 //   - hyperliquid: sz of bbo; a contract is one unit of the base asset. From the
 //     venue's published API and NOT verified against the venue (issue #246)
 //   - kucoin:  bestBidSize and bestAskSize of tickerV2; a BTC contract is 0.001 BTC (multiplier)
 //   - okx:     bidSz and askSz of tickers; a BTC contract is 0.01 BTC
 //
-// Read as base units, OKX's BTC would be 100 times deeper than it is, KuCoin's
+// Read as base units, OKX's BTC would be 100 times deeper than it is, HTX's and KuCoin's
 // 1,000 times and Gate's 10,000 times. A venue is added only once its unit is checked, and its tickers
-// integration test must call venuetest.CheckTopOfBookSizes. HTX, like any other
-// venue, has no sizes.
+// integration test must call venuetest.CheckTopOfBookSizes. Any other venue
+// has no sizes.
 var topOfBookVenues = map[string]bool{
 	"aster":   true,
 	"binance": true,
 	"bybit":   true,
 	"gate":    true,
+	"htx":     true,
 	// Not verified against the venue: see above.
 	"hyperliquid": true,
 	"kucoin":      true,

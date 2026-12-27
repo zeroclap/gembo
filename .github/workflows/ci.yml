@@ -155,7 +155,9 @@ jobs:
       - name: reconnect reproduction (without -race)
         working-directory: backend
         # Excluded from the -race run: it provokes CCXT's own teardown races.
-        run: go test -count=1 -run TestTickersResumeAfterRepeatedOutages ./internal/exchanges/gate/
+        run: |
+          go test -count=1 -run TestTickersResumeAfterRepeatedOutages ./internal/exchanges/gate/
+          go test -count=1 -run TestTickersFromAFakeVenue ./internal/exchanges/htx/
       - name: go mod tidy check
         working-directory: backend
         run: |
