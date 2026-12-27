@@ -508,3 +508,44 @@ func TestEachTickerOfABatchIsMeasuredAndTheSupersededAreStillSeenArriving(t *tes
 		t.Errorf("levels = %+v, want one collector_backlog reading for each write", levels)
 	}
 }
+
+// marketsVenue lists the markets it is given.
+type marketsVenue struct {
+	*streamVenue
+	markets []domain.Market
+}
+
+func (v marketsVenue) Markets(context.Context) ([]domain.Market, error) { return v.markets, nil }
+
+// marketSink is a store that keeps the symbols of the markets stored.
+type marketSink struct {
+	store.Store
+	symbols []string
+}
+
+func (s *marketSink) SetMarket(_ context.Context, m domain.Market) error {
+	s.symbols = append(s.symbols, m.Symbol)
+	return nil
+}
+
+// A venue with a filter of its own is filtered by it, and every other by the
+// collector's.
+func TestExchangeMarketFilterReplacesTheGlobalOne(t *testing.T) {
+	market := func(symbol, asset string) domain.Market {
+		return domain.Market{Symbol: symbol, QuoteAsset: asset, SettleAsset: asset, MarketType: domain.MarketTypePerpetual}
+	}
+	markets := []domain.Market{market("BTC/USDT:USDT", "USDT"), market("BTC/USDC:USDC", "USDC")}
+	only := func(asset string) domain.MarketFilter {
+		return domain.MarketFilter{QuoteAssets: []string{asset}, SettleAssets: []string{asset}}
+	}
+
+	for venue, want := range map[string]string{"okx": "BTC/USDT:USDT", "hyperliquid": "BTC/USDC:USDC"} {
+		sink := &marketSink{}
+		c := New(nil, sink, nil, &recordingEmitter{}, slog.New(slog.DiscardHandler), only("USDT"),
+			WithExchangeMarketFilter("hyperliquid", only("USDC")))
+		c.fetchAndStoreMarkets(context.Background(), marketsVenue{streamVenue: &streamVenue{id: venue}, markets: markets}, nil)
+		if len(sink.symbols) != 1 || sink.symbols[0] != want {
+			t.Errorf("%s: stored %v, want %s", venue, sink.symbols, want)
+		}
+	}
+}

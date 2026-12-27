@@ -1,12 +1,12 @@
 # reconnect-check
 
-Runs the Aster, Binance, Bybit, Gate, KuCoin and OKX adapters on live public data, cuts their
+Runs the Aster, Binance, Bybit, Gate, Hyperliquid, KuCoin and OKX adapters on live public data, cuts their
 connections five times, and checks that the ticker streams come back (issue
 #40). HTX is not covered: its adapter still shares one CCXT instance. Built with the race detector, it also checks CCXT for the data races that
 crashed the collector (issue #42).
 
 ```bash
-make reconnect-check                          # all six venues
+make reconnect-check                          # all seven venues
 make reconnect-check RECONNECT_EXCHANGES=gate # one venue
 ```
 
@@ -23,7 +23,7 @@ WebSocket, runs with the unit tests:
 
 ## What it does
 
-1. Subscribes to every USDT perpetual of each venue, with the market and funding
+1. Subscribes to every USDT perpetual of each venue (USDC on Hyperliquid), with the market and funding
    polls running alongside, as the collector does. All traffic goes through a
    local CONNECT proxy.
 2. Watches for 30 s (the *baseline*), then 45 s more with nothing wrong (the
@@ -32,8 +32,10 @@ WebSocket, runs with the unit tests:
    ones for 5 s.
 4. Watches for 60 s after the last outage ends.
 
-A venue with separate price and book streams (Binance, Gate, KuCoin, Aster) is
-judged on both. Aster's books are one aggregate stream on one connection of its
+A venue with separate price and book streams (Binance, Gate, KuCoin, Aster,
+Hyperliquid) is judged on both. Hyperliquid's books are one connection with a
+`bbo` subscription per contract, and have not been run against the venue (issue
+#246). Aster's books are one aggregate stream on one connection of its
 own (issue #243, `internal/exchanges/aster/bookstream.go`), so a cut takes down
 the only connection that carries any of them, and it is dialled again. Binance's
 books are one stream for each contract on a few connections of their own

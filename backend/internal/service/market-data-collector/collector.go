@@ -50,6 +50,8 @@ type Collector struct {
 	emitter      hook.Emitter
 	logger       *slog.Logger
 	marketFilter domain.MarketFilter
+	// exchangeFilters are the filters of the exchanges that have their own.
+	exchangeFilters map[string]domain.MarketFilter
 
 	timings      *latency.Set // nil unless WithLatencyLog turns measurement on
 	timingsEvery time.Duration
@@ -59,6 +61,25 @@ type Collector struct {
 
 // Option configures a Collector.
 type Option func(*Collector)
+
+// WithExchangeMarketFilter replaces the market filter for one exchange, one
+// that quotes and settles in another asset than the rest.
+func WithExchangeMarketFilter(exchangeID string, filter domain.MarketFilter) Option {
+	return func(c *Collector) {
+		if c.exchangeFilters == nil {
+			c.exchangeFilters = make(map[string]domain.MarketFilter)
+		}
+		c.exchangeFilters[exchangeID] = filter
+	}
+}
+
+// filterFor is the market filter of an exchange.
+func (c *Collector) filterFor(exchangeID string) domain.MarketFilter {
+	if f, ok := c.exchangeFilters[exchangeID]; ok {
+		return f
+	}
+	return c.marketFilter
+}
 
 // New creates a Collector.
 func New(
@@ -155,8 +176,9 @@ func (c *Collector) fetchAndStoreMarkets(ctx context.Context, ex base.Exchange, 
 	}
 
 	before := len(markets)
-	markets = domain.FilterMarkets(markets, c.marketFilter)
-	if !c.marketFilter.IsEmpty() {
+	filter := c.filterFor(ex.ID())
+	markets = domain.FilterMarkets(markets, filter)
+	if !filter.IsEmpty() {
 		c.logger.Debug("market filter applied",
 			"exchange", ex.ID(),
 			"before", before,
@@ -187,7 +209,7 @@ func (c *Collector) tickerLoop(ctx context.Context, ex base.Exchange) error {
 		return fmt.Errorf("fetch markets for tickers %s: %w", ex.ID(), err)
 	}
 
-	markets = domain.FilterMarkets(markets, c.marketFilter)
+	markets = domain.FilterMarkets(markets, c.filterFor(ex.ID()))
 
 	symbols := make([]string, 0, len(markets))
 	for _, m := range markets {

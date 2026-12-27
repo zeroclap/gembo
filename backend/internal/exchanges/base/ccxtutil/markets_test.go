@@ -140,3 +140,14 @@ func TestBySettle(t *testing.T) {
 		t.Errorf("BySettle(nil) = %v, want none", got)
 	}
 }
+
+func TestSettleAssetOf(t *testing.T) {
+	for venue, want := range map[string]string{"bybit": "USDT", "okx": "USDT", "hyperliquid": "USDC"} {
+		if got := SettleAssetOf(venue); got != want {
+			t.Errorf("SettleAssetOf(%s) = %s, want %s", venue, got, want)
+		}
+	}
+	if got := PerpetualSymbol("hyperliquid", "ETH"); got != "ETH/USDC:USDC" {
+		t.Errorf("PerpetualSymbol = %s", got)
+	}
+}

@@ -33,8 +33,10 @@ var statedSettlement = map[string]struct {
 	"binance": {"fundingRate", "fundingTime", time.Millisecond},
 	"bybit":   {"fundingRate", "fundingRateTimestamp", time.Millisecond},
 	"gate":    {"r", "t", time.Second},
-	"kucoin":  {"fundingRate", "timepoint", time.Millisecond},
-	"okx":     {"realizedRate", "fundingTime", time.Millisecond},
+	// Not verified against the venue (issue #246).
+	"hyperliquid": {"fundingRate", "time", time.Millisecond},
+	"kucoin":      {"fundingRate", "timepoint", time.Millisecond},
+	"okx":         {"realizedRate", "fundingTime", time.Millisecond},
 }
 
 // settlementLine is a settlement as the tests compare it.
@@ -109,7 +111,8 @@ func TestRecordedFundingHistoryIsWhatTheVenueStates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, symbol := range []string{limitsBTC, limitsETH} {
+			btc, eth := recordedSymbols(venue)
+			for _, symbol := range []string{btc, eth} {
 				rows := fx.History[symbol]
 				// A week of 8 h settlements, which replay has to serve.
 				if len(rows) < 21 {
@@ -147,7 +150,8 @@ func doctoredRow(t *testing.T, venue string) ccxt.FundingRateHistory {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := fx.History[limitsBTC][0]
+	btc, _ := recordedSymbols(venue)
+	row := fx.History[btc][0]
 	info := map[string]any{}
 	for k, v := range row.Info {
 		info[k] = v
@@ -220,14 +224,15 @@ func TestReplayServesFundingHistoryAsTheLiveAdapterWould(t *testing.T) {
 			}
 			now := time.Now()
 			since := now.Add(-30 * 24 * time.Hour)
-			first, err := reader.FundingSettlements(context.Background(), limitsBTC, since, now)
+			btc, eth := recordedSymbols(venue)
+			first, err := reader.FundingSettlements(context.Background(), btc, since, now)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(first) != len(fx.History[limitsBTC]) {
-				t.Errorf("replay serves %d of %d recorded settlements", len(first), len(fx.History[limitsBTC]))
+			if len(first) != len(fx.History[btc]) {
+				t.Errorf("replay serves %d of %d recorded settlements", len(first), len(fx.History[btc]))
 			}
-			second, err := reader.FundingSettlements(context.Background(), limitsBTC, since, time.Now())
+			second, err := reader.FundingSettlements(context.Background(), btc, since, time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -240,7 +245,7 @@ func TestReplayServesFundingHistoryAsTheLiveAdapterWould(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if want := len(fx.History[limitsBTC]) + len(fx.History[limitsETH]); len(every) != want {
+				if want := len(fx.History[btc]) + len(fx.History[eth]); len(every) != want {
 					t.Errorf("replay of every contract serves %d settlements, want %d", len(every), want)
 				}
 			}

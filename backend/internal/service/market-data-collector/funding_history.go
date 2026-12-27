@@ -83,12 +83,16 @@ var historyBudgets = map[string]struct {
 	requests int
 	per      time.Duration
 }{
-	"aster":   {60, 5 * time.Second},   // 2,400 weight a minute, 1 a call
-	"bybit":   {180, 5 * time.Second},  // 600 in 5 s
-	"binance": {150, 5 * time.Minute},  // 500 in 5 min, shared with fundingInfo
-	"okx":     {3, 2 * time.Second},    // 10 in 2 s
-	"gate":    {60, 10 * time.Second},  // 200 in 10 s
-	"kucoin":  {120, 30 * time.Second}, // 400 in 30 s: 2,000 weight, 5 a page
+	"aster":   {60, 5 * time.Second},  // 2,400 weight a minute, 1 a call
+	"bybit":   {180, 5 * time.Second}, // 600 in 5 s
+	"binance": {150, 5 * time.Minute}, // 500 in 5 min, shared with fundingInfo
+	"okx":     {3, 2 * time.Second},   // 10 in 2 s
+	"gate":    {60, 10 * time.Second}, // 200 in 10 s
+	// 1,200 weight a minute, and a page costs 20 and more with its rows (up to
+	// 500, so about 45): 30 % of the limit is 8 pages a minute. Assumed from the
+	// venue's published limits, not checked against it.
+	"hyperliquid": {8, time.Minute},
+	"kucoin":      {120, 30 * time.Second}, // 400 in 30 s: 2,000 weight, 5 a page
 }
 
 // HistoryStore keeps the funding history the collector reads. The Redis store
@@ -170,10 +174,12 @@ func newHistoryKeeper(exchange string, reader base.FundingHistoryReader, store H
 	}
 }
 
-// historyTracked reports whether a market's funding history is kept: a USDT
-// perpetual that can still pay.
+// historyTracked reports whether a market's funding history is kept: a
+// perpetual that can still pay, quoted and settled in the asset its venue's
+// contracts are collected in (USDT, or USDC on Hyperliquid).
 func historyTracked(m domain.Market) bool {
-	return m.MarketType == domain.MarketTypePerpetual && m.QuoteAsset == "USDT" && m.SettleAsset == "USDT" &&
+	asset := ccxtutil.SettleAssetOf(m.ExchangeID)
+	return m.MarketType == domain.MarketTypePerpetual && m.QuoteAsset == asset && m.SettleAsset == asset &&
 		m.TradingStatus != domain.TradingStatusNotTrading
 }
 

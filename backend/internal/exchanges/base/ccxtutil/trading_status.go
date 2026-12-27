@@ -42,9 +42,13 @@ import (
 //	aster    status          TRADING; PENDING_TRADING, PRE_SETTLE, SETTLING, CLOSE (not trading).
 //	                         "pre-launch" among underlyingSubType marks a pre-market contract, whose status
 //	                         is TRADING; the list is there on every contract, and empty on most (issue #243).
+//	hyperliquid  isDelisted   true (not trading); sent only when true. The venue states no status and no
+//	                         pre-market marker that is read here, so a contract of its list that is not marked
+//	                         delisted is trading. Not observed: written from the venue's published API, issue #246
 //
 // The pre-market marker is required on a trading contract: when the field is
 // missing the contract cannot be told from a pre-market one, so it is unknown.
+// Hyperliquid, which states no marker at all, is the exception.
 //
 // What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
 // SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
@@ -71,6 +75,8 @@ func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingS
 		return kucoinTradingStatus(info)
 	case "aster":
 		return asterTradingStatus(info)
+	case "hyperliquid":
+		return hyperliquidTradingStatus(info)
 	default:
 		return domain.TradingStatusUnknown, ""
 	}
@@ -213,6 +219,25 @@ func asterTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 	tags, ok := infoStrings(info, "underlyingSubType")
 	preMarket := slices.ContainsFunc(tags, func(tag string) bool { return strings.EqualFold(tag, "pre-launch") })
 	return preMarketFlag(preMarket, ok), native
+}
+
+// hyperliquidTradingStatus reads isDelisted, which the venue sends on a delisted
+// contract only. A contract that does not carry it is listed, provided it is an
+// entry of the venue's list at all, which every one states a size precision in.
+func hyperliquidTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	if _, present := info["isDelisted"]; present {
+		delisted, ok := infoBool(info, "isDelisted")
+		if !ok {
+			return domain.TradingStatusUnknown, ""
+		}
+		if delisted {
+			return domain.TradingStatusNotTrading, "isDelisted"
+		}
+	}
+	if _, ok := infoInteger(info, "szDecimals"); !ok {
+		return domain.TradingStatusUnknown, ""
+	}
+	return domain.TradingStatusTrading, ""
 }
 
 // preMarketFlag turns a venue's pre-market marker into the status of a contract

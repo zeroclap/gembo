@@ -20,9 +20,11 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
+	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	kucoinex "github.com/zeroclap/gembo/internal/exchanges/kucoin"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -141,6 +143,7 @@ func main() {
 		cadenceOpts.venues = wantedExchanges
 		cadenceOpts.timeout = timeout
 		cadenceOpts.filter = cfg.MarketFilter.ToDomain()
+		cadenceOpts.filterFor = func(venue string) domain.MarketFilter { return cfg.MarketFilterFor(venue).ToDomain() }
 		if err := runCadenceMode(cadenceOpts, cfg, logger); err != nil {
 			fmt.Fprintf(os.Stderr, "cadence: %v\n", err)
 			os.Exit(1)
@@ -181,7 +184,12 @@ func main() {
 			continue
 		}
 
-		results := runChecks(ex, id, symbols, fundingSymbols, timeout, marketSample, fundingSample, tickerSamples, withWS, withPrivate)
+		checked := symbols
+		if !flagWasSet(flag.CommandLine, "symbols") {
+			// The default is a USDT contract, which a venue of another asset has none of.
+			checked = []string{ccxtutil.PerpetualSymbol(id, "BTC")}
+		}
+		results := runChecks(ex, id, checked, fundingSymbols, timeout, marketSample, fundingSample, tickerSamples, withWS, withPrivate)
 		printResults(id, results)
 		if hasFailure(results) {
 			failed = true
@@ -259,6 +267,11 @@ func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, w
 			return nil, fmt.Errorf("aster private checks are not implemented in this repo")
 		}
 		return asterex.New(logger), nil
+	case "hyperliquid":
+		if withPrivate {
+			return nil, fmt.Errorf("hyperliquid private checks are not implemented in this repo")
+		}
+		return hyperliquidex.New(logger), nil
 	default:
 		return nil, fmt.Errorf("unsupported exchange %q", id)
 	}

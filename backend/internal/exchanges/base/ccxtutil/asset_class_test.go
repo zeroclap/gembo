@@ -29,6 +29,16 @@ func TestAssetClassOf(t *testing.T) {
 		info     map[string]any
 		want     domain.AssetClass
 	}{
+		// Hyperliquid states no class: a contract of the main dex, named without a
+		// dex prefix, is taken to be crypto (issue #246).
+		{"hyperliquid main dex", "hyperliquid", map[string]any{"name": "BTC", "szDecimals": float64(5)}, crypto},
+		{"hyperliquid builder dex by name", "hyperliquid", map[string]any{"name": "xyz:TSLA", "szDecimals": float64(2)}, unknown},
+		{"hyperliquid builder dex by field", "hyperliquid", map[string]any{"name": "TSLA", "szDecimals": float64(2), "hip3": true}, unknown},
+		{"hyperliquid dex field", "hyperliquid", map[string]any{"name": "TSLA", "szDecimals": float64(2), "dex": "xyz"}, unknown},
+		{"hyperliquid no name", "hyperliquid", map[string]any{"szDecimals": float64(2)}, unknown},
+		{"hyperliquid no size decimals", "hyperliquid", map[string]any{"name": "BTC"}, unknown},
+		{"hyperliquid size decimals not a count", "hyperliquid", map[string]any{"name": "BTC", "szDecimals": 1.5}, unknown},
+
 		// Bybit marks crypto with an empty string, so absent is not crypto.
 		{"bybit empty is crypto", "bybit", map[string]any{"symbolType": ""}, crypto},
 		{"bybit innovation is crypto", "bybit", map[string]any{"symbolType": "innovation"}, crypto},

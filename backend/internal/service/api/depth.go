@@ -70,6 +70,9 @@ var depthBudgets = map[string]bookBudget{
 	// 2,000 weight in 30 s, shared by every public call, and a book of up to
 	// 100 levels weighs 10.
 	"kucoin": {0.5, 5},
+	// 1,200 weight a minute, and a book weighs 2. Assumed from the venue's
+	// published limits, not checked against it.
+	"hyperliquid": {1, 5},
 }
 
 // defaultBookBudget is for a venue that has no budget of its own.

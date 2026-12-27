@@ -105,7 +105,7 @@ test-cli-contract:
 # direct egress to the exchanges (non-US for Bybit and Binance) and cgo. Run it
 # before accepting a CCXT release. exitcode=0 leaves the verdict to the command:
 # it judges the race reports itself and exits non-zero on the ones that count.
-RECONNECT_EXCHANGES ?= aster,binance,bybit,gate,kucoin,okx
+RECONNECT_EXCHANGES ?= aster,binance,bybit,gate,hyperliquid,kucoin,okx
 reconnect-check:
 	@mkdir -p $(BIN_DIR)
 	rm -f $(BIN_DIR)/reconnect-race.*
@@ -191,13 +191,15 @@ e2e-public: e2e-public-build
 comma := ,
 space := $(empty) $(empty)
 E2E_REPLAY_EXCHANGES ?= $(sort $(patsubst internal/exchanges/%/testdata/fixtures/markets.json,%,$(wildcard internal/exchanges/*/testdata/fixtures/markets.json)))
+# Hyperliquid's contracts are in USDC, so no pair includes it (issue #246).
+E2E_PAIRED_EXCHANGES = $(filter-out hyperliquid,$(E2E_REPLAY_EXCHANGES))
 
 e2e-public-replay-all: e2e-public-build
 	@set -e; for ex in $(E2E_REPLAY_EXCHANGES); do \
 		echo "=== e2e-public replay: $$ex"; \
 		./$(BIN_DIR)/e2e-public -exchange $$ex -mode replay -bin-dir $(E2E_BIN) $(E2E_ARGS); \
 	done
-	@$(if $(word 2,$(E2E_REPLAY_EXCHANGES)),echo "=== e2e-public replay: opportunities of $(E2E_REPLAY_EXCHANGES)" && ./$(BIN_DIR)/e2e-public -opportunities -exchanges "$(subst $(space),$(comma),$(E2E_REPLAY_EXCHANGES))" -mode replay -bin-dir $(E2E_BIN) $(E2E_ARGS),echo "=== e2e-public replay: opportunities skipped, they pair two exchanges at least")
+	@$(if $(word 2,$(E2E_PAIRED_EXCHANGES)),echo "=== e2e-public replay: opportunities of $(E2E_PAIRED_EXCHANGES)" && ./$(BIN_DIR)/e2e-public -opportunities -exchanges "$(subst $(space),$(comma),$(E2E_PAIRED_EXCHANGES))" -mode replay -bin-dir $(E2E_BIN) $(E2E_ARGS),echo "=== e2e-public replay: opportunities skipped, they pair two exchanges at least")
 
 # The opportunities arbitrage-worker builds from several venues at once (issue
 # #238). It is a replay unless MODE=live is given (MODE otherwise defaults to

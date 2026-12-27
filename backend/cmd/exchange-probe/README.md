@@ -30,6 +30,15 @@ go run ./cmd/exchange-probe -cadence -exchanges bybit,okx,binance,gate,kucoin,as
 go run ./cmd/exchange-probe -cadence -exchanges okx -symbols BTC/USDT:USDT,ETH/USDT:USDT -duration 2m
 ```
 
+Hyperliquid's contracts are in USDC (`BTC/USDC:USDC`). Without `-symbols` the
+checks and the cadence table use each venue's own; a run of the checks or depth
+of Hyperliquid with `-symbols` names them that way.
+
+```bash
+go run ./cmd/exchange-probe -cadence -exchanges hyperliquid -duration 60s
+go run ./cmd/exchange-probe -depth -exchanges hyperliquid -symbols BTC/USDC:USDC
+```
+
 Every venue is listened to at once, and each one's `-duration` starts at its first
 ticker, so that connecting is not part of it. A venue that sends nothing within
 `-timeout` (default 15 s) is reported as not measured, and the run fails.

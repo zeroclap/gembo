@@ -2,11 +2,15 @@ package depth
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 )
 
 // The order books each venue's integration tests recorded, as CCXT returned
@@ -19,18 +23,19 @@ import (
 // hundreds of ETH. Read without the contract size, OKX's BTC would be 100 times
 // that and Gate's 10,000 times.
 var recordedUnits = map[string]struct{ min, max string }{
-	"BTC/USDT:USDT": {"0.1", "500"},
-	"ETH/USDT:USDT": {"1", "5000"},
+	"BTC": {"0.1", "500"},
+	"ETH": {"1", "5000"},
 }
 
 // contractSizes is what one BTC and one ETH contract hold at each venue.
 var contractSizes = map[string]map[string]string{
-	"aster":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
-	"binance": {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
-	"bybit":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
-	"gate":    {"BTC/USDT:USDT": "0.0001", "ETH/USDT:USDT": "0.01"},
-	"kucoin":  {"BTC/USDT:USDT": "0.001", "ETH/USDT:USDT": "0.01"},
-	"okx":     {"BTC/USDT:USDT": "0.01", "ETH/USDT:USDT": "0.1"},
+	"aster":       {"BTC": "1", "ETH": "1"},
+	"binance":     {"BTC": "1", "ETH": "1"},
+	"bybit":       {"BTC": "1", "ETH": "1"},
+	"gate":        {"BTC": "0.0001", "ETH": "0.01"},
+	"hyperliquid": {"BTC": "1", "ETH": "1"},
+	"kucoin":      {"BTC": "0.001", "ETH": "0.01"},
+	"okx":         {"BTC": "0.01", "ETH": "0.1"},
 }
 
 func readFixture(t *testing.T, venue, name string, into any) {
@@ -73,14 +78,20 @@ func recordedBooks(t *testing.T, venue string) map[string]Book {
 func TestRecordedBooks(t *testing.T) {
 	for venue, sizes := range contractSizes {
 		t.Run(venue, func(t *testing.T) {
+			// Not recorded yet (issue #246); a recording that appears is checked.
+			dir := filepath.Join("..", "..", "exchanges", venue, "testdata", "fixtures")
+			if _, err := os.Stat(dir); venue == "hyperliquid" && errors.Is(err, fs.ErrNotExist) {
+				t.Skipf("%s has no recording yet", venue)
+			}
 			books := recordedBooks(t, venue)
-			for symbol, bounds := range recordedUnits {
+			for base, bounds := range recordedUnits {
+				symbol := ccxtutil.PerpetualSymbol(venue, base)
 				book, ok := books[symbol]
 				if !ok {
 					t.Fatalf("%s: not recorded", symbol)
 				}
-				if !book.ContractSize.Equal(dec(sizes[symbol])) {
-					t.Errorf("%s: contract size %s, want %s", symbol, book.ContractSize, sizes[symbol])
+				if !book.ContractSize.Equal(dec(sizes[base])) {
+					t.Errorf("%s: contract size %s, want %s", symbol, book.ContractSize, sizes[base])
 				}
 				checkRecordedOrder(t, symbol, book)
 

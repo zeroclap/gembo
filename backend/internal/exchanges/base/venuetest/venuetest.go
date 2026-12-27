@@ -86,17 +86,18 @@ const tradingStatusHint = "the venue's status or pre-market field is missing or 
 const assetClassHint = "the venue's category field is missing or holds a value ccxtutil.AssetClassOf does not map, " +
 	"so the contract pairs with nothing (issue #29); map the new value there"
 
-// AssetClassCoverage counts the active USDT perpetuals of a FetchMarkets
-// response by the asset class Gembo maps for them: these are the contracts the
-// arbitrage path can pair. unknown lists the venue's own ids of those whose
-// class could not be mapped, sorted.
+// AssetClassCoverage counts the active perpetuals of a FetchMarkets response
+// that settle in the venue's asset (ccxtutil.SettleAssetOf) by the asset class
+// Gembo maps for them: these are the contracts the arbitrage path can pair.
+// unknown lists the venue's own ids of those whose class could not be mapped,
+// sorted.
 func AssetClassCoverage(exchangeID string, raw []ccxt.MarketInterface) (crypto, tradfi int, unknown []string) {
 	now := time.Now().UTC()
 	for _, m := range raw {
 		active := m.Active != nil && *m.Active
 		swap := m.Swap != nil && *m.Swap
 		linear := m.Linear != nil && *m.Linear
-		if !active || !swap || !linear || ccxtutil.DerefString(m.Settle) != "USDT" {
+		if !active || !swap || !linear || ccxtutil.DerefString(m.Settle) != ccxtutil.SettleAssetOf(exchangeID) {
 			continue
 		}
 		switch ccxtutil.MapMarket(m, exchangeID, now).AssetClass {
@@ -139,8 +140,8 @@ func CheckAssetClasses(t AssetClassReporter, exchangeID string, raw []ccxt.Marke
 		exchangeID, len(unknown), first, assetClassHint)
 }
 
-// TradingStatusCoverage counts the USDT perpetuals of a FetchMarkets response,
-// active or not, by the trading status Gembo maps for them, and lists the venue's
+// TradingStatusCoverage counts the perpetuals of a FetchMarkets response that
+// settle in the venue's asset, active or not, by the trading status Gembo maps for them, and lists the venue's
 // own ids of those whose state could not be mapped, sorted. Inactive contracts
 // are included on purpose: CCXT's active flag is the very thing the status
 // replaces, so it cannot choose which contracts are checked.
@@ -149,7 +150,7 @@ func TradingStatusCoverage(exchangeID string, raw []ccxt.MarketInterface) (tradi
 	for _, m := range raw {
 		swap := m.Swap != nil && *m.Swap
 		linear := m.Linear != nil && *m.Linear
-		if !swap || !linear || ccxtutil.DerefString(m.Settle) != "USDT" {
+		if !swap || !linear || ccxtutil.DerefString(m.Settle) != ccxtutil.SettleAssetOf(exchangeID) {
 			continue
 		}
 		switch ccxtutil.MapMarket(m, exchangeID, now).TradingStatus {

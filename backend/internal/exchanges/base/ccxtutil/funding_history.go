@@ -28,7 +28,10 @@ var fundingHistoryFields = map[string]struct {
 	"binance": {rate: "fundingRate", kind: "rateType"},
 	"bybit":   {rate: "fundingRate"},
 	"gate":    {rate: "r"},
-	"kucoin":  {rate: "fundingRate"},
+	// Hyperliquid's rows are at the settlement's milliseconds, a few after the
+	// hour; they are kept to the second.
+	"hyperliquid": {rate: "fundingRate"},
+	"kucoin":      {rate: "fundingRate"},
 	// OKX's fundingRate is the rate it announced; realizedRate is what was paid.
 	"okx": {rate: "realizedRate"},
 }

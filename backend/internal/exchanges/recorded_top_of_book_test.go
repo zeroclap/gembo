@@ -31,6 +31,7 @@ var statedContractSize = map[string]func(info map[string]any) (decimal.Decimal, 
 	"gate": func(info map[string]any) (decimal.Decimal, error) {
 		return rawPositive(info, "quanto_multiplier")
 	},
+	"hyperliquid": func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
 	"kucoin": func(info map[string]any) (decimal.Decimal, error) {
 		return rawPositive(info, "multiplier")
 	},
@@ -54,14 +55,17 @@ var statedSizes = map[string]struct {
 	"binance": {bid: "B", ask: "A", separated: true},
 	"bybit":   {bid: "bid1Size", ask: "ask1Size"},
 	"gate":    {bid: "B", ask: "A", separated: true},
-	"kucoin":  {bid: "data.bestBidSize", ask: "data.bestAskSize", separated: true},
-	"okx":     {bid: "bidSz", ask: "askSz"},
+	// Not verified against the venue (issue #246).
+	"hyperliquid": {bid: "bbo.0.sz", ask: "bbo.1.sz", separated: true},
+	"kucoin":      {bid: "data.bestBidSize", ask: "data.bestAskSize", separated: true},
+	"okx":         {bid: "bidSz", ask: "askSz"},
 }
 
 func TestRecordedTopOfBookSizesAreInBaseUnits(t *testing.T) {
 	for venue, fields := range statedSizes {
 		t.Run(venue, func(t *testing.T) {
 			dir := filepath.Join(venue, "testdata", "fixtures")
+			skipUnrecorded(t, venue, dir)
 			fx, err := replay.LoadFixtures(dir)
 			if err != nil {
 				t.Fatalf("load recording: %v", err)

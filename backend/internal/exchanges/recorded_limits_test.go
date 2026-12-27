@@ -3,9 +3,13 @@ package exchanges
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"math"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,6 +18,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/replay"
 )
 
@@ -32,10 +37,11 @@ import (
 // stops reading one all fail. The expected values are not pinned: a venue is
 // free to change a limit, and the next recording then follows it.
 
-const (
-	limitsBTC = "BTC/USDT:USDT"
-	limitsETH = "ETH/USDT:USDT"
-)
+// recordedSymbols are the venue's BTC and ETH perpetuals, which every recording
+// holds.
+func recordedSymbols(venue string) (btc, eth string) {
+	return ccxtutil.PerpetualSymbol(venue, "BTC"), ccxtutil.PerpetualSymbol(venue, "ETH")
+}
 
 // statedLimits are the order limits as a venue's raw reply states them.
 type statedLimits struct {
@@ -85,6 +91,17 @@ var statedLimitReaders = map[string]readStatedLimits{
 			step = minAmount
 		}
 		return statedLimits{minAmount: minAmount, amountStep: step}, nil
+	},
+
+	// precision.amount = 10^-szDecimals. The venue states no minimum amount,
+	// and its $10 cost floor is in no reply (CCXT writes it in), so it is not
+	// compared.
+	"hyperliquid": func(info map[string]any) (statedLimits, error) {
+		v, ok := info["szDecimals"].(float64)
+		if !ok || v < 0 || v != math.Trunc(v) {
+			return statedLimits{}, fmt.Errorf("szDecimals is %v, not a count of decimals", info["szDecimals"])
+		}
+		return statedLimits{amountStep: decimal.New(1, -int32(v))}, nil
 	},
 
 	// limits.amount.min and precision.amount are both lotSize, in contracts.
@@ -177,6 +194,21 @@ func limitProblems(got domain.Market, want statedLimits) []string {
 	return problems
 }
 
+// unrecorded are the venues that have no recording yet, which the tests naming
+// venues skip until one is committed. internal/e2epublic says why each is
+// without one (recordingPending) and fails once it has one and is still listed
+// there.
+var unrecorded = map[string]bool{"hyperliquid": true}
+
+// skipUnrecorded skips the test of an unrecorded venue whose recording, at dir,
+// does not exist yet. A recording that has appeared is checked.
+func skipUnrecorded(t *testing.T, venue, dir string) {
+	t.Helper()
+	if _, err := os.Stat(dir); unrecorded[venue] && errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("%s has no recording yet", venue)
+	}
+}
+
 // recordedVenues are the venues with a recording, by their fixture directory.
 func recordedVenues(t *testing.T) map[string]string {
 	t.Helper()
@@ -227,7 +259,8 @@ func TestRecordedOrderLimitsAreWhatTheVenueStates(t *testing.T) {
 				bySymbol[m.Symbol] = m
 			}
 
-			for _, symbol := range []string{limitsBTC, limitsETH} {
+			btc, eth := recordedSymbols(venue)
+			for _, symbol := range []string{btc, eth} {
 				raw, ok := fx.Markets[symbol]
 				if !ok {
 					t.Errorf("the recording has no %s", symbol)
@@ -296,6 +329,10 @@ func readFilterLimits(info map[string]any) (statedLimits, error) {
 // doctoredReplies are the failures behind issue #44, each made from a venue's
 // recorded reply and each of which the venue's reader must refuse.
 var doctoredReplies = map[string]map[string]func(info map[string]any){
+	"hyperliquid": {
+		"no size decimals":          func(info map[string]any) { delete(info, "szDecimals") },
+		"size decimals not a count": func(info map[string]any) { info["szDecimals"] = "3" },
+	},
 	"bybit": {
 		"no minimum cost": func(info map[string]any) {
 			delete(info["lotSizeFilter"].(map[string]any), "minNotionalValue")
@@ -364,7 +401,8 @@ func TestOrderLimitChecksCatchWhatWentWrongBefore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		info, ok := fx.Markets[limitsETH].Info.(map[string]any)
+		_, eth := recordedSymbols(venue)
+		info, ok := fx.Markets[eth].Info.(map[string]any)
 		if !ok {
 			continue // reported by the same test
 		}
@@ -406,7 +444,12 @@ func TestOrderLimitChecksCatchWhatWentWrongBefore(t *testing.T) {
 				t.Fatalf("limits that equal the stated ones were reported: %v", p)
 			}
 			mutations := map[string]func(*domain.Market){
-				"min_amount":  func(m *domain.Market) { m.MinAmount = decimal.Zero },
+				"min_amount": func(m *domain.Market) {
+					m.MinAmount = decimal.Zero
+					if want.minAmount.IsZero() { // the venue states no minimum
+						m.MinAmount = decimal.NewFromInt(1)
+					}
+				},
 				"amount_step": func(m *domain.Market) { m.AmountStep = want.amountStep.Add(decimal.NewFromInt(1)) },
 			}
 			if want.minCost != nil {

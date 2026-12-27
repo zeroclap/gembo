@@ -21,9 +21,11 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/binance"
 	"github.com/zeroclap/gembo/internal/exchanges/bybit"
 	"github.com/zeroclap/gembo/internal/exchanges/gate"
+	"github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	"github.com/zeroclap/gembo/internal/exchanges/kucoin"
 	"github.com/zeroclap/gembo/internal/exchanges/okx"
 	"github.com/zeroclap/gembo/internal/outagecheck"
@@ -42,12 +44,13 @@ const (
 )
 
 var venues = map[string]func(*slog.Logger) base.Exchange{
-	"aster":   func(l *slog.Logger) base.Exchange { return aster.New(l) },
-	"binance": func(l *slog.Logger) base.Exchange { return binance.New(l) },
-	"bybit":   func(l *slog.Logger) base.Exchange { return bybit.New(l) },
-	"gate":    func(l *slog.Logger) base.Exchange { return gate.New(l) },
-	"kucoin":  func(l *slog.Logger) base.Exchange { return kucoin.New(l) },
-	"okx":     func(l *slog.Logger) base.Exchange { return okx.New(l) },
+	"aster":       func(l *slog.Logger) base.Exchange { return aster.New(l) },
+	"binance":     func(l *slog.Logger) base.Exchange { return binance.New(l) },
+	"bybit":       func(l *slog.Logger) base.Exchange { return bybit.New(l) },
+	"gate":        func(l *slog.Logger) base.Exchange { return gate.New(l) },
+	"hyperliquid": func(l *slog.Logger) base.Exchange { return hyperliquid.New(l) },
+	"kucoin":      func(l *slog.Logger) base.Exchange { return kucoin.New(l) },
+	"okx":         func(l *slog.Logger) base.Exchange { return okx.New(l) },
 }
 
 type config struct {
@@ -59,7 +62,7 @@ type config struct {
 }
 
 func main() {
-	exchanges := flag.String("exchanges", "aster,binance,bybit,gate,kucoin,okx", "comma-separated venues")
+	exchanges := flag.String("exchanges", "aster,binance,bybit,gate,hyperliquid,kucoin,okx", "comma-separated venues")
 	warmup := flag.Duration("warmup", 45*time.Second, "time before the control window, its last 30 s the baseline")
 	outage := flag.Duration("outage", 5*time.Second, "length of each outage")
 	recovery := flag.Duration("recovery", 60*time.Second, "time after the last outage by which streams must be back")
@@ -112,7 +115,7 @@ func run(ctx context.Context, cfg config, logger *slog.Logger, out io.Writer) er
 			return fmt.Errorf("%s: %w", id, err)
 		}
 		symbolCounts[id] = count
-		report(out, "%s: subscribing to %d USDT perpetuals\n", id, count)
+		report(out, "%s: subscribing to %d %s perpetuals\n", id, count, ccxtutil.SettleAssetOf(id))
 	}
 	phase := func(p phase) {
 		for _, t := range trackers {
@@ -188,7 +191,8 @@ func report(out io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(out, format, args...)
 }
 
-// watch subscribes to one venue's USDT perpetuals the way the collector does,
+// watch subscribes to one venue's perpetuals (USDT, or USDC on Hyperliquid) the
+// way the collector does,
 // with the market and funding polls running alongside, and feeds the tickers to
 // t. It returns the number of symbols.
 func watch(ctx context.Context, wg *sync.WaitGroup, ex base.Exchange, t *tracker, logger *slog.Logger) (int, error) {
@@ -196,9 +200,10 @@ func watch(ctx context.Context, wg *sync.WaitGroup, ex base.Exchange, t *tracker
 	if err != nil {
 		return 0, fmt.Errorf("fetch markets: %w", err)
 	}
+	asset := ccxtutil.SettleAssetOf(ex.ID())
 	markets = domain.FilterMarkets(markets, domain.MarketFilter{
-		QuoteAssets:  []string{"USDT"},
-		SettleAssets: []string{"USDT"},
+		QuoteAssets:  []string{asset},
+		SettleAssets: []string{asset},
 		MarketTypes:  []domain.MarketType{domain.MarketTypePerpetual},
 	})
 	symbols := make([]string, 0, len(markets))

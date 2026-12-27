@@ -329,7 +329,9 @@ so.
 
 ## Not covered
 
-Venues without integration tests (HTX), what the worker computes
+Venues without integration tests (HTX) or without a recording yet
+(Hyperliquid, issue #246; its live run is `make e2e-public EXCHANGE=hyperliquid`,
+on its USDC perpetuals, and it is not in the live job's matrix), what the worker computes
 other than the opportunities' spreads and book round trip (fees, APRs, funding
 history, depth, ranking), a live run of the opportunities in CI, and anything
 private or account-related. Bybit, OKX, Gate,

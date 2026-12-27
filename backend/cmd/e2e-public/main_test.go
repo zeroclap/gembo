@@ -32,6 +32,27 @@ func TestParseFlagsDefaults(t *testing.T) {
 	}
 }
 
+// A venue that settles in USDC is checked on its USDC perpetuals, and symbols
+// named on the command line are taken as they are.
+func TestParseFlagsSymbolsFollowTheVenue(t *testing.T) {
+	for args, want := range map[string]string{
+		"-exchange hyperliquid":                        "BTC/USDC:USDC,ETH/USDC:USDC",
+		"-exchange hyperliquid -symbols SOL/USDC:USDC": "SOL/USDC:USDC",
+		"-exchange gate":                               "BTC/USDT:USDT,ETH/USDT:USDT",
+	} {
+		o, err := parseFlags(strings.Fields(args), &bytes.Buffer{})
+		if err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+		if got := strings.Join(o.spec.Symbols, ","); got != want {
+			t.Errorf("%s: symbols %s, want %s", args, got, want)
+		}
+	}
+	if e2epublic.Pairable("hyperliquid") || !e2epublic.Pairable("okx") {
+		t.Error("only the USDT venues pair")
+	}
+}
+
 func TestParseFlagsReplayDefaultsToShortWindow(t *testing.T) {
 	o, err := parseFlags([]string{"-mode", "replay"}, &bytes.Buffer{})
 	if err != nil {

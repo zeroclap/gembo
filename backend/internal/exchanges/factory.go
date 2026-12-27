@@ -15,6 +15,7 @@ import (
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
 	htxex "github.com/zeroclap/gembo/internal/exchanges/htx"
+	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	kucoinex "github.com/zeroclap/gembo/internal/exchanges/kucoin"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -54,6 +55,9 @@ func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry
 		case "binance":
 			opts := binancePublicOpts(ecfg)
 			reg.Register(binanceex.New(logger, opts...))
+		case "hyperliquid":
+			opts := hyperliquidPublicOpts(ecfg)
+			reg.Register(hyperliquidex.New(logger, opts...))
 		default:
 			logger.Warn("unknown exchange in config", "id", ecfg.ID)
 		}
@@ -165,6 +169,17 @@ func htxPublicOpts(e config.ExchangeCfg) []htxex.Option {
 	}
 	if e.MarketsPollInterval > 0 {
 		opts = append(opts, htxex.WithMarketsPollInterval(e.MarketsPollInterval))
+	}
+	return opts
+}
+
+func hyperliquidPublicOpts(e config.ExchangeCfg) []hyperliquidex.Option {
+	var opts []hyperliquidex.Option
+	if e.FundingPollInterval > 0 {
+		opts = append(opts, hyperliquidex.WithFundingPollInterval(e.FundingPollInterval))
+	}
+	if e.MarketsPollInterval > 0 {
+		opts = append(opts, hyperliquidex.WithMarketsPollInterval(e.MarketsPollInterval))
 	}
 	return opts
 }
