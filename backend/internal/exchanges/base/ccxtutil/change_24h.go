@@ -23,6 +23,7 @@ import "github.com/shopspring/decimal"
 // coins' changed once in 12 minutes, and it was 1.4 to 7 bp off the candle from
 // 24 h earlier on the average of eight coins, 20 bp at worst (2026-12-27, issue
 // #246).
+// Bitget's has not been compared at all (issue #247).
 var change24hVenues = map[string]bool{
 	"aster":   true,
 	"binance": true,

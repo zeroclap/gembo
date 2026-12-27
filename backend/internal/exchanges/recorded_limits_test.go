@@ -75,6 +75,13 @@ var statedLimitReaders = map[string]readStatedLimits{
 	"binance": readFilterLimits,
 	"aster":   readFilterLimits,
 
+	// limits.amount.min = minTradeNum, limits.cost.min = minTradeUSDT, which
+	// MapMarket carries as MinCost only. The step is sizeMultiplier, which
+	// MapMarket reads itself (ccxtutil.amountStepOf).
+	"bitget": func(info map[string]any) (statedLimits, error) {
+		return statedFrom(info, "minTradeNum", "sizeMultiplier", "minTradeUSDT", "")
+	},
+
 	// limits.amount.min = order_size_min. precision.amount is 1 contract, or
 	// order_size_min when the contract is decimal (enable_decimal). Gate states
 	// no cost floor.
@@ -370,6 +377,11 @@ var doctoredReplies = map[string]map[string]func(info map[string]any){
 			}
 			info["filters"] = kept
 		},
+	},
+	"bitget": {
+		"minimum cost 0":  func(info map[string]any) { info["minTradeUSDT"] = "0" },
+		"no amount step":  func(info map[string]any) { delete(info, "sizeMultiplier") },
+		"no minimum size": func(info map[string]any) { delete(info, "minTradeNum") },
 	},
 	"gate": {
 		"minimum amount 0, as in the old recording": func(info map[string]any) { info["order_size_min"] = "0" },

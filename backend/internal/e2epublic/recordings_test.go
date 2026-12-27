@@ -24,7 +24,9 @@ import (
 
 // recordingPending maps a venue with integration tests but no recording yet to
 // why. Remove the entry in the PR that commits the recording.
-var recordingPending = map[string]string{}
+var recordingPending = map[string]string{
+	"bitget": "written where Bitget could not be reached (issue #247): record it with make test-integration INTEGRATION_EXCHANGES=bitget",
+}
 
 // twoStreamVenues deliver prices and the top of book as separate streams, so
 // their recording also holds bids_asks.json (see internal/exchanges/replay).

@@ -8,12 +8,15 @@ import (
 )
 
 // topOfBookVenues are the venues whose sizes at the best bid and ask have been
-// verified (issue #174). All of them state them in contracts, which CCXT, or the
+// verified (issue #174), Bitget excepted. Each states them in contracts, which CCXT, or the
 // adapter's own stream client, passes on as they are in BidVolume and AskVolume:
 //
 //   - aster:   B and A of !bookTicker; a contract is one unit of the base asset (it states none: the
 //     minimum order of BTC is 0.001, and 24 h volume times price is its quote volume)
 //   - binance: B and A of <symbol>@bookTicker; a contract is one unit of the base asset
+//   - bitget:  bidSz and askSz of ticker; a contract is one unit of the base asset. Taken from
+//     Bitget's documentation and not checked against the venue (issue #247), which is off in
+//     config.yaml until its tickers integration test has passed
 //   - bybit:   bid1Size and ask1Size of tickers; the same
 //   - gate:    B and A of book_ticker; a BTC contract is 0.0001 BTC
 //   - htx:     the second number of bid and of ask in market.<contract>.bbo; a BTC contract is 0.001 BTC
@@ -31,6 +34,7 @@ import (
 var topOfBookVenues = map[string]bool{
 	"aster":       true,
 	"binance":     true,
+	"bitget":      true,
 	"bybit":       true,
 	"gate":        true,
 	"htx":         true,

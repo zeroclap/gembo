@@ -23,6 +23,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/binance"
+	"github.com/zeroclap/gembo/internal/exchanges/bitget"
 	"github.com/zeroclap/gembo/internal/exchanges/bybit"
 	"github.com/zeroclap/gembo/internal/exchanges/gate"
 	"github.com/zeroclap/gembo/internal/exchanges/htx"
@@ -47,6 +48,7 @@ const (
 var venues = map[string]func(*slog.Logger) base.Exchange{
 	"aster":       func(l *slog.Logger) base.Exchange { return aster.New(l) },
 	"binance":     func(l *slog.Logger) base.Exchange { return binance.New(l) },
+	"bitget":      func(l *slog.Logger) base.Exchange { return bitget.New(l) },
 	"bybit":       func(l *slog.Logger) base.Exchange { return bybit.New(l) },
 	"gate":        func(l *slog.Logger) base.Exchange { return gate.New(l) },
 	"htx":         func(l *slog.Logger) base.Exchange { return htx.New(l) },
@@ -64,7 +66,7 @@ type config struct {
 }
 
 func main() {
-	exchanges := flag.String("exchanges", "aster,binance,bybit,gate,htx,hyperliquid,kucoin,okx", "comma-separated venues")
+	exchanges := flag.String("exchanges", "aster,binance,bitget,bybit,gate,htx,hyperliquid,kucoin,okx", "comma-separated venues")
 	warmup := flag.Duration("warmup", 45*time.Second, "time before the control window, its last 30 s the baseline")
 	outage := flag.Duration("outage", 5*time.Second, "length of each outage")
 	recovery := flag.Duration("recovery", 60*time.Second, "time after the last outage by which streams must be back")

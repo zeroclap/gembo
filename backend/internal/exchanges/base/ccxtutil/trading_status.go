@@ -52,18 +52,23 @@ import (
 //	hyperliquid  isDelisted   true (not trading); sent only when true. The venue states no status and no
 //	                         pre-market marker that is read here, so a contract of its list that is not marked
 //	                         delisted is trading (observed 2026-12-27: 58 of 235 delisted, issue #246)
+//	bitget   symbolStatus    normal; listed, maintain, limit_open, limit_close, off, offline, restrictedAPI
+//	                         (not trading). No documented field marks a pre-market contract (issue #247).
 //
 // The pre-market marker is required on a trading contract: when the field is
 // missing the contract cannot be told from a pre-market one, so it is unknown.
-// Hyperliquid, which states no marker at all, is the exception.
+// Hyperliquid and Bitget, which have no marker to require, are the exceptions.
+// Bitget's normal contracts are read as trading, pre-market ones among them: it
+// is off in config.yaml until a marker is found or the venue is shown to need
+// none. Nothing is sent to Bitget: it has no private adapter.
 //
 // What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
 // SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
 // live; KuCoin (2026-12-18) Open with marketStage NORMAL and PRE_MARKET; Aster
 // (2026-12-18) TRADING with and without pre-launch, SETTLING and PENDING_TRADING
 // (the documented statuses; its underlyingSubType is not documented). The other
-// values above come from the venues' API documentation, and the markets
-// integration tests report any value outside these lists.
+// values above come from the venues' API documentation, as all of Bitget's do,
+// and the markets integration tests report any value outside these lists.
 func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingStatus, string) {
 	info, ok := m.Info.(map[string]any)
 	if !ok {
@@ -86,6 +91,9 @@ func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingS
 		return htxTradingStatus(info)
 	case "hyperliquid":
 		return hyperliquidTradingStatus(info)
+	case "bitget":
+		// No pre-market marker: see above.
+		return bitgetStatuses.read(info, "symbolStatus")
 	default:
 		return domain.TradingStatusUnknown, ""
 	}
@@ -136,6 +144,10 @@ var (
 		trading:    []string{"trading"},
 		preMarket:  []string{"prelaunch"},
 		notTrading: []string{"delisting", "delisted", "circuit_breaker"},
+	}
+	bitgetStatuses = statusValues{
+		trading:    []string{"normal"},
+		notTrading: []string{"listed", "maintain", "limit_open", "limit_close", "off", "offline", "restrictedapi"},
 	}
 	asterStatuses = statusValues{
 		trading:    []string{"trading"},

@@ -36,6 +36,7 @@ var deeperCeilings = map[string]map[string]string{"htx": {"ETH": "20000"}, "hype
 var contractSizes = map[string]map[string]string{
 	"aster":       {"BTC": "1", "ETH": "1"},
 	"binance":     {"BTC": "1", "ETH": "1"},
+	"bitget":      {"BTC": "1", "ETH": "1"},
 	"bybit":       {"BTC": "1", "ETH": "1"},
 	"gate":        {"BTC": "0.0001", "ETH": "0.01"},
 	"htx":         {"BTC": "0.001", "ETH": "0.01"},
@@ -43,6 +44,10 @@ var contractSizes = map[string]map[string]string{
 	"kucoin":      {"BTC": "0.001", "ETH": "0.01"},
 	"okx":         {"BTC": "0.01", "ETH": "0.1"},
 }
+
+// unrecorded are the venues listed above that have no recording yet
+// (internal/e2epublic's recordingPending says why).
+var unrecorded = map[string]bool{"bitget": true}
 
 func readFixture(t *testing.T, venue, name string, into any) {
 	t.Helper()

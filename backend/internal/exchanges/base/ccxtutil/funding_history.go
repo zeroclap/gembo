@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -26,6 +27,7 @@ var fundingHistoryFields = map[string]struct {
 }{
 	"aster":   {rate: "fundingRate"},
 	"binance": {rate: "fundingRate", kind: "rateType"},
+	"bitget":  {rate: "fundingRate"},
 	"bybit":   {rate: "fundingRate"},
 	"gate":    {rate: "r"},
 	// HTX pays a "dividend_settlement" beside the "normal" one of a stock.
@@ -155,6 +157,60 @@ func ReadOldestFirst(ctx context.Context, w HistoryWindow, pageSize int,
 			}
 			since++
 		}
+	}
+}
+
+// PageOrder remembers, from one read to the next, that a venue's numbered pages
+// have been seen to go back in time. Its zero value has seen nothing.
+type PageOrder struct{ seen atomic.Bool }
+
+// ReadNumberedPages is ReadNewestFirst for a venue that takes no span, only the
+// number of a page (Bitget): page 1 holds the newest rows, page 2 the ones
+// before them, and so on. page reads one. It is called for pages 1, 2 and on,
+// until one holds nothing or reaches back to w.SinceMs.
+//
+// One page cannot show that page 1 is the newest. A venue that paged from the
+// oldest would answer page 1 with rows that reach back past any window, and the
+// settlements after them would read as never paid. So until order has seen a
+// page older than the one before it, the first page is never the last one read,
+// and a page that is not older than the one before is an error. That also stops
+// a venue that ignores the number and answers with the same page for ever.
+//
+// A page shorter than asked for does not end the read: a venue that capped the
+// page lower would cut the history short without a sign.
+func ReadNumberedPages(ctx context.Context, w HistoryWindow, order *PageOrder,
+	page func(pageNo int) ([]ccxt.FundingRateHistory, error),
+) ([]ccxt.FundingRateHistory, error) {
+	var all []ccxt.FundingRateHistory
+	var before int64 // the oldest time of the page before
+	for pageNo := 1; ; pageNo++ {
+		if err := pacer.Wait(ctx); err != nil {
+			return nil, err
+		}
+		rows, err := page(pageNo)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 {
+			return all, nil
+		}
+		all = append(all, rows...)
+		oldest, newest, err := timeRange(rows)
+		if err != nil {
+			return nil, err
+		}
+		if pageNo > 1 {
+			// A settlement paid between two requests moves every row along by
+			// one, so a page may begin with the row the one before ended with.
+			if newest > before || oldest >= before {
+				return nil, fmt.Errorf("page %d holds rows from %d to %d, which are not older than the page before, from %d", pageNo, oldest, newest, before)
+			}
+			order.seen.Store(true)
+		}
+		if oldest <= w.SinceMs && order.seen.Load() {
+			return all, nil
+		}
+		before = oldest
 	}
 }
 

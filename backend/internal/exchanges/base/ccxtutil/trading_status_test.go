@@ -138,6 +138,15 @@ func TestTradingStatusOf(t *testing.T) {
 		{"htx new status is unknown", "htx", htxInfo(int64(10), "-0.02", "0.02"), unknown, "10"},
 		{"htx negative status is unknown", "htx", map[string]any{"contract_status": int64(-1)}, unknown, "-1"},
 		{"htx no status is unknown", "htx", map[string]any{"contract_type": "swap"}, unknown, ""},
+		// Bitget has no pre-market marker to require (issue #247).
+		{"bitget normal", "bitget", map[string]any{"symbolStatus": "normal"}, trading, "normal"},
+		{"bitget listed", "bitget", map[string]any{"symbolStatus": "listed"}, notTrading, "listed"},
+		{"bitget maintenance", "bitget", map[string]any{"symbolStatus": "maintain"}, notTrading, "maintain"},
+		{"bitget opening is limited", "bitget", map[string]any{"symbolStatus": "limit_open"}, notTrading, "limit_open"},
+		{"bitget off", "bitget", map[string]any{"symbolStatus": "off"}, notTrading, "off"},
+		{"bitget closed to the API", "bitget", map[string]any{"symbolStatus": "restrictedAPI"}, notTrading, "restrictedAPI"},
+		{"bitget new status is unknown", "bitget", map[string]any{"symbolStatus": "halted"}, unknown, "halted"},
+		{"bitget no status is unknown", "bitget", map[string]any{"status": "online"}, unknown, ""},
 
 		// A value is matched whatever its case, and a value that is not a string
 		// is not a status.

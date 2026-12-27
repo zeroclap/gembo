@@ -37,6 +37,8 @@ import (
 //	                         entry of a builder-deployed dex (HIP-3), which can list anything, is unknown.
 //	                         Observed 2026-12-27, issue #246: every name of the main dex is a crypto token
 //	                         (PAXG and the meme token SPX among them)
+//	bitget   isRwa           NO is crypto, YES is TradFi (stocks, metals, commodities). From Bitget's changelog
+//	                         of 2025-11-19, not observed (issue #247)
 //
 // Bybit and Gate mark crypto with an empty string, so a field that is absent
 // is unknown, not crypto: the two cases are told apart by whether the key is
@@ -63,6 +65,8 @@ func AssetClassOf(exchangeID string, m ccxt.MarketInterface) domain.AssetClass {
 		return htxAssetClass(info)
 	case "hyperliquid":
 		return hyperliquidAssetClass(info)
+	case "bitget":
+		return bitgetAssetClass(info)
 	default:
 		return domain.AssetClassUnknown
 	}
@@ -168,6 +172,20 @@ func hyperliquidAssetClass(info map[string]any) domain.AssetClass {
 		return domain.AssetClassUnknown
 	}
 	return domain.AssetClassCrypto
+}
+
+func bitgetAssetClass(info map[string]any) domain.AssetClass {
+	v, ok := infoString(info, "isRwa")
+	if !ok {
+		return domain.AssetClassUnknown
+	}
+	switch v {
+	case "no":
+		return domain.AssetClassCrypto
+	case "yes":
+		return domain.AssetClassTradFi
+	}
+	return domain.AssetClassUnknown
 }
 
 // asterAssetClass reads Aster's two fields together. underlyingType says COIN for
