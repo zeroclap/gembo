@@ -30,8 +30,8 @@
 //   - A coin the venue does not know ("btc" in lower case among them) closes the
 //     connection that asked for it, with no error frame, which stops the books of
 //     every contract on it. A delisted coin is accepted and sends nothing.
-//   - A contract whose best bid and ask do not move for a minute has no book yet:
-//     15 of 177.
+//   - Within a minute of subscribing, 162 of 177 contracts had a book in one run
+//     and all 177 in another.
 //
 // The request weights that the budgets of the API and the collector are stated
 // against are the venue's published ones, and have not been measured.
