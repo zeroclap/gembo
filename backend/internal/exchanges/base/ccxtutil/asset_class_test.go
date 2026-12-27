@@ -23,6 +23,15 @@ func TestAssetClassOf(t *testing.T) {
 		tradfi  = domain.AssetClassTradFi
 		unknown = domain.AssetClassUnknown
 	)
+	// htx is what HTX's contract list states of a class: the day of listing and
+	// the labels.
+	htx := func(created string, labels ...string) map[string]any {
+		list := []any{}
+		for _, l := range labels {
+			list = append(list, l)
+		}
+		return map[string]any{"create_date": created, "labels": list}
+	}
 	tests := []struct {
 		name     string
 		exchange string
@@ -107,16 +116,32 @@ func TestAssetClassOf(t *testing.T) {
 		{"aster sub-type that is not a list is unknown", "aster", map[string]any{"symbolType": int64(0), "underlyingSubType": "Top"}, unknown},
 		{"aster underlyingType alone is not read", "aster", map[string]any{"underlyingType": "COIN"}, unknown},
 
-		// HTX: the day of listing, a string as documented. Nothing names the class.
-		{"htx listed before any stock", "htx", map[string]any{"create_date": "20201021", "contract_type": "swap"}, crypto},
-		{"htx listed the day before the cutoff", "htx", map[string]any{"create_date": "20250531"}, crypto},
-		{"htx listed on the cutoff is unknown", "htx", map[string]any{"create_date": "20250601"}, unknown},
-		{"htx listed with the stocks is unknown", "htx", map[string]any{"create_date": "20260210"}, unknown},
-		{"htx date as a number", "htx", map[string]any{"create_date": int64(20201021)}, crypto},
-		{"htx no date is unknown", "htx", map[string]any{"contract_type": "swap"}, unknown},
-		{"htx empty date is unknown", "htx", map[string]any{"create_date": ""}, unknown},
-		{"htx date in milliseconds is unknown", "htx", map[string]any{"create_date": int64(1603238400000)}, unknown},
-		{"htx date in another order is unknown", "htx", map[string]any{"create_date": "21102020"}, unknown},
+		// HTX: the labels say what is not a coin, and the day of listing what is one.
+		{"htx a coin listed before any other contract (seen)", "htx", htx("20201021", "globalindex", "hot", "common"), crypto},
+		{"htx a coin with no label, listed before 2026 (seen)", "htx", htx("20251230"), crypto},
+		{"htx listed the day before the cutoff", "htx", htx("20251231", "common"), crypto},
+		{"htx a coin listed since is unknown (seen)", "htx", htx("20260101", "common"), unknown},
+		{"htx a stock (seen)", "htx", htx("20260330", "tradfi", "stock", "common", "new"), tradfi},
+		{"htx a stock with the stock label alone (seen)", "htx", htx("20261117", "stock"), tradfi},
+		{"htx an index (seen)", "htx", htx("20260921", "indices"), tradfi},
+		{"htx a stock index (seen)", "htx", htx("20260319", "globalindex", "stockindex", "tradfi"), tradfi},
+		{"htx a commodity (seen)", "htx", htx("20260122", "tradfi", "commodities", "common"), tradfi},
+		{"htx tradfi alone (seen)", "htx", htx("20260901", "tradfi"), tradfi},
+		// HTX lists some stocks with no label at all, and forex with "common"
+		// only: neither is a coin, and nothing says so.
+		{"htx a stock with no label is unknown (seen: CMCSA)", "htx", htx("20261022"), unknown},
+		{"htx forex is unknown (seen: EURUSD)", "htx", htx("20260909", "common"), unknown},
+		// A label nobody has seen may be a category of its own.
+		{"htx a new label is unknown", "htx", htx("20201021", "common", "forex"), unknown},
+		{"htx a new label beside a stock's is unknown", "htx", htx("20261117", "stock", "premarket"), unknown},
+		{"htx no labels field is unknown", "htx", map[string]any{"create_date": "20201021"}, unknown},
+		{"htx labels that are not a list are unknown", "htx", map[string]any{"create_date": "20201021", "labels": "common"}, unknown},
+		{"htx a label that is not a string is unknown", "htx", map[string]any{"create_date": "20201021", "labels": []any{int64(1)}}, unknown},
+		{"htx date as a number", "htx", map[string]any{"create_date": int64(20201021), "labels": []any{}}, crypto},
+		{"htx no date is unknown", "htx", map[string]any{"labels": []any{"common"}}, unknown},
+		{"htx empty date is unknown", "htx", htx(""), unknown},
+		{"htx date in milliseconds is unknown", "htx", map[string]any{"create_date": int64(1603238400000), "labels": []any{}}, unknown},
+		{"htx date in another order is unknown", "htx", htx("21102020"), unknown},
 
 		// Venues with no rule are unverified, whatever their metadata says.
 		{"no rule", "nosuch", map[string]any{"symbolType": ""}, unknown},

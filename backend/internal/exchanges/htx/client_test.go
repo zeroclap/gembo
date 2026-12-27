@@ -21,8 +21,8 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/pacer"
 )
 
-// The replies here are written from HTX's API documentation and the examples in
-// CCXT 4.5.92: none was recorded from the venue (issue #244).
+// The replies here are written from HTX's API documentation, the examples in
+// CCXT 4.5.92 and what HTX sent on 2026-12-27 (issue #244).
 
 const (
 	btc  = "BTC/USDT:USDT"
@@ -33,6 +33,7 @@ const (
 	fundingRoute = "GET api.hbdm.vn/v5/market/funding_rate"
 	tickersRoute = "GET api.hbdm.vn/linear-swap-ex/market/detail/batch_merged"
 	depthRoute   = "GET api.hbdm.vn/linear-swap-ex/market/depth"
+	elementRoute = "GET api.hbdm.vn/linear-swap-api/v1/swap_query_elements"
 )
 
 func contract(id, size, created string, extra map[string]any) map[string]any {
@@ -42,7 +43,8 @@ func contract(id, size, created string, extra map[string]any) map[string]any {
 		"delivery_date": "", "delivery_time": "", "create_date": created,
 		"contract_status": 1, "settlement_date": "1781251200000",
 		"support_margin_mode": "all", "business_type": "swap", "contract_type": "swap",
-		"trade_partition": "USDT", "settlement_period": 8,
+		"trade_partition": "USDT", "settlement_period": 8, "min_order_volume": json.Number("1.000000000000000000"),
+		"labels": []string{"common"},
 	}
 	for k, v := range extra {
 		info[k] = v
@@ -55,7 +57,7 @@ func contractList(t *testing.T, extra ...map[string]any) string {
 	list := append([]map[string]any{
 		contract("BTC-USDT", "0.001", "20201021", nil),
 		contract("DOGE-USDT", "100", "20201130", map[string]any{"settlement_period": 4}),
-		contract("NVDA-USDT", "0.01", "20260210", map[string]any{"settlement_period": 1}),
+		contract("NVDA-USDT", "0.01", "20260416", map[string]any{"settlement_period": 1, "labels": []string{"common", "stock", "tradfi"}}),
 		contract("OLD-USDT", "1", "20210101", map[string]any{"contract_status": 3}),
 		contract("BTC-USDT-261225", "0.001", "20260925", map[string]any{
 			"delivery_date": "20261225", "business_type": "futures", "contract_type": "quarter", "pair": "BTC-USDT",
@@ -64,12 +66,29 @@ func contractList(t *testing.T, extra ...map[string]any) string {
 	return privatetest.Encode(t, map[string]any{"status": "ok", "data": list, "ts": 1781250000000})
 }
 
+// elements is the reply of swap_query_elements for the contracts of
+// contractList: ordinary bounds, but for those named in fixed, whose funding
+// rate is held at one value.
+func elements(t *testing.T, fixed ...string) string {
+	t.Helper()
+	var rows []map[string]any
+	for _, code := range []string{"BTC-USDT", "DOGE-USDT", "NVDA-USDT", "OLD-USDT", "OPENAI-USDT", "CMCSA-USDT"} {
+		floor, ceiling := "-0.020000000000000000", "0.020000000000000000"
+		if slices.Contains(fixed, code) {
+			floor, ceiling = "0.000050000000000000", "0.000050000000000000"
+		}
+		rows = append(rows, map[string]any{"contract_code": code, "funding_rate_floor": floor, "funding_rate_cap": ceiling})
+	}
+	return privatetest.Encode(t, map[string]any{"status": "ok", "data": rows, "ts": 1781250000000})
+}
+
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func fakeClient(t *testing.T) (*Client, *privatetest.Venue) {
 	t.Helper()
 	v := privatetest.New(t)
 	v.Reply(marketsRoute, 200, contractList(t))
+	v.Reply(elementRoute, 200, elements(t))
 	c := New(discardLogger())
 	c.configure = func(api *ccxtpro.Htx) { v.Install(api) }
 	v.Install(c.api)
@@ -106,10 +125,9 @@ func TestMarketsReadsTheContractList(t *testing.T) {
 	if m.ListedAt.Format(time.DateOnly) != "2020-10-21" {
 		t.Errorf("BTC listed at %s", m.ListedAt)
 	}
-	// A stock is listed beside the coins and nothing says so: it must not read
-	// as a coin of the same ticker.
-	if m := got[nvda]; m.AssetClass != domain.AssetClassUnknown {
-		t.Errorf("a contract listed in 2026 has class %q, want unknown", m.AssetClass)
+	// A stock is listed beside the coins: its labels say so.
+	if m := got[nvda]; m.AssetClass != domain.AssetClassTradFi || m.TradingStatus != domain.TradingStatusTrading {
+		t.Errorf("NVDA = %q, %q, want tradfi and trading", m.AssetClass, m.TradingStatus)
 	}
 	if m := got["OLD/USDT:USDT"]; m.TradingStatus != domain.TradingStatusNotTrading || m.NativeStatus != "3" {
 		t.Errorf("a suspended contract is %q (%q)", m.TradingStatus, m.NativeStatus)
@@ -122,6 +140,56 @@ func TestMarketsReadsTheContractList(t *testing.T) {
 	}
 	if dated != 1 {
 		t.Errorf("%d contracts are not perpetuals, want the dated one", dated)
+	}
+}
+
+// HTX marks no pre-market contract. One whose funding rate it has fixed is
+// taken as one, so that it pairs with nothing; a stock with no label has no
+// class; and a contract the second call does not name has no known status.
+func TestMarketsTellsAPreMarketContractByItsFundingRate(t *testing.T) {
+	c, v := fakeClient(t)
+	v.Reply(marketsRoute, 200, contractList(t,
+		contract("OPENAI-USDT", "0.001", "20260508", map[string]any{"labels": []string{"tradfi", "stock"}}),
+		contract("CMCSA-USDT", "0.1", "20261022", map[string]any{"labels": []string{}}),
+		contract("LATE-USDT", "1", "20201021", nil),
+	))
+	v.Reply(elementRoute, 200, elements(t, "OPENAI-USDT"))
+	got := marketsBySymbol(t, c)
+
+	for symbol, want := range map[string]struct {
+		status domain.TradingStatus
+		class  domain.AssetClass
+	}{
+		btc:                {domain.TradingStatusTrading, domain.AssetClassCrypto},
+		"OPENAI/USDT:USDT": {domain.TradingStatusPreMarket, domain.AssetClassTradFi},
+		"CMCSA/USDT:USDT":  {domain.TradingStatusTrading, domain.AssetClassUnknown},
+		"LATE/USDT:USDT":   {domain.TradingStatusUnknown, domain.AssetClassCrypto},
+	} {
+		if m := got[symbol]; m.TradingStatus != want.status || m.AssetClass != want.class {
+			t.Errorf("%s: %q %q, want %q %q", symbol, m.TradingStatus, m.AssetClass, want.status, want.class)
+		}
+	}
+}
+
+// Without the funding bounds no contract can be told from a pre-market one, so
+// the markets are not served at all, and the collector keeps what it had.
+func TestMarketsFailsWhenTheBoundsCannotBeRead(t *testing.T) {
+	for name, reply := range map[string]struct {
+		status int
+		body   string
+	}{
+		"an error in the reply":     {200, `{"status":"error","err_code":1030,"err_msg":"no","ts":1}`},
+		"a code CCXT does not know": {200, `{"code":"4321","message":"something new","data":null}`},
+		"no contract":               {200, `{"status":"ok","data":[],"ts":1}`},
+		"a server error":            {500, `oops`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, v := fakeClient(t)
+			v.Reply(elementRoute, reply.status, reply.body)
+			if got, err := c.Markets(context.Background()); err == nil {
+				t.Errorf("got %d markets and no error", len(got))
+			}
+		})
 	}
 }
 
@@ -292,8 +360,9 @@ func TestAPricePollKeepsTheStreamedQuote(t *testing.T) {
 		Symbol: &symbol, Timestamp: &at, Bid: new(71000.0), BidVolume: new(38.0), Ask: new(71000.1), AskVolume: new(205.0),
 	}}}
 	first := <-out
-	if first.Price.String() != "70000.2" || first.Volume24h.String() != "1234.5" || first.Change24h.Valid {
-		t.Errorf("price %s, volume %s, change %v; want 70000.2, 1234.5 and null", first.Price, first.Volume24h, first.Change24h)
+	// HTX's amount counts both sides of each trade.
+	if first.Price.String() != "70000.2" || first.Volume24h.String() != "617.25" || first.Change24h.Valid {
+		t.Errorf("price %s, volume %s, change %v; want 70000.2, 617.25 and null", first.Price, first.Volume24h, first.Change24h)
 	}
 	if first.BidQty.Decimal.String() != "0.038" || first.AskQty.Decimal.String() != "0.205" {
 		t.Errorf("sizes %v and %v, want 38 and 205 contracts of 0.001", first.BidQty, first.AskQty)
@@ -327,6 +396,22 @@ func TestShardsHoldAtMostShardSizeOfOneSettlement(t *testing.T) {
 	}
 	if !slices.Equal(all, symbols) {
 		t.Error("shards do not hold every symbol once, in order")
+	}
+}
+
+// A subscribe whose turn has not come when its session is thrown away is not
+// made: CCXT would leave a goroutine waiting for good on it.
+func TestAThrownAwaySessionSubscribesNothing(t *testing.T) {
+	c, _ := fakeClient(t)
+	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
+		t.Fatal(err)
+	}
+	session := c.openSession(t.Context(), []string{btc, doge}, make(chan ccxt.Tickers, 1))
+	session.Close()
+	for _, stream := range session.Streams {
+		if _, err := stream.Watch(); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: err = %v, want context.Canceled", stream.Name, err)
+		}
 	}
 }
 

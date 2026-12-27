@@ -7,15 +7,11 @@
 //
 //	go test -tags integration -count=1 -v ./internal/exchanges/htx/...
 //
-// The adapter was written from HTX's documentation without reaching the venue, so
-// the first run of these is what tells whether its assumptions hold (the package
-// doc lists them). Read the log as well as the verdict: TestIntegrationFetchMarkets
-// prints the fields that could mark a stock or a pre-market contract.
-//
-// There is one test per CCXT call the adapter makes (FetchMarkets, FetchTickers,
-// WatchTicker, FetchFundingRate, FetchOrderBook, FetchFundingRateHistory), each
-// asserting the raw CCXT response and its mapping to the domain model, and one on
-// the adapter's own merged Tickers stream. The raw responses are recorded under
+// There is one test per CCXT call the adapter makes (FetchMarkets with
+// swap_query_elements, FetchTickers, WatchTicker, FetchFundingRate,
+// FetchOrderBook, FetchFundingRateHistory), each asserting the raw CCXT response
+// and its mapping to the domain model, one on the adapter's own merged Tickers
+// stream, and one on what the adapter assumes of HTX's volumes. The raw responses are recorded under
 // testdata/fixtures/ for the replay e2e only when the whole run passes and
 // observed every file; a failing run, or one narrowed with -run, records nothing.
 package htx
@@ -70,19 +66,31 @@ func loadMarkets(t *testing.T, c *Client) {
 	}
 }
 
-// TestIntegrationFetchMarkets asserts FetchMarkets -> domain.Market for
-// BTC/USDT:USDT and ETH/USDT:USDT: present, linear perpetual, positive contract
-// size, fees present, native id matching HTX's own contract name, and a minimum
-// order of one contract (issue #49).
+// seenLabels are every label HTX's contract list held on 2026-12-27. One that is
+// new may name a kind of asset: its contracts have no class until it is placed
+// (ccxtutil.AssetClassOf).
+var seenLabels = []string{"commodities", "common", "globalindex", "hot", "indices", "new", "stock", "stockindex", "tradfi"}
+
+// TestIntegrationFetchMarkets asserts the contract list the adapter reads, with
+// the funding bounds it adds -> domain.Market for BTC/USDT:USDT and
+// ETH/USDT:USDT: present, linear perpetual, positive contract size, fees
+// present, native id matching HTX's own contract name, trading crypto, and a
+// minimum order of one contract (issue #49). Over every contract it asserts
+// that there is no label it has not seen, that orders are whole contracts, and
+// that the two calls name the same contracts.
+//
+// It does not call venuetest.CheckAssetClasses, which fails on any contract
+// without a class: HTX marks no contract as a coin, so some have none on
+// purpose. The log names them, and the ones taken as pre-market.
 func TestIntegrationFetchMarkets(t *testing.T) {
 	c := newIntegrationClient(t)
 
-	raw, err := c.api.FetchMarkets()
+	raw, err := c.contracts()
 	if err != nil {
-		t.Fatalf("FetchMarkets: %v", err)
+		t.Fatalf("contracts: %v", err)
 	}
 	if len(raw) == 0 {
-		t.Fatal("FetchMarkets returned no markets")
+		t.Fatal("the contract list is empty")
 	}
 	bySymbol := make(map[string]ccxt.MarketInterface, len(raw))
 	for _, m := range raw {
@@ -122,26 +130,84 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 
 	venuetest.CheckTradingStatuses(t, exchangeID, raw)
 
-	// Not venuetest.CheckAssetClasses, which fails on any contract without a
-	// class: here the ones listed since htxFirstTradFi have none on purpose,
-	// because no field is known to tell a stock from a coin
-	// (ccxtutil.AssetClassOf). When one is found, map it and call that check.
-	crypto, tradfi, unclassed := venuetest.AssetClassCoverage(exchangeID, raw)
-	t.Logf("active USDT perpetuals by asset class: %d crypto, %d tradfi, %d unknown %v", crypto, tradfi, len(unclassed), unclassed)
-	if crypto == 0 {
-		t.Error("no contract is classed as crypto: is create_date still YYYYMMDD?")
-	}
+	var preMarket []string
 	for _, m := range raw {
-		if info, ok := m.Info.(map[string]any); ok && info["create_date"] == nil {
-			t.Errorf("%s has no create_date, which its asset class is read from", ccxtutil.DerefString(m.Id))
-			break
+		if !hasFunding(m) {
+			continue
+		}
+		id := ccxtutil.DerefString(m.Id)
+		info, ok := m.Info.(map[string]any)
+		if !ok {
+			t.Errorf("%s: info is a %T, want the venue's raw contract", id, m.Info)
+			continue
+		}
+		labels, ok := info["labels"].([]any)
+		if !ok {
+			t.Errorf("%s: labels = %v, want a list: its asset class is read from it", id, info["labels"])
+		}
+		for _, l := range labels {
+			if !slices.Contains(seenLabels, text(l)) {
+				t.Errorf("%s has the label %q, which is new: does it name a kind of asset?", id, text(l))
+			}
+		}
+		if info["create_date"] == nil {
+			t.Errorf("%s has no create_date", id)
+		}
+		if text(info["volume_precision"]) != "0" {
+			t.Errorf("%s: volume_precision = %v, want 0: the adapter takes orders to be whole contracts", id, info["volume_precision"])
+		}
+		// CCXT keeps the venue's numbers as it wrote them ("1.000000000000000000").
+		if v, err := decimal.NewFromString(text(info["min_order_volume"])); err != nil || !v.IsPositive() {
+			t.Errorf("%s: min_order_volume = %v, want a positive number of contracts", id, info["min_order_volume"])
+		}
+		if status, _ := ccxtutil.TradingStatusOf(exchangeID, m); status == domain.TradingStatusPreMarket {
+			preMarket = append(preMarket, id)
 		}
 	}
-	for _, line := range fieldCensus(raw) {
-		t.Logf("contract field %s", line)
+	t.Logf("taken as pre-market, their funding rate being fixed: %v", preMarket)
+
+	crypto, tradfi, unclassed := venuetest.AssetClassCoverage(exchangeID, raw)
+	t.Logf("active USDT perpetuals by asset class: %d crypto, %d tradfi, %d unknown %v", crypto, tradfi, len(unclassed), unclassed)
+	if crypto == 0 || tradfi == 0 {
+		t.Errorf("%d crypto and %d tradfi contracts, want some of each", crypto, tradfi)
 	}
 
 	recording.Add(t, "markets.json", fixture)
+}
+
+// TestIntegrationVolumeCountsBothSides asserts what ccxtutil halves HTX's
+// volume_24h for: its volumes count the buyer's side and the seller's, so that
+// every one is an even number of contracts. Were HTX to count a trade once, some
+// minute's would be odd.
+func TestIntegrationVolumeCountsBothSides(t *testing.T) {
+	c := newIntegrationClient(t)
+	loadMarkets(t, c)
+
+	for _, symbol := range venuetest.Symbols {
+		candles, err := c.api.FetchOHLCV(symbol, ccxt.WithFetchOHLCVTimeframe("1m"), ccxt.WithFetchOHLCVLimit(500))
+		if err != nil {
+			t.Fatalf("FetchOHLCV %s: %v", symbol, err)
+		}
+		size := c.markets.ContractSize(symbol)
+		traded, odd := 0, 0
+		for _, candle := range candles {
+			contracts := decimal.NewFromFloat(candle.Volume).Div(size).Round(0)
+			if contracts.IsZero() {
+				continue
+			}
+			traded++
+			if !contracts.Mod(decimal.NewFromInt(2)).IsZero() {
+				odd++
+			}
+		}
+		t.Logf("%s: %d of %d one-minute candles with trades hold an odd number of contracts", symbol, odd, traded)
+		if traded < 100 {
+			t.Errorf("%s: only %d candles with trades, too few to tell", symbol, traded)
+		}
+		if odd > 0 {
+			t.Errorf("%s: %d candles hold an odd number of contracts: HTX may count each trade once now, and volume_24h must not be halved", symbol, odd)
+		}
+	}
 }
 
 // TestIntegrationFetchFundingRate asserts FetchFundingRate -> domain.FundingRate

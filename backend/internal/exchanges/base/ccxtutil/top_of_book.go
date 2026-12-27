@@ -17,7 +17,8 @@ import (
 //   - bybit:   bid1Size and ask1Size of tickers; the same
 //   - gate:    B and A of book_ticker; a BTC contract is 0.0001 BTC
 //   - htx:     the second number of bid and of ask in market.<contract>.bbo; a BTC contract is 0.001 BTC
-//     (contract_size). Documented as contracts, and not yet checked on live data (issue #244)
+//     (contract_size). Unlike its volumes, not doubled: half the sizes of its books are odd (2026-12-27,
+//     issue #244)
 //   - kucoin:  bestBidSize and bestAskSize of tickerV2; a BTC contract is 0.001 BTC (multiplier)
 //   - okx:     bidSz and askSz of tickers; a BTC contract is 0.01 BTC
 //

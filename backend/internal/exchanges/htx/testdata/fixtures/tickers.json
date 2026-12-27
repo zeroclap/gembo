@@ -1,0 +1,94 @@
+{
+  "BTC/USDT:USDT": {
+    "Symbol": "BTC/USDT:USDT",
+    "Timestamp": 1798399289398,
+    "Datetime": "2026-12-27T19:21:29.398Z",
+    "High": 50399.3,
+    "Low": 49807.3,
+    "Bid": 50121.7,
+    "BidVolume": 1533,
+    "Ask": 50122.6,
+    "AskVolume": 1346,
+    "Vwap": 49637.12125038561,
+    "Open": 49900,
+    "Close": 50124,
+    "Last": 50124,
+    "PreviousClose": null,
+    "Change": 224,
+    "Percentage": 0.4488977955911823,
+    "Average": 50012,
+    "BaseVolume": 4661.506,
+    "QuoteVolume": 231383738.5314,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "amount": "4661.506",
+      "ask": [
+        50122.6,
+        1346
+      ],
+      "bid": [
+        50121.7,
+        1533
+      ],
+      "business_type": "swap",
+      "close": "50124",
+      "contract_code": "BTC-USDT",
+      "count": 40177,
+      "high": "50399.3",
+      "id": 1798399289,
+      "low": "49807.3",
+      "open": "49900",
+      "trade_partition": "USDT",
+      "trade_turnover": "231383738.5314",
+      "ts": 1798399289398,
+      "vol": "4661506"
+    }
+  },
+  "ETH/USDT:USDT": {
+    "Symbol": "ETH/USDT:USDT",
+    "Timestamp": 1798399289399,
+    "Datetime": "2026-12-27T19:21:29.399Z",
+    "High": 1617.15,
+    "Low": 1593,
+    "Bid": 1606.9,
+    "BidVolume": 11333,
+    "Ask": 1606.91,
+    "AskVolume": 23410,
+    "Vwap": 1590.1700399585868,
+    "Open": 1597.99,
+    "Close": 1606.9,
+    "Last": 1606.9,
+    "PreviousClose": null,
+    "Change": 8.91,
+    "Percentage": 0.5575754541642938,
+    "Average": 1602.445,
+    "BaseVolume": 219717.48,
+    "QuoteVolume": 349388153.9512,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "amount": "219717.48",
+      "ask": [
+        1606.91,
+        23410
+      ],
+      "bid": [
+        1606.9,
+        11333
+      ],
+      "business_type": "swap",
+      "close": "1606.9",
+      "contract_code": "ETH-USDT",
+      "count": 58335,
+      "high": "1617.15",
+      "id": 1798399289,
+      "low": "1593",
+      "open": "1597.99",
+      "trade_partition": "USDT",
+      "trade_turnover": "349388153.9512",
+      "ts": 1798399289399,
+      "vol": "21971748"
+    }
+  }
+}

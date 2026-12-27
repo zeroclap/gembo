@@ -307,7 +307,10 @@ func TestPreflightOpenPosition_HTXMinimumIsOneContract(t *testing.T) {
 				Precision:    ccxt.Precision{Amount: &one},
 				// As CCXT 4.5.92 states it: the contract size, in coins.
 				Limits: ccxt.Limits{Amount: ccxt.MinMax{Min: &tc.contractSize}},
-				Info:   map[string]any{"contract_status": 1, "create_date": "20201021"},
+				Info: map[string]any{
+					"contract_status": 1, "create_date": "20201021", "labels": []any{"common"},
+					"funding_rate_floor": "-0.02", "funding_rate_cap": "0.02",
+				},
 			}
 			htx := ccxtutil.MapMarket(raw, "htx", time.Now().UTC())
 			// The other leg takes any size, so that HTX's limits decide.

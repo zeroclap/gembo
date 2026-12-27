@@ -1,25 +1,22 @@
 // Package htx implements base.Exchange for HTX's (formerly Huobi) USDT-margined
 // perpetuals through CCXT (issue #244). Public data only: no keys, no orders.
 //
-// # What is assumed
+// # What was checked against the venue
 //
-// HTX could not be reached when this was written, so nothing here has been
-// checked against the live venue. It follows HTX's published API documentation
-// and CCXT 4.5.92's parsing, and integration_test.go checks each point. Until a
-// recording is committed (recordingPending in internal/e2epublic), read these as
-// assumptions:
+// The adapter was first written from HTX's documentation. On 2026-12-27
+// integration_test.go passed against HTX, and the recording in testdata/fixtures
+// is from that day. What is read from HTX but not from its documentation, and so
+// is the first thing to look at when something is off:
 //
-//   - The sizes of the best bid and ask, and of a book's levels, are contracts
-//     (documented as "cont.").
-//   - The smallest order is one contract (issue #49; ccxtutil.MapMarket).
-//   - contract_status 1 is an ordinary trading contract, and no field marks a
-//     pre-market one (ccxtutil.TradingStatusOf).
-//   - No field tells a stock or a commodity from a coin, so only contracts listed
-//     before HTX had any are taken as crypto (ccxtutil.AssetClassOf).
-//   - The funding call's funding_time is the settlement to come and
-//     next_funding_time the one after it.
-//   - The funding history comes newest first, at most historyPageMax rows a
-//     request, strictly before end_time.
+//   - A contract's asset class comes from its labels, and no label marks a coin
+//     (ccxtutil.AssetClassOf).
+//   - No field marks a pre-market contract. One whose funding rate HTX has fixed,
+//     which swap_query_elements tells and Markets adds to each contract, is
+//     taken as one (ccxtutil.TradingStatusOf).
+//   - Volumes count both sides of each trade and are halved (ccxtutil.MapTicker).
+//     Sizes of a book's levels and of the best bid and ask are not doubled.
+//   - The smallest order is min_order_volume, in contracts (issue #49;
+//     ccxtutil.MapMarket). CCXT states it in coins.
 //
 // # Quotes
 //
@@ -56,9 +53,9 @@
 // # What it cannot see
 //
 // change_24h is null: its baseline values did not match the other venues' (issue
-// #31). volume_24h is HTX's amount, which its documentation calls the sum of both
-// sides, so it may be twice what another venue would state. The fees are CCXT's
-// constants: HTX's contract list has none.
+// #31). A coin listed since 2026 has no asset class, and neither has a stock HTX
+// leaves unlabelled or a forex pair, so those appear in no opportunity. The fees
+// are CCXT's constants: HTX's contract list has none.
 package htx
 
 import (
@@ -100,8 +97,9 @@ const (
 	// funding history has 30 % of that.
 	fundingRequests = 20
 	// fundingLanes is how many of them may be in flight. Each has an instance of
-	// its own.
-	fundingLanes = 4
+	// its own. A poll of 437 contracts took 42 to 50 s of its 60 with four, and
+	// 23 s with eight (2026-12-27).
+	fundingLanes = 8
 )
 
 // Client is the HTX exchange adapter.
@@ -178,7 +176,7 @@ func (c *Client) Run(ctx context.Context) error {
 // Markets fetches every USDT-margined contract via REST and returns them as
 // domain.Market.
 func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
-	raw, err := c.api.FetchMarkets()
+	raw, err := c.contracts()
 	if err != nil {
 		return nil, fmt.Errorf("htx fetch markets: %w", err)
 	}
@@ -261,6 +259,10 @@ func (c *Client) openSession(ctx context.Context, symbols []string, out chan<- c
 	api := c.newAPI()
 	api.SetMarketsFromExchange(&c.api.BaseExchange)
 
+	// Done when the session is closed, so that a subscribe still waiting for
+	// its turn is not made on a thrown-away instance: CCXT leaves a goroutine
+	// waiting for good on each call that reaches a connection that never opened.
+	ctx, cancel := context.WithCancel(ctx)
 	pace := pacer.New(1, subscribeGap)
 	streams := make([]wsfeed.Stream, 0, len(symbols))
 	for _, symbol := range symbols {
@@ -284,7 +286,13 @@ func (c *Client) openSession(ctx context.Context, symbols []string, out chan<- c
 			Deliver: wsfeed.To(out),
 		})
 	}
-	return wsfeed.NewSession(&api.BaseExchange, streams)
+	session := wsfeed.NewSession(&api.BaseExchange, streams)
+	discard := session.Close
+	session.Close = func() {
+		cancel()
+		discard()
+	}
+	return session
 }
 
 // pollPrices reads the price list every pricePollInterval and sends what it

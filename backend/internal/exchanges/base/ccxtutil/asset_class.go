@@ -29,8 +29,10 @@ import (
 //	kucoin   assetClass      CRYPTO is crypto; STOCK, METAL, COMMODITY are TradFi (observed 2026-12-18, issue #242)
 //	aster    symbolType      0 is crypto, 1 is TradFi, and underlyingSubType must agree: a TradFi contract lists
 //	                         STOCK, ETF or Commodities, a crypto one none of them (observed 2026-12-18, issue #243)
-//	htx      create_date     before htxFirstTradFi is crypto; later or missing is unknown. NOT observed: HTX
-//	                         could not be reached (issue #244), and its documentation names no category field
+//	htx      labels          "stock", "indices", "stockindex", "commodities" and "tradfi" are TradFi. "common",
+//	                         "hot", "new" and "globalindex" say nothing of the class, and no label marks a coin:
+//	                         with only those, or none, a contract listed (create_date) before htxFirstTradFi is
+//	                         crypto, and a later one unknown (observed 2026-12-27, issue #244)
 //
 // Bybit and Gate mark crypto with an empty string, so a field that is absent
 // is unknown, not crypto: the two cases are told apart by whether the key is
@@ -174,19 +176,42 @@ func asterAssetClass(info map[string]any) domain.AssetClass {
 	return domain.AssetClassUnknown
 }
 
-// htxFirstTradFi is a date, as HTX writes one, from before HTX listed its first
-// perpetual on a stock, an index or a commodity. Those were announced in February
-// 2026, and the tokenised stocks they resemble did not exist before the end of
-// June 2025.
-const htxFirstTradFi = 20250601
+// htxFirstTradFi is a date, as HTX writes one: every contract HTX listed before
+// it was on a coin, and its first on anything else was listed on 2026-01-22
+// (PAXG, read 2026-12-27, issue #244).
+const htxFirstTradFi = 20260101
 
-// htxAssetClass goes by the day a contract was listed. HTX lists stocks and
-// commodities beside coins, under tickers that are coins elsewhere, and nothing
-// in its documented contract list tells them apart. Taking them all as crypto
-// would pair a stock with a coin, so a contract listed since is unknown, and
-// pairs with nothing, until the field that tells is found: HTX's markets
-// integration test prints every field that could be it.
+// htxTradFiLabels are the labels HTX puts on contracts that are not on coins,
+// and htxPlainLabels the others it has, which say nothing of the class.
+var (
+	htxTradFiLabels = []string{"commodities", "indices", "stock", "stockindex", "tradfi"}
+	htxPlainLabels  = []string{"common", "globalindex", "hot", "new"}
+)
+
+// htxAssetClass goes by the contract's labels, and for a contract with no label
+// of a class by the day it was listed. HTX lists stocks and commodities beside
+// coins, under tickers that are coins elsewhere. Its labels say which most of
+// them are, but not all: some stocks carry none (CMCSA, SNPS), and forex only
+// "common" (EURUSD). Since nothing marks a coin, a contract listed after stocks
+// began that no label places is unknown, and pairs with nothing. So is one with
+// a label that is not known, which may be a category of its own.
 func htxAssetClass(info map[string]any) domain.AssetClass {
+	labels, ok := infoStrings(info, "labels")
+	if !ok {
+		return domain.AssetClassUnknown
+	}
+	tradfi := false
+	for _, label := range labels {
+		switch {
+		case slices.Contains(htxTradFiLabels, label):
+			tradfi = true
+		case !slices.Contains(htxPlainLabels, label):
+			return domain.AssetClassUnknown
+		}
+	}
+	if tradfi {
+		return domain.AssetClassTradFi
+	}
 	listed, ok := infoInteger(info, "create_date")
 	// A date written another way, such as a time in milliseconds, is not read.
 	if !ok || listed < 20130101 || listed >= htxFirstTradFi {

@@ -89,8 +89,9 @@ func NewIdentityRules(denied ...DeniedInstrument) IdentityRules {
 	return r
 }
 
-// defaultDenied are contracts found, on 2026-12-01, to be priced in a way that
-// is not comparable with another venue's contract of the same symbol and class.
+// defaultDenied are contracts found, on 2026-12-01 or the day an entry names, to
+// be priced in a way that is not comparable with another venue's contract of the
+// same symbol and class.
 // The rule is reactive: a new collision of the same class is paired until
 // someone adds it here. Each entry names the evidence; re-check it before
 // removing one.
@@ -115,6 +116,12 @@ var defaultDenied = []DeniedInstrument{
 			"Checked on 2026-12-18 with live books (issue #243): of 540 Aster USDT contracts that trade on Binance, Bybit or OKX, 535 were " +
 			"within 5% of every counterpart; ON, BB and QNT differ from OKX's stocks of those names (another class) and OPENAI from OKX's, " +
 			"which is denied below",
+	},
+	{
+		ExchangeID: "htx", NativeID: "H100-USDT",
+		Reason: "its index held at 2.87 while OKX's H100 index closed between 2.41 and 3.04 on the same days, up to 19% away " +
+			"(daily closes 2026-12-08 to 27, issue #244): not the same index. Also taken as pre-market while HTX holds its " +
+			"funding rate fixed",
 	},
 	{
 		ExchangeID: "okx", NativeID: "OPENAI-USDT-SWAP",

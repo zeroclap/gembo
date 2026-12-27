@@ -374,16 +374,22 @@ func TestMapFundingRate_SourceAndFetchTime(t *testing.T) {
 }
 
 // Only HTX's contracts have their minimum in coins (issue #49): another venue's,
-// or an HTX spot market's, is left as CCXT states it.
+// or an HTX spot market's, is left as CCXT states it. HTX's own list states the
+// minimum in contracts.
 func TestMapMarketMinimumAmount(t *testing.T) {
+	stated := map[string]any{"min_order_volume": float64(3)}
 	for _, tt := range []struct {
 		name, exchange string
 		contract       bool
+		info           any
 		want           string
 	}{
-		{"an htx contract", "htx", true, "1"},
-		{"an htx spot market", "htx", false, "100"},
-		{"another venue", "gate", true, "100"},
+		{"an htx contract states its minimum in contracts", "htx", true, stated, "3"},
+		{"an htx contract states it as a string, as CCXT reads it", "htx", true, map[string]any{"min_order_volume": "3.000000000000000000"}, "3"},
+		{"an htx contract that states none takes one step", "htx", true, map[string]any{}, "1"},
+		{"an htx contract that states zero takes one step", "htx", true, map[string]any{"min_order_volume": float64(0)}, "1"},
+		{"an htx spot market", "htx", false, stated, "100"},
+		{"another venue", "gate", true, stated, "100"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := ccxt.MarketInterface{
@@ -391,10 +397,24 @@ func TestMapMarketMinimumAmount(t *testing.T) {
 				ContractSize: ptrFloat(100),
 				Precision:    ccxt.Precision{Amount: ptrFloat(1)},
 				Limits:       ccxt.Limits{Amount: ccxt.MinMax{Min: ptrFloat(100)}},
+				Info:         tt.info,
 			}
 			if got := MapMarket(m, tt.exchange, time.Now()).MinAmount; got.String() != tt.want {
 				t.Errorf("minimum %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+// HTX counts the buyer's side and the seller's of every trade in its volume, so
+// half of it is what another venue would state.
+func TestMapTickerVolume(t *testing.T) {
+	for exchange, want := range map[string]string{"htx": "617.25", "gate": "1234.5"} {
+		if got := MapTicker(ccxt.Ticker{BaseVolume: ptrFloat(1234.5)}, exchange, time.Now()).Volume24h; got.String() != want {
+			t.Errorf("%s: volume %s, want %s", exchange, got, want)
+		}
+	}
+	if got := MapTicker(ccxt.Ticker{}, "htx", time.Now()).Volume24h; !got.IsZero() {
+		t.Errorf("no volume reads %s", got)
 	}
 }

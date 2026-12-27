@@ -2,7 +2,7 @@
 
 Runs the Aster, Binance, Bybit, Gate, HTX, KuCoin and OKX adapters on live public data, cuts their
 connections five times, and checks that the ticker streams come back (issue
-#40). HTX has not been run yet (issue #244). Built with the race detector, it also checks CCXT for the data races that
+#40). Built with the race detector, it also checks CCXT for the data races that
 crashed the collector (issue #42).
 
 ```bash
@@ -95,6 +95,16 @@ If a busy stream does lose it, the collector logs `streams stalled` after 5
 minutes of silence and replaces the session, at most once in 30 minutes.
 With the race detector the share of price streams heard from also fell more
 than the rule allows (89.3% to 79.5%); without it, it did not (95.3% to 98.1%).
+
+### HTX
+
+Passed on 2026-12-27: 129 busy quote streams, none not resumed, and every stream
+heard from after the outages. Its race reports are two of CCXT's teardown pairs,
+`(*Client).Reset` and `(*Client).SetConnectionTimeout`, and `(*Client).OnError`
+and `(*Client).SetError`, with no map in either. A first run also passed while
+goroutines went from 1,842 to 2,178: subscribes still waiting for their turn ran
+on sessions already thrown away. Since that was fixed they are level (1,835 and
+1,841). The check does not fail on goroutines, so compare the two numbers.
 
 ### Known shortfall: Aster
 

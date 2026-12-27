@@ -24,10 +24,7 @@ import (
 
 // recordingPending maps a venue with integration tests but no recording yet to
 // why. Remove the entry in the PR that commits the recording.
-var recordingPending = map[string]string{
-	"htx": "HTX could not be reached when its adapter was written (issue #244). Record it with " +
-		"`make test-integration INTEGRATION_EXCHANGES=htx` from a host that reaches api.hbdm.vn",
-}
+var recordingPending = map[string]string{}
 
 // twoStreamVenues deliver prices and the top of book as separate streams, so
 // their recording also holds bids_asks.json (see internal/exchanges/replay).

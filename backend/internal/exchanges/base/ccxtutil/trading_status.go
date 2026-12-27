@@ -45,13 +45,13 @@ import (
 //	                         is TRADING; the list is there on every contract, and empty on most (issue #243).
 //	htx     contract_status  1; 0 and 2 to 9 (not trading): delisting, pending listing, suspension, suspending
 //	                         of listing, in settlement, delivering, settlement completed, delivered,
-//	                         suspending of trade. From HTX's documentation and CCXT, not observed (issue #244).
+//	                         suspending of trade (documented; 1 and 3 observed 2026-12-27, issue #244).
+//	                         HTX states no pre-market field: a contract whose funding rate it has fixed
+//	                         (funding_rate_floor at least funding_rate_cap, which the adapter adds from
+//	                         swap_query_elements) is taken as one.
 //
 // The pre-market marker is required on a trading contract: when the field is
-// missing the contract cannot be told from a pre-market one, so it is unknown. HTX is the
-// exception: it documents no marker, so its pre-market contracts, if it has any,
-// read as trading. They still pair with nothing, since a contract listed lately
-// has no asset class there (AssetClassOf).
+// missing the contract cannot be told from a pre-market one, so it is unknown.
 //
 // What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
 // SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
@@ -224,6 +224,11 @@ func asterTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 	return preMarketFlag(preMarket, ok), native
 }
 
+// htxTradingStatus reads the contract's status and, since HTX marks no
+// pre-market contract, the bounds of its funding rate. Where there is no market
+// behind a contract yet (a company before its IPO), HTX holds the rate at one
+// value. On 2026-12-27 five of 440 contracts were held so: the five that some
+// other venue listed as pre-market, and no other (issue #244).
 func htxTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 	status, ok := infoInteger(info, "contract_status")
 	if !ok {
@@ -232,7 +237,10 @@ func htxTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 	native := strconv.FormatInt(status, 10)
 	switch {
 	case status == 1:
-		return domain.TradingStatusTrading, native
+		floor, floorErr := decimalFromAny(info["funding_rate_floor"])
+		ceiling, ceilingErr := decimalFromAny(info["funding_rate_cap"])
+		known := floorErr == nil && ceilingErr == nil
+		return preMarketFlag(known && floor.GreaterThanOrEqual(ceiling), known), native
 	case status >= 0 && status <= 9:
 		return domain.TradingStatusNotTrading, native
 	}

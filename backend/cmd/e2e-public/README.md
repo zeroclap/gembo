@@ -329,11 +329,11 @@ so.
 
 ## Not covered
 
-Replay of HTX, which has integration tests and no recording yet (issue #244), what the worker computes
+What the worker computes
 other than the opportunities' spreads and book round trip (fees, APRs, funding
 history, depth, ranking), a live run of the opportunities in CI, and anything
 private or account-related. Bybit, OKX, Gate,
-Binance, KuCoin and Aster have recorded fixtures. KuCoin and HTX serve no
+Binance, KuCoin, Aster and HTX have recorded fixtures. KuCoin and HTX serve no
 `change_24h` (not verified, issues #242 and #31), so it is not required of them. The OKX leg of the live job has run and passed
 (issue #28). Replay serves only complete quotes, so a passing
 replay says nothing about the zero or stale quotes a live venue can serve (issue
