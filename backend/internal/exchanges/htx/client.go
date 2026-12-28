@@ -506,7 +506,7 @@ func (c *Client) fundingContracts(ctx context.Context) ([]ccxt.MarketInterface, 
 // fetchFundingRate reads the rate of the contract m with the lane's instance. The
 // interval is filled in from m where the reply does not give it.
 func (c *Client) fetchFundingRate(lane int, m ccxt.MarketInterface) (ccxt.FundingRate, error) {
-	symbol := ccxtutil.DerefString(m.Symbol)
+	symbol := m.Symbol
 	api, err := c.fundingAPI[lane].For(symbol)
 	if err != nil {
 		return ccxt.FundingRate{}, fmt.Errorf("htx fetch funding rate %s: %w", symbol, err)

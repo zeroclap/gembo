@@ -49,11 +49,11 @@ func assertErrContains(t *testing.T, err error, want string) {
 func validMarket() ccxt.MarketInterface {
 	return ccxt.MarketInterface{
 		Id:           ptrString("BTC_USDT"),
-		Symbol:       ptrString("BTC/USDT:USDT"),
-		BaseCurrency: ptrString("BTC"),
+		Symbol:       "BTC/USDT:USDT",
+		BaseCurrency: "BTC",
 		Settle:       ptrString("USDT"),
 		Active:       ptrBool(true),
-		Swap:         ptrBool(true),
+		Swap:         true,
 		Linear:       ptrBool(true),
 		Taker:        ptrFloat(0.0005),
 		Maker:        ptrFloat(0.0002),
@@ -73,10 +73,10 @@ func TestValidateMarket(t *testing.T) {
 		wantErr string
 	}{
 		{name: "valid", mutate: func(*ccxt.MarketInterface) {}},
-		{name: "missing symbol", mutate: func(m *ccxt.MarketInterface) { m.Symbol = nil }, wantErr: "missing symbol"},
+		{name: "missing symbol", mutate: func(m *ccxt.MarketInterface) { m.Symbol = "" }, wantErr: "missing symbol"},
 		{name: "missing native id", mutate: func(m *ccxt.MarketInterface) { m.Id = nil }, wantErr: "missing native id"},
 		{name: "empty native id", mutate: func(m *ccxt.MarketInterface) { m.Id = ptrString("") }, wantErr: "missing native id"},
-		{name: "not perpetual", mutate: func(m *ccxt.MarketInterface) { m.Swap = ptrBool(false) }, wantErr: "expected perpetual market type"},
+		{name: "not perpetual", mutate: func(m *ccxt.MarketInterface) { m.Swap = false }, wantErr: "expected perpetual market type"},
 		{name: "not linear", mutate: func(m *ccxt.MarketInterface) { m.Linear = ptrBool(false) }, wantErr: "expected a linear contract"},
 		{name: "linear unknown", mutate: func(m *ccxt.MarketInterface) { m.Linear = nil }, wantErr: "expected a linear contract"},
 		{name: "zero contract size", mutate: func(m *ccxt.MarketInterface) { m.ContractSize = ptrFloat(0) }, wantErr: "contract size must be positive"},
@@ -155,7 +155,7 @@ func TestCheckAssetClasses(t *testing.T) {
 			market("BTC_USDT", nil, ""),
 			market("OLD_USDT", func(m *ccxt.MarketInterface) { m.Active = ptrBool(false) }, "bonds"),
 			market("INV_USD", func(m *ccxt.MarketInterface) { m.Linear = ptrBool(false) }, "bonds"),
-			market("DATED_USDT", func(m *ccxt.MarketInterface) { m.Swap = ptrBool(false) }, "bonds"),
+			market("DATED_USDT", func(m *ccxt.MarketInterface) { m.Swap = false }, "bonds"),
 			market("BTC_USDC", func(m *ccxt.MarketInterface) { m.Settle = ptrString("USDC") }, "bonds"),
 		}
 		CheckAssetClasses(&r, "gate", raw)
@@ -218,7 +218,7 @@ func TestCheckTradingStatuses(t *testing.T) {
 		raw := []ccxt.MarketInterface{
 			market("BTC_USDT", gateInfo("trading", false, false), nil),
 			market("INV_USD", odd, func(m *ccxt.MarketInterface) { m.Linear = ptrBool(false) }),
-			market("DATED_USDT", odd, func(m *ccxt.MarketInterface) { m.Swap = ptrBool(false) }),
+			market("DATED_USDT", odd, func(m *ccxt.MarketInterface) { m.Swap = false }),
 			market("BTC_USDC", odd, func(m *ccxt.MarketInterface) { m.Settle = ptrString("USDC") }),
 		}
 		CheckTradingStatuses(&r, "gate", raw)

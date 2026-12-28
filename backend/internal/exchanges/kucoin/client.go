@@ -3,12 +3,13 @@
 //
 // # Markets
 //
-// On the pinned CCXT (4.5.92) kucoinfutures' FetchMarkets and LoadMarkets
-// return no markets and no error: the contract list is fetched, then dropped by
-// a type assertion in the generated Go. FetchContractMarkets, which they call,
-// returns every contract, so the adapter loads markets with it and hands them to
-// the instance (loadContractMarkets). Every instance the adapter builds is
-// loaded that way.
+// On CCXT 4.5.92 kucoinfutures' FetchMarkets and LoadMarkets returned no
+// markets and no error: the contract list was fetched, then dropped by a type
+// assertion in the generated Go. FetchContractMarkets, which they call, returns
+// every contract, so the adapter loads markets with it and hands them to the
+// instance (loadContractMarkets). Every instance the adapter builds is loaded
+// that way. 4.5.99 returns the markets from both again; the adapter has not been
+// moved back to them.
 //
 // # Quotes
 //
@@ -135,7 +136,7 @@ func (c *Client) newContracts() contracts { return contracts{c.newAPI()} }
 // time it is called, and returns them.
 func loadContractMarkets(api *ccxtpro.Kucoinfutures) (map[string]ccxt.MarketInterface, error) {
 	// CCXT's own load would fetch the currencies and no markets.
-	if api.Markets != nil {
+	if !ccxt.SafeMapIsNil(api.Markets) {
 		if loaded, err := api.LoadMarkets(); err == nil && len(loaded) > 0 {
 			return loaded, nil
 		}
@@ -147,9 +148,7 @@ func loadContractMarkets(api *ccxtpro.Kucoinfutures) (map[string]ccxt.MarketInte
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("no contracts returned")
 	}
-	api.MarketsMutex.Lock()
 	api.SetMarkets(ccxt.MarketInterfacesToList(raw))
-	api.MarketsMutex.Unlock()
 	return api.LoadMarkets()
 }
 

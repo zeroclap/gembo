@@ -18,10 +18,9 @@ type textHeaders struct{ *ccxtpro.Okx }
 
 // Sign signs as CCXT does, then replaces each string pointer among the headers
 // with the string it points to.
-func (t textHeaders) Sign(path string, optionalArgs ...any) any {
+func (t textHeaders) Sign(path string, optionalArgs ...any) map[string]any {
 	signed := t.Okx.Sign(path, optionalArgs...)
-	request, _ := signed.(map[string]any)
-	headers, _ := request["headers"].(map[string]any)
+	headers, _ := signed["headers"].(map[string]any)
 	for name, value := range headers {
 		if text, ok := value.(*string); ok && text != nil {
 			headers[name] = *text

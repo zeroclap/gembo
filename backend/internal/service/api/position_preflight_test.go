@@ -302,7 +302,7 @@ func TestPreflightOpenPosition_HTXMinimumIsOneContract(t *testing.T) {
 		t.Run(tc.symbol+" "+tc.request, func(t *testing.T) {
 			yes, one := true, 1.0
 			raw := ccxt.MarketInterface{
-				Id: new("X-USDT"), Symbol: &tc.symbol, Swap: &yes, Contract: &yes, Active: &yes,
+				Id: new("X-USDT"), Symbol: tc.symbol, Swap: yes, Contract: yes, Active: &yes,
 				ContractSize: &tc.contractSize,
 				Precision:    ccxt.Precision{Amount: &one},
 				// As CCXT 4.5.92 states it: the contract size, in coins.

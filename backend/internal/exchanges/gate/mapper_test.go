@@ -17,13 +17,13 @@ func ptrBool(b bool) *bool        { return &b }
 func TestMapMarket(t *testing.T) {
 	now := time.Now().UTC()
 	m := ccxt.MarketInterface{
-		Symbol:        ptrString("BTC/USDT:USDT"),
-		BaseCurrency:  ptrString("BTC"),
-		QuoteCurrency: ptrString("USDT"),
+		Symbol:        "BTC/USDT:USDT",
+		BaseCurrency:  "BTC",
+		QuoteCurrency: "USDT",
 		Settle:        ptrString("USDT"),
 		Active:        ptrBool(true),
-		Swap:          ptrBool(true),
-		Future:        ptrBool(false),
+		Swap:          true,
+		Future:        false,
 		Taker:         ptrFloat(0.0006),
 		Maker:         ptrFloat(0.0002),
 	}
@@ -142,14 +142,13 @@ func TestMapMarketNilFields(t *testing.T) {
 func TestResolveMarketType(t *testing.T) {
 	tests := []struct {
 		name   string
-		swap   *bool
-		future *bool
+		swap   bool
+		future bool
 		want   domain.MarketType
 	}{
-		{"swap", ptrBool(true), ptrBool(false), domain.MarketTypePerpetual},
-		{"future", ptrBool(false), ptrBool(true), domain.MarketTypeFutures},
-		{"spot", ptrBool(false), ptrBool(false), domain.MarketTypeSpot},
-		{"nil", nil, nil, domain.MarketTypeSpot},
+		{"swap", true, false, domain.MarketTypePerpetual},
+		{"future", false, true, domain.MarketTypeFutures},
+		{"spot", false, false, domain.MarketTypeSpot},
 	}
 
 	for _, tt := range tests {

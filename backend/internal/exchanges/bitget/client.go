@@ -164,7 +164,7 @@ func (c *Client) newContracts() contracts { return contracts{c.newAPI()} }
 // time it is called, and returns them.
 func loadContracts(api *ccxtpro.Bitget) (map[string]ccxt.MarketInterface, error) {
 	// With markets set, CCXT's LoadMarkets returns them and reads nothing.
-	if api.Markets != nil {
+	if !ccxt.SafeMapIsNil(api.Markets) {
 		if loaded, err := api.LoadMarkets(); err == nil && len(loaded) > 0 {
 			return loaded, nil
 		}
@@ -173,9 +173,7 @@ func loadContracts(api *ccxtpro.Bitget) (map[string]ccxt.MarketInterface, error)
 	if err != nil {
 		return nil, err
 	}
-	api.MarketsMutex.Lock()
 	api.SetMarkets(ccxt.MarketInterfacesToList(raw))
-	api.MarketsMutex.Unlock()
 	return api.LoadMarkets()
 }
 
@@ -196,7 +194,7 @@ func fetchContracts(api *ccxtpro.Bitget) (markets []ccxt.MarketInterface, err er
 	}()
 	for _, row := range rows {
 		m := ccxt.NewMarketInterface(api.ParseMarket(row))
-		if ccxtutil.DerefBool(m.Swap) && ccxtutil.DerefString(m.Settle) == "USDT" {
+		if m.Swap && ccxtutil.DerefString(m.Settle) == "USDT" {
 			markets = append(markets, m)
 		}
 	}

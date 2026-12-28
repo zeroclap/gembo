@@ -98,8 +98,8 @@ func TestOrderWithAnIDBinanceWouldNotTakeIsNotSent(t *testing.T) {
 }
 
 // What a failed call says about the order: only a refusal and a duplicate say
-// anything; a lost reply, a gateway error and a refusal that CCXT has no type
-// for leave the order unknown, to be looked up. A close that had nothing to
+// anything; a lost reply, a gateway error and a venue that does not know itself
+// leave the order unknown, to be looked up. A close that had nothing to
 // reduce is told apart from all of these.
 func TestOrderErrors(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -114,16 +114,22 @@ func TestOrderErrors(t *testing.T) {
 		"duplicate ID": {reply: func(v *privatetest.Venue) {
 			v.Reply(routePlace, 400, `{"code":-4116,"msg":"ClientOrderId is duplicated."}`)
 		}, dup: true},
-		// CCXT types these two as a plain ExchangeError, the type of a reply it
-		// could not read, so neither says that no order exists. A lookup does.
-		"insufficient margin": {reply: func(v *privatetest.Venue) { v.Reply(routePlace, 400, `{"code":-2019,"msg":"Margin is insufficient."}`) }},
+		// CCXT 4.5.92 did not use its own table of the futures codes and typed
+		// these two as a plain ExchangeError, the type of a reply it could not
+		// read. 4.5.99 types them as the refusals they are.
+		"insufficient margin": {reply: func(v *privatetest.Venue) {
+			v.Reply(routePlace, 400, `{"code":-2019,"msg":"Margin is insufficient."}`)
+		}, rejected: true},
 		"reduce-only refused": {reply: func(v *privatetest.Venue) {
 			v.Reply(routePlace, 400, `{"code":-2022,"msg":"ReduceOnly Order is rejected."}`)
-		}, closed: true},
+		}, rejected: true, closed: true},
 		"lost reply":    {reply: func(v *privatetest.Venue) { v.Lose(routePlace) }},
 		"gateway error": {reply: func(v *privatetest.Venue) { v.Reply(routePlace, 502, `<html>Bad Gateway</html>`) }},
 		"status unknown": {reply: func(v *privatetest.Venue) {
 			v.Reply(routePlace, 503, `{"code":-1007,"msg":"Timeout waiting for response from backend server. Send status unknown; execution status unknown."}`)
+		}},
+		"unexpected response": {reply: func(v *privatetest.Venue) {
+			v.Reply(routePlace, 503, `{"code":-1006,"msg":"An unexpected response was received from the message bus. Execution status unknown."}`)
 		}},
 	} {
 		for _, action := range []string{"open", "close"} {
@@ -140,10 +146,11 @@ func TestOrderErrors(t *testing.T) {
 				if err == nil {
 					t.Fatal("no error")
 				}
-				if got := errors.Is(err, base.ErrOrderRejected); got != tc.rejected {
-					t.Errorf("ErrOrderRejected is %v, want %v: %v", got, tc.rejected, err)
-				}
 				wantClosed := tc.closed && action == "close"
+				wantRejected := tc.rejected && !wantClosed
+				if got := errors.Is(err, base.ErrOrderRejected); got != wantRejected {
+					t.Errorf("ErrOrderRejected is %v, want %v: %v", got, wantRejected, err)
+				}
 				if got := errors.Is(err, base.ErrPositionAlreadyClosed); got != wantClosed {
 					t.Errorf("ErrPositionAlreadyClosed is %v, want %v: %v", got, wantClosed, err)
 				}

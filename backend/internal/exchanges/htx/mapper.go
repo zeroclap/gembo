@@ -40,7 +40,7 @@ func mapFundingRate(fr ccxt.FundingRate, updatedAt time.Time) domain.FundingRate
 
 // hasFunding reports whether m is a USDT perpetual that trades.
 func hasFunding(m ccxt.MarketInterface) bool {
-	return ccxtutil.DerefBool(m.Active) && ccxtutil.DerefBool(m.Swap) && ccxtutil.DerefBool(m.Linear) &&
+	return ccxtutil.DerefBool(m.Active) && m.Swap && ccxtutil.DerefBool(m.Linear) &&
 		ccxtutil.DerefString(m.Settle) == "USDT"
 }
 

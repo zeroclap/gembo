@@ -26,9 +26,9 @@ const (
 
 // isPositionAlreadyClosed checks whether a CCXT error from Binance indicates
 // that a reduce-only order was rejected because the position is already at zero:
-// code -2022, "ReduceOnly Order is rejected", which CCXT types as a plain
-// ExchangeError. Its InvalidOrder is not that: it is what a size or price filter
-// answers, with the position still open.
+// code -2022, "ReduceOnly Order is rejected", which CCXT types as an
+// InvalidOrder. The type alone is not that: it is also what a size or price
+// filter answers, with the position still open.
 func isPositionAlreadyClosed(err error) bool {
 	ccxtErr, ok := err.(*ccxt.Error)
 	if !ok {

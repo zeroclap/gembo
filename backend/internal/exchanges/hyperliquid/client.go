@@ -675,7 +675,7 @@ func (i *coinIndex) replace(markets []ccxt.MarketInterface) {
 
 // add notes m's coin, or forgets it when m is not listed.
 func (i *coinIndex) add(m ccxt.MarketInterface) {
-	symbol, coin := ccxtutil.DerefString(m.Symbol), ccxtutil.DerefString(m.BaseName)
+	symbol, coin := m.Symbol, ccxtutil.DerefString(m.BaseName)
 	if symbol == "" || coin == "" {
 		return
 	}

@@ -16,7 +16,6 @@ import (
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 
 	"github.com/zeroclap/gembo/internal/domain"
-	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
 	"github.com/zeroclap/gembo/internal/pkg/pacer"
 )
@@ -211,7 +210,7 @@ func TestMinimumOrderIsOneContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range raw {
-		if ccxtutil.DerefString(m.Symbol) == doge && *m.Limits.Amount.Min != 100 {
+		if m.Symbol == doge && *m.Limits.Amount.Min != 100 {
 			t.Errorf("CCXT's minimum for DOGE is now %v, not the contract size: is ccxtutil.minAmount still needed?", *m.Limits.Amount.Min)
 		}
 	}
@@ -477,10 +476,10 @@ func TestAnErrorMessageFailsWhatItNames(t *testing.T) {
 			api := c.newAPI()
 			client := api.Client("wss://api.hbdm.vn/linear-swap-ws")
 			refused, other := client.NewFuture(refusedHash), client.NewFuture(otherHash)
-			client.Subscriptions.Store(refusedHash, map[string]any{"id": "7", "messageHash": refusedHash})
-			client.Subscriptions.Store(otherHash, map[string]any{"id": "8", "messageHash": otherHash})
+			client.SubscriptionSet(refusedHash, map[string]any{"id": "7", "messageHash": refusedHash})
+			client.SubscriptionSet(otherHash, map[string]any{"id": "8", "messageHash": otherHash})
 
-			api.DerivedExchange.HandleMessage(client, tc.message)
+			api.WsDispatch(client, tc.message)
 
 			got := func(f *ccxt.Future) string {
 				select {
@@ -501,7 +500,7 @@ func TestAnErrorMessageFailsWhatItNames(t *testing.T) {
 				t.Errorf("the call on BTC got %q, want %q", g, tc.wantOther)
 			}
 			if tc.wantOther == "" {
-				if _, still := client.Subscriptions.Load(refusedHash); still {
+				if client.SubscriptionHas(refusedHash) {
 					t.Error("the refused subscription is kept: a later call would not ask for it again")
 				}
 			}
@@ -509,16 +508,17 @@ func TestAnErrorMessageFailsWhatItNames(t *testing.T) {
 	}
 }
 
-// Without the guard the same message panics, which is why it is there. If a CCXT
-// upgrade stops this, that half of the guard may no longer be needed.
-func TestAnUnguardedErrorMessagePanics(t *testing.T) {
+// Without the guard an error message that names no subscription is dropped, which
+// is why the guard is there. If a CCXT upgrade stops this, that half of the guard
+// may no longer be needed.
+func TestAnUnguardedErrorMessageIsDropped(t *testing.T) {
 	api := ccxtpro.NewHtx(nil)
 	client := api.Client("wss://api.hbdm.vn/linear-swap-ws")
-	client.Subscriptions.Store("x", map[string]any{"id": "7", "messageHash": "x"})
-	defer func() {
-		if recover() == nil {
-			t.Error("an unguarded error message did not panic: check whether replyGuard.HandleMessage is still needed")
-		}
-	}()
-	api.DerivedExchange.HandleMessage(client, map[string]any{"id": "7", "status": "error", "err-code": "bad-request"})
+	waiting := client.NewFuture("x")
+	api.WsDispatch(client, map[string]any{"status": "error", "err-msg": "too many"})
+	select {
+	case r := <-waiting.Await():
+		t.Errorf("an unguarded error message failed the waiting call (%v): check whether replyGuard.HandleMessage is still needed", r.Err)
+	case <-time.After(200 * time.Millisecond):
+	}
 }

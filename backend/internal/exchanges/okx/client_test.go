@@ -69,7 +69,7 @@ func TestEachSessionHasItsOwnInstance(t *testing.T) {
 	var built []*ccxtpro.Okx
 	c.configure = func(api *ccxtpro.Okx) { built = append(built, api) }
 	id, symbol := "BTC-USDT-SWAP", "BTC/USDT:USDT"
-	c.api.SetMarkets(ccxt.MarketInterfacesToList([]ccxt.MarketInterface{{Id: &id, Symbol: &symbol}}), nil)
+	c.api.SetMarkets(ccxt.MarketInterfacesToList([]ccxt.MarketInterface{{Id: &id, Symbol: symbol}}), nil)
 
 	out := make(chan domain.Ticker)
 	for range 2 {

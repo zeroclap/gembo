@@ -91,12 +91,12 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 	delisted := 0
 	for _, m := range raw {
 		if ccxtutil.DerefString(m.Type) != swapType {
-			t.Errorf("FetchMarkets lists %s of type %s, want perpetuals only", ccxtutil.DerefString(m.Symbol), ccxtutil.DerefString(m.Type))
+			t.Errorf("FetchMarkets lists %s of type %s, want perpetuals only", m.Symbol, ccxtutil.DerefString(m.Type))
 		}
 		if m.Active != nil && !*m.Active {
 			delisted++
 		}
-		bySymbol[ccxtutil.DerefString(m.Symbol)] = m
+		bySymbol[m.Symbol] = m
 	}
 	t.Logf("FetchMarkets: %d perpetuals, %d of them delisted", len(raw), delisted)
 	if len(raw) < 100 {

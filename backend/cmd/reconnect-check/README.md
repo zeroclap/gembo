@@ -76,8 +76,9 @@ CCXT is pinned in `go.mod` and moves only as follows:
 
 | CCXT | Checked | Result |
 |---|---|---|
-| 4.5.92 | 2026-12-03 | Pinned. No crash and no race report that fails the rule; the reports below remain. Binance, Bybit and OKX pass. Gate does not, see *Known shortfall* |
+| 4.5.92 | 2026-12-03 | No crash and no race report that fails the rule; the reports below remain. Binance, Bybit and OKX pass. Gate does not, see *Known shortfall* |
 | 4.5.93 to 4.5.95 | not run | Crashed the collector with `concurrent map` errors on the earlier adapters (issue #42). Not checked on these |
+| 4.5.99 | 2026-12-28 | Pinned. No crash and no race report that fails the rule; of the reports below only `(*Client).Reset` and `(*Client).SetConnectionTimeout` showed. Binance, Bybit and OKX pass. Gate and Aster do not, with the known shortfalls. It never frees a discarded instance, see *Instances are never freed* |
 
 Race reports left on 4.5.92, all inside CCXT's connection teardown (timers,
 close and error fields, no maps):
@@ -87,6 +88,24 @@ close and error fields, no maps):
 - `(*Client).OnClose` and `(*Client).SetError`
 - `(*Client).Reset` and `(*Client).SetConnectionTimeout`
 - `(*Client).Reset` and `(*WSClient).SetPingInterval`
+
+### Instances are never freed (CCXT 4.5.96 and later)
+
+4.5.96 and later start goroutines with each instance (three, one of them the
+market loader, which holds the instance) and with each socket client (four).
+They read from channels that nothing closes, so neither `Close` nor dropping the
+instance ends them, and it stays in memory until the process exits. 4.5.92
+started none.
+
+Measured on 4.5.99 by replacing 50 sessions with 600 shared markets each: every
+replaced session kept 7 goroutines and 0.86 MB (Bybit), 0.90 MB (OKX) or 1.30 MB
+(Binance). Gembo makes an instance for every WebSocket session, so memory grows
+with each failed, quiet or stalled one: a session that cannot connect is replaced
+again within 15 s of the last, and the position feed of a quiet account every 30
+minutes. The check does not fail on goroutines, so compare its two counts. On
+2026-12-28 Bybit ended with 64 more than it started with after 7 replaced
+sessions (4.5.92: 22 after 8), and KuCoin with 1,888 more after 57 (4.5.92:
+1,036 after 59, part of which is issue #335).
 
 ### Known shortfall: Gate
 

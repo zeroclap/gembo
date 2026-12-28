@@ -219,7 +219,7 @@ func TestMapMarket_PreMarketContractsAreNotTrading(t *testing.T) {
 		{"okx", &active, map[string]any{"state": "live", "ruleType": "pre_market", "instCategory": "1"}, "live"},
 	}
 	for _, tt := range tests {
-		m := ccxt.MarketInterface{Symbol: ptrString("BP/USDT:USDT"), Active: tt.active, Info: tt.info}
+		m := ccxt.MarketInterface{Symbol: "BP/USDT:USDT", Active: tt.active, Info: tt.info}
 		dm := MapMarket(m, tt.venue, time.Now().UTC())
 		if dm.TradingStatus != domain.TradingStatusPreMarket {
 			t.Errorf("%s: TradingStatus = %q, want pre_market (CCXT active = %v)", tt.venue, dm.TradingStatus, *tt.active)
