@@ -174,8 +174,9 @@ func TestTickers(t *testing.T) {
 	if !q.BidQty.Valid || q.BidQty.Decimal.String() != "1.5" || !q.AskQty.Valid || q.AskQty.Decimal.String() != "2" {
 		t.Errorf("sizes %v / %v, want 1.5 and 2", q.BidQty, q.AskQty)
 	}
-	if q.Change24h.Valid {
-		t.Errorf("change_24h is served (%s) but Bitget's is not verified", q.Change24h.Decimal)
+	// Bitget states a fraction.
+	if !q.Change24h.Valid || q.Change24h.Decimal.String() != "1" {
+		t.Errorf("change_24h %v, want 1", q.Change24h)
 	}
 	if age := time.Since(q.SourceTime); age < 0 || age > 10*time.Second {
 		t.Errorf("source time %s is not the venue's", q.SourceTime)

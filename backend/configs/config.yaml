@@ -82,11 +82,9 @@ exchanges:
     market_filter:
       quote_assets: ["USDC"]
       settle_assets: ["USDC"]
-  # Off: written from documentation and never run against Bitget (issue #247).
-  # Before turning it on, do what internal/exchanges/bitget's package doc asks.
-  # EXCHANGES=...,bitget turns it on for one run.
+
   - id: bitget
-    enabled: false
+    enabled: true
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 

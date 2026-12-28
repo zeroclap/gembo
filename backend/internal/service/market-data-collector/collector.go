@@ -40,7 +40,13 @@ import (
 	"github.com/zeroclap/gembo/internal/store"
 )
 
-const marketsPollInterval = 60 * time.Second
+const (
+	marketsPollInterval = 60 * time.Second
+	// marketsPendingInterval is used instead while an adapter has something
+	// still to learn of its contracts (base.LateMarkets), so that a restart does
+	// not leave them without it for a whole poll interval.
+	marketsPendingInterval = 5 * time.Second
+)
 
 // Collector drives the public-data pipeline.
 type Collector struct {
@@ -152,17 +158,19 @@ func (c *Collector) runExchange(ctx context.Context, ex base.Exchange) error {
 }
 
 func (c *Collector) marketLoop(ctx context.Context, ex base.Exchange, history *historyKeeper) error {
-	ticker := time.NewTicker(marketsPollInterval)
-	defer ticker.Stop()
-
 	c.fetchAndStoreMarkets(ctx, ex, history)
 
+	late, _ := ex.(base.LateMarkets)
 	for {
+		wait := marketsPollInterval
+		if late != nil && late.MarketsPending() {
+			wait = marketsPendingInterval
+		}
 		select {
 		case <-ctx.Done():
 			c.logger.Info("market loop shutting down", "exchange", ex.ID())
 			return ctx.Err()
-		case <-ticker.C:
+		case <-time.After(wait):
 			c.fetchAndStoreMarkets(ctx, ex, history)
 		}
 	}

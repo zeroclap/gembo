@@ -7,13 +7,10 @@
 //
 //	go test -tags integration -count=1 -v ./internal/exchanges/bitget/...
 //
-// They have not been run: the adapter was written where Bitget could not be
-// reached. Read the log of TestIntegrationFetchContracts for a field that marks
-// a pre-market contract (see the package doc).
-//
 // There is one test per CCXT call the adapter makes
-// (PublicMixGetV2MixMarketContracts with ParseMarket, WatchTicker,
-// FetchFundingRates, FetchOrderBook, FetchFundingRateHistory), each asserting
+// (PublicMixGetV2MixMarketContracts with ParseMarket,
+// PublicUtaGetV3MarketIndexComponents, WatchTicker, FetchFundingRates,
+// FetchOrderBook, FetchFundingRateHistory), each asserting
 // the raw CCXT response and its mapping to the domain model, and one on the
 // adapter's own Tickers stream over every contract. The raw responses are
 // recorded under testdata/fixtures/ for the replay e2e only when the whole run
@@ -38,6 +35,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/venuetest"
 	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
+	"github.com/zeroclap/gembo/internal/pkg/pacer"
 )
 
 const (
@@ -104,15 +102,65 @@ func logContractFields(t *testing.T, raw []ccxt.MarketInterface) {
 	t.Logf("TradFi contracts (%d): %v", len(rwa), rwa)
 }
 
+// TestIntegrationIndexComponents asserts the index components call, which is what
+// tells a pre-market contract: BTC and ETH have sources outside Bitget.
+func TestIntegrationIndexComponents(t *testing.T) {
+	c := newIntegrationClient(t)
+	for _, symbol := range venuetest.Symbols {
+		exchanges, err := c.readIndex(0, integrationNativeIDs[symbol])
+		if err != nil {
+			t.Fatalf("index components %s: %v", symbol, err)
+		}
+		t.Logf("index of %s: %v", symbol, exchanges)
+		if len(exchanges) < 2 {
+			t.Errorf("index of %s has %v, want several sources", symbol, exchanges)
+		}
+	}
+	if _, err := c.readIndex(0, "NOSUCHUSDT"); err == nil {
+		t.Error("index components of an unknown contract: no error")
+	}
+}
+
 // TestIntegrationFetchContracts asserts the contract list -> domain.Market for
 // BTC/USDT:USDT and ETH/USDT:USDT: present, linear perpetual of one unit of the
-// base asset, fees and limits present, and native id matching Bitget's own.
+// base asset, fees and limits present, and native id matching Bitget's own. It
+// reads the index sources of every contract as Run does, about a minute and a
+// half.
 func TestIntegrationFetchContracts(t *testing.T) {
 	c := newIntegrationClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
 
 	raw, err := fetchContracts(c.api)
 	if err != nil {
 		t.Fatalf("fetch contracts: %v", err)
+	}
+	// A contract whose read failed (a 429, say) is queued again by the next
+	// annotate, as the next markets read does in the collector.
+	pace := pacer.New(1, indexEvery)
+	for attempt := 1; ; attempt++ {
+		c.index.annotate(raw, time.Now())
+		failed, err := c.index.readQueued(ctx, pace, c.readIndex)
+		if failed == 0 && ctx.Err() == nil {
+			break
+		}
+		t.Logf("attempt %d: index sources of %d contracts not read: %v", attempt, failed, err)
+		if attempt == 3 || ctx.Err() != nil {
+			t.Fatalf("index sources not read: %v %v", err, ctx.Err())
+		}
+	}
+	c.index.annotate(raw, time.Now())
+	var preMarket []string
+	for _, m := range raw {
+		if mapMarket(m, time.Now()).TradingStatus == domain.TradingStatusPreMarket {
+			preMarket = append(preMarket, ccxtutil.DerefString(m.Id))
+		}
+	}
+	slices.Sort(preMarket)
+	t.Logf("pre-market (no index source outside Bitget): %d %v", len(preMarket), preMarket)
+	// A handful of contracts have none; many would mean the sources changed.
+	if len(preMarket) > len(raw)/20 {
+		t.Errorf("%d of %d contracts read as pre-market", len(preMarket), len(raw))
 	}
 	bySymbol := make(map[string]ccxt.MarketInterface, len(raw))
 	for _, m := range raw {
@@ -224,8 +272,8 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 
 // TestIntegrationWatchTicker asserts the ticker channel: WatchTicker ->
 // domain.Ticker. Every update must carry an exchange timestamp, a last price, a
-// positive, uncrossed bid/ask, and sizes that are units of the base asset. No
-// 24 h change is served: Bitget's is not verified.
+// positive, uncrossed bid/ask, sizes that are units of the base asset, and the
+// venue's rolling 24 h change.
 func TestIntegrationWatchTicker(t *testing.T) {
 	c := newIntegrationClient(t)
 	loadMarkets(t, c)
@@ -254,8 +302,8 @@ func TestIntegrationWatchTicker(t *testing.T) {
 			if err := venuetest.CheckTopOfBookSizes(exchangeID, raw, mapped, c.markets.ContractSize(mapped.Symbol)); err != nil {
 				return mapped.Symbol, err
 			}
-			if mapped.Change24h.Valid {
-				return mapped.Symbol, fmt.Errorf("change_24h is served (%s) but Bitget's is not verified", mapped.Change24h.Decimal)
+			if err := venuetest.CheckChange24h(exchangeID, raw, mapped); err != nil {
+				return mapped.Symbol, err
 			}
 			return mapped.Symbol, venuetest.ValidateTicker(raw, mapped)
 		})
@@ -282,9 +330,11 @@ func TestIntegrationTickers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Markets: %v", err)
 	}
+	// As the collector does: every contract, whatever its status, which is not
+	// known here (the index sources are not read).
 	var symbols []string
 	for _, m := range markets {
-		if m.TradingStatus == domain.TradingStatusTrading {
+		if m.TradingStatus != domain.TradingStatusNotTrading {
 			symbols = append(symbols, m.Symbol)
 		}
 	}
@@ -364,7 +414,15 @@ func TestIntegrationFetchOrderBook(t *testing.T) {
 		raw.Bids, raw.Asks = raw.Bids[:min(len(raw.Bids), venuetest.BookLevels)], raw.Asks[:min(len(raw.Asks), venuetest.BookLevels)]
 		fixture[symbol] = raw
 
-		for _, levels := range []int{1, 5, 15, 50, 100} {
+		// The top alone, which ValidateOrderBook takes for too thin a book.
+		top, err := c.FetchOrderBook(context.Background(), symbol, 1)
+		if err != nil {
+			t.Fatalf("FetchOrderBook %s at 1 level: %v", symbol, err)
+		}
+		if len(top.Bids) != 1 || len(top.Asks) != 1 || !top.Bids[0].Price.LessThan(top.Asks[0].Price) {
+			t.Errorf("order book %s at 1 level: %v / %v", symbol, top.Bids, top.Asks)
+		}
+		for _, levels := range []int{5, 15, 50, 100} {
 			ob, err := c.FetchOrderBook(context.Background(), symbol, levels)
 			if err != nil {
 				t.Fatalf("FetchOrderBook %s at %d levels: %v", symbol, levels, err)

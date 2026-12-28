@@ -45,10 +45,6 @@ var contractSizes = map[string]map[string]string{
 	"okx":         {"BTC": "0.01", "ETH": "0.1"},
 }
 
-// unrecorded are the venues listed above that have no recording yet
-// (internal/e2epublic's recordingPending says why).
-var unrecorded = map[string]bool{"bitget": true}
-
 func readFixture(t *testing.T, venue, name string, into any) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "exchanges", venue, "testdata", "fixtures", name))

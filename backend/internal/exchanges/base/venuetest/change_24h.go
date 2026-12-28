@@ -17,6 +17,10 @@ var change24hTolerance = decimal.New(1, -6)
 // -0.518448... its open and last prices give.
 var asterChange24hTolerance = decimal.New(5, -4)
 
+// bitgetChange24hTolerance is half a unit of the last place of Bitget's
+// change24h in percent: it states a fraction to five decimals.
+var bitgetChange24hTolerance = decimal.New(5, -4)
+
 // CheckChange24h compares a mapped ticker's 24 h change with the venue's own
 // rolling-window fields in the raw response (issue #31), so that a wrong unit
 // (a fraction for a percentage) or a wrong window (a start-of-day open) fails.
@@ -51,6 +55,11 @@ func CheckChange24h(exchangeID string, raw ccxt.Ticker, mapped domain.Ticker) er
 		tolerance = asterChange24hTolerance
 	case "binance":
 		want = percentOf(num("c"), num("o"))
+	case "bitget":
+		// From the open and the last price, so that a change since the start
+		// of the day (changeUtc24h) would fail as well as a wrong unit.
+		want = percentOf(num("lastPr"), num("open24h"))
+		tolerance = bitgetChange24hTolerance
 	case "bybit":
 		want = num("price24hPcnt").Mul(decimal.NewFromInt(100))
 	case "gate":

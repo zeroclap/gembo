@@ -29,6 +29,9 @@ func TestCheckChange24h(t *testing.T) {
 		{name: "aster last and open, as the ticker states it", exchange: "aster", info: map[string]any{"lastPrice": "99", "openPrice": "100"}, change: served("-1")},
 		{name: "aster no open", exchange: "aster", info: map[string]any{"lastPrice": "99"}, change: served("-1"), wantErr: `no number in "openPrice"`},
 		{name: "binance open and close", exchange: "binance", info: map[string]any{"o": "100", "c": "99"}, change: served("-1")},
+		// Bitget states the fraction to five decimals: 47950 against 49546.6 is -3.22242 %.
+		{name: "bitget rolling open", exchange: "bitget", info: map[string]any{"lastPr": "47950", "open24h": "49546.6", "openUtc": "49256.6"}, change: served("-3.222")},
+		{name: "bitget since the day start", exchange: "bitget", info: map[string]any{"lastPr": "47950", "open24h": "49546.6", "openUtc": "49256.6"}, change: served("-2.656"), wantErr: "served -2.656"},
 		{name: "bybit fraction as percent", exchange: "bybit", info: map[string]any{"price24hPcnt": "0.012489"}, change: served("1.2489")},
 		{name: "bybit fraction left as is", exchange: "bybit", info: map[string]any{"price24hPcnt": "0.012489"}, change: served("0.012489"), wantErr: "served 0.012489"},
 		{name: "gate 24h", exchange: "gate", info: map[string]any{"change_percentage": "1.0978", "change_from": "24h"}, change: served("1.0978")},

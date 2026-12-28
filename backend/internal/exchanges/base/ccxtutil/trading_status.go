@@ -53,14 +53,13 @@ import (
 //	                         pre-market marker that is read here, so a contract of its list that is not marked
 //	                         delisted is trading (observed 2026-12-27: 58 of 235 delisted, issue #246)
 //	bitget   symbolStatus    normal; listed, maintain, limit_open, limit_close, off, offline, restrictedAPI
-//	                         (not trading). No documented field marks a pre-market contract (issue #247).
+//	                         (not trading). Its contract list marks no pre-market contract: one whose index
+//	                         has no source outside Bitget (IndexExchangesField, which the adapter adds from
+//	                         index-components) is taken as one (observed 2026-12-28, issue #247).
 //
 // The pre-market marker is required on a trading contract: when the field is
 // missing the contract cannot be told from a pre-market one, so it is unknown.
-// Hyperliquid and Bitget, which have no marker to require, are the exceptions.
-// Bitget's normal contracts are read as trading, pre-market ones among them: it
-// is off in config.yaml until a marker is found or the venue is shown to need
-// none. Nothing is sent to Bitget: it has no private adapter.
+// Hyperliquid, which states no marker at all, is the exception.
 //
 // What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
 // SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
@@ -92,8 +91,7 @@ func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingS
 	case "hyperliquid":
 		return hyperliquidTradingStatus(info)
 	case "bitget":
-		// No pre-market marker: see above.
-		return bitgetStatuses.read(info, "symbolStatus")
+		return bitgetTradingStatus(info)
 	default:
 		return domain.TradingStatusUnknown, ""
 	}
@@ -282,6 +280,26 @@ func hyperliquidTradingStatus(info map[string]any) (domain.TradingStatus, string
 		return domain.TradingStatusUnknown, ""
 	}
 	return domain.TradingStatusTrading, ""
+}
+
+// IndexExchangesField is where the Bitget adapter puts, in a contract's raw
+// reply, the exchanges of its index components (internal/exchanges/bitget).
+const IndexExchangesField = "indexExchanges"
+
+// bitgetTradingStatus reads the contract's status and, since Bitget marks no
+// pre-market contract, the sources of its index. With no market outside Bitget
+// behind a contract (a company before its IPO), the index is Bitget's own,
+// "BITGET_CROSS" or its own futures; "BITGET", its spot market, is a market.
+// On 2026-12-28 six of 927 contracts had no other source: OpenAI, Moonshot AI,
+// Oura, Polymarket and two GPU rental price indices (issue #247).
+func bitgetTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	st, native := bitgetStatuses.read(info, "symbolStatus")
+	if st != domain.TradingStatusTrading {
+		return st, native
+	}
+	sources, ok := infoStrings(info, IndexExchangesField)
+	own := !slices.ContainsFunc(sources, func(s string) bool { return !strings.HasPrefix(s, "BITGET_") })
+	return preMarketFlag(own, ok && len(sources) > 0), native
 }
 
 // preMarketFlag turns a venue's pre-market marker into the status of a contract

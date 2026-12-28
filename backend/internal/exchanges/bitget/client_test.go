@@ -17,18 +17,21 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base/privatetest"
+	"github.com/zeroclap/gembo/internal/pkg/pacer"
 )
 
 const (
 	contractsRoute = "GET api.bitget.com/api/v2/mix/market/contracts"
 	fundingRoute   = "GET api.bitget.com/api/v2/mix/market/current-fund-rate"
+	indexRoute     = "GET api.bitget.com/api/v3/market/index-components"
 
 	btc = "BTC/USDT:USDT"
 	eth = "ETH/USDT:USDT"
 )
 
-// The replies of these tests are written from Bitget's documentation and CCXT's
-// samples of them, not taken from the venue (issue #247).
+// The replies of these tests are written by hand in the shape of Bitget's
+// documentation and CCXT's samples of them; the recording under testdata is what
+// the venue sent (issue #247).
 
 // contract is a USDT perpetual as the contract list states one.
 func contract(baseCoin string, change ...func(map[string]any)) map[string]any {
@@ -61,10 +64,54 @@ func envelope(t testing.TB, data any) string {
 
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
+// indexSourcesOf answers index-components: the named exchanges for a contract in
+// sources, outside ones for any other.
+func indexSourcesOf(t testing.TB, v *privatetest.Venue, sources map[string][]string) {
+	t.Helper()
+	v.Handle(indexRoute, func(r privatetest.Request) (int, string) {
+		names, ok := sources[r.Query.Get("symbol")]
+		if !ok {
+			names = []string{"BINANCE", "OKX"}
+		}
+		components := []any{}
+		for _, name := range names {
+			components = append(components, map[string]any{"exchange": name, "weight": "0.5"})
+		}
+		return 200, envelope(t, map[string]any{"symbol": r.Query.Get("symbol"), "componentList": components})
+	})
+}
+
+// marketsWithSources is Markets once every index source it asked for is read.
+func marketsWithSources(t testing.TB, c *Client) map[string]domain.Market {
+	t.Helper()
+	if _, err := c.Markets(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if failed, err := c.index.readQueued(context.Background(), pacer.New(1000, time.Second), c.readIndex); failed > 0 {
+		t.Fatalf("%d index sources not read: %v", failed, err)
+	}
+	markets, err := c.Markets(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return byNativeID(markets)
+}
+
+func byNativeID(markets []domain.Market) map[string]domain.Market {
+	out := map[string]domain.Market{}
+	for _, m := range markets {
+		out[m.NativeID] = m
+	}
+	return out
+}
+
 // fakeClient is a client whose REST calls all go to v.
 func fakeClient(v *privatetest.Venue) *Client {
 	c := New(discardLogger())
 	v.Install(c.api)
+	for _, api := range c.indexAPI {
+		v.Install(api)
+	}
 	c.configure = func(api *ccxtpro.Bitget) { v.Install(api) }
 	return c
 }
@@ -78,22 +125,23 @@ func TestMarketsReadsTheUSDTPerpetuals(t *testing.T) {
 		contract("GONE", set("symbolStatus", "off")),
 		contract("SOON", set("symbolStatus", "listed")),
 		contract("NOFLAG", without("isRwa")),
+		contract("OPENAI", set("isRwa", "YES")),
+		contract("OURS"),
+		contract("SPOT"),
 		contract("DATED", set("symbolType", "delivery"), set("deliveryTime", "1798416000000")),
 	}))
+	indexSourcesOf(t, v, map[string][]string{
+		"OPENAIUSDT": {"BITGET_CROSS"},
+		"OURSUSDT":   {"BITGET_CROSS", "BITGET_FUTURE"},
+		"SPOTUSDT":   {"BITGET"}, // Bitget's spot market is a market
+	})
 	c := fakeClient(v)
 
-	markets, err := c.Markets(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	got := marketsWithSources(t, c)
+	if len(got) != 9 {
+		t.Fatalf("listed %d markets %v, want the 9 perpetuals and not the dated contract", len(got), got)
 	}
-	got := map[string]domain.Market{}
-	for _, m := range markets {
-		got[m.NativeID] = m
-	}
-	if len(got) != 6 {
-		t.Fatalf("listed %d markets %v, want the 6 perpetuals and not the dated contract", len(markets), got)
-	}
-	if query := v.Only(contractsRoute).Query.Get("productType"); query != "USDT-FUTURES" {
+	if query := v.Sent(contractsRoute)[0].Query.Get("productType"); query != "USDT-FUTURES" {
 		t.Errorf("asked for productType %q, want USDT-FUTURES", query)
 	}
 
@@ -108,6 +156,9 @@ func TestMarketsReadsTheUSDTPerpetuals(t *testing.T) {
 		"GONEUSDT":   {domain.TradingStatusNotTrading, domain.AssetClassCrypto, "0.001"},
 		"SOONUSDT":   {domain.TradingStatusNotTrading, domain.AssetClassCrypto, "0.001"},
 		"NOFLAGUSDT": {domain.TradingStatusTrading, domain.AssetClassUnknown, "0.001"},
+		"OPENAIUSDT": {domain.TradingStatusPreMarket, domain.AssetClassTradFi, "0.001"},
+		"OURSUSDT":   {domain.TradingStatusPreMarket, domain.AssetClassCrypto, "0.001"},
+		"SPOTUSDT":   {domain.TradingStatusTrading, domain.AssetClassCrypto, "0.001"},
 	} {
 		m := got[id]
 		if m.TradingStatus != want.status || m.AssetClass != want.class {
@@ -288,6 +339,117 @@ func TestBookOptionsAskForTheSmallestDepthBitgetServes(t *testing.T) {
 		}
 		if book.SourceTime.UnixMilli() != 1_798_416_000_000 {
 			t.Errorf("limit %d: source time %s, want the venue's", limit, book.SourceTime)
+		}
+	}
+}
+
+// A contract is not trading until its index sources are read: one not yet read,
+// or whose read failed, is unknown, so nothing pairs it. A failed read is asked
+// again by the next Markets, and an old one is read again while it still holds.
+func TestAContractIsNotTradingUntilItsIndexIsRead(t *testing.T) {
+	v := privatetest.New(t)
+	v.Reply(contractsRoute, 200, envelope(t, []any{contract("BTC")}))
+	v.Reply(indexRoute, 429, `{"code":"429","msg":"Too Many Requests"}`)
+	c := fakeClient(v)
+	ctx := context.Background()
+	read := func() (failed int) {
+		failed, _ = c.index.readQueued(ctx, pacer.New(1000, time.Second), c.readIndex)
+		return failed
+	}
+	status := func() domain.TradingStatus {
+		t.Helper()
+		markets, err := c.Markets(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return byNativeID(markets)["BTCUSDT"].TradingStatus
+	}
+
+	if got := status(); got != domain.TradingStatusUnknown {
+		t.Errorf("before the sources are read: %q, want unknown", got)
+	}
+	if !c.MarketsPending() {
+		t.Error("a contract not asked for yet: markets are not pending")
+	}
+	if failed := read(); failed != 1 {
+		t.Fatalf("%d reads failed, want 1", failed)
+	}
+	if status(); c.MarketsPending() {
+		t.Error("a failed read is asked again at the next regular markets read, not sooner")
+	}
+	if got := status(); got != domain.TradingStatusUnknown {
+		t.Errorf("after a failed read: %q, want unknown", got)
+	}
+	indexSourcesOf(t, v, nil)
+	if failed := read(); failed != 0 {
+		t.Fatalf("%d reads failed, want none: the failed one was asked again", failed)
+	}
+	if got := status(); got != domain.TradingStatusTrading {
+		t.Errorf("after the read: %q, want trading", got)
+	}
+	if failed := read(); failed != 0 || len(v.Sent(indexRoute)) != 2 {
+		t.Errorf("a fresh reading was read again: %d requests", len(v.Sent(indexRoute)))
+	}
+
+	// Old enough to be read again: the old reading holds until the new one is in.
+	old := c.index.known["BTCUSDT"]
+	old.readAt = old.readAt.Add(-indexTTL)
+	c.index.known["BTCUSDT"] = old
+	indexSourcesOf(t, v, map[string][]string{"BTCUSDT": {"BITGET_CROSS"}})
+	if got := status(); got != domain.TradingStatusTrading {
+		t.Errorf("while the old reading is read again: %q, want trading", got)
+	}
+	if read(); status() != domain.TradingStatusPreMarket {
+		t.Error("the new reading was not taken")
+	}
+}
+
+// Run reads what Markets asks for.
+func TestRunReadsTheIndexSources(t *testing.T) {
+	v := privatetest.New(t)
+	v.Reply(contractsRoute, 200, envelope(t, []any{contract("BTC"), contract("OPENAI")}))
+	indexSourcesOf(t, v, map[string][]string{"OPENAIUSDT": {"BITGET_CROSS"}})
+	c := fakeClient(v)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- c.Run(ctx) }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		markets, err := c.Markets(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := byNativeID(markets)
+		if got["BTCUSDT"].TradingStatus == domain.TradingStatusTrading && got["OPENAIUSDT"].TradingStatus == domain.TradingStatusPreMarket {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("statuses %q and %q, want trading and pre-market", got["BTCUSDT"].TradingStatus, got["OPENAIUSDT"].TradingStatus)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Errorf("Run = %v, want context.Canceled", err)
+	}
+}
+
+// A subscribe whose turn has not come when its session is thrown away is not
+// made: CCXT would leave a goroutine waiting for good on it (issue #335 is this
+// fault on KuCoin).
+func TestAThrownAwaySessionSubscribesNothing(t *testing.T) {
+	v := privatetest.New(t)
+	v.Reply(contractsRoute, 200, envelope(t, []any{contract("BTC"), contract("ETH")}))
+	c := fakeClient(v)
+	if err := c.markets.Load(c.loadMarkets); err != nil {
+		t.Fatal(err)
+	}
+	session := c.openSession(t.Context(), []string{btc, eth}, make(chan domain.Ticker, 1))
+	session.Close()
+	for _, stream := range session.Streams {
+		if _, err := stream.Watch(); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: err = %v, want context.Canceled", stream.Name, err)
 		}
 	}
 }

@@ -65,10 +65,6 @@ var statedSizes = map[string]struct {
 	"okx":         {bid: "bidSz", ask: "askSz"},
 }
 
-// unrecorded are the venues listed above that have no recording yet
-// (internal/e2epublic's recordingPending says why).
-var unrecorded = map[string]bool{"bitget": true}
-
 func TestRecordedTopOfBookSizesAreInBaseUnits(t *testing.T) {
 	recorded := recordedVenues(t)
 	for venue, fields := range statedSizes {

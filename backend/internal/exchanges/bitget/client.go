@@ -2,27 +2,27 @@
 // perpetuals through CCXT's bitget class (issue #247). Public data only: no
 // keys, no orders.
 //
-// # Not verified against Bitget
+// # What is read from it that its documentation does not say
 //
-// No request to Bitget was made while this was written: the venue could not be
-// reached from there. It rests on Bitget's API documentation and on the code of
-// CCXT 4.5.92, so config.yaml leaves the venue off until the integration tests
-// and a live e2e have passed and these points are checked:
+// Observed against the venue on 2026-12-28; check these again if it changes.
 //
-//   - Pre-market contracts. Bitget lists them, and no documented field of the
-//     contract list tells one from an ordinary contract. A contract whose
-//     symbolStatus is "normal" is therefore read as trading, which is not the
-//     rule of the other venues (ccxtutil.TradingStatusOf). The markets
-//     integration test logs the venue's fields so that a marker can be found.
-//     Until one is, a pre-market contract can be paired.
-//   - The asset class is the isRwa field (YES or NO), which Bitget's changelog
-//     added to the contract list on 2025-11-19.
+//   - No field marks a pre-market contract. One whose index has no source
+//     outside Bitget is taken as one (index.go): 6 of 927 contracts then
+//     (OPENAI, MOONSHOT, H100, B200, OURA and POLYMARKET), each with
+//     BITGET_CROSS alone.
+//   - The asset class is the isRwa field (YES or NO). It agreed with the
+//     instrumentType of /api/v3/market/instruments on every contract: YES for
+//     stocks, ETFs, indices, metals, energy and forex. PAXG and XAUT are YES,
+//     so they pair only with a venue that also files them as TradFi.
 //   - Order amounts, the order book and the sizes at the best bid and ask are
-//     read as units of the base asset: a contract is one unit.
-//   - The funding history is read as numbered pages of at most 100 rows, page 1
-//     the newest. How far back Bitget serves is not stated for this call.
-//   - The request and subscription limits are the documented ones.
-//   - change_24h is null: nobody has checked it against Bitget's candles.
+//     in units of the base asset: a contract is one unit. A minute's trades
+//     added up to its candle's base volume, and size times price to its USDT
+//     volume, on each of seven contracts.
+//   - change24h is a fraction over a rolling 24 h from open24h, the price at
+//     the minute boundary 24 h before (ccxtutil's change_24h.go).
+//
+// The funding history is read as numbered pages of at most 100 rows, page 1 the
+// newest. The request and subscription limits are the documented ones.
 //
 // # Markets
 //
@@ -106,7 +106,9 @@ type Client struct {
 	marketsPollInterval time.Duration
 	history             ccxtutil.ContractAPI[contracts] // the instance funding history is read with
 	depthAPI            ccxtutil.ContractAPI[contracts] // and the one order books are read with
-	historyOrder        ccxtutil.PageOrder              // whether Bitget's history pages have been seen to go back in time
+	indexAPI            [indexReaders]*ccxtpro.Bitget   // one for each reader of the index sources
+	index               *indexReader
+	historyOrder        ccxtutil.PageOrder // whether Bitget's history pages have been seen to go back in time
 
 	wsTiming  wsfeed.Timing         // the defaults where zero
 	configure func(*ccxtpro.Bitget) // applied to every new instance, in tests
@@ -124,6 +126,12 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 		o(c)
 	}
 	c.api = c.newAPI()
+	// An instance each: CCXT does not say that one can be called from
+	// several goroutines.
+	for i := range c.indexAPI {
+		c.indexAPI[i] = c.newAPI()
+	}
+	c.index = newIndexReader()
 	c.history.New = c.newContracts
 	c.depthAPI.New = c.newContracts
 
@@ -205,19 +213,21 @@ func (c *Client) loadMarkets(...any) (map[string]ccxt.MarketInterface, error) {
 // ID satisfies exchange.Exchange.
 func (c *Client) ID() string { return exchangeID }
 
-// Run blocks until ctx is cancelled.
+// Run reads the index sources Markets asks for, until ctx is cancelled.
 func (c *Client) Run(ctx context.Context) error {
-	<-ctx.Done()
+	c.index.run(ctx, c.logger, c.readIndex)
 	return ctx.Err()
 }
 
 // Markets fetches every USDT perpetual via REST and returns them as
-// domain.Market.
+// domain.Market. A contract's trading status is unknown until Run has read the
+// sources of its index.
 func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 	raw, err := fetchContracts(c.api)
 	if err != nil {
 		return nil, fmt.Errorf("bitget fetch markets: %w", err)
 	}
+	c.index.annotate(raw, time.Now())
 
 	markets := make([]domain.Market, 0, len(raw))
 	now := time.Now().UTC()
@@ -226,6 +236,10 @@ func (c *Client) Markets(ctx context.Context) ([]domain.Market, error) {
 	}
 	return markets, nil
 }
+
+// MarketsPending implements base.LateMarkets: the index sources of a contract of
+// the last Markets have not been asked for yet.
+func (c *Client) MarketsPending() bool { return c.index.pending() }
 
 // Tickers subscribes the ticker channel of each symbol, spread over connections
 // of at most shardSize, each kept by wsfeed, which replaces it, CCXT instance
@@ -267,7 +281,7 @@ func (c *Client) watch(ctx context.Context, symbols []string, out chan<- domain.
 			case <-time.After(time.Duration(i) * connStagger):
 			}
 			wsfeed.Run(ctx, c.logger.With("connection", i), c.wsTiming, func() wsfeed.Session {
-				return c.openSession(shard, out)
+				return c.openSession(ctx, shard, out)
 			})
 		})
 	}
@@ -276,7 +290,7 @@ func (c *Client) watch(ctx context.Context, symbols []string, out chan<- domain.
 
 // openSession subscribes symbols on a fresh CCXT instance. The markets must
 // have been loaded.
-func (c *Client) openSession(symbols []string, out chan<- domain.Ticker) wsfeed.Session {
+func (c *Client) openSession(ctx context.Context, symbols []string, out chan<- domain.Ticker) wsfeed.Session {
 	api := c.newAPI()
 	api.SetMarketsFromExchange(&c.api.BaseExchange)
 
@@ -297,6 +311,10 @@ func (c *Client) openSession(symbols []string, out chan<- domain.Ticker) wsfeed.
 		}
 	}
 
+	// Done when the session is closed, so that a subscribe still waiting for
+	// its turn is not made on a thrown-away instance: CCXT leaves a goroutine
+	// waiting for good on each call that reaches a connection that never opened.
+	ctx, cancel := context.WithCancel(ctx)
 	pace := pacer.New(1, subscribeGap)
 	streams := make([]wsfeed.Stream, 0, len(symbols))
 	for _, symbol := range symbols {
@@ -306,7 +324,7 @@ func (c *Client) openSession(symbols []string, out chan<- domain.Ticker) wsfeed.
 			Watch: func() (ccxt.Tickers, error) {
 				// Only the first call sends a subscribe message.
 				if !subscribed {
-					if err := pace.Wait(context.Background()); err != nil {
+					if err := pace.Wait(ctx); err != nil {
 						return ccxt.Tickers{}, err
 					}
 					subscribed = true
@@ -320,7 +338,13 @@ func (c *Client) openSession(symbols []string, out chan<- domain.Ticker) wsfeed.
 			Deliver: deliver,
 		})
 	}
-	return wsfeed.NewSession(&api.BaseExchange, streams)
+	session := wsfeed.NewSession(&api.BaseExchange, streams)
+	discard := session.Close
+	session.Close = func() {
+		cancel()
+		discard()
+	}
+	return session
 }
 
 // FundingRates periodically polls Bitget for perpetual funding rates and emits

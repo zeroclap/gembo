@@ -667,7 +667,14 @@ var scenarios = []scenario{
 	{
 		name: "missing-amount-step", wantKind: KindAmountStep,
 		doctor: func(t *testing.T, dir string) {
-			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) { m[perpIn(t, dir, "ETH")]["Precision"] = nil })
+			editFixture(t, dir, "markets.json", func(m map[string]map[string]any) {
+				market := m[perpIn(t, dir, "ETH")]
+				market["Precision"] = nil
+				// Bitget's step is its own field (ccxtutil.amountStepOf).
+				if info, ok := market["Info"].(map[string]any); ok {
+					delete(info, "sizeMultiplier")
+				}
+			})
 		},
 	},
 	{
