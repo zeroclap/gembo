@@ -29,6 +29,9 @@ const (
 	// settlement: 8 h, the longest interval in use for them, and the time a
 	// venue may take to publish one.
 	maxSettlementGap = 8*time.Hour + 15*time.Minute
+	// hourlySettlementGap is the same on a venue that settles every contract
+	// every hour (Hyperliquid, issue #246): under 8 h, hours could be missing.
+	hourlySettlementGap = time.Hour + 15*time.Minute
 
 	// The call for every contract is read for a day that ended long enough ago
 	// to be published in full, and compared with each symbol's own call.
@@ -132,6 +135,15 @@ func GatherHistory(ctx context.Context, spec Spec, reader base.FundingHistoryRea
 	return data
 }
 
+// settlementGapOf is the longest a required symbol goes without a settlement on
+// a venue.
+func settlementGapOf(exchange string) time.Duration {
+	if exchange == "hyperliquid" {
+		return hourlySettlementGap
+	}
+	return maxSettlementGap
+}
+
 // CheckHistory judges a required symbol's settlements: of this venue and symbol,
 // at whole seconds inside the window, oldest first and one per time, rates
 // within the sanity bound, and the window covered without a gap.
@@ -148,7 +160,7 @@ func CheckHistory(spec Spec, symbol string, o HistoryObs) []Violation {
 		add(KindHistoryMissing, "no settlements from %s to %s", o.Since.Format(time.RFC3339), o.Until.Format(time.RFC3339))
 		return vs
 	}
-	previous := o.Since
+	previous, gap := o.Since, settlementGapOf(spec.Exchange)
 	for i, s := range o.Rows {
 		at := s.SettledAt.Format(time.RFC3339Nano)
 		if s.ExchangeID != spec.Exchange || s.Symbol != symbol {
@@ -163,12 +175,12 @@ func CheckHistory(spec Spec, symbol string, o HistoryObs) []Violation {
 		if s.Rate.Abs().GreaterThan(decimal.NewFromFloat(fundingRateBound)) {
 			add(KindRateOutOfBounds, "rate %s at %s exceeds %v", s.Rate, at, fundingRateBound)
 		}
-		if s.SettledAt.Sub(previous) > maxSettlementGap {
+		if s.SettledAt.Sub(previous) > gap {
 			add(KindHistoryGap, "no settlement from %s to %s", previous.Format(time.RFC3339), at)
 		}
 		previous = s.SettledAt
 	}
-	if o.Until.Sub(previous) > maxSettlementGap {
+	if o.Until.Sub(previous) > gap {
 		add(KindHistoryGap, "no settlement from %s to %s", previous.Format(time.RFC3339), o.Until.Format(time.RFC3339))
 	}
 	return vs

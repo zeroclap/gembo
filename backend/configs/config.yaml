@@ -73,8 +73,20 @@ exchanges:
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 
+  # Its perpetuals are quoted and settled in USDC, so it has a market filter of
+  # its own, and nothing pairs it with the USDT venues (issue #246).
+  - id: hyperliquid
+    enabled: true
+    markets_poll_interval: 60s
+    funding_poll_interval: 60s
+    market_filter:
+      quote_assets: ["USDC"]
+      settle_assets: ["USDC"]
+
 # Market filter — controls which markets enter the data pipeline.
 # Leave a field empty (or remove it) to include all values for that dimension.
+# An exchange may set any of these itself (market_filter in its entry above),
+# which replaces that one for it.
 # Env overrides: MARKET_QUOTE_ASSETS, MARKET_SETTLE_ASSETS, MARKET_TYPES
 market_filter:
   quote_assets: ["USDT"]      # MARKET_QUOTE_ASSETS  (e.g. USDT,USDC)

@@ -33,6 +33,10 @@ import (
 //	                         "hot", "new" and "globalindex" say nothing of the class, and no label marks a coin:
 //	                         with only those, or none, a contract listed (create_date) before htxFirstTradFi is
 //	                         crypto, and a later one unknown (observed 2026-12-27, issue #244)
+//	hyperliquid  no field   the venue states no class: an entry of its main dex, which lists crypto, is crypto; an
+//	                         entry of a builder-deployed dex (HIP-3), which can list anything, is unknown.
+//	                         Observed 2026-12-27, issue #246: every name of the main dex is a crypto token
+//	                         (PAXG and the meme token SPX among them)
 //
 // Bybit and Gate mark crypto with an empty string, so a field that is absent
 // is unknown, not crypto: the two cases are told apart by whether the key is
@@ -57,6 +61,8 @@ func AssetClassOf(exchangeID string, m ccxt.MarketInterface) domain.AssetClass {
 		return asterAssetClass(info)
 	case "htx":
 		return htxAssetClass(info)
+	case "hyperliquid":
+		return hyperliquidAssetClass(info)
 	default:
 		return domain.AssetClassUnknown
 	}
@@ -140,6 +146,28 @@ func kucoinAssetClass(info map[string]any) domain.AssetClass {
 		return domain.AssetClassTradFi
 	}
 	return domain.AssetClassUnknown
+}
+
+// hyperliquidAssetClass reads what tells a contract of the venue's main dex from
+// one of a builder-deployed dex: a plain coin name (a builder's is "dex:COIN"),
+// no dex or hip3 mark (CCXT sets those), and the size precision every contract
+// of the venue states, so that an entry that is not one of its contracts is not
+// taken for crypto.
+func hyperliquidAssetClass(info map[string]any) domain.AssetClass {
+	name, ok := info["name"].(string)
+	if !ok || name == "" || strings.Contains(name, ":") {
+		return domain.AssetClassUnknown
+	}
+	if _, present := info["dex"]; present {
+		return domain.AssetClassUnknown
+	}
+	if _, present := info["hip3"]; present {
+		return domain.AssetClassUnknown
+	}
+	if _, ok := infoInteger(info, "szDecimals"); !ok {
+		return domain.AssetClassUnknown
+	}
+	return domain.AssetClassCrypto
 }
 
 // asterAssetClass reads Aster's two fields together. underlyingType says COIN for

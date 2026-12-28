@@ -113,13 +113,15 @@ func fixturesOf(exchange string) string {
 	return filepath.Join(exchangesRoot, exchange, "testdata", "fixtures")
 }
 
-// recordedExchanges lists the exchanges that have a recording, which are the
-// ones a replay run of several covers by default.
+// recordedExchanges lists the exchanges that have a recording and can pair with
+// the others, which are the ones a replay run of several covers by default.
 func recordedExchanges() []string {
 	files, _ := filepath.Glob(fixturesOf("*") + string(filepath.Separator) + "markets.json")
 	var ids []string
 	for _, f := range files {
-		ids = append(ids, filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f)))))
+		if id := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f)))); e2epublic.Pairable(id) {
+			ids = append(ids, id)
+		}
 	}
 	slices.Sort(ids)
 	return ids
@@ -153,7 +155,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	def := e2epublic.DefaultSpec("bybit")
 	fs.StringVar(&def.Exchange, "exchange", "bybit", "exchange id to check")
 	fs.StringVar(&o.mode, "mode", e2epublic.ModeLive, "live or replay")
-	fs.StringVar(&symbols, "symbols", strings.Join(e2epublic.DefaultSymbols, ","), "required symbols, comma-separated")
+	fs.StringVar(&symbols, "symbols", "", "required symbols, comma-separated (default: the exchange's BTC and ETH perpetuals, "+strings.Join(e2epublic.DefaultSymbols, ",")+" for one that settles in USDT)")
 	fs.DurationVar(&window, "window", 0, "how long to observe the API once it is up (default 60s live, 10s replay)")
 	fs.IntVar(&def.MinTickers, "min-tickers", def.MinTickers, "distinct valid ticker observations required per symbol")
 	fs.DurationVar(&def.MaxTickerAge, "max-ticker-age", def.MaxTickerAge, "maximum age of a ticker (exchange timestamp to now)")
@@ -186,10 +188,14 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 		}
 	}
 	def.Window = window
-	def.Symbols = splitList(symbols)
 
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if set["symbols"] {
+		def.Symbols = splitList(symbols)
+	} else {
+		def.Symbols = e2epublic.SymbolsOf(def.Exchange)
+	}
 	if o.opportunities {
 		return parseOpportunityFlags(o, def, exchanges, maxLag, set)
 	}

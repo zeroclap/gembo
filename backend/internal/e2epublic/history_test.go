@@ -54,6 +54,32 @@ func TestCheckHistory(t *testing.T) {
 	}
 }
 
+// Hyperliquid settles every hour, so two settlements missing are a hole there
+// that 8 h venues' limit would let through (issue #246).
+func TestCheckHistoryOfAnHourlyVenue(t *testing.T) {
+	spec := testSpec()
+	spec.Exchange = "hyperliquid"
+	const symbol = "BTC/USDC:USDC"
+	hourly := func() HistoryObs {
+		o := HistoryObs{Since: t0.Add(-historyWindow), Until: t0}
+		for at := o.Since; !at.After(o.Until); at = at.Add(time.Hour) {
+			o.Rows = append(o.Rows, domain.FundingSettlement{
+				ExchangeID: spec.Exchange, Symbol: symbol, SettledAt: at.Truncate(time.Second),
+				Rate: decimal.RequireFromString("0.0001"),
+			})
+		}
+		return o
+	}
+	if vs := CheckHistory(spec, symbol, hourly()); len(vs) != 0 {
+		t.Fatalf("a whole history: %+v", vs)
+	}
+	o := hourly()
+	o.Rows = slices.Delete(o.Rows, 3, 5)
+	if vs := CheckHistory(spec, symbol, o); !hasKind(vs, KindHistoryGap) {
+		t.Errorf("two hours missing: want %s, got %v", KindHistoryGap, kinds(vs))
+	}
+}
+
 func TestCheckAllHistory(t *testing.T) {
 	spec := testSpec()
 	symbols := map[string]HistoryObs{}

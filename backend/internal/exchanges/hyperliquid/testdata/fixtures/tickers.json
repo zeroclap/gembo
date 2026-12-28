@@ -1,0 +1,78 @@
+{
+  "BTC/USDC:USDC": {
+    "Symbol": "BTC/USDC:USDC",
+    "Timestamp": null,
+    "Datetime": null,
+    "High": null,
+    "Low": null,
+    "Bid": null,
+    "BidVolume": null,
+    "Ask": null,
+    "AskVolume": null,
+    "Vwap": null,
+    "Open": null,
+    "Close": null,
+    "Last": 50262.5,
+    "PreviousClose": null,
+    "Change": null,
+    "Percentage": null,
+    "Average": null,
+    "BaseVolume": 33563.03748,
+    "QuoteVolume": null,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "dayBaseVlm": "33563.03748",
+      "dayNtlVlm": "1665785825.5004792213",
+      "funding": "0.0000125",
+      "impactPxs": [
+        "50262.0",
+        "50263.0"
+      ],
+      "markPx": "50262.0",
+      "midPx": "50262.5",
+      "openInterest": "50773.6825000001",
+      "oraclePx": "50284.0",
+      "premium": "-0.0004176279",
+      "prevDayPx": "49406.0"
+    }
+  },
+  "ETH/USDC:USDC": {
+    "Symbol": "ETH/USDC:USDC",
+    "Timestamp": null,
+    "Datetime": null,
+    "High": null,
+    "Low": null,
+    "Bid": null,
+    "BidVolume": null,
+    "Ask": null,
+    "AskVolume": null,
+    "Vwap": null,
+    "Open": null,
+    "Close": null,
+    "Last": 1608.75,
+    "PreviousClose": null,
+    "Change": null,
+    "Percentage": null,
+    "Average": null,
+    "BaseVolume": 210082.7042,
+    "QuoteVolume": null,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "dayBaseVlm": "210082.7042",
+      "dayNtlVlm": "334210655.3500701785",
+      "funding": "0.0000125",
+      "impactPxs": [
+        "1608.7",
+        "1608.8"
+      ],
+      "markPx": "1608.8",
+      "midPx": "1608.75",
+      "openInterest": "660741.9907999996",
+      "oraclePx": "1609.5",
+      "premium": "-0.0004349177",
+      "prevDayPx": "1577.2"
+    }
+  }
+}

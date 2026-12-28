@@ -807,3 +807,30 @@ func TestMarketsThatComeAndGo(t *testing.T) {
 		}
 	})
 }
+
+// History is kept of the perpetuals a venue can still pay on, in the asset its
+// contracts settle in: USDC on Hyperliquid and USDT elsewhere.
+func TestHistoryTrackedFollowsTheVenuesSettleAsset(t *testing.T) {
+	market := func(venue, asset string) domain.Market {
+		return domain.Market{ExchangeID: venue, QuoteAsset: asset, SettleAsset: asset,
+			MarketType: domain.MarketTypePerpetual, TradingStatus: domain.TradingStatusTrading}
+	}
+	for _, tc := range []struct {
+		venue, asset string
+		want         bool
+	}{
+		{"hyperliquid", "USDC", true},
+		{"hyperliquid", "USDT", false},
+		{"okx", "USDT", true},
+		{"okx", "USDC", false},
+	} {
+		if got := historyTracked(market(tc.venue, tc.asset)); got != tc.want {
+			t.Errorf("%s %s: tracked %v, want %v", tc.venue, tc.asset, got, tc.want)
+		}
+	}
+	gone := market("hyperliquid", "USDC")
+	gone.TradingStatus = domain.TradingStatusNotTrading
+	if historyTracked(gone) {
+		t.Error("a delisted contract is tracked")
+	}
+}

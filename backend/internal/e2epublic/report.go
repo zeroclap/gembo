@@ -108,7 +108,7 @@ func (r Report) writeBlock(w io.Writer) {
 			ok(f.OK), f.Symbol, fr.Rate, interval, until, f.Polls, f.Invalid)
 	}
 
-	p("funding history (settlements of the last %s of each symbol, at most %s apart)", historyWindow, maxSettlementGap)
+	p("funding history (settlements of the last %s of each symbol, at most %s apart)", historyWindow, settlementGapOf(r.Spec.Exchange))
 	if len(r.History) == 0 {
 		p("  not read for this venue")
 	}

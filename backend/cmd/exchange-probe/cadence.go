@@ -14,6 +14,7 @@ import (
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/pkg/quotecadence"
 )
 
@@ -39,6 +40,9 @@ type cadenceOptions struct {
 	duration time.Duration
 	timeout  time.Duration // for markets, and for a venue's first ticker
 	filter   domain.MarketFilter
+	// filterFor is a venue's own filter, for one whose contracts are quoted in
+	// another asset than filter names. Nil: filter is every venue's.
+	filterFor func(venue string) domain.MarketFilter
 }
 
 // symbolCadence is what the messages of one symbol came to.
@@ -92,6 +96,16 @@ func cadenceRows(c *quotecadence.Tracker, window time.Duration) []symbolCadence 
 // ones. A venue that lists none of them is reported with no row; name -symbols.
 var liquidSymbols = []string{
 	"BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT", "XRP/USDT:USDT", "DOGE/USDT:USDT",
+}
+
+// liquidSymbolsOf is liquidSymbols as venue spells them: its contracts may
+// settle in another asset than USDT.
+func liquidSymbolsOf(venue string) []string {
+	out := make([]string, len(liquidSymbols))
+	for i, base := range shortNames(liquidSymbols) {
+		out[i] = ccxtutil.PerpetualSymbol(venue, base)
+	}
+	return out
 }
 
 // pick is the rows of the named symbols that the venue lists, in that order. One
@@ -227,7 +241,11 @@ func measureCadence(ctx context.Context, ex quoteSource, o cadenceOptions) caden
 		rep.err = fmt.Errorf("read markets: %w", err)
 		return rep
 	}
-	filtered := domain.FilterMarkets(markets, o.filter)
+	filter := o.filter
+	if o.filterFor != nil {
+		filter = o.filterFor(ex.ID())
+	}
+	filtered := domain.FilterMarkets(markets, filter)
 	symbols, missing := cadenceSymbols(filtered, o.symbols)
 	listed := make(map[string]struct{}, len(filtered))
 	for _, m := range filtered {
@@ -307,7 +325,7 @@ listen:
 	rep.all = cadenceRows(acc, rep.window)
 	named := o.symbols
 	if len(named) == 0 {
-		named = liquidSymbols
+		named = liquidSymbolsOf(ex.ID())
 	}
 	rep.shown = pick(rep.all, named, listed)
 	return rep
@@ -365,7 +383,7 @@ func writeCadenceReport(w io.Writer, o cadenceOptions, reports []cadenceReport) 
 		p("\n")
 	}
 	if len(o.symbols) == 0 {
-		p("Without -symbols every venue's USDT perpetuals are read, as the collector reads them, and the table is %s: the contracts with the deepest books everywhere. Name others with -symbols.\n\n", strings.Join(shortNames(liquidSymbols), ", "))
+		p("Without -symbols every venue's perpetuals are read, as the collector reads them (USDT, or USDC on Hyperliquid), and the table is %s: the contracts with the deepest books everywhere. Name others with -symbols.\n\n", strings.Join(shortNames(liquidSymbols), ", "))
 	}
 	p("A gap is the time between one change of a symbol's bid or ask and the next, so `-` means it changed fewer than twice. gap p10 is the fastest tenth of them, which is what the venue rule reads: a channel that cannot deliver two changes within a second is slow, whatever the market does. exchange→received compares the venue's clock with this host's.\n")
 }

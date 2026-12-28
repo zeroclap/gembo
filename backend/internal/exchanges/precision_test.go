@@ -13,13 +13,14 @@ import (
 // class changes mode, or a new venue in another mode, must fail here.
 func TestVenuesReportAmountPrecisionAsStep(t *testing.T) {
 	modes := map[string]int{
-		"aster":   ccxtpro.NewAster(nil).PrecisionMode,
-		"binance": ccxtpro.NewBinance(nil).PrecisionMode,
-		"bybit":   ccxtpro.NewBybit(nil).PrecisionMode,
-		"gate":    ccxtpro.NewGate(nil).PrecisionMode,
-		"htx":     ccxtpro.NewHtx(nil).PrecisionMode,
-		"kucoin":  ccxtpro.NewKucoinfutures(nil).PrecisionMode,
-		"okx":     ccxtpro.NewOkx(nil).PrecisionMode,
+		"aster":       ccxtpro.NewAster(nil).PrecisionMode,
+		"binance":     ccxtpro.NewBinance(nil).PrecisionMode,
+		"bybit":       ccxtpro.NewBybit(nil).PrecisionMode,
+		"gate":        ccxtpro.NewGate(nil).PrecisionMode,
+		"htx":         ccxtpro.NewHtx(nil).PrecisionMode,
+		"hyperliquid": ccxtpro.NewHyperliquid(nil).PrecisionMode,
+		"kucoin":      ccxtpro.NewKucoinfutures(nil).PrecisionMode,
+		"okx":         ccxtpro.NewOkx(nil).PrecisionMode,
 	}
 	for venue, mode := range modes {
 		if mode != ccxt.TICK_SIZE {

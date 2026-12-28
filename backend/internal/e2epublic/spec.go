@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 )
 
 // Defaults for a run. The age thresholds are the product's quote-quality
@@ -67,8 +68,22 @@ const (
 	flagBoundarySlack = time.Second
 )
 
-// DefaultSymbols are the instruments every run must observe.
+// DefaultSymbols are the instruments every run must observe, on a venue whose
+// contracts are in USDT.
 var DefaultSymbols = []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}
+
+// SymbolsOf are the instruments a run of exchange must observe: its BTC and ETH
+// perpetuals, in the asset it settles them in.
+func SymbolsOf(exchange string) []string {
+	return []string{ccxtutil.PerpetualSymbol(exchange, "BTC"), ccxtutil.PerpetualSymbol(exchange, "ETH")}
+}
+
+// Pairable reports whether an exchange's contracts can pair with the other
+// venues', which pair by symbol and are in USDT. A run of several venues is made
+// of such venues only.
+func Pairable(exchange string) bool {
+	return ccxtutil.SettleAssetOf(exchange) == "USDT"
+}
 
 // Spec is what a run requires of the exchange's data.
 type Spec struct {
@@ -93,7 +108,7 @@ func DefaultSpec(exchange string) Spec {
 	p := domain.DefaultQualityPolicy()
 	return Spec{
 		Exchange:      exchange,
-		Symbols:       append([]string(nil), DefaultSymbols...),
+		Symbols:       SymbolsOf(exchange),
 		Window:        60 * time.Second,
 		PollInterval:  DefaultPollInterval,
 		MinTickers:    DefaultMinTickers,

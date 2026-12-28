@@ -1,0 +1,80 @@
+{
+  "BTC/USDC:USDC": {
+    "Symbol": "BTC/USDC:USDC",
+    "Timestamp": 1798403650337,
+    "Datetime": "2026-12-27T20:34:10.337Z",
+    "High": null,
+    "Low": null,
+    "Bid": 50262,
+    "BidVolume": 22.60709,
+    "Ask": 50263,
+    "AskVolume": 0.65456,
+    "Vwap": null,
+    "Open": null,
+    "Close": null,
+    "Last": null,
+    "PreviousClose": null,
+    "Change": null,
+    "Percentage": null,
+    "Average": null,
+    "BaseVolume": null,
+    "QuoteVolume": null,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "bbo": [
+        {
+          "n": 64,
+          "px": "50262.0",
+          "sz": "22.60709"
+        },
+        {
+          "n": 2,
+          "px": "50263.0",
+          "sz": "0.65456"
+        }
+      ],
+      "coin": "BTC",
+      "time": 1798403650337
+    }
+  },
+  "ETH/USDC:USDC": {
+    "Symbol": "ETH/USDC:USDC",
+    "Timestamp": 1798403650603,
+    "Datetime": "2026-12-27T20:34:10.603Z",
+    "High": null,
+    "Low": null,
+    "Bid": 1608.7,
+    "BidVolume": 302.1597,
+    "Ask": 1608.8,
+    "AskVolume": 237.5285,
+    "Vwap": null,
+    "Open": null,
+    "Close": null,
+    "Last": null,
+    "PreviousClose": null,
+    "Change": null,
+    "Percentage": null,
+    "Average": null,
+    "BaseVolume": null,
+    "QuoteVolume": null,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "bbo": [
+        {
+          "n": 37,
+          "px": "1608.7",
+          "sz": "302.1597"
+        },
+        {
+          "n": 4,
+          "px": "1608.8",
+          "sz": "237.5285"
+        }
+      ],
+      "coin": "ETH",
+      "time": 1798403650603
+    }
+  }
+}

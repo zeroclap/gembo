@@ -8,8 +8,8 @@ import (
 )
 
 // topOfBookVenues are the venues whose sizes at the best bid and ask have been
-// verified (issue #174). All of them state them in contracts, which CCXT passes on
-// as they are in BidVolume and AskVolume:
+// verified (issue #174). All of them state them in contracts, which CCXT, or the
+// adapter's own stream client, passes on as they are in BidVolume and AskVolume:
 //
 //   - aster:   B and A of !bookTicker; a contract is one unit of the base asset (it states none: the
 //     minimum order of BTC is 0.001, and 24 h volume times price is its quote volume)
@@ -19,6 +19,8 @@ import (
 //   - htx:     the second number of bid and of ask in market.<contract>.bbo; a BTC contract is 0.001 BTC
 //     (contract_size). Unlike its volumes, not doubled: half the sizes of its books are odd (2026-12-27,
 //     issue #244)
+//   - hyperliquid: sz of bbo; a contract is one unit of the base asset (the trades of a minute add up to
+//     its candle's volume, 2026-12-27, issue #246)
 //   - kucoin:  bestBidSize and bestAskSize of tickerV2; a BTC contract is 0.001 BTC (multiplier)
 //   - okx:     bidSz and askSz of tickers; a BTC contract is 0.01 BTC
 //
@@ -27,13 +29,14 @@ import (
 // integration test must call venuetest.CheckTopOfBookSizes. Any other venue
 // has no sizes.
 var topOfBookVenues = map[string]bool{
-	"aster":   true,
-	"binance": true,
-	"bybit":   true,
-	"gate":    true,
-	"htx":     true,
-	"kucoin":  true,
-	"okx":     true,
+	"aster":       true,
+	"binance":     true,
+	"bybit":       true,
+	"gate":        true,
+	"htx":         true,
+	"hyperliquid": true,
+	"kucoin":      true,
+	"okx":         true,
 }
 
 // SetTopOfBook sets t's BidQty and AskQty, in base units, from the sizes at the

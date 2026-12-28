@@ -33,6 +33,14 @@ func TestTradingStatusOf(t *testing.T) {
 		want       domain.TradingStatus
 		wantNative string
 	}{
+		// Hyperliquid states no status: a contract not marked isDelisted is taken
+		// to be trading (issue #246).
+		{"hyperliquid listed", "hyperliquid", map[string]any{"szDecimals": float64(5)}, trading, ""},
+		{"hyperliquid delisted", "hyperliquid", map[string]any{"szDecimals": float64(1), "isDelisted": true}, notTrading, "isDelisted"},
+		{"hyperliquid marked not delisted", "hyperliquid", map[string]any{"szDecimals": float64(1), "isDelisted": false}, trading, ""},
+		{"hyperliquid mark is not a bool", "hyperliquid", map[string]any{"szDecimals": float64(1), "isDelisted": "yes"}, unknown, ""},
+		{"hyperliquid no size decimals", "hyperliquid", map[string]any{"name": "BTC"}, unknown, ""},
+
 		// Bybit: the default instruments list holds only Trading; PreLaunch needs
 		// its own request. CCXT's active is false for PreLaunch only.
 		{"bybit trading (seen)", "bybit", map[string]any{"status": "Trading", "isPreListing": false}, trading, "Trading"},

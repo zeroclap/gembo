@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 )
 
 // The order books each venue's integration tests recorded, as CCXT returned
@@ -19,24 +21,27 @@ import (
 // hundreds of ETH. Read without the contract size, OKX's BTC would be 100 times
 // that and Gate's 10,000 times.
 var recordedUnits = map[string]struct{ min, max string }{
-	"BTC/USDT:USDT": {"0.1", "500"},
-	"ETH/USDT:USDT": {"1", "5000"},
+	"BTC": {"0.1", "500"},
+	"ETH": {"1", "5000"},
 }
 
 // deeperCeilings replaces recordedUnits' ceiling for a book deeper than that.
 // HTX's fifty levels held 3,700 to 5,700 ETH (2026-12-27); its ETH contract is a
-// hundredth, so sizes read without it are still far over.
-var deeperCeilings = map[string]map[string]string{"htx": {"ETH/USDT:USDT": "20000"}}
+// hundredth, so sizes read without it are still far over. Hyperliquid's twenty
+// levels held 8,000 ETH (2026-12-27), and its sizes are in ETH: what traded in a
+// minute summed to the candle's volume.
+var deeperCeilings = map[string]map[string]string{"htx": {"ETH": "20000"}, "hyperliquid": {"ETH": "20000"}}
 
 // contractSizes is what one BTC and one ETH contract hold at each venue.
 var contractSizes = map[string]map[string]string{
-	"aster":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
-	"binance": {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
-	"bybit":   {"BTC/USDT:USDT": "1", "ETH/USDT:USDT": "1"},
-	"gate":    {"BTC/USDT:USDT": "0.0001", "ETH/USDT:USDT": "0.01"},
-	"htx":     {"BTC/USDT:USDT": "0.001", "ETH/USDT:USDT": "0.01"},
-	"kucoin":  {"BTC/USDT:USDT": "0.001", "ETH/USDT:USDT": "0.01"},
-	"okx":     {"BTC/USDT:USDT": "0.01", "ETH/USDT:USDT": "0.1"},
+	"aster":       {"BTC": "1", "ETH": "1"},
+	"binance":     {"BTC": "1", "ETH": "1"},
+	"bybit":       {"BTC": "1", "ETH": "1"},
+	"gate":        {"BTC": "0.0001", "ETH": "0.01"},
+	"htx":         {"BTC": "0.001", "ETH": "0.01"},
+	"hyperliquid": {"BTC": "1", "ETH": "1"},
+	"kucoin":      {"BTC": "0.001", "ETH": "0.01"},
+	"okx":         {"BTC": "0.01", "ETH": "0.1"},
 }
 
 func readFixture(t *testing.T, venue, name string, into any) {
@@ -84,17 +89,18 @@ func TestRecordedBooks(t *testing.T) {
 				t.Skip("no recording yet")
 			}
 			books := recordedBooks(t, venue)
-			for symbol, bounds := range recordedUnits {
+			for base, bounds := range recordedUnits {
+				symbol := ccxtutil.PerpetualSymbol(venue, base)
 				book, ok := books[symbol]
 				if !ok {
 					t.Fatalf("%s: not recorded", symbol)
 				}
-				if !book.ContractSize.Equal(dec(sizes[symbol])) {
-					t.Errorf("%s: contract size %s, want %s", symbol, book.ContractSize, sizes[symbol])
+				if !book.ContractSize.Equal(dec(sizes[base])) {
+					t.Errorf("%s: contract size %s, want %s", symbol, book.ContractSize, sizes[base])
 				}
 				checkRecordedOrder(t, symbol, book)
 
-				if ceiling, ok := deeperCeilings[venue][symbol]; ok {
+				if ceiling, ok := deeperCeilings[venue][base]; ok {
 					bounds.max = ceiling
 				}
 				held := decimal.Zero

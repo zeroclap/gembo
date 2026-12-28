@@ -198,6 +198,10 @@ type ExchangeCfg struct {
 	Passphrase          string        `yaml:"passphrase"`
 	MarketsPollInterval time.Duration `yaml:"markets_poll_interval"`
 	FundingPollInterval time.Duration `yaml:"funding_poll_interval"`
+	// MarketFilter replaces the fields of the global market filter it sets, for
+	// this exchange: a venue that settles in another asset (Hyperliquid's USDC)
+	// would have every contract dropped by the global one.
+	MarketFilter MarketFilterConfig `yaml:"market_filter"`
 	// BookConnectionBudget is the messages a second that a connection of a
 	// venue's per-symbol book streams is planned to carry, so that its contracts
 	// are spread over as many connections as keep each under it. Binance only
@@ -215,12 +219,34 @@ type PositionManagerConfig struct {
 }
 
 // MarketFilterConfig controls which markets are included in the data pipeline.
-// Empty slices mean "no filter" (include all). This is a global filter applied
-// across all exchanges.
+// Empty slices mean "no filter" (include all). The global filter applies to
+// every exchange, except for the fields an exchange's own entry sets
+// (Config.MarketFilterFor).
 type MarketFilterConfig struct {
 	QuoteAssets  []string `yaml:"quote_assets"`  // e.g. ["USDT"]
 	SettleAssets []string `yaml:"settle_assets"` // e.g. ["USDT"]
 	MarketTypes  []string `yaml:"market_types"`  // e.g. ["perpetual"]
+}
+
+// MarketFilterFor is the market filter of one exchange: the global one, with the
+// fields its own entry sets in place of it.
+func (c *Config) MarketFilterFor(exchangeID string) MarketFilterConfig {
+	filter := c.MarketFilter
+	for _, e := range c.Exchanges {
+		if e.ID != exchangeID {
+			continue
+		}
+		if len(e.MarketFilter.QuoteAssets) > 0 {
+			filter.QuoteAssets = e.MarketFilter.QuoteAssets
+		}
+		if len(e.MarketFilter.SettleAssets) > 0 {
+			filter.SettleAssets = e.MarketFilter.SettleAssets
+		}
+		if len(e.MarketFilter.MarketTypes) > 0 {
+			filter.MarketTypes = e.MarketFilter.MarketTypes
+		}
+	}
+	return filter
 }
 
 // ToDomain converts the YAML/env config into a domain.MarketFilter.

@@ -22,15 +22,16 @@ var (
 
 // topOfBookFields are each venue's own names for the sizes at the best bid and
 // ask, in contracts, as RawField paths: KuCoin's are inside the message's data,
-// and HTX's are the second number of a [price, size] pair.
+// and HTX's and Hyperliquid's are in a list.
 var topOfBookFields = map[string][2]string{
-	"aster":   {"B", "A"},
-	"binance": {"B", "A"},
-	"bybit":   {"bid1Size", "ask1Size"},
-	"gate":    {"B", "A"},
-	"htx":     {"bid.1", "ask.1"},
-	"kucoin":  {"data.bestBidSize", "data.bestAskSize"},
-	"okx":     {"bidSz", "askSz"},
+	"aster":       {"B", "A"},
+	"binance":     {"B", "A"},
+	"bybit":       {"bid1Size", "ask1Size"},
+	"gate":        {"B", "A"},
+	"htx":         {"bid.1", "ask.1"},
+	"hyperliquid": {"bbo.0.sz", "bbo.1.sz"},
+	"kucoin":      {"data.bestBidSize", "data.bestAskSize"},
+	"okx":         {"bidSz", "askSz"},
 }
 
 // RawField is the value at path in a venue's raw reply: a key, or keys joined

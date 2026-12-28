@@ -261,3 +261,19 @@ func TestBookConnectionBudgetConfig(t *testing.T) {
 		}
 	}
 }
+
+// An exchange's own market filter replaces the global one for that exchange
+// only; the committed configuration gives Hyperliquid, whose contracts are in
+// USDC, one of its own.
+func TestMarketFilterFor(t *testing.T) {
+	cfg, err := Load("../../configs/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"bybit": "USDT", "hyperliquid": "USDC", "nosuch": "USDT"} {
+		f := cfg.MarketFilterFor(id)
+		if len(f.QuoteAssets) != 1 || f.QuoteAssets[0] != want || len(f.SettleAssets) != 1 || f.SettleAssets[0] != want {
+			t.Errorf("%s: quote %v settle %v, want %s", id, f.QuoteAssets, f.SettleAssets, want)
+		}
+	}
+}

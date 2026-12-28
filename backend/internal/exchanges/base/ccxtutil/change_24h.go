@@ -19,6 +19,10 @@ import "github.com/shopspring/decimal"
 // verified (its baseline values did not match the other venues'), so its is not
 // served. Nor is KuCoin's: BTC's matched its candle from 24 h
 // earlier and ETH, SOL and XRP matched none within ten minutes (issue #242).
+// Nor is Hyperliquid's (prevDayPx): it is a price of about 24 h ago, but most
+// coins' changed once in 12 minutes, and it was 1.4 to 7 bp off the candle from
+// 24 h earlier on the average of eight coins, 20 bp at worst (2026-12-27, issue
+// #246).
 var change24hVenues = map[string]bool{
 	"aster":   true,
 	"binance": true,
