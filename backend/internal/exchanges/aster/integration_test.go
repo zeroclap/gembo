@@ -103,9 +103,7 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 
 	bySymbol := make(map[string]ccxt.MarketInterface, len(perps))
 	for _, m := range perps {
-		if m.Symbol != nil {
-			bySymbol[*m.Symbol] = m
-		}
+		bySymbol[m.Symbol] = m
 	}
 
 	fixture := make(map[string]ccxt.MarketInterface, len(venuetest.Symbols))

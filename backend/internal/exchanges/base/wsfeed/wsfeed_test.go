@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -11,12 +13,15 @@ import (
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
+	"github.com/gorilla/websocket"
 )
 
 const (
 	pace    = 2 * time.Millisecond // between a healthy stream's updates
 	waitMax = 5 * time.Second
 	never   = time.Hour
+	// quietWait is how long something is given to happen that should not.
+	quietWait = 40 * time.Millisecond
 )
 
 // quickTiming shortens every wait and switches the watchdog's two judgements
@@ -458,46 +463,105 @@ func isClosed(ch <-chan struct{}, wait time.Duration) bool {
 	}
 }
 
-// Opened watches a real CCXT instance, whose client appears on the first call.
-func TestOpenedFollowsTheInstancesSocket(t *testing.T) {
-	const url = "wss://example.invalid/ws"
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+// wsServer is a venue's WebSocket. It answers every message with a pong, and
+// closed receives once for each connection the other side ends. A dial waits
+// for admit, when there is one.
+func wsServer(t *testing.T, admit <-chan struct{}) (url string, closed <-chan struct{}) {
+	t.Helper()
+	ended := make(chan struct{}, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if admit != nil {
+			<-admit
+		}
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				ended <- struct{}{}
+				return
+			}
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"id":"1","type":"pong"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http"), ended
+}
 
-	connects := ccxtpro.NewGate(nil)
-	opened := Opened(ctx, &connects.BaseExchange)
-	if isClosed(opened, 2*clientPoll) {
+// A session on a real CCXT instance and a real socket: it is open once the
+// socket is, what the socket sends still reaches the venue's own handler, and
+// closing the session closes the socket and fails the call waiting on it.
+func TestSessionFollowsTheInstancesSocket(t *testing.T) {
+	url, closed := wsServer(t, nil)
+	api := ccxtpro.NewKucoinfutures(nil)
+	api.HttpProxy = "" // CCXT dials a ws:// URL only with a proxy setting
+	session := NewSession(&api.BaseExchange, nil)
+	opened := session.Opened(t.Context())
+	if isClosed(opened, quietWait) {
 		t.Fatal("open before there is a client")
 	}
-	future := connects.Client(url).Connected.(*ccxt.Future)
-	if isClosed(opened, 2*clientPoll) {
-		t.Fatal("open while still dialling")
-	}
-	future.Resolve(true)
-	if !isClosed(opened, waitMax) {
-		t.Error("not open after the socket connected")
-	}
 
-	fails := ccxtpro.NewGate(nil)
-	fails.Client(url).Connected.(*ccxt.Future).Reject(ccxt.NetworkError("refused"))
-	if isClosed(Opened(ctx, &fails.BaseExchange), 2*clientPoll) {
-		t.Error("open after the dial was rejected")
+	waiting := api.Watch(url, "ticker", map[string]any{"op": "subscribe"}, "ticker")
+	if !isClosed(opened, waitMax) {
+		t.Fatal("not open after the socket connected")
+	}
+	waitFor(t, "the venue's handler to get the pong", func() bool { return api.Client(url).GetLastPong() != nil })
+
+	session.Close()
+	select {
+	case <-closed:
+	case <-time.After(waitMax):
+		t.Error("the socket was left open")
+	}
+	select {
+	case r := <-waiting:
+		if r.Err == nil {
+			t.Errorf("the waiting call returned %v, want an error", r.Value)
+		}
+	case <-time.After(waitMax):
+		t.Error("the waiting call was not failed")
+	}
+}
+
+// A socket that was being dialled when the session was closed is closed as soon
+// as it opens, and does not count as open.
+func TestASocketThatOpensAfterTheSessionClosedIsClosed(t *testing.T) {
+	admit := make(chan struct{})
+	url, closed := wsServer(t, admit)
+	api := ccxtpro.NewKucoinfutures(nil)
+	api.HttpProxy = "" // CCXT dials a ws:// URL only with a proxy setting
+	session := NewSession(&api.BaseExchange, nil)
+	go api.Watch(url, "ticker", nil, "ticker")
+
+	session.Close()
+	close(admit)
+	select {
+	case <-closed:
+	case <-time.After(waitMax):
+		t.Fatal("the late socket was left open")
+	}
+	if isClosed(session.Opened(t.Context()), 0) {
+		t.Error("a discarded session says it is open")
 	}
 }
 
 // To log in to Binance's private stream, CCXT first makes a client that holds no
-// socket and never connects. The socket it makes afterwards must still be seen.
-func TestOpenedSeesTheSocketMadeAfterAClientThatNeverConnects(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
+// socket and never connects. It is not an open socket, and the one made
+// afterwards is still seen.
+func TestAClientThatNeverConnectsIsNotAnOpenSocket(t *testing.T) {
+	url, _ := wsServer(t, nil)
 	api := ccxtpro.NewBinance(nil)
+	api.HttpProxy = "" // CCXT dials a ws:// URL only with a proxy setting
+	session := NewSession(&api.BaseExchange, nil)
+	defer session.Close()
 	api.Client("authenticationFlights")
-	opened := Opened(ctx, &api.BaseExchange)
-	if isClosed(opened, 2*clientPoll) {
+	opened := session.Opened(t.Context())
+	if isClosed(opened, quietWait) {
 		t.Fatal("open with no socket")
 	}
-	api.Client("wss://example.invalid/ws").Connected.(*ccxt.Future).Resolve(true)
+	api.Watch(url, "ticker", nil, "ticker")
 	if !isClosed(opened, waitMax) {
 		t.Error("not open after the socket connected")
 	}

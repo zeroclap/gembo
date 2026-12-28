@@ -30,7 +30,7 @@ func TestAnErrorMessageFailsTheConnectionNotTheProcess(t *testing.T) {
 			client := api.Client("wss://ws-api-futures.kucoin.com/?token=x&connectId=publicFutures")
 			waiting := client.NewFuture("bidask@BTC/USDT:USDT")
 
-			api.DerivedExchange.HandleMessage(client, message)
+			api.WsDispatch(client, message)
 
 			select {
 			case r := <-waiting.Await():
@@ -55,7 +55,7 @@ func TestUnguardedErrorMessagePanics(t *testing.T) {
 			t.Error("an unguarded error message did not panic: check whether guardMessages is still needed")
 		}
 	}()
-	api.DerivedExchange.HandleMessage(client, map[string]any{"id": "1", "type": "error", "data": "exceed max permits per second"})
+	api.WsDispatch(client, map[string]any{"id": "1", "type": "error", "data": "exceed max permits per second"})
 }
 
 // A message that is not an error goes through the guard untouched.
@@ -63,8 +63,8 @@ func TestTheGuardPassesOrdinaryMessages(t *testing.T) {
 	api := ccxtpro.NewKucoinfutures(nil)
 	guardMessages(api)
 	client := api.Client("wss://ws-api-futures.kucoin.com/?token=x&connectId=publicFutures")
-	api.DerivedExchange.HandleMessage(client, map[string]any{"id": "1", "type": "pong"})
-	if client.LastPong == nil {
+	api.WsDispatch(client, map[string]any{"id": "1", "type": "pong"})
+	if client.GetLastPong() == nil {
 		t.Error("a pong did not reach the instance's handler")
 	}
 }

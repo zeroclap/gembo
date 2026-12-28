@@ -120,15 +120,15 @@ func BaseContractSize(m ccxt.MarketInterface) decimal.Decimal {
 
 // MarketID is the venue's own ID of a contract, for a request that CCXT has no
 // method for. The markets must have been loaded.
-func MarketID(api interface{ MarketId(symbol any) any }, symbol string) (id string, err error) {
+func MarketID(api interface{ MarketId(symbol *string) *string }, symbol string) (id string, err error) {
 	// CCXT panics for a symbol it does not know.
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("market ID of %s: %v", symbol, r)
 		}
 	}()
-	if p := ccxt.SafeStringPtr(api.MarketId(symbol)); p != nil && *p != "" {
-		return *p, nil
+	if id := DerefString(api.MarketId(&symbol)); id != "" {
+		return id, nil
 	}
 	return "", fmt.Errorf("market ID of %s: none", symbol)
 }

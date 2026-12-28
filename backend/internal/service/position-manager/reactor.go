@@ -628,7 +628,7 @@ func legBaseQty(p *domain.Position, leg string) decimal.Decimal {
 // was closed externally.
 //
 // Each exchange adapter detects the exchange-specific error variant (e.g.
-// Bybit InvalidOrder, OKX ExchangeError 51169) and wraps it with
+// Bybit InvalidOrder, OKX sCode 51169) and wraps it with
 // base.ErrPositionAlreadyClosed, so the trader never needs to import CCXT.
 func isPositionAlreadyClosed(err error) bool {
 	return errors.Is(err, base.ErrPositionAlreadyClosed)

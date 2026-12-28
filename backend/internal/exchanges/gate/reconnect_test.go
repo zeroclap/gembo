@@ -168,7 +168,7 @@ func fakeMarkets(t *testing.T, n int) ([]ccxt.MarketInterface, []string) {
 		m := recorded["BTC/USDT:USDT"]
 		base := fmt.Sprintf("S%03d", i)
 		id, symbol, lower := base+"_USDT", base+"/USDT:USDT", strings.ToLower(base+"_USDT")
-		m.Id, m.Symbol, m.BaseCurrency, m.BaseId, m.LowercaseId = &id, &symbol, &base, &base, &lower
+		m.Id, m.Symbol, m.BaseCurrency, m.BaseId, m.LowercaseId = &id, symbol, base, &base, &lower
 		markets = append(markets, m)
 		symbols = append(symbols, symbol)
 	}

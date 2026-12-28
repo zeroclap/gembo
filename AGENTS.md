@@ -356,7 +356,9 @@ The position feed says only that contracts are gone. Whether the venue took them
 
 CCXT's Go client does not recover a broken connection reliably and races on its own state (issues #40, #42), so the Aster, Bybit, Binance, Bitget, Gate, HTX, Hyperliquid, KuCoin and OKX adapters follow these rules:
 
-- Subscriptions run under `internal/exchanges/base/wsfeed`. A session is one fresh CCXT instance (`wsfeed.NewSession`); a failed, quiet or stalled one is thrown away with the calls blocked on it, never reconnected. Do not call a public `Watch*` on the adapter's long-lived instance, and do not call `Close` on a session instance (`wsfeed.Discard` releases it).
+- Subscriptions run under `internal/exchanges/base/wsfeed`. A session is one fresh CCXT instance (`wsfeed.NewSession`); a failed, quiet or stalled one is thrown away with the calls blocked on it, never reconnected. Do not call a public `Watch*` on the adapter's long-lived instance, and do not call `Close` on a session instance (the session's own `Close` closes its sockets).
+- CCXT 4.5.96 and later start goroutines with each instance and each socket client that nothing stops, so a discarded instance is never freed (`backend/cmd/reconnect-check/README.md`, *Instances are never freed*). Do not make an instance per request or per poll.
+- A type put in an instance's `DerivedExchange` embeds `ccxtutil.Handlers`: CCXT finds the socket handlers by type assertion, and drops with no error the frames of one it does not find.
 - One instance holds one WebSocket URL. Split symbols by URL (`ccxtutil.BySettle`, OKX's shards, Binance's price and book streams).
 - Markets are loaded once, with `ccxtutil.MarketLoader`, before anything runs concurrently, and shared with each session instance by `SetMarketsFromExchange`.
 

@@ -444,7 +444,7 @@ func newBookClient(t *testing.T, f *fakeBinance, symbols []string, ids map[strin
 	if err := c.markets.Load(func(...any) (map[string]ccxt.MarketInterface, error) {
 		markets := make(map[string]ccxt.MarketInterface, len(ids))
 		for symbol, id := range ids {
-			markets[symbol] = ccxt.MarketInterface{Id: new(id), Symbol: new(symbol)}
+			markets[symbol] = ccxt.MarketInterface{Id: new(id), Symbol: symbol}
 		}
 		return markets, nil
 	}); err != nil {
@@ -761,8 +761,9 @@ func TestRankByVolume(t *testing.T) {
 }
 
 func TestVolumesThatCannotBeReadLeaveTheOrderGiven(t *testing.T) {
+	// Made outside the bubble: a CCXT instance has goroutines that never end.
+	c := New(discardLogger())
 	synctest.Test(t, func(t *testing.T) {
-		c := New(discardLogger())
 		attempts := 0
 		c.volumes = func(context.Context) (map[string]float64, error) {
 			attempts++
@@ -779,8 +780,9 @@ func TestVolumesThatCannotBeReadLeaveTheOrderGiven(t *testing.T) {
 }
 
 func TestVolumesThatAreReadSecondTimeRank(t *testing.T) {
+	// Made outside the bubble: a CCXT instance has goroutines that never end.
+	c := New(discardLogger())
 	synctest.Test(t, func(t *testing.T) {
-		c := New(discardLogger())
 		attempts := 0
 		c.volumes = func(context.Context) (map[string]float64, error) {
 			if attempts++; attempts == 1 {

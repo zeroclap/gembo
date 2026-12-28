@@ -13,10 +13,10 @@ import (
 
 // ResolveMarketType maps CCXT market type fields to domain.MarketType.
 func ResolveMarketType(m ccxt.MarketInterface) domain.MarketType {
-	if m.Swap != nil && *m.Swap {
+	if m.Swap {
 		return domain.MarketTypePerpetual
 	}
-	if m.Future != nil && *m.Future {
+	if m.Future {
 		return domain.MarketTypeFutures
 	}
 	return domain.MarketTypeSpot
@@ -33,9 +33,9 @@ func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) d
 	tradingStatus, nativeStatus := TradingStatusOf(exchangeID, m)
 	return domain.Market{
 		ExchangeID:    exchangeID,
-		Symbol:        DerefString(m.Symbol),
-		BaseAsset:     DerefString(m.BaseCurrency),
-		QuoteAsset:    DerefString(m.QuoteCurrency),
+		Symbol:        m.Symbol,
+		BaseAsset:     m.BaseCurrency,
+		QuoteAsset:    m.QuoteCurrency,
 		SettleAsset:   DerefString(m.Settle),
 		MarketType:    ResolveMarketType(m),
 		Active:        DerefBool(m.Active),
@@ -62,7 +62,7 @@ func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) d
 // (issue #49). HTX's list states it in contracts (min_order_volume); where it
 // does not, the smallest order is one step, since HTX takes whole contracts.
 func minAmount(exchangeID string, m ccxt.MarketInterface) decimal.Decimal {
-	if exchangeID == "htx" && DerefBool(m.Contract) {
+	if exchangeID == "htx" && m.Contract {
 		info, _ := m.Info.(map[string]any)
 		if stated, err := decimalFromAny(info["min_order_volume"]); err == nil && stated.IsPositive() {
 			return stated

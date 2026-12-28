@@ -121,11 +121,11 @@ func assertErrContains(t *testing.T, err error, want string) {
 func baseValidMarket() ccxt.MarketInterface {
 	return ccxt.MarketInterface{
 		Id:           ptrString("BTCUSDT"),
-		Symbol:       ptrString("BTC/USDT:USDT"),
-		BaseCurrency: ptrString("BTC"),
+		Symbol:       "BTC/USDT:USDT",
+		BaseCurrency: "BTC",
 		Settle:       ptrString("USDT"),
 		Active:       ptrBool(true),
-		Swap:         ptrBool(true),
+		Swap:         true,
 		Linear:       ptrBool(true),
 		Taker:        ptrFloat(0.0006),
 		Maker:        ptrFloat(0.0001),
@@ -148,7 +148,7 @@ func TestValidateMarket(t *testing.T) {
 		{name: "valid", mutate: func(m ccxt.MarketInterface) ccxt.MarketInterface { return m }},
 		{
 			name:    "missing symbol",
-			mutate:  func(m ccxt.MarketInterface) ccxt.MarketInterface { m.Symbol = nil; return m },
+			mutate:  func(m ccxt.MarketInterface) ccxt.MarketInterface { m.Symbol = ""; return m },
 			wantErr: "missing symbol",
 		},
 		{
@@ -158,7 +158,7 @@ func TestValidateMarket(t *testing.T) {
 		},
 		{
 			name:    "not perpetual",
-			mutate:  func(m ccxt.MarketInterface) ccxt.MarketInterface { m.Swap = ptrBool(false); return m },
+			mutate:  func(m ccxt.MarketInterface) ccxt.MarketInterface { m.Swap = false; return m },
 			wantErr: "expected perpetual market type",
 		},
 		{

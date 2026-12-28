@@ -88,6 +88,21 @@ close and error fields, no maps):
 - `(*Client).Reset` and `(*Client).SetConnectionTimeout`
 - `(*Client).Reset` and `(*WSClient).SetPingInterval`
 
+### Instances are never freed (CCXT 4.5.96 and later)
+
+4.5.96 and later start goroutines with each instance (three, one of them the
+market loader, which holds the instance) and with each socket client (four).
+They read from channels that nothing closes, so neither `Close` nor dropping the
+instance ends them, and it stays in memory until the process exits. 4.5.92
+started none.
+
+Measured on 4.5.99 by replacing 50 sessions with 600 shared markets each: every
+replaced session kept 7 goroutines and 0.86 MB (Bybit), 0.90 MB (OKX) or 1.30 MB
+(Binance). Gembo makes an instance for every WebSocket session, so memory grows
+with each failed, quiet or stalled one: a session that cannot connect is replaced
+again within 15 s of the last, and the position feed of a quiet account every 30
+minutes. The check does not fail on goroutines, so compare its two counts.
+
 ### Known shortfall: Gate
 
 Gate carries 2,098 subscriptions on one connection and acknowledges them in

@@ -164,9 +164,7 @@ func TestIntegrationFetchContracts(t *testing.T) {
 	}
 	bySymbol := make(map[string]ccxt.MarketInterface, len(raw))
 	for _, m := range raw {
-		if m.Symbol != nil {
-			bySymbol[*m.Symbol] = m
-		}
+		bySymbol[m.Symbol] = m
 	}
 
 	fixture := make(map[string]ccxt.MarketInterface, len(venuetest.Symbols))
@@ -279,7 +277,7 @@ func TestIntegrationWatchTicker(t *testing.T) {
 	loadMarkets(t, c)
 	api := c.newAPI()
 	api.SetMarketsFromExchange(&c.api.BaseExchange)
-	t.Cleanup(func() { wsfeed.Discard(&api.BaseExchange) })
+	t.Cleanup(wsfeed.NewSession(&api.BaseExchange, nil).Close)
 	ctx, cancel := context.WithTimeout(context.Background(), integrationWindow)
 	defer cancel()
 

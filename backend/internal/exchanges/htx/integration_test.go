@@ -94,9 +94,7 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 	}
 	bySymbol := make(map[string]ccxt.MarketInterface, len(raw))
 	for _, m := range raw {
-		if m.Symbol != nil {
-			bySymbol[*m.Symbol] = m
-		}
+		bySymbol[m.Symbol] = m
 	}
 
 	fixture := make(map[string]ccxt.MarketInterface, len(venuetest.Symbols))
@@ -228,7 +226,7 @@ func TestIntegrationFetchFundingRate(t *testing.T) {
 		if hasFunding(m) {
 			listed++
 		}
-		symbol := ccxtutil.DerefString(m.Symbol)
+		symbol := m.Symbol
 		if !slices.Contains(venuetest.Symbols, symbol) {
 			continue
 		}

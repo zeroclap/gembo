@@ -31,8 +31,8 @@ func TestTickerSizesSurviveDeltas(t *testing.T) {
 	id, base, quote, settle, kind := "BTCUSDT", "BTC", "USDT", "USDT", "swap"
 	yes, size := true, 1.0
 	c.api.SetMarkets(ccxt.MarketInterfacesToList([]ccxt.MarketInterface{{
-		Id: &id, Symbol: new(symbol), BaseCurrency: &base, QuoteCurrency: &quote, Settle: &settle,
-		Type: &kind, Swap: &yes, Linear: &yes, Contract: &yes, ContractSize: &size,
+		Id: &id, Symbol: symbol, BaseCurrency: base, QuoteCurrency: quote, Settle: &settle,
+		Type: &kind, Swap: yes, Linear: &yes, Contract: yes, ContractSize: &size,
 	}}), nil)
 	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
 		t.Fatalf("load markets: %v", err)
@@ -66,7 +66,7 @@ func TestTickerSizesSurviveDeltas(t *testing.T) {
 		{"2.5", "102", "7"},
 	} {
 		session.Streams[0].Deliver(context.Background(), ccxt.Tickers{
-			Tickers: map[string]ccxt.Ticker{symbol: ccxt.NewTicker(ws.got[i])},
+			Tickers: map[string]ccxt.Ticker{symbol: ccxt.NewTicker(ws.got[i].(map[string]any))},
 		})
 		got := <-out
 		if !got.BidQty.Valid || !got.AskQty.Valid || got.BidQty.Decimal.String() != want.bidQty ||

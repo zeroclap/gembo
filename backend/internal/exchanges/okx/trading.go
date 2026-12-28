@@ -26,13 +26,15 @@ const (
 
 // isPositionAlreadyClosed checks whether a CCXT error from OKX indicates
 // that a reduce-only order was rejected because the position is already at zero.
-// OKX returns ExchangeError with sCode 51169 in this case.
+// sCode 51169. The code alone tells: CCXT 4.5.92 typed it as a plain
+// ExchangeError and 4.5.99 as an InvalidOrder, like a size OKX refuses with the
+// position still open.
 func isPositionAlreadyClosed(err error) bool {
 	ccxtErr, ok := err.(*ccxt.Error)
 	if !ok {
 		return false
 	}
-	return ccxtErr.Type == "ExchangeError" && strings.Contains(ccxtErr.Message, "51169")
+	return strings.Contains(ccxtErr.Message, `"sCode":"51169"`)
 }
 
 // HasCredentials returns true if API credentials are configured.

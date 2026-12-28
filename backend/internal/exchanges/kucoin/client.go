@@ -135,7 +135,7 @@ func (c *Client) newContracts() contracts { return contracts{c.newAPI()} }
 // time it is called, and returns them.
 func loadContractMarkets(api *ccxtpro.Kucoinfutures) (map[string]ccxt.MarketInterface, error) {
 	// CCXT's own load would fetch the currencies and no markets.
-	if api.Markets != nil {
+	if !ccxt.SafeMapIsNil(api.Markets) {
 		if loaded, err := api.LoadMarkets(); err == nil && len(loaded) > 0 {
 			return loaded, nil
 		}
@@ -147,9 +147,7 @@ func loadContractMarkets(api *ccxtpro.Kucoinfutures) (map[string]ccxt.MarketInte
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("no contracts returned")
 	}
-	api.MarketsMutex.Lock()
 	api.SetMarkets(ccxt.MarketInterfacesToList(raw))
-	api.MarketsMutex.Unlock()
 	return api.LoadMarkets()
 }
 

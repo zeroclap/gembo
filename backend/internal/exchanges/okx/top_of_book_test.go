@@ -18,7 +18,7 @@ func TestSessionPublishesSizesInBaseUnits(t *testing.T) {
 	c := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	id, size := "BTC-USDT-SWAP", 0.01
 	c.api.SetMarkets(ccxt.MarketInterfacesToList([]ccxt.MarketInterface{
-		{Id: &id, Symbol: new(symbol), ContractSize: &size},
+		{Id: &id, Symbol: symbol, ContractSize: &size},
 	}), nil)
 	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
 		t.Fatalf("load markets: %v", err)

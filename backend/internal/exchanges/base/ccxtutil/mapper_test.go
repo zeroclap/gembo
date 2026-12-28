@@ -12,14 +12,13 @@ import (
 func TestResolveMarketType(t *testing.T) {
 	tests := []struct {
 		name   string
-		swap   *bool
-		future *bool
+		swap   bool
+		future bool
 		want   domain.MarketType
 	}{
-		{"swap", ptrBool(true), ptrBool(false), domain.MarketTypePerpetual},
-		{"future", ptrBool(false), ptrBool(true), domain.MarketTypeFutures},
-		{"spot", ptrBool(false), ptrBool(false), domain.MarketTypeSpot},
-		{"nil", nil, nil, domain.MarketTypeSpot},
+		{"swap", true, false, domain.MarketTypePerpetual},
+		{"future", false, true, domain.MarketTypeFutures},
+		{"spot", false, false, domain.MarketTypeSpot},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -35,13 +34,13 @@ func TestResolveMarketType(t *testing.T) {
 func TestMapMarket(t *testing.T) {
 	now := time.Now().UTC()
 	m := ccxt.MarketInterface{
-		Symbol:        ptrString("BTC/USDT:USDT"),
-		BaseCurrency:  ptrString("BTC"),
-		QuoteCurrency: ptrString("USDT"),
+		Symbol:        "BTC/USDT:USDT",
+		BaseCurrency:  "BTC",
+		QuoteCurrency: "USDT",
 		Settle:        ptrString("USDT"),
 		Active:        ptrBool(true),
-		Swap:          ptrBool(true),
-		Future:        ptrBool(false),
+		Swap:          true,
+		Future:        false,
 		Taker:         ptrFloat(0.0004),
 		Maker:         ptrFloat(0.0002),
 		Precision:     ccxt.Precision{Amount: ptrFloat(0.001), Price: ptrFloat(0.1)},
@@ -102,10 +101,10 @@ func TestMapMarket_KeepsVenueIdentity(t *testing.T) {
 	listed := time.Date(2026, 7, 21, 8, 0, 0, 0, time.UTC)
 	created := listed.UnixMilli()
 	m := ccxt.MarketInterface{
-		Symbol:       ptrString("ON/USDT:USDT"),
+		Symbol:       "ON/USDT:USDT",
 		Id:           ptrString("ONUSDT"),
 		BaseId:       ptrString("ON"),
-		BaseCurrency: ptrString("ON"),
+		BaseCurrency: "ON",
 		Created:      &created,
 		Info:         map[string]any{"symbolType": "stock", "status": "Trading", "isPreListing": false},
 	}
@@ -416,7 +415,7 @@ func TestMapMarketMinimumAmount(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := ccxt.MarketInterface{
-				Contract:     ptrBool(tt.contract),
+				Contract:     tt.contract,
 				ContractSize: ptrFloat(100),
 				Precision:    ccxt.Precision{Amount: ptrFloat(1)},
 				Limits:       ccxt.Limits{Amount: ccxt.MinMax{Min: ptrFloat(100)}},

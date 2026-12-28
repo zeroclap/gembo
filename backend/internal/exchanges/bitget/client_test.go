@@ -277,7 +277,7 @@ func TestAnErrorEventFailsTheWaitingCalls(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"event":"error","code":30006,"msg":"request too many"}`), &message); err != nil {
 		t.Fatal(err)
 	}
-	api.DerivedExchange.HandleMessage(client, message)
+	api.WsDispatch(client, message)
 
 	select {
 	case r := <-waiting.Await():

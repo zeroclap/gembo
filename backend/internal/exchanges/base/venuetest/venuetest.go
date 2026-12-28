@@ -95,7 +95,7 @@ func AssetClassCoverage(exchangeID string, raw []ccxt.MarketInterface) (crypto, 
 	now := time.Now().UTC()
 	for _, m := range raw {
 		active := m.Active != nil && *m.Active
-		swap := m.Swap != nil && *m.Swap
+		swap := m.Swap
 		linear := m.Linear != nil && *m.Linear
 		if !active || !swap || !linear || ccxtutil.DerefString(m.Settle) != ccxtutil.SettleAssetOf(exchangeID) {
 			continue
@@ -149,7 +149,7 @@ func CheckAssetClasses(t AssetClassReporter, exchangeID string, raw []ccxt.Marke
 func TradingStatusCoverage(exchangeID string, raw []ccxt.MarketInterface) (trading, preMarket, notTrading int, unknown []string) {
 	now := time.Now().UTC()
 	for _, m := range raw {
-		swap := m.Swap != nil && *m.Swap
+		swap := m.Swap
 		linear := m.Linear != nil && *m.Linear
 		if !swap || !linear || ccxtutil.DerefString(m.Settle) != ccxtutil.SettleAssetOf(exchangeID) {
 			continue
