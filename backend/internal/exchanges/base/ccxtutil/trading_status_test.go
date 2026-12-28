@@ -22,6 +22,10 @@ func TestTradingStatusOf(t *testing.T) {
 		notTrading = domain.TradingStatusNotTrading
 		unknown    = domain.TradingStatusUnknown
 	)
+	// bitgetInfo is a trading Bitget contract whose index has these sources.
+	bitgetInfo := func(exchanges ...string) map[string]any {
+		return map[string]any{"symbolStatus": "normal", "indexExchanges": exchanges}
+	}
 	// htxInfo is a contract of HTX's list with the bounds of its funding rate.
 	htxInfo := func(status any, floor, ceiling string) map[string]any {
 		return map[string]any{"contract_status": status, "funding_rate_floor": floor, "funding_rate_cap": ceiling}
@@ -138,6 +142,22 @@ func TestTradingStatusOf(t *testing.T) {
 		{"htx new status is unknown", "htx", htxInfo(int64(10), "-0.02", "0.02"), unknown, "10"},
 		{"htx negative status is unknown", "htx", map[string]any{"contract_status": int64(-1)}, unknown, "-1"},
 		{"htx no status is unknown", "htx", map[string]any{"contract_type": "swap"}, unknown, ""},
+		// Bitget marks no pre-market contract: the sources of its index, which the
+		// adapter adds, do (issue #247).
+		{"bitget with outside sources", "bitget", bitgetInfo("BINANCE", "OKX", "BITGET_FUTURE"), trading, "normal"},
+		{"bitget a recording's list", "bitget", map[string]any{"symbolStatus": "normal", "indexExchanges": []any{"BINANCE"}}, trading, "normal"},
+		{"bitget spot is a market", "bitget", bitgetInfo("BITGET"), trading, "normal"},
+		{"bitget its own index is pre-market (seen: OPENAI)", "bitget", bitgetInfo("BITGET_CROSS"), preMarket, "normal"},
+		{"bitget its own futures only is pre-market", "bitget", bitgetInfo("BITGET_CROSS", "BITGET_FUTURE"), preMarket, "normal"},
+		{"bitget sources not read is unknown", "bitget", map[string]any{"symbolStatus": "normal"}, unknown, "normal"},
+		{"bitget no source is unknown", "bitget", bitgetInfo(), unknown, "normal"},
+		{"bitget listed", "bitget", map[string]any{"symbolStatus": "listed"}, notTrading, "listed"},
+		{"bitget maintenance", "bitget", map[string]any{"symbolStatus": "maintain"}, notTrading, "maintain"},
+		{"bitget opening is limited", "bitget", map[string]any{"symbolStatus": "limit_open"}, notTrading, "limit_open"},
+		{"bitget off", "bitget", map[string]any{"symbolStatus": "off"}, notTrading, "off"},
+		{"bitget closed to the API", "bitget", map[string]any{"symbolStatus": "restrictedAPI"}, notTrading, "restrictedAPI"},
+		{"bitget new status is unknown", "bitget", map[string]any{"symbolStatus": "halted"}, unknown, "halted"},
+		{"bitget no status is unknown", "bitget", map[string]any{"status": "online"}, unknown, ""},
 
 		// A value is matched whatever its case, and a value that is not a string
 		// is not a status.

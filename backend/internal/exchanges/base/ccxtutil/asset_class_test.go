@@ -152,6 +152,12 @@ func TestAssetClassOf(t *testing.T) {
 		{"htx empty date is unknown", "htx", htx(""), unknown},
 		{"htx date in milliseconds is unknown", "htx", map[string]any{"create_date": int64(1603238400000), "labels": []any{}}, unknown},
 		{"htx date in another order is unknown", "htx", htx("21102020"), unknown},
+		{"bitget crypto", "bitget", map[string]any{"isRwa": "NO"}, crypto},
+		{"bitget real-world asset", "bitget", map[string]any{"isRwa": "YES"}, tradfi},
+		{"bitget empty is unknown", "bitget", map[string]any{"isRwa": ""}, unknown},
+		{"bitget absent is unknown", "bitget", map[string]any{"symbolType": "perpetual"}, unknown},
+		{"bitget new value is unknown", "bitget", map[string]any{"isRwa": "MAYBE"}, unknown},
+		{"bitget bool is unknown", "bitget", map[string]any{"isRwa": false}, unknown},
 
 		// Venues with no rule are unverified, whatever their metadata says.
 		{"no rule", "nosuch", map[string]any{"symbolType": ""}, unknown},

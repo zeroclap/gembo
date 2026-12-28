@@ -86,6 +86,7 @@ var historyBudgets = map[string]struct {
 	"aster":   {60, 5 * time.Second},  // 2,400 weight a minute, 1 a call
 	"bybit":   {180, 5 * time.Second}, // 600 in 5 s
 	"binance": {150, 5 * time.Minute}, // 500 in 5 min, shared with fundingInfo
+	"bitget":  {6, time.Second},       // 20 a second
 	"okx":     {3, 2 * time.Second},   // 10 in 2 s
 	"gate":    {60, 10 * time.Second}, // 200 in 10 s
 	"htx":     {72, 3 * time.Second},  // 240 in 3 s, shared with the funding rates

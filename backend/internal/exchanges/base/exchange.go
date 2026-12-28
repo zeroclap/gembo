@@ -31,3 +31,13 @@ type Exchange interface {
 	// Returns a channel that emits updates until ctx is cancelled.
 	FundingRates(ctx context.Context) (<-chan domain.FundingRate, error)
 }
+
+// LateMarkets is an Exchange whose Markets learns part of what it says about its
+// contracts later, in the background: Bitget asks for each contract's index
+// sources one call at a time, and they tell its trading status. While it has
+// some to learn, market-data-collector reads its markets again sooner.
+type LateMarkets interface {
+	// MarketsPending reports whether something is still to be learned of the
+	// contracts the last Markets returned.
+	MarketsPending() bool
+}

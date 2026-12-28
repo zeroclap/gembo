@@ -36,6 +36,7 @@ var deeperCeilings = map[string]map[string]string{"htx": {"ETH": "20000"}, "hype
 var contractSizes = map[string]map[string]string{
 	"aster":       {"BTC": "1", "ETH": "1"},
 	"binance":     {"BTC": "1", "ETH": "1"},
+	"bitget":      {"BTC": "1", "ETH": "1"},
 	"bybit":       {"BTC": "1", "ETH": "1"},
 	"gate":        {"BTC": "0.0001", "ETH": "0.01"},
 	"htx":         {"BTC": "0.001", "ETH": "0.01"},

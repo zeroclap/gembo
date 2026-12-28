@@ -27,6 +27,7 @@ func ResolveMarketType(m ccxt.MarketInterface) domain.MarketType {
 // The CCXT class of every venue Gembo supports uses the TICK_SIZE precision
 // mode, so precision.amount is the order amount increment itself, not a number
 // of decimal places (internal/exchanges.TestVenuesReportAmountPrecisionAsStep).
+// Bitget's is the exception to reading it: see amountStepOf.
 func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) domain.Market {
 	minNotional := decimalFromMarketNotional(m)
 	tradingStatus, nativeStatus := TradingStatusOf(exchangeID, m)
@@ -48,7 +49,7 @@ func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) d
 		MakerFee:      FloatToDecimal(m.Maker),
 		ContractSize:  FloatToDecimal(m.ContractSize),
 		MinAmount:     minAmount(exchangeID, m),
-		AmountStep:    FloatToDecimal(m.Precision.Amount),
+		AmountStep:    amountStepOf(exchangeID, m),
 		MinCost:       FloatToDecimal(m.Limits.Cost.Min),
 		MinNotional:   minNotional,
 		UpdatedAt:     updatedAt,
@@ -82,6 +83,24 @@ func volume24h(exchangeID string, baseVolume *float64) decimal.Decimal {
 		return v.Div(decimal.NewFromInt(2))
 	}
 	return v
+}
+
+// amountStepOf is the order amount increment of m: precision.amount, except on
+// Bitget. There it is sizeMultiplier, which every order amount must be a
+// multiple of. CCXT 4.5.92 gives sizeMultiplier the number of decimals Bitget
+// states in volumePlace without rescaling it, so "0.1" with "2" comes out as
+// 0.01, ten times too fine. A sizeMultiplier that cannot be read leaves the
+// step unknown, which refuses an order (internal/pkg/ordersize).
+func amountStepOf(exchangeID string, m ccxt.MarketInterface) decimal.Decimal {
+	if exchangeID != "bitget" {
+		return FloatToDecimal(m.Precision.Amount)
+	}
+	info, _ := m.Info.(map[string]any)
+	step, err := StatedNumber(info["sizeMultiplier"])
+	if err != nil || !step.IsPositive() {
+		return decimal.Zero
+	}
+	return step
 }
 
 func decimalFromMarketNotional(m ccxt.MarketInterface) decimal.Decimal {

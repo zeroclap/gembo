@@ -15,6 +15,7 @@ func TestVenuesReportAmountPrecisionAsStep(t *testing.T) {
 	modes := map[string]int{
 		"aster":       ccxtpro.NewAster(nil).PrecisionMode,
 		"binance":     ccxtpro.NewBinance(nil).PrecisionMode,
+		"bitget":      ccxtpro.NewBitget(nil).PrecisionMode,
 		"bybit":       ccxtpro.NewBybit(nil).PrecisionMode,
 		"gate":        ccxtpro.NewGate(nil).PrecisionMode,
 		"htx":         ccxtpro.NewHtx(nil).PrecisionMode,

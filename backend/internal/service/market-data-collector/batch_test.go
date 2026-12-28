@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -548,4 +549,43 @@ func TestExchangeMarketFilterReplacesTheGlobalOne(t *testing.T) {
 			t.Errorf("%s: stored %v, want %s", venue, sink.symbols, want)
 		}
 	}
+}
+
+// lateVenue has something to learn of its contracts for its first two reads.
+type lateVenue struct {
+	marketsVenue
+	reads *[]time.Time
+}
+
+func (v lateVenue) Markets(context.Context) ([]domain.Market, error) {
+	*v.reads = append(*v.reads, time.Now())
+	return v.markets, nil
+}
+
+func (v lateVenue) MarketsPending() bool { return len(*v.reads) < 3 }
+
+func TestMarketsAreReadAgainSoonWhileAnAdapterLearnsThem(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		v := lateVenue{marketsVenue: marketsVenue{streamVenue: &streamVenue{id: "bitget"}}, reads: new([]time.Time)}
+		c := New(nil, &marketSink{}, nil, &recordingEmitter{}, slog.New(slog.DiscardHandler), domain.MarketFilter{})
+		ctx, cancel := context.WithCancel(context.Background())
+		start := time.Now()
+		done := make(chan error)
+		go func() { done <- c.marketLoop(ctx, v, nil) }()
+
+		time.Sleep(2 * time.Minute)
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("market loop: %v", err)
+		}
+
+		var at []time.Duration
+		for _, read := range *v.reads {
+			at = append(at, read.Sub(start))
+		}
+		want := []time.Duration{0, marketsPendingInterval, 2 * marketsPendingInterval, 2*marketsPendingInterval + marketsPollInterval}
+		if !slices.Equal(at, want) {
+			t.Errorf("markets read at %v, want %v", at, want)
+		}
+	})
 }

@@ -12,6 +12,7 @@ import (
 	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
+	bitgetex "github.com/zeroclap/gembo/internal/exchanges/bitget"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
 	htxex "github.com/zeroclap/gembo/internal/exchanges/htx"
@@ -37,6 +38,9 @@ func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry
 		case "aster":
 			opts := asterPublicOpts(ecfg)
 			reg.Register(asterex.New(logger, opts...))
+		case "bitget":
+			opts := bitgetPublicOpts(ecfg)
+			reg.Register(bitgetex.New(logger, opts...))
 		case "bybit":
 			opts := bybitPublicOpts(ecfg)
 			reg.Register(bybitex.New(logger, opts...))
@@ -114,6 +118,17 @@ func asterPublicOpts(e config.ExchangeCfg) []asterex.Option {
 	}
 	if e.MarketsPollInterval > 0 {
 		opts = append(opts, asterex.WithMarketsPollInterval(e.MarketsPollInterval))
+	}
+	return opts
+}
+
+func bitgetPublicOpts(e config.ExchangeCfg) []bitgetex.Option {
+	var opts []bitgetex.Option
+	if e.FundingPollInterval > 0 {
+		opts = append(opts, bitgetex.WithFundingPollInterval(e.FundingPollInterval))
+	}
+	if e.MarketsPollInterval > 0 {
+		opts = append(opts, bitgetex.WithMarketsPollInterval(e.MarketsPollInterval))
 	}
 	return opts
 }

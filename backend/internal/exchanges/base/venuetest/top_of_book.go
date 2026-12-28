@@ -26,6 +26,7 @@ var (
 var topOfBookFields = map[string][2]string{
 	"aster":       {"B", "A"},
 	"binance":     {"B", "A"},
+	"bitget":      {"bidSz", "askSz"},
 	"bybit":       {"bid1Size", "ask1Size"},
 	"gate":        {"B", "A"},
 	"htx":         {"bid.1", "ask.1"},

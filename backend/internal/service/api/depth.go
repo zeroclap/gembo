@@ -65,6 +65,7 @@ var depthBudgets = map[string]bookBudget{
 	"bybit":   {10, 20}, // ~600 requests in 5 s, shared by the market endpoints
 	"aster":   {2, 10},  // 2,400 weight a minute, and a 50-level book weighs 2 (measured 2026-12-18)
 	"binance": {2, 10},  // 2,400 weight a minute, and a 50-level book weighs 2
+	"bitget":  {2, 10},  // 20 requests a second (documented, issue #247)
 	"okx":     {2, 10},  // 40 requests in 2 s
 	"gate":    {2, 10},  // 200 requests in 10 s
 	"htx":     {10, 20}, // 800 market data requests a second documented, not measured (issue #244)

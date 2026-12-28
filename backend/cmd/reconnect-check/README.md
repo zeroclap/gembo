@@ -1,12 +1,12 @@
 # reconnect-check
 
-Runs the Aster, Binance, Bybit, Gate, HTX, Hyperliquid, KuCoin and OKX adapters on live public data, cuts their
-connections five times, and checks that the ticker streams come back (issue
-#40). Built with the race detector, it also checks CCXT for the data races that
-crashed the collector (issue #42).
+Runs the Aster, Binance, Bitget, Bybit, Gate, HTX, Hyperliquid, KuCoin and OKX
+adapters on live public data, cuts their connections five times, and checks that
+the ticker streams come back (issue #40). Built with the race detector, it also
+checks CCXT for the data races that crashed the collector (issue #42).
 
 ```bash
-make reconnect-check                          # all seven venues
+make reconnect-check                          # all nine venues
 make reconnect-check RECONNECT_EXCHANGES=gate # one venue
 ```
 
@@ -109,6 +109,19 @@ and `(*Client).SetError`, with no map in either. A first run also passed while
 goroutines went from 1,842 to 2,178: subscribes still waiting for their turn ran
 on sessions already thrown away. Since that was fixed they are level (1,835 and
 1,841). The check does not fail on goroutines, so compare the two numbers.
+
+### Bitget
+
+Passed twice on 2026-12-28: 927 busy quote streams, none not resumed (back a
+median 8 to 10 s after the last outage, the slowest after 35 s), and no race
+reports. Goroutines rose from about 3,650 to 3,850. A count before and one
+after does not say what was left behind, and most of the difference is not, but
+about 100 are: when a dial times out, CCXT 4.5.92's connect timeout drops the
+connection from the instance and fails the call that waits for data, but never
+settles the connection's own future, so the goroutine waiting to send that
+call's subscribe stays for good. It takes a dial that times out, which an
+ordinary reconnect does not have. The code is CCXT's shared `Watch`, so other venues are
+expected to do the same; only Bitget was traced this far.
 
 ### Known shortfall: Aster
 

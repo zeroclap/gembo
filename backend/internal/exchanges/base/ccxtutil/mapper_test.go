@@ -129,6 +129,29 @@ func TestMapMarket_KeepsVenueIdentity(t *testing.T) {
 	}
 }
 
+// Bitget's step is sizeMultiplier, not the precision CCXT works out from it;
+// a step that cannot be read is unknown, never CCXT's.
+func TestMapMarket_BitgetStepIsSizeMultiplier(t *testing.T) {
+	precision := 0.01
+	for name, tt := range map[string]struct {
+		info map[string]any
+		want string
+	}{
+		"as stated":    {map[string]any{"sizeMultiplier": "0.1"}, "0.1"},
+		"whole":        {map[string]any{"sizeMultiplier": "10"}, "10"},
+		"missing":      {map[string]any{}, "0"},
+		"not a number": {map[string]any{"sizeMultiplier": ""}, "0"},
+		"zero":         {map[string]any{"sizeMultiplier": "0"}, "0"},
+		"negative":     {map[string]any{"sizeMultiplier": "-1"}, "0"},
+	} {
+		m := ccxt.MarketInterface{Info: tt.info}
+		m.Precision.Amount = &precision
+		if got := MapMarket(m, "bitget", time.Now()).AmountStep.String(); got != tt.want {
+			t.Errorf("%s: amount step %s, want %s", name, got, tt.want)
+		}
+	}
+}
+
 func TestMapMarket_NilFields(t *testing.T) {
 	now := time.Now().UTC()
 	dm := MapMarket(ccxt.MarketInterface{}, "testexch", now)

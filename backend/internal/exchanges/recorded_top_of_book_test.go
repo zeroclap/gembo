@@ -21,11 +21,12 @@ import (
 // counterpart is each venue's ticker integration test.
 
 // statedContractSize reads the base asset one contract holds from a venue's raw
-// market reply. A linear Bybit, Binance or Aster contract is one unit of the base
-// asset and states no multiplier.
+// market reply. A linear Bybit, Binance, Aster or Bitget contract is one unit of
+// the base asset and states no multiplier.
 var statedContractSize = map[string]func(info map[string]any) (decimal.Decimal, error){
 	"aster":   func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
 	"binance": func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
+	"bitget":  func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
 	"bybit":   func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
 	"gate": func(info map[string]any) (decimal.Decimal, error) {
 		return rawPositive(info, "quanto_multiplier")
@@ -55,6 +56,7 @@ var statedSizes = map[string]struct {
 }{
 	"aster":       {bid: "B", ask: "A", separated: true},
 	"binance":     {bid: "B", ask: "A", separated: true},
+	"bitget":      {bid: "bidSz", ask: "askSz"},
 	"bybit":       {bid: "bid1Size", ask: "ask1Size"},
 	"gate":        {bid: "B", ask: "A", separated: true},
 	"htx":         {bid: "bid.1", ask: "ask.1", separated: true},

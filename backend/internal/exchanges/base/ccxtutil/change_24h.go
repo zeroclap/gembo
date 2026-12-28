@@ -10,6 +10,11 @@ import "github.com/shopspring/decimal"
 //     24.02 h over 15 contracts) and whose openPrice is the open of Aster's 1-minute candle at
 //     openTime, for all 15 compared (issue #243)
 //   - binance: the miniTicker's open (o) and close (c)
+//   - bitget: change24h, a fraction, times 100, the change of lastPr from
+//     open24h. open24h is the price at the minute boundary 24 h ago: it was the
+//     close of that 1-minute candle for 48 of 50 contracts; of the two others
+//     one was 0.8 bp off it and one had jumped within that minute (2026-12-28,
+//     issue #247)
 //   - bybit: price24hPcnt, a fraction, times 100
 //   - gate: change_percentage, with change_from "24h"
 //   - okx: last against open24h (not sodUtc0 or sodUtc8)
@@ -26,6 +31,7 @@ import "github.com/shopspring/decimal"
 var change24hVenues = map[string]bool{
 	"aster":   true,
 	"binance": true,
+	"bitget":  true,
 	"bybit":   true,
 	"gate":    true,
 	"okx":     true,

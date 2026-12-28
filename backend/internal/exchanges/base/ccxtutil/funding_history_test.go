@@ -141,6 +141,45 @@ func TestReadNewestFirstDoesNotLoop(t *testing.T) {
 	}
 }
 
+// A settlement paid between two requests moves every row along by one, so the
+// next page begins with the row the one before ended with.
+func TestReadNumberedPagesTakesARowReadTwice(t *testing.T) {
+	all := hourly(12, "A/USDT:USDT")
+	w := window(historyBase, historyBase+11*3_600_000+999)
+	var order PageOrder
+	rows, err := ReadNumberedPages(context.Background(), w, &order, func(pageNo int) ([]ccxt.FundingRateHistory, error) {
+		// Pages of 5, newest first: before page 2 the newest row is one later.
+		newest := slices.Clone(all[:11])
+		if pageNo > 1 {
+			newest = slices.Clone(all)
+		}
+		slices.Reverse(newest)
+		from := min((pageNo-1)*5, len(newest))
+		return newest[from:min(from+5, len(newest))], nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The row paid meanwhile is for the next read; the others are all there, once.
+	if got, want := mapped(t, rows, w), mapped(t, all[:11], w); !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestReadNumberedPagesStopsOnErrorAndCancel(t *testing.T) {
+	w := window(historyBase, historyBase+999)
+	failed := errors.New("venue down")
+	page := func(int) ([]ccxt.FundingRateHistory, error) { return nil, failed }
+	if _, err := ReadNumberedPages(context.Background(), w, &PageOrder{}, page); !errors.Is(err, failed) {
+		t.Errorf("error = %v, want the page's", err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ReadNumberedPages(cancelled, w, &PageOrder{}, page); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+}
+
 // Rows of several contracts share a time, and a page can end among them.
 func TestReadOldestFirstReadsTheWholeWindow(t *testing.T) {
 	all := hourly(6, "A/USDT:USDT", "B/USDT:USDT", "C/USDT:USDT")
@@ -263,6 +302,7 @@ func TestMapFundingHistoryReadsEachVenuesPaidRate(t *testing.T) {
 	for venue, info := range map[string]map[string]any{
 		"aster":   {"fundingRate": "0.00012345"},
 		"binance": {"fundingRate": "0.00012345", "rateType": "Regular"},
+		"bitget":  {"fundingRate": "0.00012345"},
 		"bybit":   {"fundingRate": "0.00012345"},
 		"gate":    {"r": "0.00012345"},
 		"htx":     {"funding_rate": "0.00012345", "funding_fee_type": "normal"},
