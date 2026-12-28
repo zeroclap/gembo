@@ -22,7 +22,8 @@
 //     the minute boundary 24 h before (ccxtutil's change_24h.go).
 //
 // The funding history is read as numbered pages of at most 100 rows, page 1 the
-// newest. The request and subscription limits are the documented ones.
+// newest; BTC's went back 270 settlements, to 90 days before. The request and
+// subscription limits are the documented ones.
 //
 // # Markets
 //
