@@ -125,7 +125,10 @@ narrows it), each replayed from its own recording through
 served, and never served live). In live the exchanges must be named, and the run
 needs the same non-US egress as a venue's. Nothing in CI runs it live: the live
 job runs one venue per execution (`e2e-live.yml`). The `e2e-public` image carries
-the worker so that it can be started from it.
+the worker so that it can be started from it. A live run with Bitget among the
+exchanges needs `E2E_ARGS="-window 150s"`: its contracts have no trading status
+until the sources of their index are read, and the worker sees it at its next
+reload, so within the default minute its pairs may still be missing.
 
 The run polls the opportunities of the required symbols for `-window` (default
 10 s replay, 60 s live) every 100 ms, judging every row it reads, then reads both lists whole, by pages as `gembo` does, and
