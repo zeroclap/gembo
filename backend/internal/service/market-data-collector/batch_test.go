@@ -575,7 +575,9 @@ func TestMarketsAreReadAgainSoonWhileAnAdapterLearnsThem(t *testing.T) {
 
 		time.Sleep(2 * time.Minute)
 		cancel()
-		<-done
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("market loop: %v", err)
+		}
 
 		var at []time.Duration
 		for _, read := range *v.reads {
