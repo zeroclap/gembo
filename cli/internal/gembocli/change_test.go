@@ -255,6 +255,19 @@ func TestAddMarginAsksFirstWithTheLegAsItIs(t *testing.T) {
 	nothingChanged(t, f)
 }
 
+// The amount is named in the coin of the leg's venue (issue #339).
+func TestAddMarginNamesTheLegsCoin(t *testing.T) {
+	p := holding("0.5", "0.5")
+	p.LongExchangeID = "hyperliquid"
+	for leg, coin := range map[string]string{"long": "USDC", "short": "USDT"} {
+		f := changeAPI(t, p)
+		r := f.run("n\n", "positions", "add-margin", "pos-a", "-leg", leg, "10")
+		wantCode(t, r, 1)
+		mustContain(t, "stderr", r.stderr, "Add 10 "+coin+" of margin")
+		nothingChanged(t, f)
+	}
+}
+
 func TestAddMarginSendsTheAmountAndClaimsNoMore(t *testing.T) {
 	for name, args := range map[string][]string{
 		"flags first":        {"-leg", "short", "-yes", "pos-a", "12.5"},

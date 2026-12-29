@@ -28,14 +28,18 @@ func ResolveMarketType(m ccxt.MarketInterface) domain.MarketType {
 // mode, so precision.amount is the order amount increment itself, not a number
 // of decimal places (internal/exchanges.TestVenuesReportAmountPrecisionAsStep).
 // Bitget's is the exception to reading it: see amountStepOf.
+//
+// The symbol, base and quote are Gembo's, which on Hyperliquid are not CCXT's
+// (see SharedSymbol).
 func MapMarket(m ccxt.MarketInterface, exchangeID string, updatedAt time.Time) domain.Market {
 	minNotional := decimalFromMarketNotional(m)
 	tradingStatus, nativeStatus := TradingStatusOf(exchangeID, m)
+	symbol, baseAsset, quoteAsset := sharedNames(exchangeID, m)
 	return domain.Market{
 		ExchangeID:    exchangeID,
-		Symbol:        DerefString(m.Symbol),
-		BaseAsset:     DerefString(m.BaseCurrency),
-		QuoteAsset:    DerefString(m.QuoteCurrency),
+		Symbol:        symbol,
+		BaseAsset:     baseAsset,
+		QuoteAsset:    quoteAsset,
 		SettleAsset:   DerefString(m.Settle),
 		MarketType:    ResolveMarketType(m),
 		Active:        DerefBool(m.Active),

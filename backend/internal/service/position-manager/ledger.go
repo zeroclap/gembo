@@ -9,6 +9,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/pkg/pnl"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
@@ -168,7 +169,7 @@ func (t *Trader) snapshotEquity(
 
 	currencies := a.Currencies
 	if len(currencies) == 0 {
-		currencies = []string{"USDT"}
+		currencies = []string{ccxtutil.SettleAssetOf(a.ExchangeID)}
 	}
 	var failed []error
 	for _, currency := range currencies {
@@ -322,7 +323,7 @@ func (t *Trader) positionLedger(ctx context.Context, ref domain.PositionRef, see
 	// position can trade, and a snapshot dated before that trade but holding the
 	// balance after it makes the equity comparison report a difference.
 	for i := range accounts {
-		accounts[i].Currencies = []string{pnl.SettleCurrency(p.Symbol)}
+		accounts[i].Currencies = []string{pnl.SettleCurrency(accounts[i].ExchangeID, p.Symbol)}
 		if err := t.snapshotEquity(ctx, accounts[i], reason, p.ID, time.Now()); err != nil {
 			t.logger.Warn("equity snapshot", "position_id", p.ID, "exchange", accounts[i].ExchangeID, "error", err)
 		}

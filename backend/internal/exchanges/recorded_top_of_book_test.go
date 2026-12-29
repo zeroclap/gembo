@@ -74,7 +74,7 @@ func TestRecordedTopOfBookSizesAreInBaseUnits(t *testing.T) {
 				// internal/e2epublic requires a reason for that (recordingPending).
 				t.Skip("no recording yet")
 			}
-			fx, err := replay.LoadFixtures(dir)
+			fx, err := replay.LoadVenueFixtures(venue, dir)
 			if err != nil {
 				t.Fatalf("load recording: %v", err)
 			}

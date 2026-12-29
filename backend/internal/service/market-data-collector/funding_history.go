@@ -177,12 +177,12 @@ func newHistoryKeeper(exchange string, reader base.FundingHistoryReader, store H
 	}
 }
 
-// historyTracked reports whether a market's funding history is kept: a
-// perpetual that can still pay, quoted and settled in the asset its venue's
-// contracts are collected in (USDT, or USDC on Hyperliquid).
+// historyTracked reports whether a market's funding history is kept: a linear
+// perpetual that can still pay, settled in the asset its venue's contracts are
+// collected in (USDT, or USDC on Hyperliquid).
 func historyTracked(m domain.Market) bool {
-	asset := ccxtutil.SettleAssetOf(m.ExchangeID)
-	return m.MarketType == domain.MarketTypePerpetual && m.QuoteAsset == asset && m.SettleAsset == asset &&
+	return m.MarketType == domain.MarketTypePerpetual && m.Linear() &&
+		m.SettleAsset == ccxtutil.SettleAssetOf(m.ExchangeID) &&
 		m.TradingStatus != domain.TradingStatusNotTrading
 }
 

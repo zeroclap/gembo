@@ -309,7 +309,7 @@ func measureBooks(ctx context.Context, o depthOptions, targets []bookTarget, ope
 			r.err = v.err
 		case !listed:
 			r.err = errors.New("the venue lists no such market")
-		case m.SettleAsset != m.QuoteAsset:
+		case !m.Linear():
 			r.err = errors.New("not a linear contract: its sizes are not in the base asset")
 		case !m.ContractSize.IsPositive():
 			// Never taken as 1: see internal/pkg/depth.

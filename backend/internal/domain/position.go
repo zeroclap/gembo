@@ -216,10 +216,11 @@ type Position struct {
 	ShortNotional         decimal.Decimal `json:"short_notional"`
 
 	// IM/MM per-leg (updated by position reactor from exchange position events).
-	// InitialMargin is the collateral locked to open the position (USDT).
-	// MaintenanceMargin is the minimum collateral required to avoid liquidation (USDT).
+	// All three amounts are in the coin their leg settles in.
+	// InitialMargin is the collateral locked to open the position.
+	// MaintenanceMargin is the minimum collateral required to avoid liquidation.
 	// MarginRatio = MaintenanceMargin / Collateral — approaching 1.0 means near-liquidation.
-	// Collateral is the actual isolated margin balance allocated to the position (USDT).
+	// Collateral is the actual isolated margin balance allocated to the position.
 	LongInitialMargin      decimal.Decimal `json:"long_initial_margin"`
 	LongMaintenanceMargin  decimal.Decimal `json:"long_maintenance_margin"`
 	LongMarginRatio        decimal.Decimal `json:"long_margin_ratio"`

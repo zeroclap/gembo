@@ -195,18 +195,19 @@ func report(out io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(out, format, args...)
 }
 
-// watch subscribes to one venue's perpetuals (USDT, or USDC on Hyperliquid) the
-// way the collector does,
-// with the market and funding polls running alongside, and feeds the tickers to
-// t. It returns the number of symbols.
+// watch subscribes to one venue's perpetuals the way the collector does, with the
+// market and funding polls running alongside, and feeds the tickers to t. It
+// returns the number of symbols.
 func watch(ctx context.Context, wg *sync.WaitGroup, ex base.Exchange, t *tracker, logger *slog.Logger) (int, error) {
 	markets, err := ex.Markets(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("fetch markets: %w", err)
 	}
+	// Settled in the venue's coin, and priced in it or in USDT: Hyperliquid's are
+	// settled in USDC and most are priced in USDT.
 	asset := ccxtutil.SettleAssetOf(ex.ID())
 	markets = domain.FilterMarkets(markets, domain.MarketFilter{
-		QuoteAssets:  []string{asset},
+		QuoteAssets:  []string{"USDT", asset},
 		SettleAssets: []string{asset},
 		MarketTypes:  []domain.MarketType{domain.MarketTypePerpetual},
 	})

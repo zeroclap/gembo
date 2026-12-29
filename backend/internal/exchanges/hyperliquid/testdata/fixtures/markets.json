@@ -2,22 +2,22 @@
   "BTC/USDC:USDC": {
     "Info": {
       "baseId": 0,
-      "dayBaseVlm": "33562.98392",
-      "dayNtlVlm": "1665783134.1640388966",
-      "funding": "0.0000125",
+      "dayBaseVlm": "52086.3134",
+      "dayNtlVlm": "2535946265.4591817856",
+      "funding": "0.0000024608",
       "impactPxs": [
-        "50262.0",
-        "50263.0"
+        "48262.0",
+        "48263.0"
       ],
       "marginTableId": 56,
-      "markPx": "50262.0",
+      "markPx": "48263.1",
       "maxLeverage": 40,
-      "midPx": "50262.5",
+      "midPx": "48262.5",
       "name": "BTC",
-      "openInterest": "50773.6382200001",
-      "oraclePx": "50283.2",
-      "premium": "-0.0004017246",
-      "prevDayPx": "49406.0",
+      "openInterest": "52249.7354",
+      "oraclePx": "48287.3",
+      "premium": "-0.0005032379",
+      "prevDayPx": "48335.0",
       "szDecimals": 5
     },
     "Market": null,
@@ -102,22 +102,22 @@
   "ETH/USDC:USDC": {
     "Info": {
       "baseId": 1,
-      "dayBaseVlm": "210082.7042",
-      "dayNtlVlm": "334210655.3500701785",
-      "funding": "0.0000125",
+      "dayBaseVlm": "292005.1537",
+      "dayNtlVlm": "454609008.3236198425",
+      "funding": "0.00000676",
       "impactPxs": [
-        "1608.7",
-        "1608.8"
+        "1547.1",
+        "1547.23"
       ],
       "marginTableId": 55,
-      "markPx": "1608.8",
+      "markPx": "1547.2",
       "maxLeverage": 25,
-      "midPx": "1608.75",
+      "midPx": "1547.15",
       "name": "ETH",
-      "openInterest": "660741.9907999996",
-      "oraclePx": "1609.48",
-      "premium": "-0.0004224967",
-      "prevDayPx": "1577.2",
+      "openInterest": "656365.5463999998",
+      "oraclePx": "1547.99",
+      "premium": "-0.0004909592",
+      "prevDayPx": "1538.5",
       "szDecimals": 4
     },
     "Market": null,

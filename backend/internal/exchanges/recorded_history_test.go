@@ -108,7 +108,7 @@ func everything() ccxtutil.HistoryWindow {
 func TestRecordedFundingHistoryIsWhatTheVenueStates(t *testing.T) {
 	for venue, dir := range recordedVenues(t) {
 		t.Run(venue, func(t *testing.T) {
-			fx, err := replay.LoadFixtures(dir)
+			fx, err := replay.LoadVenueFixtures(venue, dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,7 +147,7 @@ func TestRecordedFundingHistoryIsWhatTheVenueStates(t *testing.T) {
 // doctoredRow is a copy of a recorded row whose Info can be changed.
 func doctoredRow(t *testing.T, venue string) ccxt.FundingRateHistory {
 	t.Helper()
-	fx, err := replay.LoadFixtures(recordedVenues(t)[venue])
+	fx, err := replay.LoadVenueFixtures(venue, recordedVenues(t)[venue])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestReplayServesFundingHistoryAsTheLiveAdapterWould(t *testing.T) {
 				t.Fatalf("reads every contract at once: live %v, replay %v", liveAll, replayAll)
 			}
 
-			fx, err := replay.LoadFixtures(dir)
+			fx, err := replay.LoadVenueFixtures(venue, dir)
 			if err != nil {
 				t.Fatal(err)
 			}

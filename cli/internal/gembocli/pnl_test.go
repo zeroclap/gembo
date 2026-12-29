@@ -579,3 +579,29 @@ func TestPnLCommandsCallOnlyThePnLRoutes(t *testing.T) {
 		}
 	}
 }
+
+// A position with legs in two coins says so under its totals (issue #339).
+func TestPnLSaysHowTwoSettleCoinsWereAdded(t *testing.T) {
+	report := pnlReportData()
+	report["currency"] = "USDC+USDT"
+	long := pnlLeg("hyperliquid", "0.002", "0.002", "98000.5", "98100", "0.2", "0.05", "0.04", "0.21")
+	long["currency"] = "USDC"
+	short := pnlLeg("okx", "0.002", "0.002", "98010", "98105", "-0.1", "0.03", "0.05", "-0.12")
+	short["currency"] = "USDT"
+	report["long"], report["short"] = long, short
+	summary := pnlSummaryData()
+	total := pnlTotal("", "0.3", "0.1", "0.12", "0.28")
+	total["currency"] = "USDC+USDT"
+	summary["total"] = []any{total}
+	f := newFakeAPI(t)
+	f.onData("GET /v1/positions/{id}/pnl", http.StatusOK, report)
+	f.onData("GET /v1/pnl/summary", http.StatusOK, summary)
+
+	r := f.run("", "pnl", "show", "pos-1")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "settled in USDC+USDT",
+		"long leg in USDC, short leg in USDT; USDC+USDT counts 1 USDC as 1 USDT")
+	r = f.run("", "pnl", "summary")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "USDC+USDT counts 1 USDC as 1 USDT")
+}

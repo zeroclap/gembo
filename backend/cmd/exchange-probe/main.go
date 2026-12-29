@@ -20,7 +20,6 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
-	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
 	bitgetex "github.com/zeroclap/gembo/internal/exchanges/bitget"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
@@ -186,12 +185,7 @@ func main() {
 			continue
 		}
 
-		checked := symbols
-		if !flagWasSet(flag.CommandLine, "symbols") {
-			// The default is a USDT contract, which a venue of another asset has none of.
-			checked = []string{ccxtutil.PerpetualSymbol(id, "BTC")}
-		}
-		results := runChecks(ex, id, checked, fundingSymbols, timeout, marketSample, fundingSample, tickerSamples, withWS, withPrivate)
+		results := runChecks(ex, id, symbols, fundingSymbols, timeout, marketSample, fundingSample, tickerSamples, withWS, withPrivate)
 		printResults(id, results)
 		if hasFailure(results) {
 			failed = true

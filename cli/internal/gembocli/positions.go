@@ -27,7 +27,7 @@ const positionsUsage = `Usage:
   gembo positions increase ID QTY     ask for both legs to grow by QTY, in the base asset
   gembo positions reduce ID QTY       ask for both legs to shrink by QTY
   gembo positions add-margin -leg long|short ID AMOUNT
-                                      ask for isolated margin, in USDT, to be added to a leg
+                                      ask for isolated margin to be added to a leg
   gembo positions delete ID           remove a pending position, one that never opened
 `
 

@@ -24,7 +24,11 @@ func (c *Client) FundingSettlements(ctx context.Context, symbol string, since, u
 	if err != nil {
 		return nil, fmt.Errorf("hyperliquid fetch funding history %s: %w", symbol, err)
 	}
-	rows, err := c.historyRows(ctx, symbol, w)
+	venue, ok := ccxtutil.VenueSymbol(exchangeID, symbol)
+	if !ok {
+		return nil, fmt.Errorf("hyperliquid fetch funding history %s: no contract of that name", symbol)
+	}
+	rows, err := c.historyRows(ctx, venue, w)
 	if err != nil {
 		return nil, fmt.Errorf("hyperliquid fetch funding history %s: %w", symbol, err)
 	}
@@ -32,10 +36,13 @@ func (c *Client) FundingSettlements(ctx context.Context, symbol string, since, u
 	if err != nil {
 		return nil, fmt.Errorf("hyperliquid fetch funding history %s: %w", symbol, err)
 	}
+	for i := range settlements {
+		settlements[i].Symbol = symbol
+	}
 	return settlements, nil
 }
 
-// historyRows reads symbol's rows of w. Hyperliquid answers oldest first from
+// historyRows reads the rows of w for the contract CCXT calls symbol. Hyperliquid answers oldest first from
 // the start asked for, a page at a time, and a contract has one row per
 // settlement, so no page of one contract's rows can be all of one time.
 func (c *Client) historyRows(ctx context.Context, symbol string, w ccxtutil.HistoryWindow) ([]ccxt.FundingRateHistory, error) {

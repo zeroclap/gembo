@@ -211,7 +211,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `positions funding ID` | Each funding payment recorded for a position (`GET /v1/positions/{id}/funding`): when, leg, exchange, rate and amount, and the sums ([Funding payments](#funding-payments)). |
 | `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` or `failed` with `-for`. Sends nothing. |
 | `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
-| `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in USDT, to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
+| `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in the coin the leg settles in (USDT; USDC on Hyperliquid), to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
 | `deals enter [REF]` | The same command as `positions open`, under the name of the deal it makes: same flags, checks, question and result ([Open](#open)). |
 | `deals arm [REF]` | Asks, then stores a deal that `position-manager` opens **by itself, with real orders**, once its conditions are met and before it expires (`POST /v1/deals` with `"enter": "when"`). Sends no order ([Armed entry](#armed-entry)). |
@@ -1032,7 +1032,8 @@ mode. `-yes` skips it.
 gembo positions add-margin POSITION_ID -leg short 25 -wait 2m
 ```
 
-`positions add-margin` adds isolated margin, in USDT, to one leg, for a leg that
+`positions add-margin` adds isolated margin, in the coin the leg settles in
+(USDT; USDC on Hyperliquid), to one leg, for a leg that
 is close to liquidation (issue #144). The question names the API, the position,
 the leg's exchange and the amount, with the leg's collateral, margin ratio and
 liquidation price as the position has them. `positions show` prints the collateral

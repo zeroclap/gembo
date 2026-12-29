@@ -56,12 +56,28 @@ func TestFetchOrderBook(t *testing.T) {
 	}
 }
 
+// A contract Gembo names otherwise than the venue is read by the venue's name
+// and returned under Gembo's.
+func TestFetchOrderBookAsksForTheVenuesCoin(t *testing.T) {
+	v := depthVenue(t)
+	book, err := v.client().FetchOrderBook(context.Background(), pepe, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent := v.asked("l2Book"); len(sent) != 1 || sent[0]["coin"] != "kPEPE" || book.Symbol != pepe {
+		t.Errorf("asked %v for the book of %q", sent, book.Symbol)
+	}
+}
+
 func TestFetchOrderBookFailures(t *testing.T) {
 	v := depthVenue(t)
 	c := v.client()
 
-	if _, err := c.FetchOrderBook(context.Background(), "NOSUCH/USDC:USDC", 5); err == nil {
+	if _, err := c.FetchOrderBook(context.Background(), "NOSUCH/USDT:USDT", 5); err == nil {
 		t.Error("an unlisted contract: no error")
+	}
+	if _, err := c.FetchOrderBook(context.Background(), "BTC/USDC:USDC", 5); err == nil {
+		t.Error("CCXT's name of a contract priced in USDT: no error")
 	}
 	v.reply("l2Book", 502, `bad gateway`)
 	if _, err := c.FetchOrderBook(context.Background(), btc, 5); err == nil {

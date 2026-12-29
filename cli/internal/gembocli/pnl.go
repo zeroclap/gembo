@@ -92,6 +92,9 @@ func (r positionPnL) render(out *bytes.Buffer, withFills bool) {
 	fmt.Fprintf(out, "  funding     %s\n", r.Funding)
 	fmt.Fprintf(out, "  fees        %s (paid)\n", r.Fees)
 	fmt.Fprintf(out, "  net         %s\n", r.Net)
+	if how := oneForOne(r.Currency); how != "" {
+		fmt.Fprintf(out, "  note        long leg in %s, short leg in %s; %s\n", orDash(r.Long.Currency), orDash(r.Short.Currency), how)
+	}
 	if r.Complete {
 		fmt.Fprintln(out, "  complete    yes")
 	} else {
@@ -306,6 +309,11 @@ func renderPnLSummary(out *bytes.Buffer, s PnLSummary, by string) {
 		fmt.Fprintln(out, "no P&L recorded")
 	}
 	renderPnLTotals(out, "Total", "", s.Total)
+	for _, t := range s.Total {
+		if how := oneForOne(t.Currency); how != "" {
+			fmt.Fprintln(out, how)
+		}
+	}
 	switch by {
 	case byCloseReason:
 		renderCloseReasons(out, s)
@@ -437,6 +445,16 @@ func renderPnLTotals(out *bytes.Buffer, title, keyHeader string, totals []PnLTot
 		tw.row("  %s%s\t%s\t%s\t%s\t%s", cells, orDash(t.Currency), t.PricePnL, t.Funding, t.Fees, t.Net)
 	}
 	tw.flush()
+}
+
+// oneForOne says how an amount in two settle coins ("USDC+USDT") was added up,
+// and nothing when its currency names one (issue #339).
+func oneForOne(currency string) string {
+	a, b, ok := strings.Cut(currency, "+")
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%s counts 1 %s as 1 %s", clean(currency), clean(a), clean(b))
 }
 
 // pnlRecomputed is what POST /v1/pnl/recompute answers.

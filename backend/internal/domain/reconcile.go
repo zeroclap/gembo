@@ -42,11 +42,13 @@ type MatchedEntry struct {
 
 // LegReconciliation is one leg of a position against its venue's ledger.
 type LegReconciliation struct {
-	Leg          string          `json:"leg"`
-	ExchangeID   string          `json:"exchange_id"`
-	CredentialID string          `json:"credential_id"`
-	Entries      int             `json:"entries"` // ledger rows matched to the leg
-	Parts        []ReconcilePart `json:"parts"`
+	Leg          string `json:"leg"`
+	ExchangeID   string `json:"exchange_id"`
+	CredentialID string `json:"credential_id"`
+	// Currency is the coin the leg settles in, which its parts are in.
+	Currency string          `json:"currency"`
+	Entries  int             `json:"entries"` // ledger rows matched to the leg
+	Parts    []ReconcilePart `json:"parts"`
 }
 
 // PositionReconciliation compares a position's P&L with the venues' ledgers

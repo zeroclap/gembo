@@ -6,9 +6,11 @@
 //
 // Per leg, price P&L is realized against the average price of what the leg holds
 // when it is reduced, as the venues do for a one-way position. Per position,
-// net = price P&L + funding - fees, in the settle currency. Nothing is guessed:
-// a missing fill or a fee with no recorded price makes the report incomplete and
-// is named in its issues.
+// net = price P&L + funding - fees. A leg is in the coin its venue settles it in
+// (SettleCurrency). Where a position's two legs settle in different coins, its
+// totals add them one for one and are labelled with both (Currency; issue #339).
+// Nothing is guessed: a missing fill or a fee with no recorded price makes the
+// report incomplete and is named in its issues.
 //
 // A summary (issue #208) adds up entries by day, venue, strategy and close
 // reason, and sets each offer's quotes and spread beside the fills and measures
@@ -25,6 +27,7 @@
 package pnl
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 	"strings"
@@ -58,9 +61,31 @@ type Input struct {
 	Now     time.Time
 }
 
-// SettleCurrency is the currency a symbol settles in: "BTC/USDT:USDT" settles in
-// USDT.
-func SettleCurrency(symbol string) string {
+// SettleCurrency is the currency a leg of symbol on a venue settles in: the
+// venue's, where it has one of its own (domain.VenueSettleAsset), else the one
+// the symbol names: "BTC/USDT:USDT" settles in USDT.
+func SettleCurrency(exchangeID, symbol string) string {
+	if asset, ok := domain.VenueSettleAsset(exchangeID); ok {
+		return asset
+	}
+	return symbolSettle(symbol)
+}
+
+// Currency labels the totals of a position of symbol on these two venues: the
+// coin both legs settle in, or both, as "USDC+USDT", where they differ. A total
+// so labelled counts 1 of one coin as 1 of the other: no rate is applied.
+func Currency(symbol, longExchangeID, shortExchangeID string) string {
+	a, b := SettleCurrency(longExchangeID, symbol), SettleCurrency(shortExchangeID, symbol)
+	switch {
+	case a == b:
+		return a
+	case a > b:
+		a, b = b, a
+	}
+	return a + "+" + b
+}
+
+func symbolSettle(symbol string) string {
 	if _, settle, ok := strings.Cut(symbol, ":"); ok {
 		settle, _, _ = strings.Cut(settle, "-") // dated futures
 		return settle
@@ -71,7 +96,7 @@ func SettleCurrency(symbol string) string {
 
 func isInverse(symbol string) bool {
 	baseAsset, _, _ := strings.Cut(symbol, "/")
-	return strings.Contains(symbol, ":") && SettleCurrency(symbol) == baseAsset
+	return strings.Contains(symbol, ":") && symbolSettle(symbol) == baseAsset
 }
 
 // Settled reports whether nothing is being sent for a position in this status,
@@ -170,12 +195,13 @@ type legState struct {
 	noFee                  int
 }
 
-func newLeg(name, exchangeID string) *legState {
+func newLeg(name, exchangeID, symbol string) *legState {
 	direction := decimal.NewFromInt(1)
 	if name == "short" {
 		direction = direction.Neg()
 	}
-	return &legState{out: domain.LegPnL{Leg: name, ExchangeID: exchangeID}, direction: direction}
+	out := domain.LegPnL{Leg: name, ExchangeID: exchangeID, Currency: SettleCurrency(exchangeID, symbol)}
+	return &legState{out: out, direction: direction}
 }
 
 func (l *legState) add(r *domain.PositionPnL, f domain.Fill, contractSize decimal.Decimal, inverse bool) {
@@ -220,7 +246,7 @@ func (l *legState) add(r *domain.PositionPnL, f domain.Fill, contractSize decima
 			l.noFee++
 		}
 		return
-	case f.FeeCurrency == r.Currency:
+	case f.FeeCurrency == l.out.Currency:
 	case f.FeePrice.IsPositive():
 		fee = fee.Mul(f.FeePrice)
 	default:
@@ -299,7 +325,7 @@ func Compute(in Input) domain.PositionPnL {
 		Symbol:     p.Symbol,
 		Strategy:   p.ArbitrageType,
 		Status:     p.Status,
-		Currency:   SettleCurrency(p.Symbol),
+		Currency:   Currency(p.Symbol, p.LongExchangeID, p.ShortExchangeID),
 		Entries:    []domain.PnLEntry{},
 		ComputedAt: in.Now.UTC(),
 	}
@@ -310,8 +336,8 @@ func Compute(in Input) domain.PositionPnL {
 	fills := sorted(in.Fills)
 
 	legs := map[string]*legState{
-		"long":  newLeg("long", p.LongExchangeID),
-		"short": newLeg("short", p.ShortExchangeID),
+		"long":  newLeg("long", p.LongExchangeID, p.Symbol),
+		"short": newLeg("short", p.ShortExchangeID, p.Symbol),
 	}
 	contractSize := map[string]decimal.Decimal{"long": p.LongContractSize, "short": p.ShortContractSize}
 	for _, f := range fills {
@@ -383,6 +409,9 @@ func Summarize(reports []domain.PositionPnL, positions []domain.Position, from, 
 			closeReason = string(p.CloseReason)
 		}
 		counted := false
+		// By venue, an entry is in its leg's coin; elsewhere it is part of its
+		// position's total.
+		coins := map[string]string{"long": r.Long.Currency, "short": r.Short.Currency}
 		for _, e := range r.Entries {
 			day := utcDay(e.At)
 			if !inDays(day, from, to) {
@@ -391,7 +420,7 @@ func Summarize(reports []domain.PositionPnL, positions []domain.Position, from, 
 			counted = true
 			total.add("", r.Currency, e)
 			byDay.add(day, r.Currency, e)
-			byVenue.add(e.ExchangeID, r.Currency, e)
+			byVenue.add(e.ExchangeID, cmp.Or(coins[e.Leg], r.Currency), e)
 			byStrategy.add(string(r.Strategy), r.Currency, e)
 			byCloseReason.add(closeReason, r.Currency, e)
 		}

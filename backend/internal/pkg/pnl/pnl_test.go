@@ -303,8 +303,23 @@ func TestSettleCurrency(t *testing.T) {
 		"BTC/USDT:USDT-260327": "USDT",
 		"BTC/USDT":             "USDT",
 	} {
-		if got := SettleCurrency(symbol); got != want {
+		if got := SettleCurrency("bybit", symbol); got != want {
 			t.Errorf("SettleCurrency(%q) = %q, want %q", symbol, got, want)
+		}
+	}
+	// Hyperliquid settles in USDC whatever the contract is priced in.
+	for _, symbol := range []string{"BTC/USDT:USDT", "HYPE/USDC:USDC"} {
+		if got := SettleCurrency("hyperliquid", symbol); got != "USDC" {
+			t.Errorf("SettleCurrency(hyperliquid, %q) = %q, want USDC", symbol, got)
+		}
+	}
+	for _, tc := range []struct{ long, short, want string }{
+		{"bybit", "okx", "USDT"},
+		{"bybit", "hyperliquid", "USDC+USDT"},
+		{"hyperliquid", "bybit", "USDC+USDT"},
+	} {
+		if got := Currency("BTC/USDT:USDT", tc.long, tc.short); got != tc.want {
+			t.Errorf("Currency(%s, %s) = %q, want %q", tc.long, tc.short, got, tc.want)
 		}
 	}
 }

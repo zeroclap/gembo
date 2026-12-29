@@ -12,29 +12,29 @@
     "Vwap": null,
     "Open": null,
     "Close": null,
-    "Last": 50262.5,
+    "Last": 48261.5,
     "PreviousClose": null,
     "Change": null,
     "Percentage": null,
     "Average": null,
-    "BaseVolume": 33563.03748,
+    "BaseVolume": 52086.50202,
     "QuoteVolume": null,
     "IndexPrice": null,
     "MarkPrice": null,
     "Info": {
-      "dayBaseVlm": "33563.03748",
-      "dayNtlVlm": "1665785825.5004792213",
-      "funding": "0.0000125",
+      "dayBaseVlm": "52086.50202",
+      "dayNtlVlm": "2535955375.9938020706",
+      "funding": "0.0000024133",
       "impactPxs": [
-        "50262.0",
-        "50263.0"
+        "48260.1",
+        "48262.0"
       ],
-      "markPx": "50262.0",
-      "midPx": "50262.5",
-      "openInterest": "50773.6825000001",
-      "oraclePx": "50284.0",
-      "premium": "-0.0004176279",
-      "prevDayPx": "49406.0"
+      "markPx": "48263.7",
+      "midPx": "48261.5",
+      "openInterest": "52249.37414",
+      "oraclePx": "48287.9",
+      "premium": "-0.0005363663",
+      "prevDayPx": "48335.0"
     }
   },
   "ETH/USDC:USDC": {
@@ -50,29 +50,29 @@
     "Vwap": null,
     "Open": null,
     "Close": null,
-    "Last": 1608.75,
+    "Last": 1547.15,
     "PreviousClose": null,
     "Change": null,
     "Percentage": null,
     "Average": null,
-    "BaseVolume": 210082.7042,
+    "BaseVolume": 292005.2124,
     "QuoteVolume": null,
     "IndexPrice": null,
     "MarkPrice": null,
     "Info": {
-      "dayBaseVlm": "210082.7042",
-      "dayNtlVlm": "334210655.3500701785",
-      "funding": "0.0000125",
+      "dayBaseVlm": "292005.2124",
+      "dayNtlVlm": "454609099.1970898509",
+      "funding": "0.000006656",
       "impactPxs": [
-        "1608.7",
-        "1608.8"
+        "1547.1",
+        "1547.2"
       ],
-      "markPx": "1608.8",
-      "midPx": "1608.75",
-      "openInterest": "660741.9907999996",
-      "oraclePx": "1609.5",
-      "premium": "-0.0004349177",
-      "prevDayPx": "1577.2"
+      "markPx": "1547.26",
+      "midPx": "1547.15",
+      "openInterest": "656365.5463999998",
+      "oraclePx": "1548.01",
+      "premium": "-0.0005232524",
+      "prevDayPx": "1538.5"
     }
   }
 }

@@ -43,8 +43,13 @@ func CheckMarket(spec Spec, symbol string, m *domain.Market) []Violation {
 		add(KindIdentity, "exchange_id is %q, want %q", m.ExchangeID, spec.Exchange)
 	}
 	if base, quote, settle, ok := splitPerpSymbol(symbol); ok {
+		// A venue with a settle coin of its own is not held to the symbol's: its
+		// symbol says what the contract is priced in (issue #339).
+		if asset, own := domain.VenueSettleAsset(spec.Exchange); own {
+			settle = asset
+		}
 		if m.BaseAsset != base || m.QuoteAsset != quote || m.SettleAsset != settle {
-			add(KindIdentity, "base/quote/settle are %s/%s/%s, symbol says %s/%s/%s",
+			add(KindIdentity, "base/quote/settle are %s/%s/%s, want %s/%s/%s",
 				m.BaseAsset, m.QuoteAsset, m.SettleAsset, base, quote, settle)
 		}
 	}

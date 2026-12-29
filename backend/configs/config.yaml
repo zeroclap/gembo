@@ -73,14 +73,15 @@ exchanges:
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 
-  # Its perpetuals are quoted and settled in USDC, so it has a market filter of
-  # its own, and nothing pairs it with the USDT venues (issue #246).
+  # Its perpetuals are settled in USDC and priced in USDT, HYPE and PURR in
+  # USDC, so it has a market filter of its own. A USDT-priced one is named as
+  # the other venues' are and pairs with them (issue #339).
   - id: hyperliquid
     enabled: true
     markets_poll_interval: 60s
     funding_poll_interval: 60s
     market_filter:
-      quote_assets: ["USDC"]
+      quote_assets: ["USDT", "USDC"]
       settle_assets: ["USDC"]
 
   - id: bitget

@@ -28,6 +28,8 @@
 //   - Notional is contracts x contract size x the price of the venue's ticker in
 //     the market store, as internal/pkg/ordersize judges it. A new order is
 //     refused when that ticker is missing or stale.
+//   - Money is counted one for one across coins: a contract priced in USDC (HYPE
+//     on Hyperliquid) is held against the same caps as a USDT one.
 //   - Exposure already open is what Gembo's position records say, not what the
 //     venue says, valued at the ticker price, else at the entry price. A failed
 //     position is not counted.

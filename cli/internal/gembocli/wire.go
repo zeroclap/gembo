@@ -501,7 +501,8 @@ type Position struct {
 	TotalFundingPnL       decimal.Decimal `json:"total_funding_pnl"`
 	LongLiquidationPrice  decimal.Decimal `json:"long_liquidation_price"`
 	ShortLiquidationPrice decimal.Decimal `json:"short_liquidation_price"`
-	// Collateral is the margin allocated to a leg, in USDT, and the margin ratio
+	// Collateral is the margin allocated to a leg, in the coin the leg settles in,
+	// and the margin ratio
 	// its maintenance margin over that: near 1 is near liquidation.
 	LongCollateral   decimal.Decimal `json:"long_collateral"`
 	LongMarginRatio  decimal.Decimal `json:"long_margin_ratio"`
@@ -561,6 +562,8 @@ type LegPnL struct {
 	Fees            decimal.Decimal            `json:"fees"`    // positive = paid
 	Net             decimal.Decimal            `json:"net"`
 	UnconvertedFees map[string]decimal.Decimal `json:"unconverted_fees,omitempty"`
+	// Currency is the coin the leg settles in, and its amounts are in.
+	Currency string `json:"currency,omitempty"`
 }
 
 // LegSlippage is how one leg's opening fills compare with the quote the
@@ -736,6 +739,7 @@ type MatchedEntry struct {
 type LegReconciliation struct {
 	Leg        string          `json:"leg"`
 	ExchangeID string          `json:"exchange_id"`
+	Currency   string          `json:"currency"`
 	Entries    int             `json:"entries"`
 	Parts      []ReconcilePart `json:"parts"`
 }

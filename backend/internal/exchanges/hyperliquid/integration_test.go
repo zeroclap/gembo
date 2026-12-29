@@ -15,6 +15,10 @@
 // are recorded under testdata/fixtures/ for the replay e2e only when the whole
 // run passes and observed every file; a failing run, or one narrowed with -run,
 // records nothing.
+//
+// The adapter takes and gives Gembo's symbols, CCXT's calls take CCXT's
+// (ccxtutil.SharedSymbol). A recording holds CCXT's throughout, so what the
+// adapter itself builds is recorded under CCXT's name too.
 package hyperliquid
 
 import (
@@ -43,7 +47,8 @@ const (
 	settlementGap = time.Hour + 5*time.Minute
 )
 
-// symbols are the venue's BTC and ETH perpetuals, which settle in USDC.
+// symbols are Gembo's names of the venue's BTC and ETH perpetuals, which are
+// priced in USDT and settle in USDC.
 var symbols = []string{
 	ccxtutil.PerpetualSymbol(exchangeID, "BTC"),
 	ccxtutil.PerpetualSymbol(exchangeID, "ETH"),
@@ -57,6 +62,29 @@ var nativeIDs = map[string]string{symbols[0]: "BTC", symbols[1]: "ETH"}
 var recording = venuetest.NewRecorder("markets.json", "tickers.json", "bids_asks.json", "funding_rates.json", "funding_history.json", "order_book.json")
 
 var runStarted = time.Now().UTC()
+
+// venueSymbol is CCXT's name of the contract Gembo calls symbol.
+func venueSymbol(t *testing.T, symbol string) string {
+	t.Helper()
+	venue, ok := ccxtutil.VenueSymbol(exchangeID, symbol)
+	if !ok {
+		t.Fatalf("%s: the venue can have no contract of that name", symbol)
+	}
+	return venue
+}
+
+// recorded is the adapter's own tickers as a recording holds them: under
+// CCXT's names.
+func recorded(t *testing.T, tickers map[string]ccxt.Ticker) map[string]ccxt.Ticker {
+	t.Helper()
+	out := make(map[string]ccxt.Ticker, len(tickers))
+	for symbol, tk := range tickers {
+		venue := venueSymbol(t, symbol)
+		tk.Symbol = &venue
+		out[venue] = tk
+	}
+	return out
+}
 
 func TestMain(m *testing.M) { os.Exit(venuetest.RunAndRecord(m, recording)) }
 
@@ -106,20 +134,21 @@ func TestIntegrationFetchMarkets(t *testing.T) {
 	fixture := make(map[string]ccxt.MarketInterface, len(symbols))
 	now := time.Now().UTC()
 	for _, symbol := range symbols {
-		rawMarket, ok := bySymbol[symbol]
+		venue := venueSymbol(t, symbol)
+		rawMarket, ok := bySymbol[venue]
 		if !ok {
-			t.Errorf("market %s: not present in FetchMarkets response (count=%d)", symbol, len(raw))
+			t.Errorf("market %s: not present in FetchMarkets response (count=%d)", venue, len(raw))
 			continue
 		}
-		fixture[symbol] = rawMarket
+		fixture[venue] = rawMarket
 
 		mapped := mapMarket(rawMarket, now)
 		if err := venuetest.ValidateMarket(rawMarket, mapped); err != nil {
 			t.Errorf("market %s: %v", symbol, err)
 			continue
 		}
-		if mapped.NativeID != nativeIDs[symbol] || mapped.SettleAsset != "USDC" {
-			t.Errorf("market %s: native id %q settle %q, want %q and USDC", symbol, mapped.NativeID, mapped.SettleAsset, nativeIDs[symbol])
+		if mapped.Symbol != symbol || mapped.NativeID != nativeIDs[symbol] || mapped.QuoteAsset != "USDT" || mapped.SettleAsset != "USDC" {
+			t.Errorf("market %s: %s native id %q quote %q settle %q, want %s, %q, USDT and USDC", venue, mapped.Symbol, mapped.NativeID, mapped.QuoteAsset, mapped.SettleAsset, symbol, nativeIDs[symbol])
 		}
 		t.Logf("market %s: id=%s contract_size=%s amount_step=%s min_amount=%s min_cost=%s taker=%s maker=%s info=%v",
 			symbol, mapped.NativeID, mapped.ContractSize, mapped.AmountStep, mapped.MinAmount, mapped.MinCost, mapped.TakerFee, mapped.MakerFee, rawMarket.Info)
@@ -154,7 +183,7 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 	bySymbol := make(map[string]ccxt.FundingRate, len(rates.FundingRates))
 	var mapped []domain.FundingRate
 	for _, fr := range rates.FundingRates {
-		coin, listed := c.coins.coinOf(ccxtutil.DerefString(fr.Symbol))
+		_, coin, listed := c.coins.listed(ccxtutil.DerefString(fr.Symbol))
 		if !listed {
 			continue
 		}
@@ -174,12 +203,16 @@ func TestIntegrationFetchFundingRates(t *testing.T) {
 
 	fixture := make(map[string]ccxt.FundingRate, len(symbols))
 	for _, symbol := range symbols {
-		rawRate, ok := bySymbol[symbol]
+		venue := venueSymbol(t, symbol)
+		rawRate, ok := bySymbol[venue]
 		if !ok {
-			t.Errorf("funding rate %s: not present", symbol)
+			t.Errorf("funding rate %s: not present", venue)
 			continue
 		}
-		fixture[symbol] = rawRate
+		if got, _, _ := c.coins.listed(venue); got != symbol {
+			t.Errorf("funding rate %s: emitted as %q, want %s", venue, got, symbol)
+		}
+		fixture[venue] = rawRate
 		m := mapFundingRate(rawRate, now)
 		if err := venuetest.ValidateFundingRate(rawRate, m, now); err != nil {
 			t.Errorf("funding rate %s: %v", symbol, err)
@@ -230,7 +263,7 @@ func TestIntegrationFetchPrices(t *testing.T) {
 		t.Logf("price %s: %s, volume %s, context %v", symbol, mapped.Price, mapped.Volume24h, raw.Info)
 	}
 
-	recording.Add(t, "tickers.json", fixture)
+	recording.Add(t, "tickers.json", recorded(t, fixture))
 }
 
 // bookWatch connects the adapter's own book connection to the real stream and
@@ -272,7 +305,7 @@ func TestIntegrationBookStream(t *testing.T) {
 
 	obs := venuetest.Observe(ctx, symbols, integrationMinUpdates, bookWatch(t, c, symbols),
 		func(raw ccxt.Ticker) (string, error) {
-			size := c.markets.ContractSize(ccxtutil.DerefString(raw.Symbol))
+			size := c.markets.ContractSize(venueSymbol(t, ccxtutil.DerefString(raw.Symbol)))
 			mapped := mapBidAsk(raw, time.Now().UTC(), size)
 			if err := venuetest.CheckTopOfBookSizes(exchangeID, raw, mapped, size); err != nil {
 				return mapped.Symbol, err
@@ -293,7 +326,7 @@ func TestIntegrationBookStream(t *testing.T) {
 		t.Logf("bbo %s: %v", symbol, raw.Info)
 	}
 
-	recording.Add(t, "bids_asks.json", obs.First)
+	recording.Add(t, "bids_asks.json", recorded(t, obs.First))
 }
 
 // TestIntegrationTickers asserts what the adapter emits after merging the two
@@ -404,11 +437,12 @@ func TestIntegrationFetchOrderBook(t *testing.T) {
 
 	fixture := make(map[string]ccxt.OrderBook, len(symbols))
 	for _, symbol := range symbols {
-		api, err := c.depthAPI.For(symbol)
+		venue := venueSymbol(t, symbol)
+		api, err := c.depthAPI.For(venue)
 		if err != nil {
 			t.Fatalf("markets: %v", err)
 		}
-		raw, err := api.FetchOrderBook(symbol)
+		raw, err := api.FetchOrderBook(venue)
 		if err != nil {
 			t.Fatalf("FetchOrderBook %s: %v", symbol, err)
 		}
@@ -416,7 +450,7 @@ func TestIntegrationFetchOrderBook(t *testing.T) {
 		if err := venuetest.ValidateOrderBook(base.MapOrderBook(raw, symbol, now), symbol, now); err != nil {
 			t.Error(err)
 		}
-		fixture[symbol] = raw
+		fixture[venue] = raw
 		t.Logf("order book %s: %d bids, %d asks, best %v / %v", symbol, len(raw.Bids), len(raw.Asks), raw.Bids[:min(1, len(raw.Bids))], raw.Asks[:min(1, len(raw.Asks))])
 
 		for _, levels := range []int{5, 20, venuetest.BookLevels} {
@@ -493,17 +527,18 @@ func TestIntegrationFundingSettlements(t *testing.T) {
 			t.Errorf("funding history %s of an empty window: %#v, %v, want an empty slice", symbol, none, err)
 		}
 
-		raw, err := c.historyRows(ctx, symbol, w)
+		venue := venueSymbol(t, symbol)
+		raw, err := c.historyRows(ctx, venue, w)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(raw) > 0 {
 			t.Logf("funding history %s: %d rows, first %v", symbol, len(raw), raw[0].Info)
 		}
-		fixture[symbol] = raw
+		fixture[venue] = raw
 	}
 
-	if _, err := c.FundingSettlements(ctx, "NOSUCH/USDC:USDC", since, runStarted); err == nil {
+	if _, err := c.FundingSettlements(ctx, "NOSUCH/USDT:USDT", since, runStarted); err == nil {
 		t.Error("funding history of an unknown symbol: no error")
 	}
 

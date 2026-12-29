@@ -204,6 +204,9 @@ func renderDealList(out *bytes.Buffer, deals []DealSummary) {
 			dealAmount(d.ExpectedNet, ""), share(d.EdgeCaptured), why)
 	}
 	tw.flush()
+	if i := slices.IndexFunc(deals, func(d DealSummary) bool { return d.Net.Valid && oneForOne(d.Currency) != "" }); i >= 0 {
+		fmt.Fprintln(out, oneForOne(deals[i].Currency))
+	}
 }
 
 // dealAmount is a sum of money rounded for reading, "-" when it is not known.
@@ -581,6 +584,9 @@ func resultLines(r TraceResult) []string {
 	}
 	lines := []string{fmt.Sprintf("net %s · expected %s · edge captured %s · %s",
 		dealAmount(r.Net, r.Currency), dealAmount(r.ExpectedNet, ""), share(r.EdgeCaptured), complete)}
+	if how := oneForOne(r.Currency); how != "" && r.Net.Valid {
+		lines = append(lines, how)
+	}
 	for _, issue := range r.Issues {
 		lines = append(lines, "issue: "+clean(issue))
 	}
@@ -781,6 +787,11 @@ func renderDealReport(out *bytes.Buffer, r DealReport) {
 		}
 	}
 	tw.flush()
+	for _, m := range r.Total.Money {
+		if how := oneForOne(m.Currency); how != "" {
+			fmt.Fprintln(out, how)
+		}
+	}
 
 	fmt.Fprintln(out, "Funding of closed funding deals: expected at the offered rate and as the pair had paid over 7 days, against paid")
 	tw = newTable(out)

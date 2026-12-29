@@ -338,8 +338,8 @@ What the worker computes other than the opportunities' spreads and book round
 trip (fees, APRs, funding history, depth, ranking), a live run of the
 opportunities in CI, and anything private or account-related. Bybit, OKX, Gate,
 Binance, KuCoin, Aster, HTX, Hyperliquid and Bitget have recorded fixtures.
-Hyperliquid is checked on its USDC perpetuals; its live leg and Bitget's have
-not run in CI yet.
+Hyperliquid's contracts are settled in USDC and served under the other venues'
+USDT names (issue #339); its live leg and Bitget's have not run in CI yet.
 KuCoin, HTX and Hyperliquid serve no `change_24h` (not verified, issues #242,
 #31 and #246), so it is not required of them. The OKX leg of the live job has run and passed
 (issue #28). Replay serves only complete quotes, so a passing

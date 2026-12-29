@@ -49,7 +49,7 @@ const (
 	PnLKindFee     PnLKind = "fee"
 )
 
-// PnLEntry is one dated amount of a position's P&L, in the settle currency and
+// PnLEntry is one dated amount of a position's P&L, in its leg's currency and
 // signed as it moves net P&L: a fee paid is negative.
 type PnLEntry struct {
 	At         time.Time       `json:"at"`
@@ -61,8 +61,11 @@ type PnLEntry struct {
 
 // LegPnL is what one leg of a position has realized.
 type LegPnL struct {
-	Leg           string          `json:"leg"`
-	ExchangeID    string          `json:"exchange_id"`
+	Leg        string `json:"leg"`
+	ExchangeID string `json:"exchange_id"`
+	// Currency is the coin the leg settles in, which its amounts are in. Empty in
+	// a report stored before it was kept, where it is the report's.
+	Currency      string          `json:"currency,omitempty"`
 	OpenedBaseQty decimal.Decimal `json:"opened_base_qty"`
 	ClosedBaseQty decimal.Decimal `json:"closed_base_qty"`
 	EntryPrice    decimal.Decimal `json:"entry_price"` // average of the opening fills
@@ -126,17 +129,20 @@ type FillPrediction struct {
 // PositionPnL is a position's realized P&L, computed from its stored fills and
 // funding payments. Unrealized P&L is not part of it.
 type PositionPnL struct {
-	PositionID string          `json:"position_id"`
-	Symbol     string          `json:"symbol"`
-	Strategy   ArbitrageType   `json:"strategy"`
-	Status     PositionStatus  `json:"status"`
-	Currency   string          `json:"currency"` // settle currency of every amount
-	Long       LegPnL          `json:"long"`
-	Short      LegPnL          `json:"short"`
-	PricePnL   decimal.Decimal `json:"price_pnl"`
-	Funding    decimal.Decimal `json:"funding"`
-	Fees       decimal.Decimal `json:"fees"`
-	Net        decimal.Decimal `json:"net"`
+	PositionID string         `json:"position_id"`
+	Symbol     string         `json:"symbol"`
+	Strategy   ArbitrageType  `json:"strategy"`
+	Status     PositionStatus `json:"status"`
+	// Currency is what the totals are in: the coin both legs settle in, or both,
+	// as "USDC+USDT", where they differ, and then a total counts 1 of one as 1 of
+	// the other (issue #339).
+	Currency string          `json:"currency"`
+	Long     LegPnL          `json:"long"`
+	Short    LegPnL          `json:"short"`
+	PricePnL decimal.Decimal `json:"price_pnl"`
+	Funding  decimal.Decimal `json:"funding"`
+	Fees     decimal.Decimal `json:"fees"`
+	Net      decimal.Decimal `json:"net"`
 	// Complete is false when something the net should hold is missing; Issues
 	// says what.
 	Complete bool     `json:"complete"`

@@ -147,7 +147,7 @@ func TestSettleAssetOf(t *testing.T) {
 			t.Errorf("SettleAssetOf(%s) = %s, want %s", venue, got, want)
 		}
 	}
-	if got := PerpetualSymbol("hyperliquid", "ETH"); got != "ETH/USDC:USDC" {
+	if got := PerpetualSymbol("hyperliquid", "ETH"); got != "ETH/USDT:USDT" {
 		t.Errorf("PerpetualSymbol = %s", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 )
 
 var (
@@ -28,11 +29,15 @@ func (c *Client) WarmDepth() error {
 // in the coin. The venue takes no number of levels and returns at most 20 a
 // side, so a size those do not hold has no price.
 func (c *Client) FetchOrderBook(ctx context.Context, symbol string, limit int) (base.OrderBook, error) {
-	api, err := c.depthAPI.For(symbol)
+	venue, ok := ccxtutil.VenueSymbol(exchangeID, symbol)
+	if !ok {
+		return base.OrderBook{}, fmt.Errorf("hyperliquid fetch order book %s: no contract of that name", symbol)
+	}
+	api, err := c.depthAPI.For(venue)
 	if err != nil {
 		return base.OrderBook{}, fmt.Errorf("hyperliquid fetch order book %s: %w", symbol, err)
 	}
-	ob, err := api.FetchOrderBook(symbol)
+	ob, err := api.FetchOrderBook(venue)
 	if err != nil {
 		return base.OrderBook{}, fmt.Errorf("hyperliquid fetch order book %s: %w", symbol, err)
 	}
