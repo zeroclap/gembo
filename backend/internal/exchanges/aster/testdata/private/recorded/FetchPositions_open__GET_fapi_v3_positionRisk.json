@@ -1,0 +1,36 @@
+[
+  {
+    "entryPrice": "817.5",
+    "isAutoAddMargin": "false",
+    "isolatedMargin": "2.86182190",
+    "isolatedWallet": "1",
+    "leverage": "2",
+    "liquidationPrice": "414.89167513",
+    "marginType": "isolated",
+    "markPrice": "817.50000000",
+    "maxNotionalValue": "100000000",
+    "notional": "5.72250000",
+    "positionAmt": "0.007",
+    "positionSide": "BOTH",
+    "symbol": "ZECUSDT",
+    "unRealizedProfit": "0.00000000",
+    "updateTime": 1798535288682
+  },
+  {
+    "entryPrice": "0.0",
+    "isAutoAddMargin": "false",
+    "isolatedMargin": "0.00000000",
+    "isolatedWallet": "1",
+    "leverage": "20",
+    "liquidationPrice": "0",
+    "marginType": "cross",
+    "markPrice": "0.00000000",
+    "maxNotionalValue": "100000000",
+    "notional": "0",
+    "positionAmt": "0.000",
+    "positionSide": "BOTH",
+    "symbol": "BTCUSDT",
+    "unRealizedProfit": "0.00000000",
+    "updateTime": 0
+  }
+]

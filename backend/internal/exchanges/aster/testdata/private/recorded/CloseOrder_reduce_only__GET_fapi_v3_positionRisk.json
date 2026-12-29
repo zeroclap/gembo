@@ -1,0 +1,19 @@
+[
+  {
+    "entryPrice": "0.0",
+    "isAutoAddMargin": "false",
+    "isolatedMargin": "0.00000000",
+    "isolatedWallet": "1",
+    "leverage": "2",
+    "liquidationPrice": "0",
+    "marginType": "isolated",
+    "markPrice": "817.50000000",
+    "maxNotionalValue": "100000000",
+    "notional": "0",
+    "positionAmt": "0.000",
+    "positionSide": "BOTH",
+    "symbol": "ZECUSDT",
+    "unRealizedProfit": "0.00000000",
+    "updateTime": 1798535290232
+  }
+]

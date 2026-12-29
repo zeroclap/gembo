@@ -2,7 +2,7 @@
 
 The private integration tests (issue #73): one check for each private call of the
 Bybit, Binance, OKX and Aster adapters, on the CI test accounts, **with real
-orders**. Aster's has not been run yet (issue #243), so it has no recordings.
+orders**.
 
 The tests are `private_integration_test.go` in each adapter's package (build tag
 `private_integration`); the checks they share are here. Nothing runs them for you.
@@ -83,8 +83,9 @@ check reports `skip`.
 
 A venue with no failed check prints the replies to its signed futures trading
 requests (not the wallet, asset or user endpoints CCXT also calls), one
-`recording ...` line each, with account IDs, keys and balances replaced
-(`Redact`). Save the run's log to a file and, from `backend/`:
+`recording ...` line each, with account IDs, keys, balances (and when they last
+changed), wallet addresses and chain transaction hashes replaced (`Redact`).
+Save the run's log to a file and, from `backend/`:
 
 ```
 go run ./cmd/private-integration -extract . < run.log

@@ -181,8 +181,10 @@ var (
 	// Bybit builds the ID of a transaction log row from the account's UID:
 	// "<uid>_<symbol>_<number>".
 	uidInID = regexp.MustCompile(`^\d+((?:_[A-Z0-9-]+)(?:_\d+)+)$`)
-	// A wallet's address, which on Aster is what names the account.
-	walletAddress = regexp.MustCompile(`0x[0-9a-fA-F]{40}\b`)
+	// A wallet's address, which on Aster is what names the account, and the hash
+	// of a transaction on Aster's chain, which an order reply carries
+	// (newChainData) and which may lead back to it.
+	onChain = regexp.MustCompile(`0x(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})\b`)
 )
 
 // Redact replaces, in a venue's JSON reply, what identifies the account or says
@@ -226,6 +228,10 @@ func redact(v any, numbers, all bool) any {
 				out[k] = ""
 			case all || identityField.MatchString(k):
 				out[k] = redact(val, numbers, true)
+			case numbers && k == "updateTime":
+				// When a balance last changed dates the account's deposits and
+				// transfers.
+				out[k] = redact(val, numbers, false)
 			case envelopeField.MatchString(k):
 				out[k] = redact(val, false, false)
 			case holdingField.MatchString(k):
@@ -251,7 +257,7 @@ func redact(v any, numbers, all bool) any {
 		case all:
 			return "redacted"
 		}
-		return uidInID.ReplaceAllString(walletAddress.ReplaceAllString(x, "redacted"), "1$1")
+		return uidInID.ReplaceAllString(onChain.ReplaceAllString(x, "redacted"), "1$1")
 	case json.Number:
 		if all || numbers {
 			return json.Number("1")

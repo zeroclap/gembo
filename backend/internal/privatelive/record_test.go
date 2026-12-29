@@ -60,6 +60,19 @@ func TestRedactHidesBalancesAndAccountIDs(t *testing.T) {
 			gone:   []string{"13.13"},
 			stayed: []string{`"asset": "USDT"`},
 		},
+		{
+			name:   "FetchBalance__GET_fapi_v3_balance",
+			body:   `[{"asset":"USDT","balance":"14.14","updateTime":1700000000123}]`,
+			gone:   []string{"14.14", "1700000000123"},
+			stayed: []string{`"asset": "USDT"`},
+		},
+		{
+			name: "CreateOrder_market__POST_fapi_v3_order",
+			body: `{"orderId":7,"updateTime":1700000000123,"from":"0x1111111111111111111111111111111111111111",` +
+				`"newChainData":{"hash":"0x2222222222222222222222222222222222222222222222222222222222222222"}}`,
+			gone:   []string{"0x1111", "0x2222"},
+			stayed: []string{`"orderId": 7`, `"updateTime": 1700000000123`, `"hash": "redacted"`},
+		},
 	} {
 		got, err := Redact(tc.name, []byte(tc.body))
 		if err != nil {

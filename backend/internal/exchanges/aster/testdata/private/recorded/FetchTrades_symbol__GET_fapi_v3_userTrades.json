@@ -1,0 +1,38 @@
+[
+  {
+    "buyer": true,
+    "commission": "0.00228899",
+    "commissionAsset": "USDT",
+    "id": 13646502,
+    "maker": false,
+    "marginAsset": "USDT",
+    "orderId": 3051107797,
+    "orderType": "MARKET",
+    "positionSide": "BOTH",
+    "price": "817.5000",
+    "qty": "0.007",
+    "quoteQty": "5.7225000",
+    "realizedPnl": "0",
+    "side": "BUY",
+    "symbol": "ZECUSDT",
+    "time": 1798535288650
+  },
+  {
+    "buyer": false,
+    "commission": "0.00228880",
+    "commissionAsset": "USDT",
+    "id": 13646503,
+    "maker": false,
+    "marginAsset": "USDT",
+    "orderId": 3051107866,
+    "orderType": "MARKET",
+    "positionSide": "BOTH",
+    "price": "817.4300",
+    "qty": "0.007",
+    "quoteQty": "5.7220100",
+    "realizedPnl": "-0.00049000",
+    "side": "SELL",
+    "symbol": "ZECUSDT",
+    "time": 1798535290200
+  }
+]

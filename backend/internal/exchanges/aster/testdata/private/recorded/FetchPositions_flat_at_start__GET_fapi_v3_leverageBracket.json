@@ -1,0 +1,180 @@
+[
+  {
+    "brackets": [
+      {
+        "bracket": 1,
+        "cum": 0.0,
+        "initialLeverage": 50,
+        "maintMarginRatio": 0.015,
+        "notionalCap": 1000000,
+        "notionalFloor": 0
+      },
+      {
+        "bracket": 2,
+        "cum": 10000.0,
+        "initialLeverage": 20,
+        "maintMarginRatio": 0.025,
+        "notionalCap": 5000000,
+        "notionalFloor": 1000000
+      },
+      {
+        "bracket": 3,
+        "cum": 135000.0,
+        "initialLeverage": 10,
+        "maintMarginRatio": 0.05,
+        "notionalCap": 10000000,
+        "notionalFloor": 5000000
+      },
+      {
+        "bracket": 4,
+        "cum": 635000.0,
+        "initialLeverage": 5,
+        "maintMarginRatio": 0.1,
+        "notionalCap": 20000000,
+        "notionalFloor": 10000000
+      },
+      {
+        "bracket": 5,
+        "cum": 1135000.0,
+        "initialLeverage": 4,
+        "maintMarginRatio": 0.125,
+        "notionalCap": 30000000,
+        "notionalFloor": 20000000
+      },
+      {
+        "bracket": 6,
+        "cum": 2386000.0,
+        "initialLeverage": 3,
+        "maintMarginRatio": 0.1667,
+        "notionalCap": 40000000,
+        "notionalFloor": 30000000
+      },
+      {
+        "bracket": 7,
+        "cum": 5718000.0,
+        "initialLeverage": 2,
+        "maintMarginRatio": 0.25,
+        "notionalCap": 100000000,
+        "notionalFloor": 40000000
+      },
+      {
+        "bracket": 8,
+        "cum": 3.0718E7,
+        "initialLeverage": 1,
+        "maintMarginRatio": 0.5,
+        "notionalCap": 1000000000,
+        "notionalFloor": 100000000
+      }
+    ],
+    "symbol": "ZECUSDT"
+  },
+  {
+    "brackets": [
+      {
+        "bracket": 1,
+        "cum": 0.0,
+        "initialLeverage": 200,
+        "maintMarginRatio": 0.0025,
+        "notionalCap": 400,
+        "notionalFloor": 0
+      },
+      {
+        "bracket": 2,
+        "cum": 1.0,
+        "initialLeverage": 150,
+        "maintMarginRatio": 0.0033,
+        "notionalCap": 300000,
+        "notionalFloor": 400
+      },
+      {
+        "bracket": 3,
+        "cum": 512.0,
+        "initialLeverage": 100,
+        "maintMarginRatio": 0.005,
+        "notionalCap": 800000,
+        "notionalFloor": 300000
+      },
+      {
+        "bracket": 4,
+        "cum": 1792.0,
+        "initialLeverage": 75,
+        "maintMarginRatio": 0.0066,
+        "notionalCap": 3000000,
+        "notionalFloor": 800000
+      },
+      {
+        "bracket": 5,
+        "cum": 11992.0,
+        "initialLeverage": 50,
+        "maintMarginRatio": 0.01,
+        "notionalCap": 12000000,
+        "notionalFloor": 3000000
+      },
+      {
+        "bracket": 6,
+        "cum": 131992.0,
+        "initialLeverage": 25,
+        "maintMarginRatio": 0.02,
+        "notionalCap": 70000000,
+        "notionalFloor": 12000000
+      },
+      {
+        "bracket": 7,
+        "cum": 481993.0,
+        "initialLeverage": 20,
+        "maintMarginRatio": 0.025,
+        "notionalCap": 100000000,
+        "notionalFloor": 70000000
+      },
+      {
+        "bracket": 8,
+        "cum": 2981993.0,
+        "initialLeverage": 10,
+        "maintMarginRatio": 0.05,
+        "notionalCap": 230000000,
+        "notionalFloor": 100000000
+      },
+      {
+        "bracket": 9,
+        "cum": 1.4481993E7,
+        "initialLeverage": 5,
+        "maintMarginRatio": 0.1,
+        "notionalCap": 480000000,
+        "notionalFloor": 230000000
+      },
+      {
+        "bracket": 10,
+        "cum": 2.6481993E7,
+        "initialLeverage": 4,
+        "maintMarginRatio": 0.125,
+        "notionalCap": 600000000,
+        "notionalFloor": 480000000
+      },
+      {
+        "bracket": 11,
+        "cum": 5.1441993E7,
+        "initialLeverage": 3,
+        "maintMarginRatio": 0.1666,
+        "notionalCap": 800000000,
+        "notionalFloor": 600000000
+      },
+      {
+        "bracket": 12,
+        "cum": 1.18161993E8,
+        "initialLeverage": 2,
+        "maintMarginRatio": 0.25,
+        "notionalCap": 1200000000,
+        "notionalFloor": 800000000
+      },
+      {
+        "bracket": 13,
+        "cum": 4.18161993E8,
+        "initialLeverage": 1,
+        "maintMarginRatio": 0.5,
+        "notionalCap": 1800000000,
+        "notionalFloor": 1200000000
+      }
+    ],
+    "symbol": "BTCUSDT"
+  }
+]

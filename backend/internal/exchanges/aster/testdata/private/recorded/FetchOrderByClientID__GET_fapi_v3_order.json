@@ -1,0 +1,27 @@
+{
+  "avgPrice": "817.5000000",
+  "clientOrderId": "g03da89d5e7b437fb7b459ee2cc47f39",
+  "closePosition": false,
+  "cumQuote": "5.7225000",
+  "executedQty": "0.007",
+  "newChainData": {
+    "hash": "redacted"
+  },
+  "orderId": 3051107797,
+  "origQty": "0.007",
+  "origType": "MARKET",
+  "positionSide": "BOTH",
+  "price": "0",
+  "priceProtect": false,
+  "reduceOnly": false,
+  "side": "BUY",
+  "status": "FILLED",
+  "stopPrice": "0",
+  "stpMode": "EXPIRE_MAKER",
+  "symbol": "ZECUSDT",
+  "time": 1798535288678,
+  "timeInForce": "GTC",
+  "type": "MARKET",
+  "updateTime": 1798535288650,
+  "workingType": "CONTRACT_PRICE"
+}

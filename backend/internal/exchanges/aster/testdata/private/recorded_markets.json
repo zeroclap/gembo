@@ -1,0 +1,94 @@
+{
+  "ZEC/USDT:USDT": {
+    "info": {
+      "baseAsset": "ZEC",
+      "baseAssetPrecision": 8,
+      "channel": "{}",
+      "contractType": "PERPETUAL",
+      "createTime": 1759410148371,
+      "deliveryDate": 4133404800000,
+      "filters": [
+        {
+          "filterType": "PRICE_FILTER",
+          "maxPrice": "10000",
+          "minPrice": "0.0100",
+          "tickSize": "0.0100"
+        },
+        {
+          "filterType": "LOT_SIZE",
+          "maxQty": "6000",
+          "minQty": "0.001",
+          "stepSize": "0.001"
+        },
+        {
+          "filterType": "MARKET_LOT_SIZE",
+          "maxQty": "2000",
+          "minQty": "0.001",
+          "stepSize": "0.001"
+        },
+        {
+          "filterType": "MAX_NUM_ORDERS",
+          "limit": 200
+        },
+        {
+          "filterType": "MAX_NUM_ALGO_ORDERS",
+          "limit": 10
+        },
+        {
+          "filterType": "MIN_NOTIONAL",
+          "notional": "5"
+        },
+        {
+          "filterType": "PERCENT_PRICE",
+          "ltMultiplierDown": "0.9500",
+          "ltMultiplierUp": "1.0500",
+          "multiplierDecimal": "4",
+          "multiplierDown": "0.9500",
+          "multiplierUp": "1.0500"
+        }
+      ],
+      "imn": "4000.00",
+      "liquidationFee": "0.025000",
+      "maintMarginPercent": "10.0000",
+      "marginAsset": "USDT",
+      "marginModeRestriction": "NORMAL",
+      "marketTakeBound": "0.05",
+      "name": "",
+      "onboardDate": 1759302000000,
+      "orderTypes": [
+        "LIMIT",
+        "MARKET",
+        "STOP",
+        "STOP_MARKET",
+        "TAKE_PROFIT",
+        "TAKE_PROFIT_MARKET",
+        "TRAILING_STOP_MARKET"
+      ],
+      "pair": "ZECUSDT",
+      "pricePrecision": 4,
+      "quantityPrecision": 3,
+      "quoteAsset": "USDT",
+      "quotePrecision": 8,
+      "requiredMarginPercent": "20.0000",
+      "sequenceNo": 0,
+      "settlePlan": 0,
+      "status": "TRADING",
+      "symbol": "ZECUSDT",
+      "symbolType": 0,
+      "tags": [],
+      "timeInForce": [
+        "GTC",
+        "IOC",
+        "GTX",
+        "HIDDEN"
+      ],
+      "tradingMode": 0,
+      "triggerProtect": "0.0500",
+      "twapMinNotional": "1000",
+      "underlyingSubType": [
+        "Top"
+      ],
+      "underlyingType": "COIN"
+    }
+  }
+}
