@@ -36,6 +36,7 @@ gembo/
 | `e2e-browser` | Serves the real API handlers over replayed market data, with one in-memory user, for the browser tests of `frontend/`; sends no order | none |
 | `account-data-collector` | Positions, balances, funding payments | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
+| `notifier` | Fills each user's inbox of notifications from the database; calls no venue and sends nothing out | DB |
 | `create-user` | Creates an API user in Postgres | DB |
 | `delete-user` | Deletes an API user with its credentials and positions; refuses while one is not closed; shows what would go unless `-yes` | DB |
 | `ccxt-raw-positions` | Prints raw authenticated positions | exchange keys |
@@ -46,7 +47,7 @@ gembo/
 | `e2e-private` | The whole path through `gembo` with **real orders** on the CI test accounts, ending with every account flat | CI keys |
 | `private-flatten` | Closes whatever the CI test accounts hold; the emergency command after a failed private run | CI keys |
 
-`market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker` and `position-manager` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
+`market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager` and `notifier` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
 
 The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, the order guard's halt and resume, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
 
@@ -61,7 +62,7 @@ cd backend
 cp .env.example .env
 export GEMBO_ENV=dev                             # local development only; unset means prod
 export AUTH_JWT_SECRET=$(openssl rand -hex 32)   # optional in dev; without it logins end when the api stops
-make build                         # market-data-collector, account-data-collector, api, arbitrage-worker, position-manager
+make build                         # market-data-collector, account-data-collector, api, arbitrage-worker, position-manager, notifier
 make run-market-data-collector     # public data only, no credentials
 make run-arbitrage-worker
 make run-api
@@ -80,7 +81,8 @@ Bybit and Binance block US IP addresses.
 |---|---|
 | `api` | `AUTH_JWT_SECRET` is unset, under 32 bytes, or the default this repository once shipped |
 | `api`, `account-data-collector`, `position-manager` | `CREDENTIALS_ENCRYPTION_KEY_BASE64` is unset or unusable, `DATABASE_URL` has the development password, or a stored exchange credential is not encrypted |
-| all five service binaries | `GEMBO_ENV` is any other value |
+| `notifier` | `DATABASE_URL` has the development password, or a stored exchange credential is not encrypted |
+| all six service binaries | `GEMBO_ENV` is any other value |
 
 `AUTH_JWT_SECRET` has no default. In `dev`, an `api` without it signs logins with a random secret of its own.
 
@@ -134,7 +136,7 @@ Any signed-in user can halt. Resume needs the right to clear the kill switch (`c
 | Target | Description |
 |---|---|
 | `make build` | Build the five service binaries into `bin/` |
-| `make <binary>` / `make run-<binary>` | Build / build and run one of `market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager` |
+| `make <binary>` / `make run-<binary>` | Build / build and run one of `market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager`, `notifier` |
 | `make test` / `vet` / `lint` / `tidy` | Tests, `go vet`, golangci-lint, `go mod tidy` |
 | `make test-cli-contract` | Build the CLI in `../cli` and run it against this backend's real API handlers, never from the test cache |
 | `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e; see [`backend/cmd/e2e-public/README.md`](backend/cmd/e2e-public/README.md) |

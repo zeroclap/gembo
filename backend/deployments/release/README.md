@@ -2,7 +2,8 @@
 
 A release is one version of everything the production VM runs:
 
-- the image of each service, plus `migrate` and `backup`;
+- the image of each service (`notifier` among them, issue #356), plus `migrate`
+  and `backup`;
 - `ghcr.io/zeroclap/gembo-release:<version>`, an image holding
   [`compose.yml`](compose.yml), the scripts and `images.env`, which names each of
   those images **by digest**.

@@ -100,6 +100,18 @@ services:
       TRADER_CROSS_MARGIN_EXCHANGES: ${TRADER_CROSS_MARGIN_EXCHANGES:-}
     depends_on: *after-migration
 
+  # Fills each user's inbox (issue #356). It needs the database alone: no
+  # Redis, and no exchange key.
+  notifier:
+    <<: *service
+    image: ${GEMBO_IMAGE_NOTIFIER:?}
+    environment:
+      GEMBO_ENV: prod
+      DATABASE_URL: ${DATABASE_URL:?}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   # A backup when it starts, then one a day.
   backup:
     <<: *service

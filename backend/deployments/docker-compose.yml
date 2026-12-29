@@ -306,3 +306,27 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+
+  # Fills each user's inbox from the deal timeline (issue #356).
+  notifier:
+    image: golang:1.26-alpine
+    networks: [gembo]
+    working_dir: /src
+    volumes:
+      - ..:/src
+      - gomodcache:/root/go/pkg/mod
+      - gobuildcache:/root/.cache/go-build
+    env_file:
+      - ../.env
+    environment:
+      GEMBO_ENV: dev
+      DATABASE_URL: postgres://gembo:gembo@postgres:5432/gembo?sslmode=disable
+      GOMODCACHE: /root/go/pkg/mod
+      GOCACHE: /root/.cache/go-build
+    command: go run ./cmd/notifier
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
