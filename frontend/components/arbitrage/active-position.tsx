@@ -34,6 +34,7 @@ import {
   formatDuration,
   formatTimeShort,
   formatCountdown,
+  marginCoin,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
@@ -841,7 +842,7 @@ function ModifyMarginPanel({ position }: { position: Position }) {
           inputMode="decimal"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
-          placeholder="USDT"
+          placeholder={marginCoin(leg === "long" ? position.long_exchange_id : position.short_exchange_id)}
           className="font-mono tabular-nums text-xs h-7 min-w-0"
         />
       </div>

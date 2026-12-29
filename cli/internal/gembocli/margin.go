@@ -11,8 +11,19 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const addMarginDescription = `Ask position-manager to add isolated margin, AMOUNT in USDT, to one leg of an
-open position: for a leg that is close to liquidation. Margin can only be added.
+// marginCoin is the coin a venue's margin is in, for the words around an amount:
+// Hyperliquid's contracts settle in USDC and every other venue's in USDT (issue
+// #339). The amount sent is a number, so this decides nothing.
+func marginCoin(exchangeID string) string {
+	if exchangeID == "hyperliquid" {
+		return "USDC"
+	}
+	return "USDT"
+}
+
+const addMarginDescription = `Ask position-manager to add isolated margin to one leg of an open position: for
+a leg that is close to liquidation. AMOUNT is in the coin the leg settles in
+(USDT; USDC on Hyperliquid). Margin can only be added.
 
 The API answers before the transfer is made, so without -wait the command says
 only that it asked. With -wait it follows the position until it records that the
@@ -76,13 +87,14 @@ func (a *app) addMargin(ctx context.Context, args []string) error {
 		a.eprintf("gembo: %s\n", held)
 	}
 	if !c.yes {
-		question := fmt.Sprintf("The %s leg of position %s, on %s: collateral %s, margin ratio %s, liquidation price %s.\nAdd %s USDT of margin to it, on %s?",
-			leg, clean(p.ID), clean(now.exchange), dec(now.collateral), dec(now.ratio), dec(now.liquidation), amount, a.target)
+		question := fmt.Sprintf("The %s leg of position %s, on %s: collateral %s, margin ratio %s, liquidation price %s.\nAdd %s %s of margin to it, on %s?",
+			leg, clean(p.ID), clean(now.exchange), dec(now.collateral), dec(now.ratio), dec(now.liquidation), amount, marginCoin(now.exchange), a.target)
 		if err := a.confirm(question); err != nil {
 			return err
 		}
 	}
 
+	coin := marginCoin(now.exchange)
 	raw, before, err := a.requestChange(ctx, id, "/margin", map[string]string{"leg": leg, "amount": amount.String()})
 	if err != nil {
 		return err
@@ -94,8 +106,8 @@ func (a *app) addMargin(ctx context.Context, args []string) error {
 				return err
 			}
 		} else {
-			a.printf("Asked position-manager to add %s USDT of margin to %s on %s. It is not added yet: a failure is recorded on the position, and a success shows when the venue next reports the leg's collateral: %s\n",
-				amount, where, a.target, a.command("positions show "+clean(id)))
+			a.printf("Asked position-manager to add %s %s of margin to %s on %s. It is not added yet: a failure is recorded on the position, and a success shows when the venue next reports the leg's collateral: %s\n",
+				amount, coin, where, a.target, a.command("positions show "+clean(id)))
 		}
 		if held != "" {
 			a.eprintf("gembo: %s: no margin will be added\n", held)
@@ -118,8 +130,8 @@ func (a *app) addMargin(ctx context.Context, args []string) error {
 		details = append(details, "whether the margin was added is not known: check the venue before you add again")
 	}
 	return a.reportFollowed(w, before,
-		fmt.Sprintf("Margin added to %s on %s: %s USDT.", where, a.target, collateral),
-		fmt.Sprintf("On %s, margin of %s USDT was not seen to reach %s", a.target, amount, where),
+		fmt.Sprintf("Margin added to %s on %s: %s %s.", where, a.target, collateral, coin),
+		fmt.Sprintf("On %s, margin of %s %s was not seen to reach %s", a.target, amount, coin, where),
 		details...)
 }
 

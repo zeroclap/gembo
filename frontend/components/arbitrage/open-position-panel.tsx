@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { SectionHeader } from "@/components/arbitrage/shared";
 import { SimulationPanelView } from "@/components/arbitrage/simulation-dialog";
-import { formatUsd, formatUsdPlain, formatPct, formatCountdown, formatQty, formatPrice } from "@/lib/format";
+import { formatUsd, formatUsdPlain, formatPct, formatCountdown, formatQty, formatPrice, marginCoin } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Loader2, FlaskConical, ArrowLeft, CheckCircle2, AlertCircle, AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
 
@@ -537,7 +537,9 @@ export function OpenPositionPanel({
                 }}
                 className="h-3 w-3 rounded-sm accent-primary"
               />
-              <span className="text-xs text-muted-foreground">Margin Capital (USDT)</span>
+              <span className="text-xs text-muted-foreground">
+                Margin Capital ({[...new Set([marginCoin(longExchange), marginCoin(shortExchange)])].join(" + ")})
+              </span>
             </label>
             {marginCapitalEnabled && (
               <>

@@ -109,7 +109,7 @@ func Build(records []domain.DealRecord, o Options) domain.DealReport {
 		symbol, long, short := dealtrace.Trade(rec)
 		d := deal{trace: dealtrace.Assemble(rec), long: long, short: short}
 		if d.currency = d.trace.Result.Currency; d.currency == "" {
-			d.currency = pnl.SettleCurrency(symbol)
+			d.currency = pnl.Currency(symbol, long, short)
 		}
 		total.add(d)
 		for _, key := range keys(o.By, d) {

@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,6 +254,22 @@ func TestLedgerAndEquity(t *testing.T) {
 		must(err)
 		if len(accounts) != 2 {
 			t.Errorf("a position changed since the cut-off names %d accounts, want 2", len(accounts))
+		}
+
+		// A leg on Hyperliquid settles in USDC, though the position's symbol is the
+		// other venue's USDT one (issue #339).
+		mixed := *p
+		mixed.ID, mixed.Status = "", domain.PositionStatusOpen
+		mixed.LongExchangeID, mixed.LongCredentialID = "hyperliquid", idle
+		must(createPosition(ctx, ps, &mixed))
+		accounts, err = ps.LedgerAccounts(ctx, time.Now().Add(time.Hour))
+		must(err)
+		coins := map[string]string{}
+		for _, a := range accounts {
+			coins[a.CredentialID] = strings.Join(a.Currencies, ",")
+		}
+		if coins[idle] != "USDC" || coins[okx] != "USDT" {
+			t.Errorf("currencies of the two legs = %v", coins)
 		}
 	})
 }

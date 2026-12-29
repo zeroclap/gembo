@@ -80,35 +80,22 @@ func TestVwapPrice_MultipleSteps(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: findUSDTFree
+// Tests: freeOf
 // ---------------------------------------------------------------------------
 
-func TestFindUSDTFree_Found(t *testing.T) {
+func TestFreeOf(t *testing.T) {
 	balances := []base.Balance{
 		{Currency: "BTC", Free: dec("1.5")},
 		{Currency: "USDT", Free: dec("10000")},
-		{Currency: "ETH", Free: dec("5")},
+		{Currency: "USDC", Free: dec("5")},
 	}
-	result := findUSDTFree(balances)
-	if !result.Equal(dec("10000")) {
-		t.Errorf("expected 10000, got %s", result)
+	for coin, want := range map[string]string{"USDT": "10000", "USDC": "5", "ETH": "0"} {
+		if got := freeOf(balances, coin); !got.Equal(dec(want)) {
+			t.Errorf("%s: %s, want %s", coin, got, want)
+		}
 	}
-}
-
-func TestFindUSDTFree_NotFound(t *testing.T) {
-	balances := []base.Balance{
-		{Currency: "BTC", Free: dec("1.5")},
-	}
-	result := findUSDTFree(balances)
-	if !result.IsZero() {
-		t.Errorf("expected zero, got %s", result)
-	}
-}
-
-func TestFindUSDTFree_Empty(t *testing.T) {
-	result := findUSDTFree(nil)
-	if !result.IsZero() {
-		t.Errorf("expected zero, got %s", result)
+	if got := freeOf(nil, "USDT"); !got.IsZero() {
+		t.Errorf("no balances: %s", got)
 	}
 }
 
@@ -461,6 +448,7 @@ func TestCheckMarginCapital_Sufficient(t *testing.T) {
 	tr := newTestTrader(newMockPositionStore())
 	p := &domain.Position{
 		ID:              "pos-margin-ok",
+		Symbol:          "BTC/USDT:USDT",
 		MarginCapital:   dec("10000"), // half = 5000 per side
 		LongExchangeID:  "bybit",
 		ShortExchangeID: "okx",
@@ -489,6 +477,7 @@ func TestCheckMarginCapital_InsufficientLong(t *testing.T) {
 	tr := newTestTrader(newMockPositionStore())
 	p := &domain.Position{
 		ID:              "pos-margin-fail-long",
+		Symbol:          "BTC/USDT:USDT",
 		MarginCapital:   dec("10000"),
 		LongExchangeID:  "bybit",
 		ShortExchangeID: "okx",
@@ -510,6 +499,30 @@ func TestCheckMarginCapital_InsufficientLong(t *testing.T) {
 	err := tr.checkMarginCapital(context.Background(), longExch, shortExch, p)
 	if err == nil {
 		t.Error("expected error for insufficient long balance")
+	}
+}
+
+// Each leg is checked in the coin it settles in: USDC on Hyperliquid, though the
+// position's symbol is the other venue's USDT one (issue #339).
+func TestCheckMarginCapital_TwoSettleCoins(t *testing.T) {
+	tr := newTestTrader(newMockPositionStore())
+	p := &domain.Position{
+		ID: "pos-margin-two-coins", Symbol: "BTC/USDT:USDT", MarginCapital: dec("10000"),
+		LongExchangeID: "hyperliquid", ShortExchangeID: "okx",
+	}
+	exch := func(id, coin string) *mockBalanceExchange {
+		return &mockBalanceExchange{
+			mockTradingExchange: mockTradingExchange{id: id},
+			balances:            []base.Balance{{Currency: coin, Free: dec("6000")}},
+		}
+	}
+
+	if err := tr.checkMarginCapital(context.Background(), exch("hyperliquid", "USDC"), exch("okx", "USDT"), p); err != nil {
+		t.Errorf("USDC on the long leg and USDT on the short one: %v", err)
+	}
+	err := tr.checkMarginCapital(context.Background(), exch("hyperliquid", "USDT"), exch("okx", "USDT"), p)
+	if err == nil || !strings.Contains(err.Error(), "USDC") {
+		t.Errorf("no USDC on the long leg: %v", err)
 	}
 }
 

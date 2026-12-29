@@ -16,9 +16,10 @@ import (
 
 func dec(s string) decimal.Decimal { return decimal.RequireFromString(s) }
 
-// Markets lists the main dex's perpetuals, settled in USDC and named by the coin
-// the venue's requests take, with the class, state and limits the rules give
-// them. It asks for nothing about spot or builder-deployed markets.
+// Markets lists the main dex's perpetuals under Gembo's names, priced in USDT
+// and settled in USDC, each with the coin the venue's requests take and the
+// class, state and limits the rules give it. It asks for nothing about spot or
+// builder-deployed markets.
 func TestMarketsListsTheMainDexPerpetuals(t *testing.T) {
 	v := newInfoVenue(t)
 
@@ -34,21 +35,21 @@ func TestMarketsListsTheMainDexPerpetuals(t *testing.T) {
 		t.Fatalf("listed %v, want the 4 contracts", got)
 	}
 	for symbol, want := range map[string]struct {
-		native, step string
-		status       domain.TradingStatus
+		native, base, step string
+		status             domain.TradingStatus
 	}{
-		btc:             {"BTC", "0.00001", domain.TradingStatusTrading},
-		eth:             {"ETH", "0.0001", domain.TradingStatusTrading},
-		pepe:            {"kPEPE", "1", domain.TradingStatusTrading},
-		"OLD/USDC:USDC": {"OLD", "0.1", domain.TradingStatusNotTrading},
+		btc:             {"BTC", "BTC", "0.00001", domain.TradingStatusTrading},
+		eth:             {"ETH", "ETH", "0.0001", domain.TradingStatusTrading},
+		pepe:            {"kPEPE", "1000PEPE", "1", domain.TradingStatusTrading},
+		"OLD/USDT:USDT": {"OLD", "OLD", "0.1", domain.TradingStatusNotTrading},
 	} {
 		m, ok := got[symbol]
 		if !ok {
 			t.Errorf("%s is not listed", symbol)
 			continue
 		}
-		if m.NativeID != want.native || m.SettleAsset != "USDC" || m.QuoteAsset != "USDC" || m.MarketType != domain.MarketTypePerpetual {
-			t.Errorf("%s: native %q settle %q quote %q type %s", symbol, m.NativeID, m.SettleAsset, m.QuoteAsset, m.MarketType)
+		if m.NativeID != want.native || m.BaseAsset != want.base || m.SettleAsset != "USDC" || m.QuoteAsset != "USDT" || m.MarketType != domain.MarketTypePerpetual {
+			t.Errorf("%s: native %q base %q settle %q quote %q type %s", symbol, m.NativeID, m.BaseAsset, m.SettleAsset, m.QuoteAsset, m.MarketType)
 		}
 		if m.AssetClass != domain.AssetClassCrypto || m.TradingStatus != want.status {
 			t.Errorf("%s: class %s status %s, want crypto %s", symbol, m.AssetClass, m.TradingStatus, want.status)
@@ -396,7 +397,7 @@ func TestTickersMergesTheStreamsAndRecoversFromADroppedConnection(t *testing.T) 
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	ch, err := c.Tickers(ctx, []string{btc, eth, "OLD/USDC:USDC", "NOSUCH/USDC:USDC"})
+	ch, err := c.Tickers(ctx, []string{btc, eth, "OLD/USDT:USDT", "NOSUCH/USDT:USDT"})
 	if err != nil {
 		t.Fatal(err)
 	}

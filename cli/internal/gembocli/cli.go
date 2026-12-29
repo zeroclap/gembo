@@ -55,7 +55,7 @@ Commands:
   positions reduce ID QTY
                         ask for both legs to shrink by QTY (-wait)
   positions add-margin -leg long|short ID AMOUNT
-                        ask for isolated margin, in USDT, to be added to a leg (-wait)
+                        ask for isolated margin to be added to a leg (-wait)
   positions delete ID   remove a pending position, one that never opened; sends no order
   deals enter [REF]     open now, as a deal: the same command as positions open
   deals cancel ID       cancel a deal that has not entered (proposed or armed); sends no order

@@ -144,3 +144,12 @@ export function formatCountdown(targetIso: string): string {
   if (mins > 0) return `${mins}m ${secs}s`;
   return `${secs}s`;
 }
+
+/**
+ * The coin a venue's margin is in, for the label beside an amount:
+ * Hyperliquid's contracts settle in USDC and every other venue's in USDT
+ * (issue #339). The amount sent is a number, so this decides nothing.
+ */
+export function marginCoin(exchangeId: string): string {
+  return exchangeId === "hyperliquid" ? "USDC" : "USDT";
+}

@@ -104,7 +104,7 @@ func (s Source) Read(ctx context.Context, symbol, longID, shortID string) (*Book
 		switch {
 		case m == nil:
 			issues = append(issues, l.issue(domain.DepthNoMarket, "the market is not known"))
-		case m.SettleAsset != m.QuoteAsset:
+		case !m.Linear():
 			issues = append(issues, l.issue(domain.DepthNoMarket, "not a linear contract: its sizes are not in the base asset"))
 		case !m.ContractSize.IsPositive():
 			// Never taken as 1: see internal/pkg/depth.

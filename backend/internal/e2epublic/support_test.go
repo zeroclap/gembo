@@ -593,9 +593,9 @@ func (sc scenario) appliesTo(exchange string) bool {
 	return !sc.change24h || ccxtutil.HasChange24h(exchange)
 }
 
-// perpIn is the symbol of base's perpetual in the recording at dir. It settles
-// in USDT on every venue but Hyperliquid (ccxtutil.SettleAssetOf), and a
-// recording does not say which venue it is.
+// perpIn is the key of base's perpetual in the recording at dir: CCXT's symbol
+// of it, which is not Gembo's on every venue, and a recording does not say which
+// venue it is.
 func perpIn(t *testing.T, dir, base string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(dir, "markets.json"))

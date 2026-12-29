@@ -23,8 +23,8 @@ WebSocket, runs with the unit tests:
 
 ## What it does
 
-1. Subscribes to every USDT perpetual of each venue (USDC on Hyperliquid), with the market and funding
-   polls running alongside, as the collector does. All traffic goes through a
+1. Subscribes to every USDT perpetual of each venue (on Hyperliquid, every one, settled in USDC), with
+   the market and funding polls running alongside, as the collector does. All traffic goes through a
    local CONNECT proxy.
 2. Watches for 30 s (the *baseline*), then 45 s more with nothing wrong (the
    *control* window).

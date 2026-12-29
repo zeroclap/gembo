@@ -183,7 +183,7 @@ func TestDeriveOrderPlanForLeg(t *testing.T) {
 // them must hold for whatever limits the venue reports.
 func recordedMarket(t *testing.T, venue, symbol string) domain.Market {
 	t.Helper()
-	fx, err := replay.LoadFixtures(filepath.Join("..", "..", "exchanges", venue, "testdata", "fixtures"))
+	fx, err := replay.LoadVenueFixtures(venue, filepath.Join("..", "..", "exchanges", venue, "testdata", "fixtures"))
 	if err != nil {
 		t.Fatalf("load %s recording: %v", venue, err)
 	}

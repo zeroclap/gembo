@@ -37,13 +37,13 @@ go run ./cmd/exchange-probe -cadence -exchanges bybit,okx,binance,gate,kucoin,as
 go run ./cmd/exchange-probe -cadence -exchanges okx -symbols BTC/USDT:USDT,ETH/USDT:USDT -duration 2m
 ```
 
-Hyperliquid's contracts are in USDC (`BTC/USDC:USDC`). Without `-symbols` the
-checks and the cadence table use each venue's own; a run of the checks or depth
-of Hyperliquid with `-symbols` names them that way.
+Hyperliquid's contracts settle in USDC and are named as the other venues' are
+(`BTC/USDT:USDT`), but for HYPE and PURR, which are priced in USDC
+(`HYPE/USDC:USDC`).
 
 ```bash
 go run ./cmd/exchange-probe -cadence -exchanges hyperliquid -duration 60s
-go run ./cmd/exchange-probe -depth -exchanges hyperliquid -symbols BTC/USDC:USDC
+go run ./cmd/exchange-probe -depth -exchanges hyperliquid -symbols BTC/USDT:USDT
 ```
 
 Every venue is listened to at once, and each one's `-duration` starts at its first

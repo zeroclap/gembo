@@ -34,6 +34,12 @@
 // symbols or only tickers.json. Replay emits the merged result once per tick,
 // with both streams applied.
 //
+// # Names
+//
+// A recording holds CCXT's symbols. Where Gembo names a venue's contracts
+// otherwise (Hyperliquid's, issue #339), the adapter serves Gembo's names, as
+// the live one does (LoadVenueFixtures).
+//
 // # Drift
 //
 // A replay re-emits the same bid and ask every time, so nothing in it changes
@@ -80,6 +86,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -256,11 +263,70 @@ func WithFundingInterval(d time.Duration) Option {
 	return func(c *Client) { c.fundingInterval = d }
 }
 
+// rename keys the recording of the venue id by the symbols Gembo gives its
+// contracts, which are what the venue's adapter emits. A recording holds CCXT's,
+// and only Hyperliquid's differ (ccxtutil.SharedSymbol, issue #339). A market
+// keeps what CCXT said of it, since MapMarket names it the same way; the rest
+// state their new symbol.
+func (fx *Fixtures) rename(id string) {
+	names := make(map[string]string)
+	for symbol, m := range fx.Markets {
+		if name := ccxtutil.SharedSymbol(id, m); name != symbol {
+			names[symbol] = name
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	fx.Markets = rekey(fx.Markets, names, func(m ccxt.MarketInterface, _ string) ccxt.MarketInterface { return m })
+	ticker := func(t ccxt.Ticker, name string) ccxt.Ticker { t.Symbol = &name; return t }
+	fx.Tickers = rekey(fx.Tickers, names, ticker)
+	fx.BidsAsks = rekey(fx.BidsAsks, names, ticker)
+	fx.Funding = rekey(fx.Funding, names, func(f ccxt.FundingRate, name string) ccxt.FundingRate {
+		f.Symbol = &name
+		return f
+	})
+	fx.History = rekey(fx.History, names, func(rows []ccxt.FundingRateHistory, name string) []ccxt.FundingRateHistory {
+		out := slices.Clone(rows)
+		for i := range out {
+			out[i].Symbol = &name
+		}
+		return out
+	})
+}
+
+// rekey is m with each entry that names states moved to its new name. A nil map
+// stays nil: a file the recording does not have.
+func rekey[V any](m map[string]V, names map[string]string, renamed func(V, string) V) map[string]V {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]V, len(m))
+	for symbol, v := range m {
+		if name, ok := names[symbol]; ok {
+			symbol, v = name, renamed(v, name)
+		}
+		out[symbol] = v
+	}
+	return out
+}
+
+// LoadVenueFixtures is LoadFixtures of the venue id's recording, keyed by the
+// symbols Gembo gives its contracts.
+func LoadVenueFixtures(id, dir string) (*Fixtures, error) {
+	fx, err := LoadFixtures(dir)
+	if err != nil {
+		return nil, err
+	}
+	fx.rename(id)
+	return fx, nil
+}
+
 // New loads the fixtures in dir and returns an adapter that reports itself as
 // the exchange id (e.g. "bybit"), so stored rows and API routes are identical
-// to a live run.
+// to a live run. Its symbols are those the venue's adapter emits.
 func New(logger *slog.Logger, id, dir string, opts ...Option) (*Client, error) {
-	fx, err := LoadFixtures(dir)
+	fx, err := LoadVenueFixtures(id, dir)
 	if err != nil {
 		return nil, fmt.Errorf("replay %s load fixtures: %w", id, err)
 	}

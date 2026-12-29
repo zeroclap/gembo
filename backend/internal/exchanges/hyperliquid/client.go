@@ -2,10 +2,23 @@
 // perpetuals of Hyperliquid's main dex, for public data only (issue #246, phase 1
 // of #241). Nothing here sends an order or needs a key or a wallet.
 //
-// The contracts are quoted and settled in USDC, so their symbols are
-// BASE/USDC:USDC. Nothing pairs them with another venue's USDT contracts
-// (contracts are paired by symbol), so no opportunity includes Hyperliquid until
-// that is decided (epic D1).
+// The contracts are margined and settled in USDC, and CCXT names them
+// BASE/USDC:USDC, but the venue prices them in USDT, except HYPE and PURR. A
+// contract priced in USDT is BASE/USDT:USDT to Gembo, so that it pairs with the
+// other venues' contracts, and every symbol this adapter gives or takes is that
+// name (issue #339; ccxtutil.SharedSymbol). Its market's settle asset stays
+// USDC, which is what is paid. A contract of a coin named with a k (kPEPE) is a
+// unit of 1,000 tokens, named 1000PEPE.
+//
+// Contracts pair by name, so the names were checked on 2026-12-29 (issue #339):
+// of the 175 live contracts besides HYPE and PURR, the venue's oracle price was
+// within 2% of every other venue's index (OKX: mark) price of the same name for
+// all but INIT, one coin whose spot and perpetual prices had come apart on every
+// venue. MEME on Aster was far off and is settling there. 1000NEIRO pairs with
+// nothing: Binance, OKX and Aster list that coin per unit and Bybit under
+// another name. 1000SHIB pairs with Binance and Aster and not with Bybit, which
+// writes SHIB1000. A contract listed since is paired unchecked, as on any venue
+// (internal/pkg/arbitrage/identity.go).
 //
 // Quotes come from the venue's bbo WebSocket subscription, one per contract on
 // one connection, read by a small client of our own (bookstream.go): CCXT 4.5.92
@@ -39,9 +52,9 @@
 // What it cannot see:
 //
 //   - Builder-deployed (HIP-3) dexes, TradFi among them: they are not loaded.
-//   - That the contracts named with a k (kPEPE, kSHIB and others) are units of
-//     1,000 tokens. Their symbol is kPEPE/USDC:USDC, which matches no other
-//     venue's; pairing them would have to convert (epic D1).
+//   - What a contract is priced in. No reply states it, so HYPE and PURR are
+//     listed as the venue's documentation gives them: another contract priced in
+//     USDC would be taken for a USDT one.
 //   - A contract's asset class and trading status. The venue states neither: a
 //     contract of the main dex is taken to be crypto, and one that is not marked
 //     isDelisted to be trading (ccxtutil.AssetClassOf, TradingStatusOf). A
@@ -469,7 +482,9 @@ func (c *Client) mergeTickerStreams(
 				continue
 			}
 			for _, u := range books {
-				dt := mapBidAsk(u.book, u.at, c.markets.ContractSize(ccxtutil.DerefString(u.book.Symbol)))
+				// The book is named by Gembo's symbol, the market list by CCXT's.
+				venue, _ := ccxtutil.VenueSymbol(exchangeID, ccxtutil.DerefString(u.book.Symbol))
+				dt := mapBidAsk(u.book, u.at, c.markets.ContractSize(venue))
 				if _, ok := allowed[dt.Symbol]; !ok {
 					continue
 				}
@@ -578,11 +593,12 @@ func (c *Client) pollFundingRates(ctx context.Context, ch chan<- domain.FundingR
 
 		now := time.Now().UTC()
 		for _, fr := range rates.FundingRates {
-			coin, listed := c.coins.coinOf(ccxtutil.DerefString(fr.Symbol))
+			symbol, coin, listed := c.coins.listed(ccxtutil.DerefString(fr.Symbol))
 			if !listed {
 				// A delisted contract pays nothing.
 				continue
 			}
+			fr.Symbol = &symbol
 			dfr := mapFundingRate(withSchedule(fr, schedules[coin], now), now)
 			select {
 			case ch <- dfr:
@@ -652,13 +668,14 @@ func decodePair[T any](pair []json.RawMessage) (name string, value T, err error)
 	return name, value, nil
 }
 
-// coinIndex is the venue's name of each listed contract, by unified symbol and
+// coinIndex is the venue's name of each listed contract, by Gembo's symbol and
 // back, as the market reads stated them. A contract that is delisted is not in
 // it.
 type coinIndex struct {
 	mu      sync.RWMutex
 	coins   map[string]string // by symbol
 	symbols map[string]string // by coin
+	names   map[string]string // symbol, by CCXT's
 }
 
 // replace takes markets as the venue's whole list, so that a contract no longer
@@ -670,26 +687,36 @@ func (i *coinIndex) replace(markets []ccxt.MarketInterface) {
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.coins, i.symbols = next.coins, next.symbols
+	i.coins, i.symbols, i.names = next.coins, next.symbols, next.names
 }
 
 // add notes m's coin, or forgets it when m is not listed.
 func (i *coinIndex) add(m ccxt.MarketInterface) {
-	symbol, coin := ccxtutil.DerefString(m.Symbol), ccxtutil.DerefString(m.BaseName)
-	if symbol == "" || coin == "" {
+	venue, coin := ccxtutil.DerefString(m.Symbol), ccxtutil.DerefString(m.BaseName)
+	if venue == "" || coin == "" {
 		return
 	}
+	symbol := ccxtutil.SharedSymbol(exchangeID, m)
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.coins == nil {
-		i.coins, i.symbols = make(map[string]string), make(map[string]string)
+		i.coins, i.symbols, i.names = make(map[string]string), make(map[string]string), make(map[string]string)
 	}
 	if m.Active != nil && !*m.Active {
 		delete(i.coins, symbol)
 		delete(i.symbols, coin)
+		delete(i.names, venue)
 		return
 	}
-	i.coins[symbol], i.symbols[coin] = coin, symbol
+	i.coins[symbol], i.symbols[coin], i.names[venue] = coin, symbol, symbol
+}
+
+// listed is the symbol and coin of the contract CCXT calls venue.
+func (i *coinIndex) listed(venue string) (symbol, coin string, ok bool) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	symbol, ok = i.names[venue]
+	return symbol, i.coins[symbol], ok
 }
 
 func (i *coinIndex) coinOf(symbol string) (string, bool) {

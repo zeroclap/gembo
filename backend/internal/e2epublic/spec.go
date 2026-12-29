@@ -68,21 +68,14 @@ const (
 	flagBoundarySlack = time.Second
 )
 
-// DefaultSymbols are the instruments every run must observe, on a venue whose
-// contracts are in USDT.
+// DefaultSymbols are the instruments every run must observe: BTC's and ETH's
+// perpetuals, which every venue has under these names.
 var DefaultSymbols = []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}
 
 // SymbolsOf are the instruments a run of exchange must observe: its BTC and ETH
-// perpetuals, in the asset it settles them in.
+// perpetuals, under Gembo's names.
 func SymbolsOf(exchange string) []string {
 	return []string{ccxtutil.PerpetualSymbol(exchange, "BTC"), ccxtutil.PerpetualSymbol(exchange, "ETH")}
-}
-
-// Pairable reports whether an exchange's contracts can pair with the other
-// venues', which pair by symbol and are in USDT. A run of several venues is made
-// of such venues only.
-func Pairable(exchange string) bool {
-	return ccxtutil.SettleAssetOf(exchange) == "USDT"
 }
 
 // Spec is what a run requires of the exchange's data.

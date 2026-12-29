@@ -92,7 +92,9 @@ func TestRecordedBooks(t *testing.T) {
 			books := recordedBooks(t, venue)
 			for base, bounds := range recordedUnits {
 				symbol := ccxtutil.PerpetualSymbol(venue, base)
-				book, ok := books[symbol]
+				// A recording holds CCXT's name of the contract.
+				recorded, _ := ccxtutil.VenueSymbol(venue, symbol)
+				book, ok := books[recorded]
 				if !ok {
 					t.Fatalf("%s: not recorded", symbol)
 				}

@@ -366,7 +366,7 @@ func fillOf(p *domain.Position, leg, action string, tr base.Trade) domain.Fill {
 
 func needsFeePrice(symbol string, f domain.Fill) bool {
 	return !f.FeeCost.IsZero() && !f.FeePrice.IsPositive() &&
-		f.FeeCurrency != "" && f.FeeCurrency != pnl.SettleCurrency(symbol)
+		f.FeeCurrency != "" && f.FeeCurrency != pnl.SettleCurrency(f.ExchangeID, symbol)
 }
 
 // priceFee records what the fee's currency was worth in the settle currency,
@@ -376,7 +376,7 @@ func (t *Trader) priceFee(ctx context.Context, f *domain.Fill) {
 	if t.marketStore == nil || !needsFeePrice(f.Symbol, *f) {
 		return
 	}
-	settle := pnl.SettleCurrency(f.Symbol)
+	settle := pnl.SettleCurrency(f.ExchangeID, f.Symbol)
 	market := f.FeeCurrency + "/" + settle + ":" + settle
 	ticker, err := t.marketStore.GetTicker(ctx, f.ExchangeID, market)
 	if err != nil {

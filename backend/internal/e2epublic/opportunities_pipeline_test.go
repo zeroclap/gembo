@@ -127,15 +127,12 @@ func (f *miniFleet) run(spec OpportunitySpec) OpportunityReport {
 	return EvaluateOpportunities(spec, GatherOpportunities(context.Background(), spec, f.api, nil))
 }
 
-// recordedVenues are the venues with a committed recording that can pair with
-// each other, which the fleet replays together: each from a copy of its own.
+// recordedVenues are the venues with a committed recording, which the fleet
+// replays together: each from a copy of its own.
 func recordedVenues(t *testing.T) (ids []string, dirs map[string]string) {
 	t.Helper()
 	dirs = map[string]string{}
 	for _, rec := range committedRecordings(t) {
-		if !Pairable(rec.exchange) {
-			continue
-		}
 		ids = append(ids, rec.exchange)
 		dirs[rec.exchange] = copyFixtureDir(t, rec.dir)
 	}

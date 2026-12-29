@@ -103,8 +103,11 @@ func TestFundingSettlementsOfOneContractAndEdges(t *testing.T) {
 		t.Errorf("an empty window = %#v, %v, want an empty slice", none, err)
 	}
 
-	if _, err := c.FundingSettlements(context.Background(), "NOSUCH/USDC:USDC", historyStart, historyStart.Add(time.Hour)); err == nil {
+	if _, err := c.FundingSettlements(context.Background(), "NOSUCH/USDT:USDT", historyStart, historyStart.Add(time.Hour)); err == nil {
 		t.Error("an unlisted contract: no error")
+	}
+	if _, err := c.FundingSettlements(context.Background(), "BTC/USDC:USDC", historyStart, historyStart.Add(time.Hour)); err == nil {
+		t.Error("CCXT's name of a contract priced in USDT: no error")
 	}
 	if _, err := c.FundingSettlements(context.Background(), btc, historyStart.Add(time.Hour), historyStart); err == nil {
 		t.Error("a window that ends before it starts: no error")
@@ -119,5 +122,17 @@ func TestFundingSettlementsStopsOnAPageOfOneInstant(t *testing.T) {
 	v.reply("fundingHistory", 200, "["+row+","+row+","+row+"]")
 	if got, err := c.FundingSettlements(context.Background(), btc, historyStart, historyStart.Add(30*time.Hour)); err == nil {
 		t.Errorf("got %v, want an error", got)
+	}
+}
+
+// A contract Gembo names otherwise than the venue is asked for by the venue's
+// name.
+func TestFundingSettlementsAsksForTheVenuesCoin(t *testing.T) {
+	c, v := historyClient(t)
+	if _, err := c.FundingSettlements(context.Background(), pepe, historyStart, historyStart.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if sent := v.asked("fundingHistory"); len(sent) != 1 || sent[0]["coin"] != "kPEPE" {
+		t.Errorf("asked %v, want kPEPE", sent)
 	}
 }

@@ -227,6 +227,11 @@ func (s *Store) LedgerAccounts(ctx context.Context, since time.Time) ([]domain.L
 		if err := rows.Scan(&a.UserID, &a.CredentialID, &a.ExchangeID, &a.Currencies); err != nil {
 			return nil, fmt.Errorf("postgres scan ledger account: %w", err)
 		}
+		// The query reads the coin from the symbol, which is not where a venue with
+		// a settle coin of its own states it (issue #339).
+		if asset, ok := domain.VenueSettleAsset(a.ExchangeID); ok {
+			a.Currencies = []string{asset}
+		}
 		out = append(out, a)
 	}
 	if err := rows.Err(); err != nil {

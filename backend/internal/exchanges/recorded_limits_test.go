@@ -246,7 +246,7 @@ func TestRecordedOrderLimitsAreWhatTheVenueStates(t *testing.T) {
 				t.Fatalf("%s has a recording but no reader of its raw order limits: add one to statedLimitReaders", venue)
 			}
 			dir := venues[venue]
-			fx, err := replay.LoadFixtures(dir)
+			fx, err := replay.LoadVenueFixtures(venue, dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -410,7 +410,7 @@ func TestOrderLimitChecksCatchWhatWentWrongBefore(t *testing.T) {
 		if !ok {
 			continue // TestRecordedOrderLimitsAreWhatTheVenueStates reports it
 		}
-		fx, err := replay.LoadFixtures(dir)
+		fx, err := replay.LoadVenueFixtures(venue, dir)
 		if err != nil {
 			t.Fatal(err)
 		}

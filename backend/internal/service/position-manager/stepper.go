@@ -12,6 +12,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
+	"github.com/zeroclap/gembo/internal/pkg/pnl"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -572,20 +573,22 @@ func (t *Trader) checkMarginCapital(
 	if err != nil {
 		return fmt.Errorf("fetch long exchange balance: %w", err)
 	}
-	longFree := findUSDTFree(longBalances)
+	longCoin := pnl.SettleCurrency(p.LongExchangeID, p.Symbol)
+	longFree := freeOf(longBalances, longCoin)
 	if longFree.LessThan(half) {
-		return fmt.Errorf("long exchange %s: available USDT %s < required margin %s",
-			p.LongExchangeID, longFree, half)
+		return fmt.Errorf("long exchange %s: available %s %s < required margin %s",
+			p.LongExchangeID, longCoin, longFree, half)
 	}
 
 	shortBalances, err := shortExch.FetchBalance(ctx)
 	if err != nil {
 		return fmt.Errorf("fetch short exchange balance: %w", err)
 	}
-	shortFree := findUSDTFree(shortBalances)
+	shortCoin := pnl.SettleCurrency(p.ShortExchangeID, p.Symbol)
+	shortFree := freeOf(shortBalances, shortCoin)
 	if shortFree.LessThan(half) {
-		return fmt.Errorf("short exchange %s: available USDT %s < required margin %s",
-			p.ShortExchangeID, shortFree, half)
+		return fmt.Errorf("short exchange %s: available %s %s < required margin %s",
+			p.ShortExchangeID, shortCoin, shortFree, half)
 	}
 
 	t.logger.Info("margin capital check passed",
@@ -598,10 +601,11 @@ func (t *Trader) checkMarginCapital(
 	return nil
 }
 
-// findUSDTFree finds the free USDT balance from a balance slice.
-func findUSDTFree(balances []base.Balance) decimal.Decimal {
+// freeOf finds the free balance of a coin in a balance slice, zero when it is
+// not there.
+func freeOf(balances []base.Balance, coin string) decimal.Decimal {
 	for _, b := range balances {
-		if b.Currency == "USDT" {
+		if b.Currency == coin {
 			return b.Free
 		}
 	}

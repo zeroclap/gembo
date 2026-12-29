@@ -1,14 +1,14 @@
 {
   "BTC/USDC:USDC": {
     "Symbol": "BTC/USDC:USDC",
-    "Timestamp": 1798403650337,
-    "Datetime": "2026-12-27T20:34:10.337Z",
+    "Timestamp": 1798542463822,
+    "Datetime": "2026-12-29T11:07:43.822Z",
     "High": null,
     "Low": null,
-    "Bid": 50262,
-    "BidVolume": 22.60709,
-    "Ask": 50263,
-    "AskVolume": 0.65456,
+    "Bid": 48257,
+    "BidVolume": 3.16695,
+    "Ask": 48258,
+    "AskVolume": 14.83019,
     "Vwap": null,
     "Open": null,
     "Close": null,
@@ -24,30 +24,30 @@
     "Info": {
       "bbo": [
         {
-          "n": 64,
-          "px": "50262.0",
-          "sz": "22.60709"
+          "n": 20,
+          "px": "48257.0",
+          "sz": "3.16695"
         },
         {
-          "n": 2,
-          "px": "50263.0",
-          "sz": "0.65456"
+          "n": 36,
+          "px": "48258.0",
+          "sz": "14.83019"
         }
       ],
       "coin": "BTC",
-      "time": 1798403650337
+      "time": 1798542463822
     }
   },
   "ETH/USDC:USDC": {
     "Symbol": "ETH/USDC:USDC",
-    "Timestamp": 1798403650603,
-    "Datetime": "2026-12-27T20:34:10.603Z",
+    "Timestamp": 1798542463822,
+    "Datetime": "2026-12-29T11:07:43.822Z",
     "High": null,
     "Low": null,
-    "Bid": 1608.7,
-    "BidVolume": 302.1597,
-    "Ask": 1608.8,
-    "AskVolume": 237.5285,
+    "Bid": 1547.1,
+    "BidVolume": 7.4841,
+    "Ask": 1547.2,
+    "AskVolume": 191.8015,
     "Vwap": null,
     "Open": null,
     "Close": null,
@@ -63,18 +63,18 @@
     "Info": {
       "bbo": [
         {
-          "n": 37,
-          "px": "1608.7",
-          "sz": "302.1597"
+          "n": 6,
+          "px": "1547.1",
+          "sz": "7.4841"
         },
         {
-          "n": 4,
-          "px": "1608.8",
-          "sz": "237.5285"
+          "n": 28,
+          "px": "1547.2",
+          "sz": "191.8015"
         }
       ],
       "coin": "ETH",
-      "time": 1798403650603
+      "time": 1798542463822
     }
   }
 }

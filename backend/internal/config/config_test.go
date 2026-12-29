@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -263,17 +264,21 @@ func TestBookConnectionBudgetConfig(t *testing.T) {
 }
 
 // An exchange's own market filter replaces the global one for that exchange
-// only; the committed configuration gives Hyperliquid, whose contracts are in
-// USDC, one of its own.
+// only; the committed configuration gives Hyperliquid, whose contracts are
+// settled in USDC and priced in USDT or USDC, one of its own.
 func TestMarketFilterFor(t *testing.T) {
 	cfg, err := Load("../../configs/config.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, want := range map[string]string{"bybit": "USDT", "hyperliquid": "USDC", "nosuch": "USDT"} {
+	for id, want := range map[string]struct{ quote, settle []string }{
+		"bybit":       {[]string{"USDT"}, []string{"USDT"}},
+		"hyperliquid": {[]string{"USDT", "USDC"}, []string{"USDC"}},
+		"nosuch":      {[]string{"USDT"}, []string{"USDT"}},
+	} {
 		f := cfg.MarketFilterFor(id)
-		if len(f.QuoteAssets) != 1 || f.QuoteAssets[0] != want || len(f.SettleAssets) != 1 || f.SettleAssets[0] != want {
-			t.Errorf("%s: quote %v settle %v, want %s", id, f.QuoteAssets, f.SettleAssets, want)
+		if !slices.Equal(f.QuoteAssets, want.quote) || !slices.Equal(f.SettleAssets, want.settle) {
+			t.Errorf("%s: quote %v settle %v, want %v %v", id, f.QuoteAssets, f.SettleAssets, want.quote, want.settle)
 		}
 	}
 }

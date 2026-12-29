@@ -828,6 +828,12 @@ func TestHistoryTrackedFollowsTheVenuesSettleAsset(t *testing.T) {
 			t.Errorf("%s %s: tracked %v, want %v", tc.venue, tc.asset, got, tc.want)
 		}
 	}
+	// Hyperliquid's contracts priced in USDT settle in USDC (issue #339).
+	shared := market("hyperliquid", "USDC")
+	shared.QuoteAsset = "USDT"
+	if !historyTracked(shared) {
+		t.Error("a contract priced in USDT and settled in USDC is not tracked")
+	}
 	gone := market("hyperliquid", "USDC")
 	gone.TradingStatus = domain.TradingStatusNotTrading
 	if historyTracked(gone) {

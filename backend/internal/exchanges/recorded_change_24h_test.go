@@ -16,7 +16,7 @@ import (
 func TestRecordedChange24hMatchesTheVenuesFields(t *testing.T) {
 	for _, venue := range []string{"binance", "bybit", "gate", "okx"} {
 		t.Run(venue, func(t *testing.T) {
-			fx, err := replay.LoadFixtures(filepath.Join(venue, "testdata", "fixtures"))
+			fx, err := replay.LoadVenueFixtures(venue, filepath.Join(venue, "testdata", "fixtures"))
 			if err != nil {
 				t.Fatalf("load recording: %v", err)
 			}

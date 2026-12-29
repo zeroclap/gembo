@@ -267,9 +267,9 @@ func clock(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 // only for a position that is closed or failed, since an open one still earns.
 func Position(in Input, matched []domain.MatchedEntry, coverage []domain.LedgerCoverage, shared int, now time.Time) domain.PositionReconciliation {
 	p := in.Position
-	settle := pnl.SettleCurrency(p.Symbol)
 	out := domain.PositionReconciliation{
-		PositionID: p.ID, Symbol: p.Symbol, Currency: settle, ComputedAt: now,
+		PositionID: p.ID, Symbol: p.Symbol,
+		Currency: pnl.Currency(p.Symbol, p.LongExchangeID, p.ShortExchangeID), ComputedAt: now,
 		Entries: slices.Clone(matched),
 	}
 	if out.Entries == nil {
@@ -292,7 +292,8 @@ func Position(in Input, matched []domain.MatchedEntry, coverage []domain.LedgerC
 
 	var netGembo, netLedger decimal.Decimal
 	for _, l := range legsOf(0, in, now) {
-		lr := domain.LegReconciliation{Leg: l.name, ExchangeID: l.exchange, CredentialID: l.credential, Parts: []domain.ReconcilePart{}}
+		settle := pnl.SettleCurrency(l.exchange, p.Symbol)
+		lr := domain.LegReconciliation{Leg: l.name, ExchangeID: l.exchange, CredentialID: l.credential, Currency: settle, Parts: []domain.ReconcilePart{}}
 		gembo := in.PnL.Long
 		if l.name == "short" {
 			gembo = in.PnL.Short
@@ -394,6 +395,10 @@ func Position(in Input, matched []domain.MatchedEntry, coverage []domain.LedgerC
 		out.Legs = append(out.Legs, lr)
 	}
 	out.Net = part("net", netGembo, netLedger)
+	if len(out.Legs) == 2 && out.Legs[0].Currency != out.Legs[1].Currency {
+		notes = append(notes, fmt.Sprintf("the %s leg settles in %s and the %s leg in %s: the net counts 1 %s as 1 %s",
+			out.Legs[0].Leg, out.Legs[0].Currency, out.Legs[1].Leg, out.Legs[1].Currency, out.Legs[0].Currency, out.Legs[1].Currency))
+	}
 	out.Issues, out.Notes = dedupe(issues), dedupe(notes)
 
 	out.Status = domain.ReconcileMatches
@@ -592,9 +597,9 @@ func Period(in PeriodInput, now time.Time) domain.LedgerReconciliation {
 		if !pnl.Sent(input.Orders) {
 			continue
 		}
-		settle := pnl.SettleCurrency(p.Symbol)
 		for _, l := range legsOf(0, input, now) {
 			if l.traded() && l.to.After(in.From) && l.from.Before(in.To) {
+				settle := pnl.SettleCurrency(l.exchange, p.Symbol)
 				key := accountKey{p.LongCredentialID, settle}
 				if l.name == "short" {
 					key = accountKey{p.ShortCredentialID, settle}

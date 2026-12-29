@@ -22,9 +22,9 @@ import (
 // (issue #246, 2026-12-27). testdata/fixtures holds what it answered.
 
 const (
-	btc  = "BTC/USDC:USDC"
-	eth  = "ETH/USDC:USDC"
-	pepe = "KPEPE/USDC:USDC"
+	btc  = "BTC/USDT:USDT" // Gembo's names, not CCXT's
+	eth  = "ETH/USDT:USDT"
+	pepe = "1000PEPE/USDT:USDT" // the venue's kPEPE
 
 	infoRoute = "POST api.hyperliquid.xyz/info"
 )
