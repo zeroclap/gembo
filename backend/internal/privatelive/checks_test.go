@@ -437,9 +437,9 @@ func TestGuardHoldsTheCICaps(t *testing.T) {
 		market, usdt string
 		refusedBy    orderguard.Rule // empty for an approval
 	}{
-		{"A", "11", orderguard.RuleOrderNotional},
-		{"A", "10", ""},
-		{"B", "10", ""}, // 20 on the venue, which is its cap
+		{"A", "13", orderguard.RuleOrderNotional},
+		{"A", "12", ""},
+		{"B", "8", ""}, // 20 on the venue, which is its cap
 		{"B", "0.01", orderguard.RuleVenueGross},
 		{"C", "1", orderguard.RuleOpenPositions},
 		{"A", "6", orderguard.RuleLegNotional},

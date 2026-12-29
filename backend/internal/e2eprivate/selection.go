@@ -58,7 +58,7 @@ func DefaultRules() Rules {
 		MinDepthMultiple: decimal.NewFromInt(100),
 		DepthBandPct:     decimal.RequireFromString("0.1"),
 		MinOrderUSD:      decimal.RequireFromString("5.5"),
-		MaxOrderUSD:      decimal.NewFromInt(10),
+		MaxOrderUSD:      decimal.NewFromInt(12),
 		MoneyHeadroom:    decimal.RequireFromString("1.1"),
 		FundingClear:     10 * time.Minute,
 	}

@@ -315,7 +315,7 @@ the first run:
   position (a leftover fails the run and nothing is closed, unless
   `close_leftovers` says so);
 - `backend/configs/config.yaml` still holds the `ci` caps you decided (order
-  $10, leg $15, venue gross $20, 2 positions, leverage 2): the run is held to
+  $12, leg $15, venue gross $20, 2 positions, leverage 2): the run is held to
   them and adds none of its own;
 - `private-smoke` passes on the job (step 6), and the job has been applied with
   the time and room `e2e-private` needs (step 3, [Size and time](#size-and-time)).

@@ -393,7 +393,7 @@ func TestResultsNeverHoldAKey(t *testing.T) {
 	}
 }
 
-func TestRaisedConfigChangesTheLeverageCapAlone(t *testing.T) {
+func TestRaisedConfigChangesTheLeverageAndOrderCapsAlone(t *testing.T) {
 	out, err := raisedConfig("../../configs/config.yaml", t.TempDir(), 50)
 	if err != nil {
 		t.Fatal(err)
@@ -408,8 +408,10 @@ func TestRaisedConfigChangesTheLeverageCapAlone(t *testing.T) {
 	}
 	before, _ := os.ReadFile("../../configs/config.yaml")
 	after, _ := os.ReadFile(out)
-	if strings.Replace(string(before), "max_leverage: 2", "max_leverage: 50", 1) != string(after) {
-		t.Error("more than the leverage cap changed")
+	want := strings.NewReplacer("max_leverage: 2", "max_leverage: 50",
+		`max_order_notional_usd: "12"`, `max_order_notional_usd: "10"`).Replace(string(before))
+	if want != string(after) {
+		t.Error("more than the leverage and order caps changed")
 	}
 }
 

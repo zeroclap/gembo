@@ -144,7 +144,7 @@ func TestDefaultRulesAreTheOwners(t *testing.T) {
 	r := DefaultRules()
 	if r.MinListedDays != 30 || !r.MinVolumeUSD.Equal(dec("1000000")) || !r.MaxSpreadPct.Equal(dec("0.05")) ||
 		!r.MaxPriceGapPct.Equal(dec("1")) || !r.MinDepthMultiple.Equal(dec("100")) || !r.DepthBandPct.Equal(dec("0.1")) ||
-		!r.MinOrderUSD.Equal(dec("5.5")) || !r.MaxOrderUSD.Equal(dec("10")) || r.FundingClear != 10*time.Minute {
+		!r.MinOrderUSD.Equal(dec("5.5")) || !r.MaxOrderUSD.Equal(dec("12")) || r.FundingClear != 10*time.Minute {
 		t.Errorf("got %+v, want the thresholds of the 2026-12-05 decision", r)
 	}
 }

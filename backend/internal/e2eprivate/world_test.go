@@ -133,7 +133,7 @@ func newWorld() *world {
 	w := &world{
 		now:       time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
 		mode:      orderguard.ModeLive,
-		capUSD:    decimal.NewFromInt(10),
+		capUSD:    decimal.NewFromInt(12),
 		positions: map[string]*domain.Position{},
 		deals:     map[string]*domain.DealTrace{},
 		armed:     map[string]ArmRequest{},

@@ -149,9 +149,8 @@ func (t Timing) withDefaults() Timing {
 }
 
 // DefaultVenues are the test accounts' venues but Hyperliquid, which a run takes
-// when it is named. Its smallest order is worth 10 USDC and the rules want 10 %
-// over a minimum, so no size fits the ci profile's cap of 10 (issue #246), and a
-// default run would always fail.
+// when it is named (issue #246). With it a run covers ten pairs, which can take
+// longer than the private CI job's default limit of an hour allows.
 func DefaultVenues() []string {
 	return slices.DeleteFunc(slices.Clone(ciaccounts.Venues), func(v string) bool { return v == "hyperliquid" })
 }

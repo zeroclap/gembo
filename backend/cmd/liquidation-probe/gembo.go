@@ -68,10 +68,14 @@ func startStack(ctx context.Context, o options, configPath string, creds []domai
 	return stack{gembo: g, logs: func() string { return s.LogTail(500) }, stop: s.Stop}, nil
 }
 
-var leverageCap = regexp.MustCompile(`(?m)^(\s*max_leverage:\s*)\d+`)
+var (
+	leverageCap = regexp.MustCompile(`(?m)^(\s*max_leverage:\s*)\d+`)
+	orderCap    = regexp.MustCompile(`(?m)^(\s*max_order_notional_usd:\s*)"\d+"`)
+)
 
-// raisedConfig writes a copy of the config whose only change is the ci
-// leverage cap, and checks that it loads with that cap and the order cap.
+// raisedConfig writes a copy of the config whose only changes are the ci
+// leverage cap and the order cap, which is the probe's own limit, and checks that
+// it loads with both.
 func raisedConfig(path, dir string, leverage int) (string, error) {
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -80,6 +84,10 @@ func raisedConfig(path, dir string, leverage int) (string, error) {
 	if n := len(leverageCap.FindAll(body, -1)); n != 1 {
 		return "", fmt.Errorf("%s states max_leverage %d times, expected once (the ci caps)", path, n)
 	}
+	if n := len(orderCap.FindAll(body, -1)); n != 1 {
+		return "", fmt.Errorf("%s states max_order_notional_usd %d times, expected once (the ci caps)", path, n)
+	}
+	body = orderCap.ReplaceAll(body, fmt.Appendf(nil, `${1}"%d"`, maxLegNotionalUSD))
 	out := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(out, leverageCap.ReplaceAll(body, fmt.Appendf(nil, "${1}%d", leverage)), 0o600); err != nil {
 		return "", fmt.Errorf("write the config: %w", err)

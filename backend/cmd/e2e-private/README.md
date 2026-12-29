@@ -17,7 +17,7 @@ it.
 Redis, Postgres, `market-data-collector`, `account-data-collector`, `api`,
 `arbitrage-worker` and `position-manager`, all under `GEMBO_ENV=ci`, so they are
 held to the same startup checks as production and to the `ci` caps of
-`configs/config.yaml` (order $10, leg $15, venue gross $20, 2 positions, leverage
+`configs/config.yaml` (order $12, leg $15, venue gross $20, 2 positions, leverage
 2). Every automatic path is on, in `live` mode (owner decision 8), armed entry
 included: it is on here so that the `armed` suite can test it, and stays off
 everywhere else unless the owner switches it on.
@@ -85,11 +85,8 @@ its flag:
 | `E2E_PRIVATE_SYMBOL` | `-symbol` | one market, or unset for the cheapest |
 | `E2E_PRIVATE_CLOSE_LEFTOVERS` | `-close-leftovers` | `true` or `false` |
 
-Hyperliquid is not in the default: name it to trade it. Its smallest order is
-worth 10 USDC, and with 10% headroom that is above the `ci` cap of 10, so today
-**no market there passes the size rule** and a run that names it fails without
-sending anything. Raising the caps (`configs/config.yaml` and
-`e2eprivate.DefaultRules`) is the owner's decision (issue #246). With a fifth
+Hyperliquid is not in the default: name it to trade it (issue #246). Its smallest order is
+worth 10 USDC, so with 10% headroom each order there is worth about $11. With a fifth
 venue a run covers ten pairs and may take 52 minutes, so on the private CI job set
 `job_timeout_seconds` to 4200 first.
 

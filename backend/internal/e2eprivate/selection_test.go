@@ -3,7 +3,6 @@ package e2eprivate
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -37,8 +36,8 @@ func TestSelectKeepsAMarketThatPassesAndSizesIt(t *testing.T) {
 		t.Errorf("size %s, want the smallest that both venues take: 1", c.BaseQty)
 	}
 	for venue, value := range c.Notional {
-		if value.LessThan(dec("5.5")) || value.GreaterThan(dec("10")) {
-			t.Errorf("%s order is worth %s, want 5.50 to 10", venue, value)
+		if value.LessThan(dec("5.5")) || value.GreaterThan(dec("12")) {
+			t.Errorf("%s order is worth %s, want 5.50 to 12", venue, value)
 		}
 	}
 	if len(c.Contracts) != 2 || !c.EstCost.IsPositive() {
@@ -221,10 +220,9 @@ func TestOrderSizeRespectsTheContractSize(t *testing.T) {
 	}
 }
 
-// Hyperliquid's smallest order is worth 10 USDC. With the rules' 10 % over a
-// minimum no size fits the ci cap of 10, so nothing is traded there until the
-// owner raises the cap (issue #246): DefaultVenues leaves it out for that reason.
-func TestNoHyperliquidMarketFitsTheCap(t *testing.T) {
+// Hyperliquid's smallest order is worth 10 USDC, 11 with the rules' 10 % over a
+// minimum, which is what the ci cap has to leave room for (issue #246).
+func TestAHyperliquidMarketFitsTheCap(t *testing.T) {
 	now := time.Now().UTC()
 	market := domain.Market{
 		ExchangeID: "hyperliquid", Symbol: fakeSymbol, QuoteAsset: "USDT", SettleAsset: "USDC", MarketType: domain.MarketTypePerpetual,
@@ -236,16 +234,13 @@ func TestNoHyperliquidMarketFitsTheCap(t *testing.T) {
 		fakeSymbol: {Market: market, Ticker: e2epublic.TickerView{Ticker: ticker, Usable: true}},
 	}}}
 	rules := DefaultRules()
-	if got := SelectOne(rules, snap, "hyperliquid"); len(got) != 0 {
-		t.Errorf("%s contracts were chosen under a cap of %s: put the venue back in DefaultVenues", got[0].BaseQty, rules.MaxOrderUSD)
-	}
 	// Its market also states no listing date, which ReadBook makes up for.
-	rules.MaxOrderUSD = dec("12")
 	if got := SelectOne(rules, snap, "hyperliquid"); len(got) != 1 || !got[0].BaseQty.Equal(dec("1.38")) {
-		t.Errorf("under a cap of 12: %+v, want 1.38 contracts", got)
+		t.Errorf("under a cap of %s: %+v, want 1.38 contracts", rules.MaxOrderUSD, got)
 	}
-	if slices.Contains(DefaultSpec().Venues, "hyperliquid") {
-		t.Error("a default run trades a venue where nothing fits the cap")
+	rules.MaxOrderUSD = dec("10")
+	if got := SelectOne(rules, snap, "hyperliquid"); len(got) != 0 {
+		t.Errorf("under a cap of 10: %+v, want none", got)
 	}
 }
 

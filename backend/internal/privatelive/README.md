@@ -4,10 +4,8 @@ The private integration tests (issue #73): one check for each private call of th
 Bybit, Binance, OKX, Aster and Hyperliquid adapters, on the CI test accounts,
 **with real orders**.
 
-On Hyperliquid no market passes today, so a run there makes the read-only checks,
-sends nothing and fails: its smallest order, 10 USDC, does not fit the `ci` cap of
-10 with the 10 % the rules keep over a minimum. The owner decides whether to raise
-it (issue #246).
+On Hyperliquid the order is worth about 11 USDC: the venue's smallest is 10, and
+the rules keep 10 % over a minimum (issue #246).
 
 The tests are `private_integration_test.go` in each adapter's package (build tag
 `private_integration`); the checks they share are here. Nothing runs them for you.
@@ -31,7 +29,7 @@ with the `CI_*` variables `private-smoke` reads.
    position open, **nothing is sent**.
 2. Picks the cheapest market that passes the owner's rules on that venue
    (`e2eprivate.SelectOne`, then the funding time and the book depth).
-3. Sets isolated margin at 2x, buys the smallest size worth 5.50 to 10 USDT,
+3. Sets isolated margin at 2x, buys the smallest size worth 5.50 to 12 USDT,
    reads the order and the position every way the adapter can, adds 0.50 USDT of
    margin, closes with a reduce-only order, closes again with nothing open, and
    reads the trades (each order's, and every trade of the symbol, which reads

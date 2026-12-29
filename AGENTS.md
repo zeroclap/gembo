@@ -417,7 +417,7 @@ Traded like the others: guarded, one client order ID per order, position feed, f
 - A client order ID is the venue's `cloid`, 32 hex digits, made of Gembo's own form of ID and back (`cloidOf`); no other form is taken.
 - A market order is an IOC limit order 5 % past the best price. The venue answers in text, with no codes: a new text is a refusal, one about a nonce says nothing of the order, and an unreadable reply is an unknown order.
 - Money is **USDC**. Accounts keep it in one balance for spot and perpetuals or in two (`userAbstraction`); an unknown mode is an error, never a guess.
-- **The smallest order is 10 USDC**, the `ci` profile's cap on one, and the suites want 10 % over a minimum, so no market there fits and neither `private-integration` nor `e2e-private` can trade on it until the owner raises the cap (`TestNoHyperliquidMarketFitsTheCap`). `e2e-private` leaves it out unless it is named. It states no listing date either, so the suites ask whether a contract was traded 30 days ago (`TradedOn`).
+- **The smallest order is 10 USDC**, 11 with the 10 % the suites want over a minimum, so the `ci` profile's cap on an order is $12 (`TestAHyperliquidMarketFitsTheCap`). `e2e-private` leaves the venue out unless it is named, because a fifth venue makes the run longer than the job's default limit. It states no listing date either, so the suites ask whether a contract was traded 30 days ago (`TradedOn`).
 - No order has been sent on a real account. Not seen: what the venue answers to an order, a leverage and a margin change, a duplicate client order ID, a liquidation of an account of ours (so there is no `TestRecordedLiquidation`) and the mark on an ADL.
 
 ### Symbols and settle coins
