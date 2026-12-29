@@ -27,6 +27,7 @@ import (
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
+	whitebitex "github.com/zeroclap/gembo/internal/exchanges/whitebit"
 	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
@@ -100,6 +101,8 @@ func publicAdapter(id string) (publicVenue, error) {
 		return hyperliquidex.New(logger), nil
 	case "okx":
 		return okxex.New(logger), nil
+	case "whitebit":
+		return whitebitex.New(logger), nil
 	}
 	return nil, fmt.Errorf("unknown venue %q", id)
 }
@@ -218,9 +221,9 @@ func (a *app) planLeg(ctx context.Context, spec legSpec) (legPlan, error) {
 
 func (a *app) describe(p legPlan) {
 	margin := p.Notional.Div(decimal.NewFromInt(int64(a.o.leverage)))
-	a.printf("  %-7s %-5s %s: %s contracts (%s base) at about %s, worth $%s, isolated margin $%s at %dx",
+	a.printf("  %-7s %-5s %s: %s contracts (%s base) at about %s, worth $%s, %s margin $%s at %dx",
 		p.Venue, p.Side, a.o.symbol, p.Contracts, p.baseQty(), p.Price, p.Notional.StringFixed(2),
-		margin.StringFixed(3), a.o.leverage)
+		marginModeOf(p.Venue), margin.StringFixed(3), a.o.leverage)
 }
 
 func (a *app) plan(ctx context.Context) error {
@@ -442,8 +445,9 @@ func (a *app) openLegs(ctx context.Context, guard *orderguard.Guard, runID strin
 	}
 	// Every setting first: a venue that refuses one stops the run before any order.
 	for _, leg := range legs {
-		if err := leg.v.SetMarginMode(ctx, a.o.symbol, "isolated", a.o.leverage); err != nil {
-			return fmt.Errorf("%s: set isolated %dx: %w", leg.plan.Venue, a.o.leverage, err)
+		mode := marginModeOf(leg.plan.Venue)
+		if err := leg.v.SetMarginMode(ctx, a.o.symbol, mode, a.o.leverage); err != nil {
+			return fmt.Errorf("%s: set %s %dx: %w", leg.plan.Venue, mode, a.o.leverage, err)
 		}
 	}
 	for _, leg := range legs {
@@ -468,6 +472,17 @@ func distance(from, to decimal.Decimal) string {
 		return "?"
 	}
 	return to.Sub(from).Abs().Div(from).Mul(decimal.NewFromInt(100)).StringFixed(2)
+}
+
+// marginModeOf is the margin mode a venue's position is opened in. WhiteBIT has
+// cross margin only (issue #337): there the collateral the account holds is what
+// stands behind the position, so the liquidation price is near the entry only
+// while the account holds little more than the margin.
+func marginModeOf(venue string) string {
+	if venue == "whitebit" {
+		return "cross"
+	}
+	return "isolated"
 }
 
 // verify reads the position back and checks that it is what was asked for: a
@@ -502,7 +517,7 @@ func checkPosition(pos *base.ExchangePosition, side domain.PositionSide, leverag
 	}
 	away := pos.LiquidationPrice.Sub(pos.EntryPrice).Abs().Div(pos.EntryPrice)
 	if most := decimal.NewFromInt(2).Div(decimal.NewFromInt(int64(leverage))); away.GreaterThan(most) {
-		return fmt.Errorf("liquidation is %s%% from the entry: the position is not isolated, margin was added, or the leverage is not %dx",
+		return fmt.Errorf("liquidation is %s%% from the entry: the position is not isolated, margin was added, the leverage is not %dx, or a cross-margin account holds more than the position needs",
 			distance(pos.EntryPrice, pos.LiquidationPrice), leverage)
 	}
 	return nil

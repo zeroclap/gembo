@@ -8,13 +8,19 @@
 // order can be asked for by that ID, and a second send with the same ID is
 // refused by the venue as a duplicate.
 //
+// WhiteBIT keeps an ID unique only among open orders, so it refuses no second
+// send of a filled order's ID: its adapter never says that an order does not
+// exist, and nothing is sent there twice (internal/exchanges/whitebit).
+//
 // The ID is derived from what the order is for: the same position, leg, action
 // and step always give the same ID, and no other order does. position-manager
 // stores it on the order's record before the order is sent.
 //
 // One ID has to fit every venue. Bybit's orderLinkId takes up to 36 letters,
 // digits, "-" and "_"; Aster's and Binance's newClientOrderId up to 36 of
-// [A-Za-z0-9.:/_-]; OKX's clOrdId up to 32 letters and digits, and nothing else.
+// [A-Za-z0-9.:/_-]; OKX's clOrdId up to 32 letters and digits, and nothing else;
+// WhiteBIT's clientOrderId letters, digits, ".", "-" and "_", with 32 of them
+// recommended and no longest length stated.
 // Hyperliquid's cloid is a number of 32 hex digits, which its adapter makes of
 // this package's own form of ID, and back, and of no other.
 // The ID is therefore "g" and 31 lower-case hex digits: 32 characters, inside
@@ -65,10 +71,13 @@ var formats = map[string]format{
 	"binance":     {field: "newClientOrderId", maxLen: 36, valid: regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)},
 	"hyperliquid": {field: "cloid", maxLen: Length, valid: regexp.MustCompile(`^g[0-9a-f]{31}$`)},
 	"okx":         {field: "clOrdId", maxLen: 32, valid: regexp.MustCompile(`^[A-Za-z0-9]+$`)},
+	"whitebit":    {field: "clientOrderId", maxLen: 32, valid: regexp.MustCompile(`^[A-Za-z0-9._-]+$`)},
 }
 
 // Venues returns the venues that have a format, sorted.
-func Venues() []string { return []string{"aster", "binance", "bybit", "hyperliquid", "okx"} }
+func Venues() []string {
+	return []string{"aster", "binance", "bybit", "hyperliquid", "okx", "whitebit"}
+}
 
 // Check returns an error when venue would not take id as a client order ID. A
 // venue with no format is an error too: nothing is sent to a venue whose rules

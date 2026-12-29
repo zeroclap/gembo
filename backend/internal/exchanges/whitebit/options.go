@@ -20,3 +20,13 @@ func WithMarketsPollInterval(d time.Duration) Option {
 func WithTickersPollInterval(d time.Duration) Option {
 	return func(c *Client) { c.tickersPollInterval = d }
 }
+
+// WithAPIKey sets the API key of the private calls.
+func WithAPIKey(key string) Option {
+	return func(c *Client) { c.private.key = key }
+}
+
+// WithSecret sets the secret the private calls are signed with.
+func WithSecret(secret string) Option {
+	return func(c *Client) { c.private.secret = secret }
+}

@@ -95,6 +95,9 @@ services:
       ORDER_GUARD_REBALANCE: ${ORDER_GUARD_REBALANCE:-false}
       ORDER_GUARD_SPREAD_MONITOR: ${ORDER_GUARD_SPREAD_MONITOR:-false}
       ORDER_GUARD_RECONCILE: ${ORDER_GUARD_RECONCILE:-false}
+      # Venues opened in cross margin, for one with no isolated margin (whitebit,
+      # issue #337). Empty: none.
+      TRADER_CROSS_MARGIN_EXCHANGES: ${TRADER_CROSS_MARGIN_EXCHANGES:-}
     depends_on: *after-migration
 
   # A backup when it starts, then one a day.

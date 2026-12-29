@@ -30,7 +30,7 @@ type reply struct {
 var (
 	// The futures trading API of each venue. CCXT also signs requests of its own
 	// that list what the whole account holds; none of those is kept.
-	recordedPath = regexp.MustCompile(`^/(v5/(order|position|execution)/|fapi/|api/v5/(trade|account/positions))`)
+	recordedPath = regexp.MustCompile(`^/(v5/(order|position|execution)/|fapi/|api/v5/(trade|account/positions)|api/v4/(order/|orders$|trade-account/|collateral-account/positions/))`)
 	unsafeName   = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 )
 
@@ -121,17 +121,23 @@ func field(x any, name string) (any, error) {
 
 // install puts a recorder in front of the HTTP client of a private client from
 // exchanges.NewPrivateExchangeFromCredential: the guard's client, the adapter in
-// it, the adapter's CCXT instance and that one's HTTP client. All are private,
-// so this reaches in, as privatelive.Recorder does; a test fails if a name
-// changes.
+// it, what of the adapter sends its private requests (its own "private" on
+// WhiteBIT, which gives CCXT no key; its CCXT instance elsewhere) and that one's
+// HTTP client. All are private, so this reaches in, as privatelive.Recorder
+// does; a test fails if a name changes.
 func install(client any) (*recorder, error) {
-	x := client
-	for _, name := range []string{"ex", "api", "httpClient"} {
-		next, err := field(x, name)
-		if err != nil {
+	x, err := field(client, "ex")
+	if err != nil {
+		return nil, fmt.Errorf("record: %w", err)
+	}
+	sender, err := field(x, "private")
+	if err != nil {
+		if sender, err = field(x, "api"); err != nil {
 			return nil, fmt.Errorf("record: %w", err)
 		}
-		x = next
+	}
+	if x, err = field(sender, "httpClient"); err != nil {
+		return nil, fmt.Errorf("record: %w", err)
 	}
 	hc, ok := x.(*http.Client)
 	if !ok || hc == nil {

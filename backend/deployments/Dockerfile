@@ -74,7 +74,7 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/private-flatten ./cmd/private-fl
 FROM deps AS build-private-integration
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/private-integration ./cmd/private-integration && \
-    for v in bybit binance okx aster hyperliquid; do \
+    for v in bybit binance okx aster hyperliquid whitebit; do \
       go test -c -tags private_integration -trimpath -ldflags="-s -w" -o /out/$v.test ./internal/exchanges/$v || exit 1; \
       # With no test files in the context, go test -c writes nothing and succeeds.
       test -x /out/$v.test || { echo "no tests were compiled for $v: see .dockerignore"; exit 1; }; \

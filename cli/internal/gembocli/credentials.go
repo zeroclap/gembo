@@ -31,6 +31,7 @@ var credentialExchanges = map[string]bool{
 	"gate":        false,
 	"hyperliquid": false,
 	"okx":         true,
+	"whitebit":    false,
 }
 
 func credentialExchangeNames() string {
@@ -125,6 +126,11 @@ Aster and Hyperliquid take no key and secret. The key is the address of your mai
 wallet and the secret is the private key of an API wallet made for it, at
 asterdex.com/en/api-wallet or app.hyperliquid.xyz/API. Never give the main
 wallet's own private key.
+
+WhiteBIT has no isolated margin: position-manager opens there only if whitebit
+is named in its trader.cross_margin_exchanges setting. Without the key's
+permission to transfer, which it does not need, the account's ledger holds no
+transfers.
 
 A running account-data-collector picks the key up within a few seconds.
 `

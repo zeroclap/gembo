@@ -19,15 +19,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 )
 
 // recordingPrefix starts a line that holds one recorded reply.
 const recordingPrefix = "recording "
 
-// authHeaders are the headers that say a request was signed: Binance's, Bybit's
-// and OKX's. Only replies to signed requests are recorded; the public ones are
-// recorded by the public integration tests.
-var authHeaders = []string{"X-MBX-APIKEY", "X-BAPI-API-KEY", "OK-ACCESS-KEY"}
+// authHeaders are the headers that say a request was signed: Binance's, Bybit's,
+// OKX's and WhiteBIT's. Only replies to signed requests are recorded; the public
+// ones are recorded by the public integration tests.
+var authHeaders = []string{"X-MBX-APIKEY", "X-BAPI-API-KEY", "OK-ACCESS-KEY", "X-TXC-APIKEY"}
 
 // asterHost is Aster's futures API. It takes no header: a signed request holds
 // its signature in the query or in the form body.
@@ -105,8 +107,9 @@ func signed(req *http.Request) bool {
 
 // recordedPath is the futures trading API of each venue, which is what the
 // adapters call. CCXT also signs requests of its own, to wallet, asset and user
-// endpoints that list what the whole account holds: none of those is recorded.
-var recordedPath = regexp.MustCompile(`^/(v5/(order|position|execution|account)/|fapi/|api/v5/(trade|account)/|(exchange|info)$)`)
+// endpoints that list what the whole account holds: none of those is recorded,
+// and neither is WhiteBIT's history of transfers or the token of its stream.
+var recordedPath = regexp.MustCompile(`^/(v5/(order|position|execution|account)/|fapi/|api/v5/(trade|account)/|api/v4/(order/|orders$|trade-account/|collateral-account/)|(exchange|info)$)`)
 
 // Recorder keeps the venue's replies to the signed trading requests of a run,
 // the last one for each check, method and path. It records bodies only: no URL
@@ -217,9 +220,10 @@ func (r *Recorder) Write(w io.Writer, venue string, secrets ...string) error {
 }
 
 var (
-	// The balance endpoints: Bybit's wallet balance, OKX's balance and Binance's
-	// account and balance. Every number in their replies is redacted.
-	balanceReply = regexp.MustCompile(`(wallet-balance|_api_v5_account_balance$|_fapi_v\d_(account|balance)$)`)
+	// The balance endpoints: Bybit's wallet balance, OKX's balance, Binance's
+	// account and balance, and WhiteBIT's summary and balances. Every number in
+	// their replies is redacted.
+	balanceReply = regexp.MustCompile(`(wallet-balance|_api_v5_account_balance$|_fapi_v\d_(account|balance)$|_api_v4_collateral-account_(summary|balance|balance-summary)$)`)
 	// Fields that identify the account or a key, wherever they are.
 	identityField = regexp.MustCompile(`(?i)(uid$|userid|accountid|acctid|subacct|apikey|secret|passphrase|password|listenkey|token|email|label|note|^ips?$|alias)`)
 	// Fields that say how much the account holds.
@@ -331,7 +335,7 @@ func Extract(log io.Reader, backend string) (int, error) {
 			continue
 		}
 		fields := strings.Fields(rest)
-		if len(fields) != 3 || !slices.Contains([]string{"aster", "bybit", "binance", "hyperliquid", "okx"}, fields[0]) || !recordingName.MatchString(fields[1]) {
+		if len(fields) != 3 || !ciaccounts.Known(fields[0]) || !recordingName.MatchString(fields[1]) {
 			return n, errors.New("extract: a recording line is not well formed")
 		}
 		packed, err := base64.StdEncoding.DecodeString(fields[2])

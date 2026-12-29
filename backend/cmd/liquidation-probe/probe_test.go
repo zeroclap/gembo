@@ -339,7 +339,7 @@ func (a answer) RoundTrip(*http.Request) (*http.Response, error) {
 // The recorder reaches into the guard's client, the adapter and CCXT, so a
 // rename in any of them has to fail here.
 func TestInstallReachesEveryAdapter(t *testing.T) {
-	for _, id := range []string{"bybit", "binance", "okx"} {
+	for _, id := range []string{"bybit", "binance", "okx", "whitebit"} {
 		cred := domain.ExchangeCredential{ExchangeID: id, APIKey: "k", APISecret: "s", Passphrase: "p"}
 		if _, _, err := privateAdapter(cred, nil); err != nil {
 			t.Errorf("%s: %v", id, err)

@@ -1,0 +1,6 @@
+{
+  "BTC_PERP": [
+    {"id": 103, "clientOrderId": "gclose1", "time": 1700000140.5, "side": "sell", "role": 2, "amount": "0.001", "price": "45700", "deal": "45.7", "fee": "0.025135", "orderId": 5002, "feeAsset": "USDT"},
+    {"id": 101, "clientOrderId": "gopen1", "time": 1700000100.5, "side": "buy", "role": 2, "amount": "0.001", "price": "45000", "deal": "45", "fee": "0.02475", "orderId": 5001, "feeAsset": "USDT"}
+  ]
+}

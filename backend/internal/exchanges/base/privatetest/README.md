@@ -68,3 +68,13 @@ What its `private_test.go` has the exchange endpoint answer is written from
 <https://hyperliquid.gitbook.io/hyperliquid-docs>. That test checks each action's
 signature with an implementation of its own, which is checked in turn against the
 vectors of the venue's Python SDK (issue #246).
+
+WhiteBIT's reply files (`internal/exchanges/whitebit/testdata/private`, issue
+#337) are made up, with the shapes <https://docs.whitebit.com> gives. What the
+test account's replies were seen to have the same shape as on 2026-12-29:
+`summary.json`, `balance_summary.json`, and the errors its `private_test.go` writes
+inline for a client order ID and an order history that are not found. No order,
+trade, position, funding payment or transfer of an account has been seen, so
+`positions.json`, `market_order.json`, `order_history.json`,
+`executed_history.json`, `positions_history.json`, `funding_payments.json` and
+`transfers.json` are from the documentation alone.

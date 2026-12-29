@@ -39,6 +39,7 @@ import (
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
+	whitebitex "github.com/zeroclap/gembo/internal/exchanges/whitebit"
 )
 
 // commit is set at build time (-X main.commit=...).
@@ -279,6 +280,8 @@ func depthReaders(venues []string) (map[string]base.DepthReader, error) {
 			out[v] = hyperliquidex.New(logger)
 		case "okx":
 			out[v] = okxex.New(logger)
+		case "whitebit":
+			out[v] = whitebitex.New(logger)
 		default:
 			return nil, fmt.Errorf("no order book reader for %s", v)
 		}

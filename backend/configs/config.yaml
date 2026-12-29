@@ -114,10 +114,17 @@ hooks:
     queue_prefix: "gembo"
 
 # Trader settings (trader binary only).
-# Env overrides: TRADER_LEVERAGE, TRADER_MARGIN_MODE, TRADER_FUNDING_CHECK_INTERVAL
+# Env overrides: TRADER_LEVERAGE, TRADER_MARGIN_MODE, TRADER_CROSS_MARGIN_EXCHANGES,
+# TRADER_FUNDING_CHECK_INTERVAL
 trader:
   leverage: 1
   margin_mode: "isolated"     # isolated | cross
+  # Venues whose legs are opened in cross margin whatever margin_mode says, for
+  # one with no isolated margin (WhiteBIT, issue #337). Empty by default: a cross
+  # leg is backed by the whole account on that venue. A venue with cross margin
+  # alone that is not named here refuses an open before any order.
+  # TRADER_CROSS_MARGIN_EXCHANGES, separated by commas.
+  cross_margin_exchanges: []
   funding_check_interval: 5m
 
 # Order guard — checked by position-manager before every order and margin call

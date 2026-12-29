@@ -28,9 +28,16 @@ git ignores, one `NAME=value` a line with no quotes: `LIQ_BYBIT_API_KEY`,
 `LIQ_BYBIT_API_SECRET` (and so for `BINANCE` and `OKX`, plus
 `LIQ_OKX_API_PASSPHRASE`, and `LIQ_ASTER_API_KEY`, the main wallet's address,
 with `LIQ_ASTER_API_SECRET`, an API wallet's private key; the same two for
-`HYPERLIQUID`). The `CI_*` variables are never read: to use the CI
+`HYPERLIQUID`; `LIQ_WHITEBIT_API_KEY` and `LIQ_WHITEBIT_API_SECRET`). The `CI_*` variables are never read: to use the CI
 test accounts, put their keys in under the `LIQ_` names. Keep it readable by you
 alone (`chmod 600`) and delete it when you are done.
+
+WhiteBIT has no isolated margin over its API (issue #337), so the probe opens its
+leg cross: what stands behind the position is all the collateral the account
+holds. Hold only a little more there than the margin and the fees, or the
+liquidation price is far from the entry and the probe closes the position again.
+The leverage it sets there is the whole account's and stays until it is set
+again. -leverage must be one WhiteBIT offers (2, 3, 5, 10, 20, 50 or 100).
 
 Binance caps a sub-account at 5x leverage, which puts a liquidation about 19%
 away, so its keys can come from a main account instead: `BINANCE_API_KEY` and

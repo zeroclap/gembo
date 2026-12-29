@@ -1,4 +1,4 @@
-export type ExchangeId = "aster" | "binance" | "bybit" | "gate" | "hyperliquid" | "okx";
+export type ExchangeId = "aster" | "binance" | "bybit" | "gate" | "hyperliquid" | "okx" | "whitebit";
 
 interface ExchangeMeta {
   label: string;
@@ -28,6 +28,7 @@ export const EXCHANGE_META: Record<ExchangeId, ExchangeMeta> = {
     keyHelp: "Enter your main wallet’s address and the private key of an API wallet made for it. Never enter the main wallet’s private key.",
   },
   okx: { label: "OKX", hasPassphrase: true },
+  whitebit: { label: "WhiteBIT", hasPassphrase: false },
 };
 
-export const EXCHANGES: ExchangeId[] = ["aster", "binance", "bybit", "gate", "hyperliquid", "okx"];
+export const EXCHANGES: ExchangeId[] = ["aster", "binance", "bybit", "gate", "hyperliquid", "okx", "whitebit"];

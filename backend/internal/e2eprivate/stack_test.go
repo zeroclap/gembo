@@ -52,6 +52,20 @@ func TestChildEnvTurnsEveryAutomaticPathOnWithAMode(t *testing.T) {
 	}
 }
 
+// position-manager opens nothing on WhiteBIT unless it is told to take cross
+// margin there (issue #337), so a run that trades it says so.
+func TestChildEnvTakesCrossMarginOnWhiteBITAlone(t *testing.T) {
+	const want = "TRADER_CROSS_MARGIN_EXCHANGES=whitebit"
+	e := testEnv("TRADER_CROSS_MARGIN_EXCHANGES=bybit")
+	if env := childEnv(e, 1, ""); strings.Contains(strings.Join(env, "\n"), "TRADER_CROSS") {
+		t.Errorf("a run without WhiteBIT takes cross margin:\n%s", env)
+	}
+	e.exchanges = []string{"bybit", "whitebit"}
+	if env := childEnv(e, 1, ""); !hasEntry(env, want) {
+		t.Errorf("missing %s", want)
+	}
+}
+
 func hasEntry(env []string, want string) bool {
 	for _, e := range env {
 		if e == want {

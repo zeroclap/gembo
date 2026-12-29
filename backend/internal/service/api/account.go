@@ -20,6 +20,7 @@ var exchangePassphraseRequired = map[string]bool{
 	"gate":        false,
 	"hyperliquid": false,
 	"okx":         true,
+	"whitebit":    false,
 }
 
 // walletCredentialChecks are for the venues whose credential is two wallets.
@@ -155,7 +156,7 @@ func validateCredentialRequest(req upsertExchangeCredentialRequest, stored *doma
 
 	hasPassphrase, ok := exchangePassphraseRequired[req.ExchangeID]
 	if !ok {
-		return req, "exchange_id must be one of: aster, binance, bybit, gate, hyperliquid, okx"
+		return req, "exchange_id must be one of: aster, binance, bybit, gate, hyperliquid, okx, whitebit"
 	}
 	if req.Title == "" {
 		return req, "title is required"

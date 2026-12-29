@@ -282,3 +282,23 @@ func TestMarketFilterFor(t *testing.T) {
 		}
 	}
 }
+
+// A venue is opened in cross margin only when it is named, and none is named by
+// default.
+func TestCrossMarginExchangesConfig(t *testing.T) {
+	cfg := defaults()
+	cfg.PositionManager.MarginMode = "isolated"
+	t.Setenv("TRADER_CROSS_MARGIN_EXCHANGES", "")
+	applyEnv(&cfg)
+	if got := cfg.PositionManager.MarginModeFor("whitebit"); got != "isolated" {
+		t.Errorf("unnamed: %s", got)
+	}
+	t.Setenv("TRADER_CROSS_MARGIN_EXCHANGES", " whitebit , ")
+	applyEnv(&cfg)
+	if got := cfg.PositionManager.CrossMarginExchanges; !slices.Equal(got, []string{"whitebit"}) {
+		t.Errorf("named = %q", got)
+	}
+	if got, other := cfg.PositionManager.MarginModeFor("whitebit"), cfg.PositionManager.MarginModeFor("okx"); got != "cross" || other != "isolated" {
+		t.Errorf("whitebit %s, okx %s", got, other)
+	}
+}

@@ -1,0 +1,5 @@
+[
+  {"positionId": 11, "market": "BTC_PERP", "openDate": 1700000000.1, "modifyDate": 1700000000.1, "amount": "0.001", "basePrice": "45000", "pnl": "0", "pnlPercent": "0.1", "margin": "22.5", "freeMargin": "70", "funding": "0", "unrealizedFunding": "0", "unrealizedPnl": "0.25", "liquidationPrice": "23000", "liquidationState": null, "positionSide": "BOTH"},
+  {"positionId": 12, "market": "ETH_PERP", "openDate": 1700000000.2, "modifyDate": 1700000000.2, "amount": "-0.01", "basePrice": "2500", "pnl": "0", "pnlPercent": "-0.1", "margin": "12.5", "freeMargin": "70", "funding": "0", "unrealizedFunding": "0", "unrealizedPnl": "-0.75", "liquidationPrice": null, "liquidationState": null, "positionSide": "BOTH"},
+  {"positionId": 13, "market": "BTC_USDT", "openDate": 1700000000.3, "modifyDate": 1700000000.3, "amount": "0.002", "basePrice": "44000", "pnl": "0", "pnlPercent": "0", "margin": "9", "freeMargin": "70", "funding": "0.01", "unrealizedFunding": "0", "unrealizedPnl": "1", "liquidationPrice": null, "liquidationState": null, "positionSide": "BOTH"}
+]

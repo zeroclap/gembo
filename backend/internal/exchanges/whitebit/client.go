@@ -1,6 +1,28 @@
-// Package whitebit implements base.Exchange for WhiteBIT's USDT perpetuals via
-// CCXT (issue #337). It is public data only: there is no private adapter, and no
-// key or order goes near it.
+// Package whitebit implements base.Exchange and base.PrivateExchange for
+// WhiteBIT's USDT perpetuals (issue #337). Public data comes through CCXT, which
+// is given no key: the private side is signed and sent by the adapter itself
+// (api.go). WhiteBIT has no testnet or sandbox.
+//
+// What differs on the private side:
+//
+//   - A credential is an API key and its secret. Gembo reads and trades: the key
+//     needs no permission to withdraw or to transfer.
+//   - Cross margin alone, and one leverage for the whole account, which WhiteBIT
+//     changes only while the account holds no position and no order
+//     (trader.cross_margin_exchanges names the venue; trading.go).
+//   - One-way mode is assumed. An account in hedge mode is refused before the
+//     first order and never switched.
+//   - A lookup by client order ID never says that an order does not exist, so an
+//     order whose reply was lost and which the venue does not list is left
+//     unknown, for the operator (trading.go).
+//   - There is no ledger: one is put together from the trades, the positions
+//     history, the funding payments and the transfers (ledger.go).
+//   - A liquidation and an auto-deleveraging are told by the client order ID the
+//     venue gives the order (account.go).
+//
+// No order has been sent with it. Not seen on a real account: the reply to an
+// order, a trade, a position, a funding payment, a row of the positions history
+// and a liquidation.
 //
 // Quotes come from the venue's bookTicker stream, which is read by a client of
 // our own (bookstream.go). The last price, 24 h volume and 24 h change come from
@@ -43,6 +65,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -96,6 +119,22 @@ type Client struct {
 	bookPing time.Duration // how often the client writes to it
 	bookRaw  bool          // keep each row as its book's Info, for a recording
 
+	// private signs and sends the private requests (api.go). It holds no key
+	// where none was given.
+	private *privateAPI
+
+	// The position stream (userstream.go).
+	wsURL           string        // the stream's address; a fake of it in tests
+	positionSilence time.Duration // after which a connection counts as dead
+	positionStats   wsfeed.Stats  // what its sessions did (issue #68)
+
+	// The replies to finished orders, newest last (trading.go).
+	finalMu  sync.Mutex
+	final    map[string]domain.ExchangeOrder
+	finalIDs []string
+
+	noTransfers sync.Once // the one warning of a key that may not read transfers
+
 	configure func(*ccxtpro.Whitebit) // applied to every new instance, in tests
 }
 
@@ -109,6 +148,9 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 		historyPage:         historyPageMax,
 		bookURL:             bookStreamURL,
 		bookPing:            bookPingDefault,
+		private:             &privateAPI{baseURL: restURLDefault, httpClient: newPrivateHTTPClient()},
+		wsURL:               bookStreamURL,
+		positionSilence:     positionsSilence,
 	}
 	for _, o := range opts {
 		o(c)

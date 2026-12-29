@@ -1,0 +1,4 @@
+[
+  {"asset": "BTC", "balance": "0.5", "borrow": "0", "availableWithoutBorrow": "0.5", "availableWithBorrow": "0.5"},
+  {"asset": "USDT", "balance": "100", "borrow": "0", "availableWithoutBorrow": "100", "availableWithBorrow": "200"}
+]

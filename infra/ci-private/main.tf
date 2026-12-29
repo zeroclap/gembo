@@ -40,6 +40,7 @@ locals {
     # The main wallet's address, and the private key of an API wallet made for it.
     aster       = ["CI_ASTER_API_KEY", "CI_ASTER_API_SECRET"]
     hyperliquid = ["CI_HYPERLIQUID_API_KEY", "CI_HYPERLIQUID_API_SECRET"]
+    whitebit    = ["CI_WHITEBIT_API_KEY", "CI_WHITEBIT_API_SECRET"]
   }
   # CI_BYBIT_API_KEY is kept in ci-private-bybit-api-key.
   secret_ids = {

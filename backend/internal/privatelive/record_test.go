@@ -3,9 +3,11 @@ package privatelive
 import (
 	"bytes"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,6 +74,18 @@ func TestRedactHidesBalancesAndAccountIDs(t *testing.T) {
 				`"newChainData":{"hash":"0x2222222222222222222222222222222222222222222222222222222222222222"}}`,
 			gone:   []string{"0x1111", "0x2222"},
 			stayed: []string{`"orderId": 7`, `"updateTime": 1700000000123`, `"hash": "redacted"`},
+		},
+		{
+			name:   "FetchBalance__POST_api_v4_collateral-account_balance-summary",
+			body:   `[{"asset":"USDT","balance":"15.15","availableWithBorrow":"16.16"}]`,
+			gone:   []string{"15.15", "16.16"},
+			stayed: []string{`"asset": "USDT"`},
+		},
+		{
+			name:   "SetMarginMode__POST_api_v4_collateral-account_summary",
+			body:   `{"equity":"17.17","leverage":2,"marginFraction":"18.18"}`,
+			gone:   []string{"17.17", "18.18"},
+			stayed: []string{`"leverage": 1`},
 		},
 	} {
 		got, err := Redact(tc.name, []byte(tc.body))
@@ -239,6 +253,38 @@ func TestRecorderWritesNothingThatHoldsAKey(t *testing.T) {
 func TestExtractRefusesAPathInARecordingName(t *testing.T) {
 	if _, err := Extract(strings.NewReader("recording bybit ../../x aaaa\n"), t.TempDir()); err == nil {
 		t.Fatal("a name with a path in it was accepted")
+	}
+}
+
+// Every private call of WhiteBIT is a POST under /api/v4 with its key in a
+// header (issue #337). What the account moved between its wallets and the token
+// of its stream are not kept.
+func TestRecorderKnowsWhiteBITRequests(t *testing.T) {
+	rec := &Recorder{next: answer(`{}`)}
+	rec.Step("check")
+	for _, path := range []string{
+		"order/collateral/market", "orders", "trade-account/executed-history",
+		"collateral-account/positions/open", "main-account/transfer/history", "profile/websocket_token",
+	} {
+		req, err := http.NewRequest(http.MethodPost, "https://whitebit.com/api/v4/"+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-TXC-APIKEY", "the-key")
+		resp, err := rec.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	want := []string{
+		"check__POST_api_v4_collateral-account_positions_open",
+		"check__POST_api_v4_order_collateral_market",
+		"check__POST_api_v4_orders",
+		"check__POST_api_v4_trade-account_executed-history",
+	}
+	if got := slices.Sorted(maps.Keys(rec.replies)); !slices.Equal(got, want) {
+		t.Errorf("recorded %v, want %v", got, want)
 	}
 }
 

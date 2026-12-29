@@ -23,7 +23,7 @@ type keyVars struct {
 }
 
 // Venues lists the venues that have a test account, in the order they are run.
-var Venues = []string{"bybit", "binance", "okx", "aster", "hyperliquid"}
+var Venues = []string{"bybit", "binance", "okx", "aster", "hyperliquid", "whitebit"}
 
 var venueKeys = map[string]keyVars{
 	"bybit":       {apiKey: "CI_BYBIT_API_KEY", apiSecret: "CI_BYBIT_API_SECRET"},
@@ -31,6 +31,7 @@ var venueKeys = map[string]keyVars{
 	"okx":         {apiKey: "CI_OKX_API_KEY", apiSecret: "CI_OKX_API_SECRET", passphrase: "CI_OKX_API_PASSPHRASE"},
 	"aster":       {apiKey: "CI_ASTER_API_KEY", apiSecret: "CI_ASTER_API_SECRET"},
 	"hyperliquid": {apiKey: "CI_HYPERLIQUID_API_KEY", apiSecret: "CI_HYPERLIQUID_API_SECRET"},
+	"whitebit":    {apiKey: "CI_WHITEBIT_API_KEY", apiSecret: "CI_WHITEBIT_API_SECRET"},
 }
 
 // OnlyEnv narrows one run of a private command to some of its venues. The

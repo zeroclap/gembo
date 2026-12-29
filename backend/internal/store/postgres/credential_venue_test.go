@@ -14,8 +14,8 @@ import (
 // These need PostgreSQL (GEMBO_TEST_DATABASE_URL).
 
 // The venues a key can be stored for: every one the factory builds a private
-// client for, and gate, which was allowed before. Down, migrations 025 and
-// 026 keep the stored keys of the venue they added and take no new one.
+// client for, and gate, which was allowed before. Down, migrations 025 to 027
+// keep the stored keys of the venue they added and take no new one.
 func TestCredentialVenues(t *testing.T) {
 	ctx := context.Background()
 	ps, conn := migrationDatabase(t, startuptest.Database(t))
@@ -31,7 +31,7 @@ func TestCredentialVenues(t *testing.T) {
 			UserID: user.ID, ExchangeID: venue, Title: venue, APIKey: "test-key", APISecret: "test-secret",
 		})
 	}
-	for _, venue := range []string{"aster", "binance", "bybit", "gate", "hyperliquid", "okx"} {
+	for _, venue := range []string{"aster", "binance", "bybit", "gate", "hyperliquid", "okx", "whitebit"} {
 		if err := add(venue); err != nil {
 			t.Errorf("%s: %v", venue, err)
 		}
@@ -51,6 +51,7 @@ func TestCredentialVenues(t *testing.T) {
 		}
 	}
 	for _, m := range []struct{ venue, file string }{
+		{"whitebit", "027_allow_whitebit_credentials"},
 		{"hyperliquid", "026_allow_hyperliquid_credentials"},
 		{"aster", "025_allow_aster_credentials"},
 	} {
@@ -66,10 +67,10 @@ func TestCredentialVenues(t *testing.T) {
 			t.Errorf("a new %s key was stored after down", m.venue)
 		}
 	}
-	// Up again. 025 is checked against the rows, so it cannot go back up while a
-	// Hyperliquid key is stored; 026 allows both.
-	migrate(conn, "026_allow_hyperliquid_credentials.up.sql")
-	for _, venue := range []string{"aster", "hyperliquid"} {
+	// Up again. 025 and 026 are checked against the rows, so neither can go back up
+	// while a key of a later venue is stored; 027 allows all of them.
+	migrate(conn, "027_allow_whitebit_credentials.up.sql")
+	for _, venue := range []string{"aster", "hyperliquid", "whitebit"} {
 		if err := add(venue); err != nil {
 			t.Errorf("%s after up again: %v", venue, err)
 		}

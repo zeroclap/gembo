@@ -114,12 +114,14 @@ run "only_the_job_account_reads_the_keys" {
       "ci-private-okx-api-key",
       "ci-private-okx-api-passphrase",
       "ci-private-okx-api-secret",
+      "ci-private-whitebit-api-key",
+      "ci-private-whitebit-api-secret",
     ])
-    error_message = "There must be one secret for each of the eleven keys."
+    error_message = "There must be one secret for each of the thirteen keys."
   }
 
   assert {
-    condition     = length(google_secret_manager_secret_iam_member.job_reads_key) == 11 && alltrue([for m in google_secret_manager_secret_iam_member.job_reads_key : m.role == "roles/secretmanager.secretAccessor" && m.member == "serviceAccount:ci-private-job@test-project.iam.gserviceaccount.com"])
+    condition     = length(google_secret_manager_secret_iam_member.job_reads_key) == 13 && alltrue([for m in google_secret_manager_secret_iam_member.job_reads_key : m.role == "roles/secretmanager.secretAccessor" && m.member == "serviceAccount:ci-private-job@test-project.iam.gserviceaccount.com"])
     error_message = "Every secret is readable by the job account, and only by it."
   }
 }
