@@ -172,6 +172,16 @@ var gemboWorkflows = []browserWorkflow{
 	{name: "flush", kind: commandWorkflow, task: 282, routes: []string{"DELETE /v1/flush"},
 		what: "ask, then delete the market data the API keeps in Redis: the browser shows the returned deletion count and the data's recovery"},
 
+	// ---- Notifications
+	{name: "notifications list", kind: commandWorkflow, task: 355, routes: []string{"GET /v1/notifications"},
+		what: "the inbox: what happened to positions, newest first, with what is unread and whether notifier is running"},
+	{name: "notifications show", kind: commandWorkflow, task: 355, routes: []string{"GET /v1/notifications/{id}"},
+		what: "one notification with its references and its figures"},
+	{name: "notifications read", kind: commandWorkflow, task: 355, routes: []string{"POST /v1/notifications/read"},
+		what: "mark notifications read, one by one or all"},
+	{name: "-watch of notifications", kind: compositeWorkflow, task: 355,
+		what: "new notifications as they arrive"},
+
 	// ---- Deals and results
 	{name: "deals list", kind: commandWorkflow, task: 283, routes: []string{"GET /v1/deals"},
 		what: "the deals, newest first, with the edge shown, the stored net and the share captured"},

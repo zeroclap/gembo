@@ -31,8 +31,10 @@ type Handler struct {
 	marginStore store.MarginTransferStore
 	pnlStore    store.PnLStore    // nil if PostgreSQL is not configured.
 	ledger      store.LedgerStore // nil if PostgreSQL is not configured.
-	jwtSecret   string
-	tokenTTL    time.Duration
+	// notifications is each user's inbox; nil if PostgreSQL is not configured.
+	notifications store.NotificationStore
+	jwtSecret     string
+	tokenTTL      time.Duration
 	// environment is the GEMBO_ENV this API runs in, served in health and with
 	// the session; prod when none was given. webOrigins are the origins of the
 	// browser app that may hold a session (session.go): none, no session.
@@ -234,6 +236,11 @@ func (h *Handler) routes() []route {
 		auth("GET /v1/order-guard", h.handleGetOrderGuard),
 		auth("POST /v1/order-guard/halt", h.handleHaltOrderGuard),
 		auth("POST /v1/order-guard/resume", h.handleResumeOrderGuard),
+
+		// Notifications: each user's inbox, which notifier fills (issue #356).
+		auth("GET /v1/notifications", h.handleListNotifications),
+		auth("GET /v1/notifications/{id}", h.handleGetNotification),
+		auth("POST /v1/notifications/read", h.handleReadNotifications),
 
 		// WebSocket: authenticated by requireAuth before the upgrade, with a bearer
 		// token or the browser's session cookie and its origin (issue #275); the

@@ -67,6 +67,10 @@ Commands:
   pnl recompute         compute the stored P&L again from the stored fills; asks no venue
   pnl reconcile ID      one position's P&L against what each venue's own ledger says (-entries)
   pnl equity            each account's equity change against the P&L of its positions (-from, -to)
+  notifications list    the inbox: liquidations, failed closes, halts, positions opened and closed (-unread, -watch)
+  notifications show ID one notification, with its figures and the error behind it
+  notifications read ID...
+                        mark notifications read (-all for every one)
   auth login            sign in to the API and keep the session (-email, -password-stdin)
   auth status           who is signed in to the API, and until when
   auth logout           end the stored token at the API, and forget it (-all, -everywhere)
@@ -370,6 +374,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.positions(ctx, rest)
 	case "deals":
 		return a.deals(ctx, rest)
+	case "notifications":
+		return a.notifications(ctx, rest)
 	case "pnl":
 		return a.pnl(ctx, rest)
 	case "auth":

@@ -75,6 +75,10 @@ var coveredRoutes = map[string]string{
 	"POST /v1/auth/logout-all": "auth logout -everywhere",
 	"GET /v1/account":          "auth status",
 
+	"GET /v1/notifications":       "notifications list",
+	"GET /v1/notifications/{id}":  "notifications show ID",
+	"POST /v1/notifications/read": "notifications read ID...|-all",
+
 	"GET /v1/health":   "health",
 	"DELETE /v1/flush": "flush",
 }
@@ -206,6 +210,11 @@ var browserPendingRoutes = map[string]int{
 	"GET /v1/positions/{id}/reconciliation": 283,
 	"GET /v1/pnl/reconciliation":            283,
 	"POST /v1/pnl/recompute":                283, // stores every P&L again: shows what it changed, and asks first
+
+	// Notifications (#354): the bell, the list and the pop-ups.
+	"GET /v1/notifications":       355,
+	"GET /v1/notifications/{id}":  355,
+	"POST /v1/notifications/read": 355,
 }
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not
