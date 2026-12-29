@@ -69,6 +69,10 @@ func CheckChange24h(exchangeID string, raw ccxt.Ticker, mapped domain.Ticker) er
 		want = num("change_percentage")
 	case "okx":
 		want = percentOf(num("last"), num("open24h"))
+	case "whitebit":
+		// The statistics state no open, so this checks the unit alone; the
+		// venue's integration test checks the window against its v1 ticker.
+		want = num("change")
 	default:
 		return fmt.Errorf("change_24h %s: %s has no verified source", mapped.Symbol, exchangeID)
 	}

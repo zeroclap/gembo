@@ -300,13 +300,14 @@ func TestPagingStopsOnErrorAndCancel(t *testing.T) {
 func TestMapFundingHistoryReadsEachVenuesPaidRate(t *testing.T) {
 	w := window(historyBase, historyBase+999)
 	for venue, info := range map[string]map[string]any{
-		"aster":   {"fundingRate": "0.00012345"},
-		"binance": {"fundingRate": "0.00012345", "rateType": "Regular"},
-		"bitget":  {"fundingRate": "0.00012345"},
-		"bybit":   {"fundingRate": "0.00012345"},
-		"gate":    {"r": "0.00012345"},
-		"htx":     {"funding_rate": "0.00012345", "funding_fee_type": "normal"},
-		"kucoin":  {"fundingRate": "1.2345E-4"},
+		"aster":    {"fundingRate": "0.00012345"},
+		"binance":  {"fundingRate": "0.00012345", "rateType": "Regular"},
+		"bitget":   {"fundingRate": "0.00012345"},
+		"bybit":    {"fundingRate": "0.00012345"},
+		"gate":     {"r": "0.00012345"},
+		"htx":      {"funding_rate": "0.00012345", "funding_fee_type": "normal"},
+		"kucoin":   {"fundingRate": "1.2345E-4"},
+		"whitebit": {"fundingRate": "0.00012345", "rateCalculatedTime": "1797840000"},
 		// OKX states the rate it announced and the rate it paid.
 		"okx": {"fundingRate": "0.00099", "realizedRate": "0.00012345"},
 	} {

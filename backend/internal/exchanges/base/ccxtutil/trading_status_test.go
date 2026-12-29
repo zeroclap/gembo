@@ -159,6 +159,15 @@ func TestTradingStatusOf(t *testing.T) {
 		{"bitget new status is unknown", "bitget", map[string]any{"symbolStatus": "halted"}, unknown, "halted"},
 		{"bitget no status is unknown", "bitget", map[string]any{"status": "online"}, unknown, ""},
 
+		// WhiteBIT states no pre-market field: whether a market can be traded,
+		// and since when it is delisted (issue #337).
+		{"whitebit trading", "whitebit", map[string]any{"tradesEnabled": true, "delistedAt": nil}, trading, "tradesEnabled"},
+		{"whitebit trades off", "whitebit", map[string]any{"tradesEnabled": false, "delistedAt": nil}, notTrading, "tradesEnabled false"},
+		{"whitebit delisting date", "whitebit", map[string]any{"tradesEnabled": true, "delistedAt": float64(1798553284)}, notTrading, "delistedAt"},
+		{"whitebit no delisting field is unknown", "whitebit", map[string]any{"tradesEnabled": true}, unknown, ""},
+		{"whitebit no trades field is unknown", "whitebit", map[string]any{"delistedAt": nil}, unknown, ""},
+		{"whitebit trades field as text is unknown", "whitebit", map[string]any{"tradesEnabled": "true", "delistedAt": nil}, unknown, ""},
+
 		// A value is matched whatever its case, and a value that is not a string
 		// is not a status.
 		{"case is ignored", "okx", map[string]any{"state": "LIVE", "ruleType": "NORMAL"}, trading, "LIVE"},

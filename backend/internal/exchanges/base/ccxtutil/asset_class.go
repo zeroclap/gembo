@@ -39,6 +39,9 @@ import (
 //	                         (PAXG and the meme token SPX among them)
 //	bitget   isRwa           NO is crypto, YES is TradFi (stocks, metals, commodities). From Bitget's changelog
 //	                         of 2025-11-19, not observed (issue #247)
+//	whitebit type and        "futures" with isTradFiFutures false is crypto, "tradfiFutures" with true is TradFi
+//	         isTradFiFutures (stocks, metals, commodities, forex and indices); any other pairing is unknown.
+//	                         PAXG and XAUT are "futures" (observed 2026-12-29, issue #337)
 //
 // Bybit and Gate mark crypto with an empty string, so a field that is absent
 // is unknown, not crypto: the two cases are told apart by whether the key is
@@ -67,6 +70,8 @@ func AssetClassOf(exchangeID string, m ccxt.MarketInterface) domain.AssetClass {
 		return hyperliquidAssetClass(info)
 	case "bitget":
 		return bitgetAssetClass(info)
+	case "whitebit":
+		return whitebitAssetClass(info)
 	default:
 		return domain.AssetClassUnknown
 	}
@@ -183,6 +188,27 @@ func bitgetAssetClass(info map[string]any) domain.AssetClass {
 	case "no":
 		return domain.AssetClassCrypto
 	case "yes":
+		return domain.AssetClassTradFi
+	}
+	return domain.AssetClassUnknown
+}
+
+// whitebitAssetClass reads WhiteBIT's two fields, which agreed on every one of
+// its 391 contracts on 2026-12-29. Both must say the same, so that a kind that is
+// neither, or a list that changes what one means, is unknown.
+func whitebitAssetClass(info map[string]any) domain.AssetClass {
+	kind, ok := infoString(info, "type")
+	if !ok {
+		return domain.AssetClassUnknown
+	}
+	tradfi, ok := infoBool(info, "isTradFiFutures")
+	if !ok {
+		return domain.AssetClassUnknown
+	}
+	switch {
+	case kind == "futures" && !tradfi:
+		return domain.AssetClassCrypto
+	case kind == "tradfifutures" && tradfi:
 		return domain.AssetClassTradFi
 	}
 	return domain.AssetClassUnknown

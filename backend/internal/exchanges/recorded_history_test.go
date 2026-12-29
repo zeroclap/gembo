@@ -38,6 +38,7 @@ var statedSettlement = map[string]struct {
 	"hyperliquid": {"fundingRate", "time", time.Millisecond},
 	"kucoin":      {"fundingRate", "timepoint", time.Millisecond},
 	"okx":         {"realizedRate", "fundingTime", time.Millisecond},
+	"whitebit":    {"fundingRate", "fundingTime", time.Second},
 }
 
 // settlementLine is a settlement as the tests compare it.

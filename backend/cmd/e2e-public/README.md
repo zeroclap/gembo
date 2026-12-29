@@ -55,7 +55,7 @@ No route serves the settlements yet (issue #170 serves what a pair paid), so the
 e2e makes the history call itself, on the adapter the collector is built with:
 the live one, or the replay of the recording. It reads what the collector stored
 from Redis, and its counts from health. Both are checked for Bybit, Binance, OKX,
-Gate, Aster and Bitget; for any other venue the evidence says it
+Gate, Aster, Bitget and WhiteBIT; for any other venue the evidence says it
 was not read.
 
 The e2e does not trust the API's own `valid`/`stale`/`usable` flags: it
@@ -326,7 +326,7 @@ so.
 * `e2e-live.yml` runs the live check in a Cloud Run Job in a non-US region
   (`infra/ci-egress/`), on push to `main` for code the e2e covers and on manual
   dispatch. One image is built from the commit under test and then run once per
-  venue (Bybit, OKX, Gate, Binance, Aster, Hyperliquid, Bitget, one
+  venue (Bybit, OKX, Gate, Binance, Aster, Hyperliquid, Bitget, WhiteBIT, one
   after the other). There is no schedule.
   A failed run dispatched with `report_issue=true` opens or updates an issue
   labelled `e2e-live-failure` with the evidence, one issue per venue. It does not
@@ -337,9 +337,9 @@ so.
 What the worker computes other than the opportunities' spreads and book round
 trip (fees, APRs, funding history, depth, ranking), a live run of the
 opportunities in CI, and anything private or account-related. Bybit, OKX, Gate,
-Binance, KuCoin, Aster, HTX, Hyperliquid and Bitget have recorded fixtures.
+Binance, KuCoin, Aster, HTX, Hyperliquid, Bitget and WhiteBIT have recorded fixtures.
 Hyperliquid's contracts are settled in USDC and served under the other venues'
-USDT names (issue #339); its live leg and Bitget's have not run in CI yet.
+USDT names (issue #339); its live leg, Bitget's and WhiteBIT's have not run in CI yet.
 The KuCoin and HTX recordings are kept but no run replays them: the two venues are
 inactive (`internal/config/inactive.go`). Hyperliquid serves no `change_24h`
 (not verified, issue #246), so it is not required of it. The OKX leg of the live job has run and passed

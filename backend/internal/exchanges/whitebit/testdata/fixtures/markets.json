@@ -1,0 +1,202 @@
+{
+  "BTC/USDT:USDT": {
+    "Info": {
+      "delistedAt": null,
+      "feePrec": "6",
+      "isCollateral": true,
+      "isTradFiFutures": false,
+      "makerFee": "0.01",
+      "maxTotal": "100000000000",
+      "minAmount": "0.001",
+      "minTotal": "5",
+      "money": "USDT",
+      "moneyPrec": "1",
+      "name": "BTC_PERP",
+      "stepSize": "0.001",
+      "stock": "BTC",
+      "stockPrec": "3",
+      "takerFee": "0.055",
+      "tickSize": "0.1",
+      "tradesEnabled": true,
+      "type": "futures"
+    },
+    "Market": null,
+    "MarketType": null,
+    "ExecutionModel": null,
+    "Collateral": null,
+    "Resolved": null,
+    "ResolvedOutcome": null,
+    "Id": "BTC_PERP",
+    "UppercaseId": null,
+    "LowercaseId": null,
+    "Symbol": "BTC/USDT:USDT",
+    "BaseCurrency": "BTC",
+    "QuoteCurrency": "USDT",
+    "BaseId": "BTC",
+    "QuoteId": "USDT",
+    "Active": true,
+    "Type": "swap",
+    "Spot": false,
+    "Margin": false,
+    "Swap": true,
+    "Future": false,
+    "Option": false,
+    "Index": null,
+    "Stock": null,
+    "Contract": true,
+    "Settle": "USDT",
+    "SettleId": "USDT",
+    "ContractSize": 1,
+    "Linear": true,
+    "Inverse": false,
+    "Quanto": null,
+    "Expiry": null,
+    "ExpiryDatetime": null,
+    "Strike": null,
+    "OptionType": null,
+    "Taker": 0.00055,
+    "Maker": 0.0001,
+    "Precision": {
+      "Amount": 0.001,
+      "Price": 0.1,
+      "Cost": null,
+      "Base": null,
+      "Quote": null
+    },
+    "Limits": {
+      "Amount": {
+        "Min": 0.001,
+        "Max": null
+      },
+      "Cost": {
+        "Min": 5,
+        "Max": 100000000000
+      },
+      "Leverage": {
+        "Min": null,
+        "Max": null
+      },
+      "Price": {
+        "Min": null,
+        "Max": null
+      },
+      "Market": null
+    },
+    "Created": null,
+    "BaseName": null,
+    "Id2": null,
+    "InstIdCode": null,
+    "Tiers": null,
+    "NumericId": null,
+    "SubType": null,
+    "Prediction": null,
+    "Percentage": null,
+    "TierBased": null,
+    "FeeSide": null,
+    "MarginModes": {
+      "Cross": null,
+      "Isolated": null
+    },
+    "Outcomes": null
+  },
+  "ETH/USDT:USDT": {
+    "Info": {
+      "delistedAt": null,
+      "feePrec": "6",
+      "isCollateral": true,
+      "isTradFiFutures": false,
+      "makerFee": "0.01",
+      "maxTotal": "100000000000",
+      "minAmount": "0.01",
+      "minTotal": "5",
+      "money": "USDT",
+      "moneyPrec": "2",
+      "name": "ETH_PERP",
+      "stepSize": "0.01",
+      "stock": "ETH",
+      "stockPrec": "2",
+      "takerFee": "0.055",
+      "tickSize": "0.01",
+      "tradesEnabled": true,
+      "type": "futures"
+    },
+    "Market": null,
+    "MarketType": null,
+    "ExecutionModel": null,
+    "Collateral": null,
+    "Resolved": null,
+    "ResolvedOutcome": null,
+    "Id": "ETH_PERP",
+    "UppercaseId": null,
+    "LowercaseId": null,
+    "Symbol": "ETH/USDT:USDT",
+    "BaseCurrency": "ETH",
+    "QuoteCurrency": "USDT",
+    "BaseId": "ETH",
+    "QuoteId": "USDT",
+    "Active": true,
+    "Type": "swap",
+    "Spot": false,
+    "Margin": false,
+    "Swap": true,
+    "Future": false,
+    "Option": false,
+    "Index": null,
+    "Stock": null,
+    "Contract": true,
+    "Settle": "USDT",
+    "SettleId": "USDT",
+    "ContractSize": 1,
+    "Linear": true,
+    "Inverse": false,
+    "Quanto": null,
+    "Expiry": null,
+    "ExpiryDatetime": null,
+    "Strike": null,
+    "OptionType": null,
+    "Taker": 0.00055,
+    "Maker": 0.0001,
+    "Precision": {
+      "Amount": 0.01,
+      "Price": 0.01,
+      "Cost": null,
+      "Base": null,
+      "Quote": null
+    },
+    "Limits": {
+      "Amount": {
+        "Min": 0.01,
+        "Max": null
+      },
+      "Cost": {
+        "Min": 5,
+        "Max": 100000000000
+      },
+      "Leverage": {
+        "Min": null,
+        "Max": null
+      },
+      "Price": {
+        "Min": null,
+        "Max": null
+      },
+      "Market": null
+    },
+    "Created": null,
+    "BaseName": null,
+    "Id2": null,
+    "InstIdCode": null,
+    "Tiers": null,
+    "NumericId": null,
+    "SubType": null,
+    "Prediction": null,
+    "Percentage": null,
+    "TierBased": null,
+    "FeeSide": null,
+    "MarginModes": {
+      "Cross": null,
+      "Isolated": null
+    },
+    "Outcomes": null
+  }
+}

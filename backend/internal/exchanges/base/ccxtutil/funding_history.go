@@ -37,7 +37,8 @@ var fundingHistoryFields = map[string]struct {
 	"hyperliquid": {rate: "fundingRate"},
 	"kucoin":      {rate: "fundingRate"},
 	// OKX's fundingRate is the rate it announced; realizedRate is what was paid.
-	"okx": {rate: "realizedRate"},
+	"okx":      {rate: "realizedRate"},
+	"whitebit": {rate: "fundingRate"},
 }
 
 // HasFundingHistory reports whether Gembo reads this venue's funding history.

@@ -1,0 +1,78 @@
+{
+  "BTC/USDT:USDT": {
+    "Symbol": "BTC/USDT:USDT",
+    "Timestamp": 1798553485998,
+    "Datetime": "2026-12-29T14:11:25.998Z",
+    "High": null,
+    "Low": null,
+    "Bid": 48283.6,
+    "BidVolume": 0.525,
+    "Ask": 48283.7,
+    "AskVolume": 0.022,
+    "Vwap": null,
+    "Open": null,
+    "Close": null,
+    "Last": null,
+    "PreviousClose": null,
+    "Change": null,
+    "Percentage": null,
+    "Average": null,
+    "BaseVolume": null,
+    "QuoteVolume": null,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "method": "bookTicker_update",
+      "params": [
+        [
+          1798553485.998929,
+          1798553486.342897,
+          "BTC_PERP",
+          28105830640,
+          "48283.6",
+          "0.525",
+          "48283.7",
+          "0.022"
+        ]
+      ]
+    }
+  },
+  "ETH/USDT:USDT": {
+    "Symbol": "ETH/USDT:USDT",
+    "Timestamp": 1798553486231,
+    "Datetime": "2026-12-29T14:11:26.231Z",
+    "High": null,
+    "Low": null,
+    "Bid": 1547.42,
+    "BidVolume": 0.34,
+    "Ask": 1547.43,
+    "AskVolume": 0.34,
+    "Vwap": null,
+    "Open": null,
+    "Close": null,
+    "Last": null,
+    "PreviousClose": null,
+    "Change": null,
+    "Percentage": null,
+    "Average": null,
+    "BaseVolume": null,
+    "QuoteVolume": null,
+    "IndexPrice": null,
+    "MarkPrice": null,
+    "Info": {
+      "method": "bookTicker_update",
+      "params": [
+        [
+          1798553486.231272,
+          1798553486.342897,
+          "ETH_PERP",
+          23941138603,
+          "1547.42",
+          "0.34",
+          "1547.43",
+          "0.34"
+        ]
+      ]
+    }
+  }
+}

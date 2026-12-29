@@ -25,6 +25,8 @@ import (
 //     its candle's volume, 2026-12-27, issue #246)
 //   - kucoin:  bestBidSize and bestAskSize of tickerV2; a BTC contract is 0.001 BTC (multiplier)
 //   - okx:     bidSz and askSz of tickers; a BTC contract is 0.01 BTC
+//   - whitebit: the sizes of the bookTicker stream; a contract is one unit of the base asset (BTC's
+//     amount step is 0.001 and its stated volume matches its candles', 2026-12-29, issue #337)
 //
 // Read as base units, OKX's BTC would be 100 times deeper than it is, HTX's and KuCoin's
 // 1,000 times and Gate's 10,000 times. A venue is added only once its unit is checked, and its tickers
@@ -40,6 +42,7 @@ var topOfBookVenues = map[string]bool{
 	"hyperliquid": true,
 	"kucoin":      true,
 	"okx":         true,
+	"whitebit":    true,
 }
 
 // SetTopOfBook sets t's BidQty and AskQty, in base units, from the sizes at the

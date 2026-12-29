@@ -31,7 +31,7 @@ so a venue added to Gembo is measured with no change to the probe; it replaces
 the throwaway script of the #166 spike.
 
 ```bash
-go run ./cmd/exchange-probe -cadence -exchanges bybit,okx,binance,gate,aster,bitget -duration 60s
+go run ./cmd/exchange-probe -cadence -exchanges bybit,okx,binance,gate,aster,bitget,whitebit -duration 60s
 ```
 
 ```bash
