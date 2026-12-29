@@ -18,6 +18,10 @@ import "github.com/shopspring/decimal"
 //   - bybit: price24hPcnt, a fraction, times 100
 //   - gate: change_percentage, with change_from "24h"
 //   - okx: last against open24h (not sodUtc0 or sodUtc8)
+//   - whitebit: change of the v4 public ticker, the change in percent of last against the open
+//     the v1 ticker states for 24 h ago: that open was the open of the 1-minute candle of 24 h
+//     earlier for 9 of 12 contracts and within a tick to 0.1% for the other 3 (2026-12-29,
+//     issue #337)
 //
 // Each venue's integration test, and a test over its recording, compare the
 // served value with those raw fields (venuetest.CheckChange24h). HTX is not
@@ -35,6 +39,8 @@ var change24hVenues = map[string]bool{
 	"bybit":   true,
 	"gate":    true,
 	"okx":     true,
+
+	"whitebit": true,
 }
 
 // HasChange24h reports whether this venue's 24 h change is served: it is null

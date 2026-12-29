@@ -17,6 +17,7 @@ import (
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
 	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
+	whitebitex "github.com/zeroclap/gembo/internal/exchanges/whitebit"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -57,6 +58,9 @@ func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry
 		case "hyperliquid":
 			opts := hyperliquidPublicOpts(ecfg)
 			reg.Register(hyperliquidex.New(logger, opts...))
+		case "whitebit":
+			opts := whitebitPublicOpts(ecfg)
+			reg.Register(whitebitex.New(logger, opts...))
 		default:
 			logger.Warn("unknown exchange in config", "id", ecfg.ID)
 		}
@@ -209,6 +213,17 @@ func binancePublicOpts(e config.ExchangeCfg) []binanceex.Option {
 	}
 	if e.MarketsPollInterval > 0 {
 		opts = append(opts, binanceex.WithMarketsPollInterval(e.MarketsPollInterval))
+	}
+	return opts
+}
+
+func whitebitPublicOpts(e config.ExchangeCfg) []whitebitex.Option {
+	var opts []whitebitex.Option
+	if e.FundingPollInterval > 0 {
+		opts = append(opts, whitebitex.WithFundingPollInterval(e.FundingPollInterval))
+	}
+	if e.MarketsPollInterval > 0 {
+		opts = append(opts, whitebitex.WithMarketsPollInterval(e.MarketsPollInterval))
 	}
 	return opts
 }

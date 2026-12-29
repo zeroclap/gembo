@@ -33,6 +33,9 @@ var topOfBookFields = map[string][2]string{
 	"hyperliquid": {"bbo.0.sz", "bbo.1.sz"},
 	"kucoin":      {"data.bestBidSize", "data.bestAskSize"},
 	"okx":         {"bidSz", "askSz"},
+	// A row of the bookTicker stream is a list: its sixth value is the size at
+	// the best bid and its eighth the size at the best ask.
+	"whitebit": {"params.0.5", "params.0.7"},
 }
 
 // RawField is the value at path in a venue's raw reply: a key, or keys joined

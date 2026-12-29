@@ -56,10 +56,13 @@ import (
 //	                         (not trading). Its contract list marks no pre-market contract: one whose index
 //	                         has no source outside Bitget (IndexExchangesField, which the adapter adds from
 //	                         index-components) is taken as one (observed 2026-12-28, issue #247).
+//	whitebit tradesEnabled   true with delistedAt null is trading; delistedAt set (an announced delisting, during
+//	         and delistedAt  which the contract stays tradeable) or tradesEnabled false (not trading). No field
+//	                         and no product marks a pre-market contract (observed 2026-12-29, issue #337)
 //
 // The pre-market marker is required on a trading contract: when the field is
 // missing the contract cannot be told from a pre-market one, so it is unknown.
-// Hyperliquid, which states no marker at all, is the exception.
+// Hyperliquid and WhiteBIT, which state no marker at all, are the exceptions.
 //
 // What was seen on 2026-12-01: Bybit Trading and PreLaunch; Binance TRADING,
 // SETTLING and PENDING_TRADING; Gate "trading" with in_delisting false; OKX
@@ -92,6 +95,8 @@ func TradingStatusOf(exchangeID string, m ccxt.MarketInterface) (domain.TradingS
 		return hyperliquidTradingStatus(info)
 	case "bitget":
 		return bitgetTradingStatus(info)
+	case "whitebit":
+		return whitebitTradingStatus(info)
 	default:
 		return domain.TradingStatusUnknown, ""
 	}
@@ -300,6 +305,25 @@ func bitgetTradingStatus(info map[string]any) (domain.TradingStatus, string) {
 	sources, ok := infoStrings(info, IndexExchangesField)
 	own := !slices.ContainsFunc(sources, func(s string) bool { return !strings.HasPrefix(s, "BITGET_") })
 	return preMarketFlag(own, ok && len(sources) > 0), native
+}
+
+// whitebitTradingStatus reads tradesEnabled and delistedAt, which every row of
+// WhiteBIT's market list holds. An announced delisting sets delistedAt while the
+// contract stays listed and tradeable, so it is taken as not trading from then
+// on. WhiteBIT marks no pre-market contract. The status it returns is the field
+// that decided.
+func whitebitTradingStatus(info map[string]any) (domain.TradingStatus, string) {
+	enabled, ok := infoBool(info, "tradesEnabled")
+	delisted, present := info["delistedAt"]
+	switch {
+	case !ok || !present:
+		return domain.TradingStatusUnknown, ""
+	case delisted != nil:
+		return domain.TradingStatusNotTrading, "delistedAt"
+	case !enabled:
+		return domain.TradingStatusNotTrading, "tradesEnabled false"
+	}
+	return domain.TradingStatusTrading, "tradesEnabled"
 }
 
 // preMarketFlag turns a venue's pre-market marker into the status of a contract

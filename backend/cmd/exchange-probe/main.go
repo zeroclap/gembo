@@ -26,6 +26,7 @@ import (
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
 	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
+	whitebitex "github.com/zeroclap/gembo/internal/exchanges/whitebit"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/pkg/quotecadence"
 )
@@ -58,7 +59,7 @@ func main() {
 	)
 
 	flag.StringVar(&cfgPath, "config", os.Getenv("CONFIG_PATH"), "path to config file")
-	flag.StringVar(&exchangeList, "exchanges", "bybit,okx,binance,gate,aster,bitget", "comma-separated exchange IDs")
+	flag.StringVar(&exchangeList, "exchanges", "bybit,okx,binance,gate,aster,bitget,whitebit", "comma-separated exchange IDs")
 	flag.StringVar(&symbolList, "symbols", "BTC/USDT:USDT", "comma-separated symbols; when given on the command line, the funding check fails unless every one has a funding row")
 	flag.DurationVar(&timeout, "timeout", 15*time.Second, "per-check timeout")
 	flag.IntVar(&marketSample, "market-sample", 5, "number of markets to print")
@@ -280,6 +281,11 @@ func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, w
 			return nil, fmt.Errorf("bitget private checks are not implemented in this repo")
 		}
 		return bitgetex.New(logger), nil
+	case "whitebit":
+		if withPrivate {
+			return nil, fmt.Errorf("whitebit private checks are not implemented in this repo")
+		}
+		return whitebitex.New(logger), nil
 	default:
 		return nil, fmt.Errorf("unsupported exchange %q", id)
 	}

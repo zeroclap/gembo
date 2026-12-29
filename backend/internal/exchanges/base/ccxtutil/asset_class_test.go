@@ -158,6 +158,14 @@ func TestAssetClassOf(t *testing.T) {
 		{"bitget absent is unknown", "bitget", map[string]any{"symbolType": "perpetual"}, unknown},
 		{"bitget new value is unknown", "bitget", map[string]any{"isRwa": "MAYBE"}, unknown},
 		{"bitget bool is unknown", "bitget", map[string]any{"isRwa": false}, unknown},
+		// WhiteBIT states the class twice, and the two must agree (issue #337).
+		{"whitebit crypto", "whitebit", map[string]any{"type": "futures", "isTradFiFutures": false}, crypto},
+		{"whitebit tradfi", "whitebit", map[string]any{"type": "tradfiFutures", "isTradFiFutures": true}, tradfi},
+		{"whitebit type and flag disagree", "whitebit", map[string]any{"type": "futures", "isTradFiFutures": true}, unknown},
+		{"whitebit flag and type disagree", "whitebit", map[string]any{"type": "tradfiFutures", "isTradFiFutures": false}, unknown},
+		{"whitebit new type is unknown", "whitebit", map[string]any{"type": "forexFutures", "isTradFiFutures": false}, unknown},
+		{"whitebit no flag is unknown", "whitebit", map[string]any{"type": "futures"}, unknown},
+		{"whitebit no type is unknown", "whitebit", map[string]any{"isTradFiFutures": false}, unknown},
 
 		// Venues with no rule are unverified, whatever their metadata says.
 		{"no rule", "nosuch", map[string]any{"symbolType": ""}, unknown},

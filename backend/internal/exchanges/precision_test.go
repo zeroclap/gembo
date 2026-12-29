@@ -22,6 +22,7 @@ func TestVenuesReportAmountPrecisionAsStep(t *testing.T) {
 		"hyperliquid": ccxtpro.NewHyperliquid(nil).PrecisionMode,
 		"kucoin":      ccxtpro.NewKucoinfutures(nil).PrecisionMode,
 		"okx":         ccxtpro.NewOkx(nil).PrecisionMode,
+		"whitebit":    ccxtpro.NewWhitebit(nil).PrecisionMode,
 	}
 	for venue, mode := range modes {
 		if mode != ccxt.TICK_SIZE {

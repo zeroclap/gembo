@@ -28,6 +28,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges/gate"
 	"github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	"github.com/zeroclap/gembo/internal/exchanges/okx"
+	"github.com/zeroclap/gembo/internal/exchanges/whitebit"
 	"github.com/zeroclap/gembo/internal/outagecheck"
 )
 
@@ -50,6 +51,7 @@ var venues = map[string]func(*slog.Logger) base.Exchange{
 	"bybit":       func(l *slog.Logger) base.Exchange { return bybit.New(l) },
 	"gate":        func(l *slog.Logger) base.Exchange { return gate.New(l) },
 	"hyperliquid": func(l *slog.Logger) base.Exchange { return hyperliquid.New(l) },
+	"whitebit":    func(l *slog.Logger) base.Exchange { return whitebit.New(l) },
 	"okx":         func(l *slog.Logger) base.Exchange { return okx.New(l) },
 }
 
@@ -62,7 +64,7 @@ type config struct {
 }
 
 func main() {
-	exchanges := flag.String("exchanges", "aster,binance,bitget,bybit,gate,hyperliquid,okx", "comma-separated venues")
+	exchanges := flag.String("exchanges", "aster,binance,bitget,bybit,gate,hyperliquid,okx,whitebit", "comma-separated venues")
 	warmup := flag.Duration("warmup", 45*time.Second, "time before the control window, its last 30 s the baseline")
 	outage := flag.Duration("outage", 5*time.Second, "length of each outage")
 	recovery := flag.Duration("recovery", 60*time.Second, "time after the last outage by which streams must be back")

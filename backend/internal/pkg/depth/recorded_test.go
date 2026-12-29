@@ -43,6 +43,7 @@ var contractSizes = map[string]map[string]string{
 	"hyperliquid": {"BTC": "1", "ETH": "1"},
 	"kucoin":      {"BTC": "0.001", "ETH": "0.01"},
 	"okx":         {"BTC": "0.01", "ETH": "0.1"},
+	"whitebit":    {"BTC": "1", "ETH": "1"},
 }
 
 func readFixture(t *testing.T, venue, name string, into any) {

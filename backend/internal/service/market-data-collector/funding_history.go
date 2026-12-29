@@ -96,6 +96,7 @@ var historyBudgets = map[string]struct {
 	// the limit is 12 reads a minute. None of it is measured.
 	"hyperliquid": {12, time.Minute},
 	"kucoin":      {120, 30 * time.Second}, // 400 in 30 s: 2,000 weight, 5 a page
+	"whitebit":    {600, 10 * time.Second}, // 2,000 in 10 s (documented, issue #337)
 }
 
 // HistoryStore keeps the funding history the collector reads. The Redis store

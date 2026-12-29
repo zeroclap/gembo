@@ -75,6 +75,8 @@ var depthBudgets = map[string]bookBudget{
 	// 1,200 weight a minute, and a book weighs 2: the venue's published figures,
 	// not measured (issue #246).
 	"hyperliquid": {1, 5},
+	// 600 requests of the order book in 10 s, documented (issue #337).
+	"whitebit": {6, 10},
 }
 
 // defaultBookBudget is for a venue that has no budget of its own.

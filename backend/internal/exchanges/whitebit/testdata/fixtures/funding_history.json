@@ -1,0 +1,630 @@
+{
+  "BTC/USDT:USDT": [
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1797868800",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1797840000",
+        "settlementPrice": "45169.1"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797868800000,
+      "Datetime": "2026-12-21T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1797897600",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1797868800",
+        "settlementPrice": "45033.3"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797897600000,
+      "Datetime": "2026-12-22T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1797926400",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1797897600",
+        "settlementPrice": "44942.8"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797926400000,
+      "Datetime": "2026-12-22T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00002432",
+        "fundingTime": "1797955200",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1797926400",
+        "settlementPrice": "45577.1"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797955200000,
+      "Datetime": "2026-12-22T16:00:00.000Z",
+      "FundingRate": 0.00002432
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1797984000",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1797955200",
+        "settlementPrice": "48072.7"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1797984000000,
+      "Datetime": "2026-12-23T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798012800",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1797984000",
+        "settlementPrice": "47408.6"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798012800000,
+      "Datetime": "2026-12-23T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00009618",
+        "fundingTime": "1798041600",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798012800",
+        "settlementPrice": "46665.8"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798041600000,
+      "Datetime": "2026-12-23T16:00:00.000Z",
+      "FundingRate": 0.00009618
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798070400",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798041600",
+        "settlementPrice": "47048.8"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798070400000,
+      "Datetime": "2026-12-24T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00004511",
+        "fundingTime": "1798099200",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798070400",
+        "settlementPrice": "47807.4"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798099200000,
+      "Datetime": "2026-12-24T08:00:00.000Z",
+      "FundingRate": 0.00004511
+    },
+    {
+      "Info": {
+        "fundingRate": "-0.00001268",
+        "fundingTime": "1798128000",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798099200",
+        "settlementPrice": "49331.6"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798128000000,
+      "Datetime": "2026-12-24T16:00:00.000Z",
+      "FundingRate": -0.00001268
+    },
+    {
+      "Info": {
+        "fundingRate": "-0.00000641",
+        "fundingTime": "1798156800",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798128000",
+        "settlementPrice": "49193.6"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798156800000,
+      "Datetime": "2026-12-25T00:00:00.000Z",
+      "FundingRate": -0.00000641
+    },
+    {
+      "Info": {
+        "fundingRate": "-0.00000474",
+        "fundingTime": "1798185600",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798156800",
+        "settlementPrice": "49810.8"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798185600000,
+      "Datetime": "2026-12-25T08:00:00.000Z",
+      "FundingRate": -0.00000474
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798214400",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798185600",
+        "settlementPrice": "49457.7"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798214400000,
+      "Datetime": "2026-12-25T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798243200",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798214400",
+        "settlementPrice": "49870.9"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798243200000,
+      "Datetime": "2026-12-26T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798272000",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798243200",
+        "settlementPrice": "49256.5"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798272000000,
+      "Datetime": "2026-12-26T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798300800",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798272000",
+        "settlementPrice": "49347.2"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798300800000,
+      "Datetime": "2026-12-26T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798329600",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798300800",
+        "settlementPrice": "49330.9"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798329600000,
+      "Datetime": "2026-12-27T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798358400",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798329600",
+        "settlementPrice": "49565.2"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798358400000,
+      "Datetime": "2026-12-27T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798387200",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798358400",
+        "settlementPrice": "49921.6"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798387200000,
+      "Datetime": "2026-12-27T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798416000",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798387200",
+        "settlementPrice": "49242.7"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798416000000,
+      "Datetime": "2026-12-28T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798444800",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798416000",
+        "settlementPrice": "47992.3"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798444800000,
+      "Datetime": "2026-12-28T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798473600",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798444800",
+        "settlementPrice": "48510.3"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798473600000,
+      "Datetime": "2026-12-28T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798502400",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798473600",
+        "settlementPrice": "49026.6"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798502400000,
+      "Datetime": "2026-12-29T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798531200",
+        "market": "BTC_PERP",
+        "rateCalculatedTime": "1798502400",
+        "settlementPrice": "48501.2"
+      },
+      "Symbol": "BTC/USDT:USDT",
+      "Timestamp": 1798531200000,
+      "Datetime": "2026-12-29T08:00:00.000Z",
+      "FundingRate": 0.0001
+    }
+  ],
+  "ETH/USDT:USDT": [
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1797868800",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1797840000",
+        "settlementPrice": "1480.27"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797868800000,
+      "Datetime": "2026-12-21T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00009686",
+        "fundingTime": "1797897600",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1797868800",
+        "settlementPrice": "1486.16"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797897600000,
+      "Datetime": "2026-12-22T00:00:00.000Z",
+      "FundingRate": 0.00009686
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1797926400",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1797897600",
+        "settlementPrice": "1452.15"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797926400000,
+      "Datetime": "2026-12-22T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "-0.00007976",
+        "fundingTime": "1797955200",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1797926400",
+        "settlementPrice": "1475.85"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797955200000,
+      "Datetime": "2026-12-22T16:00:00.000Z",
+      "FundingRate": -0.00007976
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1797984000",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1797955200",
+        "settlementPrice": "1546.02"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1797984000000,
+      "Datetime": "2026-12-23T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00008084",
+        "fundingTime": "1798012800",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1797984000",
+        "settlementPrice": "1526.81"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798012800000,
+      "Datetime": "2026-12-23T08:00:00.000Z",
+      "FundingRate": 0.00008084
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00008581",
+        "fundingTime": "1798041600",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798012800",
+        "settlementPrice": "1500.06"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798041600000,
+      "Datetime": "2026-12-23T16:00:00.000Z",
+      "FundingRate": 0.00008581
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798070400",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798041600",
+        "settlementPrice": "1525.25"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798070400000,
+      "Datetime": "2026-12-24T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798099200",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798070400",
+        "settlementPrice": "1553.31"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798099200000,
+      "Datetime": "2026-12-24T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "-0.00015139",
+        "fundingTime": "1798128000",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798099200",
+        "settlementPrice": "1576.92"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798128000000,
+      "Datetime": "2026-12-24T16:00:00.000Z",
+      "FundingRate": -0.00015139
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798156800",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798128000",
+        "settlementPrice": "1560.41"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798156800000,
+      "Datetime": "2026-12-25T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798185600",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798156800",
+        "settlementPrice": "1576.94"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798185600000,
+      "Datetime": "2026-12-25T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798214400",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798185600",
+        "settlementPrice": "1574.59"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798214400000,
+      "Datetime": "2026-12-25T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798243200",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798214400",
+        "settlementPrice": "1589.09"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798243200000,
+      "Datetime": "2026-12-26T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00007308",
+        "fundingTime": "1798272000",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798243200",
+        "settlementPrice": "1566.36"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798272000000,
+      "Datetime": "2026-12-26T08:00:00.000Z",
+      "FundingRate": 0.00007308
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798300800",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798272000",
+        "settlementPrice": "1574.64"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798300800000,
+      "Datetime": "2026-12-26T16:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798329600",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798300800",
+        "settlementPrice": "1578.27"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798329600000,
+      "Datetime": "2026-12-27T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "-0.00003055",
+        "fundingTime": "1798358400",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798329600",
+        "settlementPrice": "1589.62"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798358400000,
+      "Datetime": "2026-12-27T08:00:00.000Z",
+      "FundingRate": -0.00003055
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00001769",
+        "fundingTime": "1798387200",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798358400",
+        "settlementPrice": "1597.06"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798387200000,
+      "Datetime": "2026-12-27T16:00:00.000Z",
+      "FundingRate": 0.00001769
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798416000",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798387200",
+        "settlementPrice": "1577.47"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798416000000,
+      "Datetime": "2026-12-28T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798444800",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798416000",
+        "settlementPrice": "1530.32"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798444800000,
+      "Datetime": "2026-12-28T08:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00002054",
+        "fundingTime": "1798473600",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798444800",
+        "settlementPrice": "1539.76"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798473600000,
+      "Datetime": "2026-12-28T16:00:00.000Z",
+      "FundingRate": 0.00002054
+    },
+    {
+      "Info": {
+        "fundingRate": "0.0001",
+        "fundingTime": "1798502400",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798473600",
+        "settlementPrice": "1574.32"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798502400000,
+      "Datetime": "2026-12-29T00:00:00.000Z",
+      "FundingRate": 0.0001
+    },
+    {
+      "Info": {
+        "fundingRate": "0.00005501",
+        "fundingTime": "1798531200",
+        "market": "ETH_PERP",
+        "rateCalculatedTime": "1798502400",
+        "settlementPrice": "1555.41"
+      },
+      "Symbol": "ETH/USDT:USDT",
+      "Timestamp": 1798531200000,
+      "Datetime": "2026-12-29T08:00:00.000Z",
+      "FundingRate": 0.00005501
+    }
+  ]
+}

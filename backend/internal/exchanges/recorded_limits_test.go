@@ -134,6 +134,12 @@ var statedLimitReaders = map[string]readStatedLimits{
 	"okx": func(info map[string]any) (statedLimits, error) {
 		return statedFrom(info, "minSz", "lotSz", "", "")
 	},
+
+	// limits.amount.min = minAmount, precision.amount = stepSize and
+	// limits.cost.min = minTotal, which MapMarket carries as MinCost only.
+	"whitebit": func(info map[string]any) (statedLimits, error) {
+		return statedFrom(info, "minAmount", "stepSize", "minTotal", "")
+	},
 }
 
 // statedFrom reads the amount fields and, when their keys are given, the cost
@@ -377,6 +383,11 @@ var doctoredReplies = map[string]map[string]func(info map[string]any){
 			}
 			info["filters"] = kept
 		},
+	},
+	"whitebit": {
+		"minimum cost 0":   func(info map[string]any) { info["minTotal"] = "0" },
+		"no amount step":   func(info map[string]any) { delete(info, "stepSize") },
+		"minimum amount 0": func(info map[string]any) { info["minAmount"] = "0" },
 	},
 	"bitget": {
 		"minimum cost 0":  func(info map[string]any) { info["minTradeUSDT"] = "0" },

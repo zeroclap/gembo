@@ -46,6 +46,7 @@ var statedContractSize = map[string]func(info map[string]any) (decimal.Decimal, 
 		multiplier, err := rawPositive(info, "ctMult")
 		return value.Mul(multiplier), err
 	},
+	"whitebit": func(map[string]any) (decimal.Decimal, error) { return decimal.NewFromInt(1), nil },
 }
 
 // statedSizes are each venue's own fields of the sizes at the best bid and ask
@@ -63,6 +64,7 @@ var statedSizes = map[string]struct {
 	"hyperliquid": {bid: "bbo.0.sz", ask: "bbo.1.sz", separated: true},
 	"kucoin":      {bid: "data.bestBidSize", ask: "data.bestAskSize", separated: true},
 	"okx":         {bid: "bidSz", ask: "askSz"},
+	"whitebit":    {bid: "params.0.5", ask: "params.0.7", separated: true},
 }
 
 func TestRecordedTopOfBookSizesAreInBaseUnits(t *testing.T) {

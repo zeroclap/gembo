@@ -1,12 +1,12 @@
 # reconnect-check
 
-Runs the Aster, Binance, Bitget, Bybit, Gate, Hyperliquid and OKX
+Runs the Aster, Binance, Bitget, Bybit, Gate, Hyperliquid, OKX and WhiteBIT
 adapters on live public data, cuts their connections five times, and checks that
 the ticker streams come back (issue #40). Built with the race detector, it also
 checks CCXT for the data races that crashed the collector (issue #42).
 
 ```bash
-make reconnect-check                          # all seven venues
+make reconnect-check                          # all eight venues
 make reconnect-check RECONNECT_EXCHANGES=gate # one venue
 ```
 
