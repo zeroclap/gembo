@@ -37,6 +37,7 @@ type Client struct {
 	wsTiming wsfeed.Timing // zero: the defaults, except in tests
 	// positionStats counts the sessions of the position stream (issue #68).
 	positionStats wsfeed.Stats
+	margin        marginMode           // the account's margin mode, which its positions do not state
 	configure     func(*ccxtpro.Bybit) // applied to every new instance, in tests
 
 	// Credentials for authenticated trading methods.

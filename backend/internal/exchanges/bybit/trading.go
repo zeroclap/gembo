@@ -217,7 +217,7 @@ func (c *Client) FetchPosition(ctx context.Context, symbol string) (*base.Exchan
 	if err != nil {
 		return nil, fmt.Errorf("bybit fetch position %s: %w", symbol, err)
 	}
-	ep := base.MapPosition(pos)
+	ep := base.MapPosition(c.withMarginMode([]ccxt.Position{pos})[0])
 	if ep.Contracts.IsZero() {
 		return nil, nil
 	}
@@ -237,7 +237,7 @@ func (c *Client) FetchPositions(ctx context.Context) ([]base.ExchangePosition, e
 	if err != nil {
 		return nil, fmt.Errorf("bybit fetch positions: %w", err)
 	}
-	return base.OpenPositions(positions), nil
+	return base.OpenPositions(c.withMarginMode(positions)), nil
 }
 
 // FetchBalance returns account balances (single REST call, for on-demand use).
@@ -259,6 +259,8 @@ func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, 
 			"leverage": leverage,
 		}))
 	}
+	// Whatever happens next, what is known of the account's mode is out of date.
+	defer c.margin.forget()
 	_, err := c.api.SetMarginMode(mode, opts...)
 	if err != nil {
 		return fmt.Errorf("bybit set margin mode %s %s: %w", symbol, mode, err)

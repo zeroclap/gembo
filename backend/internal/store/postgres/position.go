@@ -44,6 +44,7 @@ const positionColumns = `
 	COALESCE(short_initial_margin, 0), COALESCE(short_maintenance_margin, 0),
 	COALESCE(short_margin_ratio, 0), COALESCE(short_collateral, 0),
 	COALESCE(long_adl_quantile, 0), COALESCE(short_adl_quantile, 0),
+	long_margin_read_at, short_margin_read_at,
 	COALESCE(close_reason, ''),
 	liquidations,
 	COALESCE(error_message, ''),
@@ -80,6 +81,7 @@ func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, er
 		&p.LongInitialMargin, &p.LongMaintenanceMargin, &p.LongMarginRatio, &p.LongCollateral,
 		&p.ShortInitialMargin, &p.ShortMaintenanceMargin, &p.ShortMarginRatio, &p.ShortCollateral,
 		&p.LongAdlQuantile, &p.ShortAdlQuantile,
+		&p.LongMarginReadAt, &p.ShortMarginReadAt,
 		&p.CloseReason,
 		&p.Liquidations,
 		&p.ErrorMessage,
@@ -218,12 +220,13 @@ const updatePositionSQL = `
 			steps_completed = $46, stop_reason = $47,
 			long_adl_quantile = $48, short_adl_quantile = $49,
 			long_exit_impact_pct = $50, short_exit_impact_pct = $51,
+			long_margin_read_at = $52, short_margin_read_at = $53,
 			updated_at = NOW()
 		WHERE id = $1 AND user_id = $2`
 
 // updateWithEventsSQL is updatePositionSQL with the state of the deal and the
 // events of the change in the same statement, so that they are written together
-// or not at all, in one round trip. $52 is the deal's state, $53 the events.
+// or not at all, in one round trip. $54 is the deal's state, $55 the events.
 // A closed deal ends for the position's close reason as it was stored, and the
 // event of the close states that one too. Its end time is $45, the closing time.
 //
@@ -234,13 +237,13 @@ const updatePositionSQL = `
 const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, deal_id, user_id, close_reason
 ), d AS (
 	UPDATE deals SET
-		state = $52,
-		ended_at = CASE WHEN $52 IN ('closed', 'failed') THEN COALESCE(ended_at, $45, NOW()) END,
+		state = $54,
+		ended_at = CASE WHEN $54 IN ('closed', 'failed') THEN COALESCE(ended_at, $45, NOW()) END,
 		end_reason = CASE
-			WHEN $52 = 'closed' THEN (SELECT close_reason FROM u)
-			WHEN $52 = 'failed' THEN COALESCE(end_reason, CASE
-				WHEN $53::jsonb @> '[{"kind":"` + string(domain.EventNotSent) + `"}]'
-					AND NOT $53::jsonb @> '[{"kind":"` + string(domain.EventRollback) + `"}]'
+			WHEN $54 = 'closed' THEN (SELECT close_reason FROM u)
+			WHEN $54 = 'failed' THEN COALESCE(end_reason, CASE
+				WHEN $55::jsonb @> '[{"kind":"` + string(domain.EventNotSent) + `"}]'
+					AND NOT $55::jsonb @> '[{"kind":"` + string(domain.EventRollback) + `"}]'
 				THEN '` + domain.DealEndRefused + `' END)
 		END
 	WHERE id = (SELECT deal_id FROM u)
@@ -250,7 +253,7 @@ SELECT u.deal_id, u.user_id, u.id, (a.e->>'at')::timestamptz, a.e->>'kind', a.e-
 	CASE WHEN a.e->>'kind' = '` + string(domain.EventClosed) + `' AND u.close_reason = '` + string(domain.CloseReasonLiquidated) + `'
 		THEN jsonb_set(a.e->'payload', '{close_reason}', to_jsonb(u.close_reason))
 		ELSE a.e->'payload' END
-FROM u CROSS JOIN LATERAL jsonb_array_elements($53::jsonb) WITH ORDINALITY AS a(e, n)
+FROM u CROSS JOIN LATERAL jsonb_array_elements($55::jsonb) WITH ORDINALITY AS a(e, n)
 WHERE u.deal_id IS NOT NULL
 ORDER BY a.n`
 
@@ -283,6 +286,7 @@ func updatePositionArgs(p *domain.Position) []any {
 		p.StepsCompleted, nullableString(string(p.StopReason)),
 		nullableInt(p.LongAdlQuantile), nullableInt(p.ShortAdlQuantile),
 		p.LongExitImpactPct, p.ShortExitImpactPct,
+		p.LongMarginReadAt, p.ShortMarginReadAt,
 	}
 }
 

@@ -208,43 +208,80 @@ func (t *Trader) matchLeg(p *domain.Position, event *domain.ExchangePositionEven
 	return ""
 }
 
-// applyPositionEvent updates the position's live state fields from the event.
-func (t *Trader) applyPositionEvent(p *domain.Position, event *domain.ExchangePositionEvent, leg string) {
+// legState points at the live figures of one leg of a position.
+type legState struct {
+	contractSize, markPrice, unrealizedPnL, liquidationPrice, leverage, notional,
+	initialMargin, maintenanceMargin, marginRatio, collateral *decimal.Decimal
+	marginMode  *string
+	adlQuantile *int
+	readAt      **time.Time
+}
+
+func legStateOf(p *domain.Position, leg string) (legState, bool) {
 	switch leg {
 	case "long":
-		if event.ContractSize.GreaterThan(decimal.Zero) {
-			p.LongContractSize = event.ContractSize
-		}
-		p.LongMarkPrice = event.MarkPrice
-		p.LongUnrealizedPnL = event.UnrealizedPnL
-		p.LongLiquidationPrice = event.LiquidationPrice
-		p.LongLeverage = event.Leverage
-		p.LongMarginMode = event.MarginMode
-		p.LongNotional = event.Notional
-		p.LongInitialMargin = event.InitialMargin
-		p.LongMaintenanceMargin = event.MaintenanceMargin
-		p.LongMarginRatio = event.MarginRatio
-		p.LongCollateral = event.Collateral
-		if event.AdlQuantile > 0 {
-			p.LongAdlQuantile = event.AdlQuantile
-		}
+		return legState{
+			contractSize: &p.LongContractSize, markPrice: &p.LongMarkPrice, unrealizedPnL: &p.LongUnrealizedPnL,
+			liquidationPrice: &p.LongLiquidationPrice, leverage: &p.LongLeverage, notional: &p.LongNotional,
+			initialMargin: &p.LongInitialMargin, maintenanceMargin: &p.LongMaintenanceMargin,
+			marginRatio: &p.LongMarginRatio, collateral: &p.LongCollateral,
+			marginMode: &p.LongMarginMode, adlQuantile: &p.LongAdlQuantile, readAt: &p.LongMarginReadAt,
+		}, true
 	case "short":
-		if event.ContractSize.GreaterThan(decimal.Zero) {
-			p.ShortContractSize = event.ContractSize
+		return legState{
+			contractSize: &p.ShortContractSize, markPrice: &p.ShortMarkPrice, unrealizedPnL: &p.ShortUnrealizedPnL,
+			liquidationPrice: &p.ShortLiquidationPrice, leverage: &p.ShortLeverage, notional: &p.ShortNotional,
+			initialMargin: &p.ShortInitialMargin, maintenanceMargin: &p.ShortMaintenanceMargin,
+			marginRatio: &p.ShortMarginRatio, collateral: &p.ShortCollateral,
+			marginMode: &p.ShortMarginMode, adlQuantile: &p.ShortAdlQuantile, readAt: &p.ShortMarginReadAt,
+		}, true
+	}
+	return legState{}, false
+}
+
+// applyPositionEvent updates the position's live state fields from the event.
+//
+// A stream message states only what its venue puts in it (Binance's and Aster's
+// have no mark price, liquidation price or margin figure), so from a stream a
+// figure that is not stated is kept as it was (issue #352). A read of the
+// position (REST, reconciliation) states all its venue has and replaces them: a
+// figure it leaves out is one the venue does not state. So does any message of a
+// leg with no contracts, which has no figures left. The margin mode is a setting
+// and is kept by anything that does not say.
+func (t *Trader) applyPositionEvent(p *domain.Position, event *domain.ExchangePositionEvent, leg string) {
+	s, ok := legStateOf(p, leg)
+	if !ok {
+		return
+	}
+	partial := event.Source == domain.PositionEventSourceStream && !event.Contracts.IsZero()
+	set := func(dst *decimal.Decimal, v decimal.Decimal) {
+		if !partial || !v.IsZero() {
+			*dst = v
 		}
-		p.ShortMarkPrice = event.MarkPrice
-		p.ShortUnrealizedPnL = event.UnrealizedPnL
-		p.ShortLiquidationPrice = event.LiquidationPrice
-		p.ShortLeverage = event.Leverage
-		p.ShortMarginMode = event.MarginMode
-		p.ShortNotional = event.Notional
-		p.ShortInitialMargin = event.InitialMargin
-		p.ShortMaintenanceMargin = event.MaintenanceMargin
-		p.ShortMarginRatio = event.MarginRatio
-		p.ShortCollateral = event.Collateral
-		if event.AdlQuantile > 0 {
-			p.ShortAdlQuantile = event.AdlQuantile
-		}
+	}
+
+	if event.ContractSize.IsPositive() {
+		*s.contractSize = event.ContractSize
+	}
+	// Every venue's stream states it, and 0 is a value it can have.
+	*s.unrealizedPnL = event.UnrealizedPnL
+	set(s.markPrice, event.MarkPrice)
+	set(s.liquidationPrice, event.LiquidationPrice)
+	set(s.leverage, event.Leverage)
+	set(s.notional, event.Notional)
+	set(s.initialMargin, event.InitialMargin)
+	set(s.maintenanceMargin, event.MaintenanceMargin)
+	set(s.marginRatio, event.MarginRatio)
+	set(s.collateral, event.Collateral)
+	if event.MarginMode != "" {
+		*s.marginMode = event.MarginMode
+	}
+	if event.AdlQuantile > 0 {
+		*s.adlQuantile = event.AdlQuantile
+	}
+	if !event.Timestamp.IsZero() && (!partial || event.LiquidationPrice.IsPositive()) {
+		at := event.Timestamp.UTC()
+		*s.readAt = &at
 	}
 }
 
