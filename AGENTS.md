@@ -321,6 +321,17 @@ Adding margin to a leg is a tracked action, sent only by `position-manager` (`in
 - The amount for a distance, and what an amount is expected to do, are `marginrisk.Needed` and `After`, served by `GET .../margin/preview`. The API does that arithmetic; a client shows it and sends the amount it was given.
 - How far a leg is from liquidation is `marginrisk.Judge`, served by the position list and show routes (`long_risk`, `short_risk`), never stored and never worked out by a client. A leg it cannot judge has no distance and says why: never show or treat one as safe. It informs the operator; nothing acts on it.
 
+### Notifications (issue #356)
+
+Each user's inbox is the `notifications` table: what happened to them, kept in Postgres (design in #350). `internal/pkg/notify` says what a message holds. Delivery to destinations is stage 2 of #354 and is not built.
+
+- A title, a body and the data may be shown or sent anywhere: venues, symbols, ids and the figures the message is about. Never a key, an account's name or id, an email, a balance or a venue's error text. Such a text goes in `detail`, redacted, which never leaves the inbox.
+- What happens to a position is told from its deal events, in `notify.FromEvents`: no order path raises a notification, and none waits for one or fails because of one. A new event kind that a user should hear of gets its case there and a row in `events_test.go`.
+- Anything else is raised with `notify.Raise`, or, when the change it reports is a write of the Postgres store, in that transaction, after `notify.Prepare` and in a savepoint that cannot fail the write (`SetKillSwitch`, which announces a halt and a resume to every user, is the example).
+- A dedupe key is unique per user: raising twice stores one, and a repeating check puts in the key what makes it news again.
+- Only a numbered notification is listed. One pass at a time numbers them, so a reader that asks for what is after the last number it saw misses none.
+- `deal_events.notified_at` says what was read, not an id cursor: an event can commit after one with a higher id.
+
 ### Private e2e
 
 `cmd/e2e-private` (logic in `internal/e2eprivate`, issue #74) is the one place that sends real orders on purpose, and only on the CI test accounts, only with the order guard's `ci` caps, only when the owner runs it. Read `cmd/e2e-private/README.md` before changing it.

@@ -3,12 +3,16 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/notify"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -32,20 +36,77 @@ func (s *Store) KillSwitch(ctx context.Context) (domain.KillSwitch, error) {
 }
 
 // SetKillSwitch halts or resumes. Halting again keeps the time of the first halt.
+//
+// A change is told to every user's inbox in the same transaction (issue #356),
+// whoever made it: an operator, or the guard at its daily loss cap. The halt is
+// what must not fail, so a notification that cannot be stored is logged and left
+// out.
 func (s *Store) SetKillSwitch(ctx context.Context, halted bool, reason string) error {
-	tag, err := s.pool.Exec(ctx, `
+	fail := func(err error) error { return fmt.Errorf("postgres set kill switch: %w", err) }
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // nothing to do after a commit
+
+	var (
+		was   bool
+		since *time.Time
+	)
+	err = tx.QueryRow(ctx, `SELECT halted, halted_at FROM order_guard WHERE id = 1 FOR UPDATE`).Scan(&was, &since)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fail(errors.New("the order_guard row is missing"))
+	}
+	if err != nil {
+		return fail(err)
+	}
+	var (
+		now      time.Time
+		haltedAt *time.Time // of the halt that now holds
+	)
+	err = tx.QueryRow(ctx, `
 		UPDATE order_guard SET
 			halted_at   = CASE WHEN NOT $1 THEN NULL WHEN halted THEN halted_at ELSE now() END,
 			halted      = $1,
 			halt_reason = CASE WHEN $1 THEN $2 ELSE '' END
-		WHERE id = 1`, halted, reason)
+		WHERE id = 1
+		RETURNING now(), halted_at`, halted, reason).Scan(&now, &haltedAt)
 	if err != nil {
-		return fmt.Errorf("postgres set kill switch: %w", err)
+		return fail(err)
 	}
-	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("postgres set kill switch: the order_guard row is missing")
+	switch {
+	case was == halted: // nothing changed, so nothing is news
+	case halted:
+		announce(ctx, tx, notify.Halted(reason, *haltedAt))
+	default:
+		var began time.Time // of the halt that ends
+		if since != nil {
+			began = *since
+		}
+		announce(ctx, tx, notify.Resumed(began, now))
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fail(err)
 	}
 	return nil
+}
+
+// announce stores n for every user, within tx and without ever failing it: in a
+// savepoint, and with a bound on how long it waits that the server enforces, so
+// that neither an error nor a lock of it takes the transaction down.
+func announce(ctx context.Context, tx pgx.Tx, n domain.Notification) {
+	err := notify.Prepare(&n)
+	if err == nil {
+		err = pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+			if _, err := savepoint.Exec(ctx, `SET LOCAL lock_timeout = '500ms'; SET LOCAL statement_timeout = '2s'`); err != nil {
+				return err
+			}
+			return insertForEveryUser(ctx, savepoint, n)
+		})
+	}
+	if err != nil {
+		slog.Error("notification not stored", "topic", n.Topic, "error", err)
+	}
 }
 
 // AddRealizedPnL records the price P&L of one reduce-only fill.
