@@ -42,15 +42,16 @@ var coveredRoutes = map[string]string{
 	"GET /v1/balances":                      "balances",
 	"GET /v1/exchanges/{exchange}/balances": "balances -exchange E",
 
-	"POST /v1/positions/preflight-open": "positions preflight",
-	"GET /v1/positions":                 "positions list",
-	"GET /v1/positions/{id}":            "positions show ID",
-	"GET /v1/positions/{id}/orders":     "positions show ID",
-	"POST /v1/positions/{id}/close":     "positions close ID, flatten",
-	"POST /v1/positions/{id}/size":      "positions increase ID QTY, positions reduce ID QTY",
-	"POST /v1/positions/{id}/margin":    "positions add-margin -leg long|short ID AMOUNT",
-	"GET /v1/positions/{id}/funding":    "positions funding ID",
-	"DELETE /v1/positions/{id}":         "positions delete ID",
+	"POST /v1/positions/preflight-open":       "positions preflight",
+	"GET /v1/positions":                       "positions list",
+	"GET /v1/positions/{id}":                  "positions show ID",
+	"GET /v1/positions/{id}/orders":           "positions show ID",
+	"POST /v1/positions/{id}/close":           "positions close ID, flatten",
+	"POST /v1/positions/{id}/size":            "positions increase ID QTY, positions reduce ID QTY",
+	"POST /v1/positions/{id}/margin":          "positions add-margin -leg long|short ID AMOUNT",
+	"GET /v1/positions/{id}/margin-transfers": "positions show ID",
+	"GET /v1/positions/{id}/funding":          "positions funding ID",
+	"DELETE /v1/positions/{id}":               "positions delete ID",
 
 	"POST /v1/deals":             "deals enter, positions open",
 	"GET /v1/deals":              "deals list",
@@ -186,7 +187,9 @@ var browserPendingRoutes = map[string]int{
 	"POST /v1/positions/{id}/close":  282,
 	"POST /v1/positions/{id}/size":   282,
 	"POST /v1/positions/{id}/margin": 282,
-	"DELETE /v1/positions/{id}":      282,
+	// What became of a transfer, beside the action that asks for it (#352).
+	"GET /v1/positions/{id}/margin-transfers": 282,
+	"DELETE /v1/positions/{id}":               282,
 	// Resume lifts the stop that Halt sets, so it needs the permission the API
 	// checks (users.can_resume), says so, and reads the guard back. Flush shows
 	// the returned deletion count and the data's recovery.

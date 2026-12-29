@@ -26,6 +26,9 @@ const (
 
 	ChangeFailedNote  = " failed: "
 	ChangeNotSentNote = " not sent: "
+	// ChangeUnknownNote is of a change that was sent and that the venue does not
+	// show one way or the other.
+	ChangeUnknownNote = " unknown: "
 )
 
 // PositionStatus represents the lifecycle state of a position.

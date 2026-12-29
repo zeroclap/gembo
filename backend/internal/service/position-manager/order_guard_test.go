@@ -311,11 +311,13 @@ var orderPaths = []orderPath{
 	{
 		name:   "margin transfer",
 		traced: traced{sent: kinds(domain.EventMarginDone), refused: kinds(domain.EventNotSent, domain.EventMarginFailed)},
-		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		setup: func(v venues) *domain.Position {
+			v.bybit.fetchedPosition = venueHolds("0.1")
+			v.bybit.fetchedPosition.Collateral = dec("100")
+			return heldPosition(domain.PositionStatusOpen)
+		},
 		run: func(_ *testing.T, tr *Trader, p *domain.Position) {
-			_ = tr.executeMargin(context.Background(), p.UserID, domain.PositionMarginSignal{
-				PositionID: p.ID, Leg: "long", Amount: dec("5"),
-			})
+			_ = tr.executeMargin(context.Background(), p.UserID, askedTransfer(tr, p, "5"))
 		},
 	},
 }

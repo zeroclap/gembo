@@ -770,21 +770,16 @@ function ModifySizePanel({ position }: { position: Position }) {
 }
 
 // ---------------------------------------------------------------------------
-// ModifyMarginPanel — transfer isolated margin on a leg
+// ModifyMarginPanel — add isolated margin to a leg. Margin is only added.
 // ---------------------------------------------------------------------------
 
 function ModifyMarginPanel({ position }: { position: Position }) {
   const queryClient = useQueryClient();
   const [leg, setLeg] = useState<"long" | "short">("long");
-  const [action, setAction] = useState<"increase" | "reduce">("increase");
   const [amount, setAmount] = useState("");
 
   const adjustMutation = useMutation({
-    mutationFn: () => {
-      const normalized = amount.trim().replace(/^[-+]/, "");
-      const signedAmount = action === "reduce" ? `-${normalized}` : normalized;
-      return transferMargin(position.id, { leg, amount: signedAmount });
-    },
+    mutationFn: () => transferMargin(position.id, { leg, amount: amount.trim() }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["positions"] });
       setAmount("");
@@ -817,25 +812,6 @@ function ModifyMarginPanel({ position }: { position: Position }) {
           ))}
         </div>
 
-        {/* Inc / Red toggle */}
-        <div className="flex h-7 items-center rounded-md border bg-muted/40 p-0.5 gap-0.5 shrink-0">
-          {(["increase", "reduce"] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setAction(s)}
-              className={cn(
-                "rounded-sm h-5 px-1.5 text-[0.625rem] font-medium transition-colors capitalize whitespace-nowrap",
-                action === s
-                  ? "bg-background text-foreground shadow-sm border border-border/50"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {s === "increase" ? "Inc" : "Red"}
-            </button>
-          ))}
-        </div>
-
         {/* Amount input */}
         <Input
           type="text"
@@ -853,7 +829,7 @@ function ModifyMarginPanel({ position }: { position: Position }) {
         disabled={!amount.trim() || amount === "0" || adjustMutation.isPending}
         onClick={() => adjustMutation.mutate()}
       >
-        {adjustMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : "Apply"}
+        {adjustMutation.isPending ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add margin"}
       </Button>
 
       {adjustMutation.error && (
@@ -862,7 +838,9 @@ function ModifyMarginPanel({ position }: { position: Position }) {
         </p>
       )}
       {adjustMutation.isSuccess && (
-        <p className="text-[0.625rem] text-emerald-600 dark:text-emerald-400">Margin adjusted</p>
+        <p className="text-[0.625rem] text-muted-foreground">
+          Requested, not added yet. See the result with gembo positions show.
+        </p>
       )}
     </div>
   );

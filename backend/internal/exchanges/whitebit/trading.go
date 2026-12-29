@@ -462,6 +462,6 @@ func (c *Client) accountSummary(ctx context.Context) (summary, error) {
 
 // TransferIsolatedMargin is refused: WhiteBIT has no isolated margin.
 func (c *Client) TransferIsolatedMargin(_ context.Context, symbol string, _ domain.PositionSide, _ float64) error {
-	return fmt.Errorf("whitebit transfer isolated margin %s: WhiteBIT has cross margin alone, "+
-		"so no margin is added to or taken from a position", symbol)
+	return fmt.Errorf("whitebit transfer isolated margin %s: %w: WhiteBIT has cross margin alone, "+
+		"so no margin is added to or taken from a position", symbol, base.ErrNotSent)
 }

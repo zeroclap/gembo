@@ -16,6 +16,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/store"
+	"github.com/zeroclap/gembo/internal/store/storetest"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -202,25 +203,48 @@ func TestGemboCLIAddsMargin(t *testing.T) {
 
 	t.Run("the transfer reaches position-manager", func(t *testing.T) {
 		_, _, signals, cli := ready(t)
-		cli("", append(add, "-yes", "p1", "12.5")...).want(t, 0, "Asked position-manager")
-		want := `{"position_id":"p1","leg":"short","amount":"12.5"}`
+		cli("", append(add, "-yes", "p1", "12.5")...).want(t, 0, "Asked position-manager", "transfer transfer-1")
+		want := `{"position_id":"p1","transfer_id":"transfer-1"}`
 		if got := signals.published[rediskey.UserPositionMargin("test-user-id")]; got != want {
 			t.Errorf("published %q, want %q", got, want)
 		}
+		cli("", "positions", "show", "p1").want(t, 0, "Margin transfers:", "short 12.5 USDT  requested")
+		cli("", append(add, "-yes", "p1", "1")...).want(t, 1, "margin_transfer_in_flight")
 	})
 
 	t.Run("-wait exits 1 on a failed transfer", func(t *testing.T) {
-		h, ps, _, cli := ready(t)
-		message := fmt.Sprintf(domain.MarginTransferNote, dec("12.5"), "short") + domain.ChangeFailedNote + "insufficient balance"
-		h.signals = managerThat(ps, func(p *domain.Position) { p.ErrorMessage = message })
-		cli("", append(add, "-yes", "-wait", "1m", "p1", "12.5")...).want(t, 1, "the transfer failed", message)
+		h, _, _, cli := ready(t)
+		h.signals = managerThatEnds(h, domain.MarginTransferFailed, "insufficient balance")
+		cli("", append(add, "-yes", "-wait", "1m", "p1", "12.5")...).want(t, 1, "the transfer failed", "insufficient balance")
 	})
 
-	t.Run("-wait sees the collateral rise", func(t *testing.T) {
-		h, ps, _, cli := ready(t)
-		h.signals = managerThat(ps, func(p *domain.Position) { p.ShortCollateral = dec("52.5") })
-		cli("", append(add, "-yes", "-wait", "1m", "p1", "12.5")...).want(t, 0, "Margin added", "collateral 40 -> 52.5")
+	t.Run("after an unknown transfer it has to be named", func(t *testing.T) {
+		h, _, _, cli := ready(t)
+		h.signals = managerThatEnds(h, domain.MarginTransferUnknown, "no reply")
+		cli("", append(add, "-yes", "-wait", "1m", "p1", "12.5")...).want(t, 1,
+			"it is not known whether the margin was added", "-after-unknown transfer-1")
+		cli("", append(add, "-yes", "p1", "12.5")...).want(t, 1, "margin_transfer_unknown", "-after-unknown")
+		cli("", append(add, "-yes", "-after-unknown", "transfer-1", "p1", "12.5")...).want(t, 0, "Asked position-manager")
 	})
+
+	t.Run("-wait sees the transfer done", func(t *testing.T) {
+		h, _, _, cli := ready(t)
+		h.signals = managerThatEnds(h, domain.MarginTransferDone, "")
+		cli("", append(add, "-yes", "-wait", "1m", "p1", "12.5")...).want(t, 0, "Margin added", "12.5 USDT")
+	})
+}
+
+// managerThatEnds is a position-manager that ends the transfer it is asked for.
+func managerThatEnds(h *Handler, state domain.MarginTransferState, why string) *fakeSignaler {
+	return &fakeSignaler{listeners: 1, during: func(ctx context.Context) {
+		transfers := h.marginStore.(*storetest.MarginTransfers)
+		for _, m := range transfers.All() {
+			if m.State.InFlight() {
+				m.State, m.Error = state, why
+				_, _ = transfers.FinishMarginTransfer(ctx, &m)
+			}
+		}
+	}}
 }
 
 func TestGemboCLIDeletesAPendingPosition(t *testing.T) {

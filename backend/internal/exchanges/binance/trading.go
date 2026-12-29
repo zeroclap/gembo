@@ -256,11 +256,11 @@ func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, 
 func (c *Client) TransferIsolatedMargin(ctx context.Context, symbol string, side domain.PositionSide, amount float64) error {
 	what := fmt.Sprintf("binance transfer isolated margin %s %.4f", symbol, amount)
 	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return fmt.Errorf("%s: %w: %w", what, base.ErrNotSent, err)
 	}
 	id, err := ccxtutil.MarketID(c.api, symbol)
 	if err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return fmt.Errorf("%s: %w: %w", what, base.ErrNotSent, err)
 	}
 	// Not CCXT's AddMargin and ReduceMargin, which round the margin, an amount of
 	// USDT, to the contract's amount step.

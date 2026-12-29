@@ -789,8 +789,8 @@ func (a *app) show(ctx context.Context, args []string) error {
 	})
 }
 
-// readPosition reads a position and its orders. Both are read, or neither is
-// shown.
+// readPosition reads a position, its orders and its margin transfers. All are
+// read, or none is shown.
 func (a *app) readPosition(ctx context.Context, id string) (reading, error) {
 	posRaw, now, err := a.callAt(ctx, http.MethodGet, positionPath(id, ""), nil, nil)
 	if err != nil {
@@ -808,13 +808,34 @@ func (a *app) readPosition(ctx context.Context, id string) (reading, error) {
 	if err := json.Unmarshal(ordersRaw, &orders); err != nil {
 		return reading{}, fmt.Errorf("read orders: %w", err)
 	}
-	data, err := json.Marshal(map[string]any{"position": posRaw, "orders": ordersRaw})
+	transfers, transfersRaw, err := a.marginTransfers(ctx, id)
+	if err != nil {
+		return reading{}, err
+	}
+	data, err := json.Marshal(map[string]any{"position": posRaw, "orders": ordersRaw, "margin_transfers": transfersRaw})
 	if err != nil {
 		return reading{}, fmt.Errorf("encode output: %w", err)
 	}
 	var out bytes.Buffer
 	renderPosition(&out, p, orders, now)
+	renderMarginTransfers(&out, transfers)
 	return reading{text: out.Bytes(), data: data}, nil
+}
+
+// renderMarginTransfers lists a position's margin transfers, when it has any.
+func renderMarginTransfers(out *bytes.Buffer, transfers []MarginTransfer) {
+	if len(transfers) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "Margin transfers:")
+	for _, t := range transfers {
+		line := fmt.Sprintf("  %s  %-5s %s %s  %s%s  (%s)",
+			ts(t.RequestedAt), clean(t.Leg), t.Amount, clean(t.Coin), clean(string(t.State)), marginChange(t), clean(t.ID))
+		if t.Error != "" {
+			line += ": " + clean(t.Error)
+		}
+		fmt.Fprintln(out, line)
+	}
 }
 
 // pctOrUnknown is pct of a figure that may not be known.

@@ -81,6 +81,13 @@ type Trader struct {
 	clients   map[string]cachedClient // send orders, through the guard
 	readers   map[string]cachedClient // only read, for the fill sync
 	newClient newClientFunc
+
+	// Margin transfers (issue #352): their store, the clients they go through,
+	// the waits before each look for one at its venue, and a lock per account.
+	margins       store.MarginTransferStore
+	marginClients map[string]cachedClient
+	marginChecks  []time.Duration
+	accountLocks  sync.Map
 }
 
 // Option is a functional option for configuring a Trader.
@@ -140,15 +147,18 @@ func New(
 	opts ...Option,
 ) *Trader {
 	t := &Trader{
-		registry:  registry,
-		store:     st,
-		redis:     rc,
-		logger:    logger.With("component", "trader"),
-		cfg:       cfg,
-		quality:   domain.DefaultQualityPolicy(),
-		clients:   make(map[string]cachedClient),
-		readers:   make(map[string]cachedClient),
-		newClient: exchanges.NewPrivateExchangeFromCredential,
+		registry: registry,
+		store:    st,
+		redis:    rc,
+		logger:   logger.With("component", "trader"),
+		cfg:      cfg,
+		quality:  domain.DefaultQualityPolicy(),
+		clients:  make(map[string]cachedClient),
+		readers:  make(map[string]cachedClient),
+
+		marginClients: make(map[string]cachedClient),
+		marginChecks:  marginChecks,
+		newClient:     exchanges.NewPrivateExchangeFromCredential,
 	}
 	for _, o := range opts {
 		o(t)
@@ -182,6 +192,14 @@ func (t *Trader) Run(ctx context.Context) error {
 	}
 
 	g, ctx := errgroup.WithContext(ctx)
+
+	// Margin requests have a lane of their own, so that none waits behind an
+	// open or a close that the executor is carrying out.
+	if t.margins != nil {
+		g.Go(func() error {
+			return t.runMarginLane(ctx)
+		})
+	}
 
 	// Executor loop: listens for position open/close signals via Redis Pub/Sub.
 	g.Go(func() error {

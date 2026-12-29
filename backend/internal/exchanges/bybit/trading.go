@@ -279,11 +279,11 @@ func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, 
 func (c *Client) TransferIsolatedMargin(ctx context.Context, symbol string, side domain.PositionSide, amount float64) error {
 	what := fmt.Sprintf("bybit transfer isolated margin %s %s %.4f", symbol, side, amount)
 	if err := c.markets.Load(c.api.LoadMarkets); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return fmt.Errorf("%s: %w: %w", what, base.ErrNotSent, err)
 	}
 	id, err := ccxtutil.MarketID(c.api, symbol)
 	if err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return fmt.Errorf("%s: %w: %w", what, base.ErrNotSent, err)
 	}
 	// CCXT has no method of its own for this on Bybit. A negative margin removes
 	// it, and position index 0 is the one position of one-way mode, which is all

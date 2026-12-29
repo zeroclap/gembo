@@ -309,6 +309,16 @@ The position feed says only that contracts are gone. Whether the venue took them
 - A real liquidation of each of the three was read on 2026-12-17 (DOGE on throwaway positions, 50x or 75x), and `TestRecordedLiquidation` in each adapter reads its recorded replies. Bybit lists it only under `execType=BustTrade`, with `createType` `CreateByTakeOver_PassThrough` and no `orderLinkId`; OKX's fill has `subType` 106 and the order `category` full_liquidation; Binance's is a reduce-only IOC limit named `autoclose-...` in `forceOrders`, and its trade has a fee of 0. An auto-deleveraging cannot be provoked and has not been seen: its values (`AdlTrade`, `subType` 125-128, `autoCloseType=ADL`) are the venues' documented ones.
 - `positions.liquidations` is written by `RecordLiquidation` alone. A leg taken whole makes the close reason `liquidated`, which the store applies in SQL, so a writer holding an older copy cannot undo it.
 
+### Margin transfers (issue #352)
+
+Adding margin to a leg is a tracked action, sent only by `position-manager` (`internal/service/position-manager/margin_transfer.go`), and only when asked: nothing adds margin by itself.
+
+- A transfer is stored (`margin_transfers`) before it is sent, claimed `requested` to `sending` by a conditional update, and sent once. **It is never sent again**: a restart looks for one that was being sent and leaves it `unknown` when the venue does not show it.
+- What the call answered is not taken for what the venue did. `done` is a fresh read of the position showing the margin (`marginrisk.Added`, which never takes a move of the price for a transfer); `failed` is a venue's refusal (`base.IsRefusal`), the guard's, or a call that never left; anything else is `unknown`. A venue's `TransferIsolatedMargin` wraps what fails before the request is sent in `base.ErrNotSent`.
+- After an `unknown` transfer the API takes another on that leg only when the request names it (`after_unknown`).
+- Margin requests have their own lane, so none waits behind an open or a close. The lane writes the position's error message and no other column: a close or a size change asked for meanwhile stands. Keep it so.
+- The API refuses a negative amount and a leg on cross margin.
+
 ### Private e2e
 
 `cmd/e2e-private` (logic in `internal/e2eprivate`, issue #74) is the one place that sends real orders on purpose, and only on the CI test accounts, only with the order guard's `ci` caps, only when the owner runs it. Read `cmd/e2e-private/README.md` before changing it.

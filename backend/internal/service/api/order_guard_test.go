@@ -91,7 +91,7 @@ func TestSizeAndMarginChangesAreSignalledToPositionManager(t *testing.T) {
 		{
 			name:    "margin",
 			channel: rediskey.UserPositionMargin("test-user-id"),
-			want:    `{"position_id":"p1","leg":"short","amount":"12.5"}`,
+			want:    `{"position_id":"p1","transfer_id":"transfer-1"}`,
 			post: func(_ *testing.T, h *Handler) *httptest.ResponseRecorder {
 				return postMargin(h, `{"leg":"short","amount":"12.5"}`)
 			},

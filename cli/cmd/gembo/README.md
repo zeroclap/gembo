@@ -206,12 +206,12 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open [REF]` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and the order guard's mode and kill switch, asks, then creates the position (`POST /v1/deals` with `"enter": "now"`). Creates nothing when the guard would refuse it, `position-manager` is not listening, the edge is below `-min-net-apr` or `-min-net-spread`, or its quotes are older than `-max-offer-age` ([Open](#open)). |
 | `positions list [-watch]` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so. |
-| `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`, and each leg the venue liquidated or auto-deleveraged (`venue took`, [Liquidations](#liquidations)). |
+| `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`, each leg the venue liquidated or auto-deleveraged (`venue took`, [Liquidations](#liquidations)), and its margin transfers ([Adding margin](#adding-margin)). |
 | `positions close ID` | Asks `position-manager` to close a position. |
 | `positions funding ID` | Each funding payment recorded for a position (`GET /v1/positions/{id}/funding`): when, leg, exchange, rate and amount, and the sums ([Funding payments](#funding-payments)). |
 | `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` or `failed` with `-for`. Sends nothing. |
 | `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
-| `positions add-margin ID -leg long\|short AMOUNT [-wait 5m]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in the coin the leg settles in (USDT; USDC on Hyperliquid), to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
+| `positions add-margin ID -leg long\|short AMOUNT [-wait 5m] [-after-unknown TRANSFER]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in the coin the leg settles in (USDT; USDC on Hyperliquid), to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
 | `deals enter [REF]` | The same command as `positions open`, under the name of the deal it makes: same flags, checks, question and result ([Open](#open)). |
 | `deals arm [REF]` | Asks, then stores a deal that `position-manager` opens **by itself, with real orders**, once its conditions are met and before it expires (`POST /v1/deals` with `"enter": "when"`). Sends no order ([Armed entry](#armed-entry)). |
@@ -1046,6 +1046,7 @@ mode. `-yes` skips it.
 
 ```
 gembo positions add-margin POSITION_ID -leg short 25 -wait 2m
+gembo positions add-margin POSITION_ID -leg short 25 -after-unknown TRANSFER_ID
 ```
 
 `positions add-margin` adds isolated margin, in the coin the leg settles in
@@ -1055,19 +1056,27 @@ the leg's exchange and the amount, with the leg's collateral, margin ratio and
 liquidation price as the position has them. `positions show` prints the collateral
 and margin ratio too.
 
-- **Margin can only be added.** The API takes a negative amount, but the order
-  guard always refuses it, so a zero or negative `AMOUNT` is a usage error and
-  nothing is sent.
-- **The API accepts before the transfer is made.** Without `-wait` the command
-  says only that it asked.
-- With `-wait` it reports whichever comes first. A failure is recorded on the
-  position: exit 1. A success shows only when the venue next reports the leg's
-  collateral, and the command takes a rise of at least half of `AMOUNT` for it,
-  since a venue may count unrealized P&L in the collateral and it then moves with
-  the price too: exit 0.
-- When the time is up it exits 1, and so it does not know whether the margin was
-  added: check the venue before you add again. The same holds for a leg whose
-  collateral the venue had not reported yet.
+- **Margin can only be added.** A zero or negative `AMOUNT` is a usage error and
+  nothing is sent; the API refuses one as well, and refuses a leg on cross
+  margin, which takes no margin of its own.
+- **The API accepts before the transfer is made.** It stores the transfer and
+  asks `position-manager`, which sends it once, reads the leg at the venue and
+  records it (issue #352). `positions show` lists a position's transfers. Without
+  `-wait` the command says only that it asked, and names the transfer.
+
+| State | Meaning |
+|---|---|
+| `requested`, `sending` | Not ended. No other transfer is taken for that leg meanwhile. |
+| `done` | The venue shows the margin on the leg. |
+| `failed` | The venue was not changed. An error that begins with `not sent:` never left Gembo. |
+| `unknown` | It was sent, and the venue does not show whether it was made: a lost reply, or a restart at that moment. Nothing sends it again. |
+
+- With `-wait` it follows the transfer: `done` exits 0; `failed`, `unknown` and
+  a transfer that has not ended when the time is up exit 1.
+- **After an `unknown` transfer**, check the leg at the venue. To add again, name
+  that transfer with `-after-unknown`; without it the API refuses.
+- A transfer changes nothing else about the position: a close asked for while one
+  is under way goes through, and a transfer does not wait behind an open.
 - Only the guard's mode holds margin back, as it does a close. The kill switch
   and the caps do not.
 
@@ -1230,10 +1239,11 @@ open, prints no second document, and neither does a wrong command line (exit 2).
 `positions open -json -yes` and `deals enter -json -yes` print `{"preflight": ...,
 "opportunity": ..., "position": ...}`, where `opportunity` is the one that was read, or `null` when
 there was none, and `position` is `null` when nothing was created; `positions
-show -json` prints `{"position": ..., "orders": ...}`; `positions wait -json`
+show -json` prints `{"position": ..., "orders": ..., "margin_transfers": ...}`; `positions wait -json`
 prints the position as last read, reached or not, and so do `positions increase`,
 `reduce` and `add-margin` with `-wait` (without it they print the position as the
-API had it when it accepted); `flatten -json` prints one
+API had it when it accepted); `add-margin` adds the transfer as
+`margin_transfer`, with `-wait` and without; `flatten -json` prints one
 result per position, with `closing_for_seconds` for one that was already
 `closing` and was not waited for; `deals arm -json -yes` prints `{"preflight":
 ..., "opportunity": ..., "deal": ...}`; `deals cancel -json` prints the deal as it

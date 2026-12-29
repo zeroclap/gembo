@@ -444,15 +444,16 @@ func (c *Client) TransferIsolatedMargin(_ context.Context, symbol string, side d
 	what := fmt.Sprintf("hyperliquid transfer isolated margin %s %.4f", symbol, amount)
 	units := decimal.NewFromFloat(amount).Mul(decimal.NewFromInt(usdcUnits)).IntPart()
 	if units == 0 {
-		return fmt.Errorf("%s: less than the smallest unit of USDC", what)
+		return fmt.Errorf("%s: %w: less than the smallest unit of USDC", what, base.ErrNotSent)
 	}
 	k, err := c.contractOf(symbol)
 	if err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return fmt.Errorf("%s: %w: %w", what, base.ErrNotSent, err)
 	}
 	action := marginAction{Type: "updateIsolatedMargin", Asset: k.asset, IsBuy: side == domain.PositionSideLong, Units: int(units)}
 	if err := c.act(action, nil); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		// A refusal of the venue is told apart from no reply, as an order's is.
+		return fmt.Errorf("%s: %w", what, orderError(err))
 	}
 	return nil
 }

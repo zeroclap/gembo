@@ -384,7 +384,7 @@ export interface CreatePositionRequest {
 
 export interface TransferMarginRequest {
   leg: Leg;
-  /** A decimal string: positive adds margin, negative removes it. */
+  /** A positive decimal string: margin is only added. */
   amount: string;
 }
 

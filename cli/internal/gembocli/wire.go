@@ -27,16 +27,47 @@ import (
 // command line reads it.
 const CloseNotSentNote = "close not sent: "
 
-// The error message position-manager leaves on a position when a size change or
-// a margin transfer does not go through: what was asked for, then
-// ChangeFailedNote or ChangeNotSentNote (the order guard refused it), then why.
+// The error message position-manager leaves on a position when a size change
+// does not go through: what was asked for, then ChangeFailedNote or
+// ChangeNotSentNote (the order guard refused it), then why.
 const (
-	SizeChangeNote     = "size %s of %s"                       // the action and the base quantity
-	MarginTransferNote = "margin transfer of %s on the %s leg" // the amount and the leg
+	SizeChangeNote = "size %s of %s" // the action and the base quantity
 
 	ChangeFailedNote  = " failed: "
 	ChangeNotSentNote = " not sent: "
 )
+
+// MarginTransferState is how far a margin transfer got.
+type MarginTransferState string
+
+const (
+	MarginTransferRequested MarginTransferState = "requested"
+	MarginTransferSending   MarginTransferState = "sending"
+	MarginTransferDone      MarginTransferState = "done"
+	MarginTransferFailed    MarginTransferState = "failed"
+	MarginTransferUnknown   MarginTransferState = "unknown"
+)
+
+// MarginFigures is what the venue stated of a leg when it was read for a
+// transfer.
+type MarginFigures struct {
+	Collateral       decimal.Decimal `json:"collateral"`
+	LiquidationPrice decimal.Decimal `json:"liquidation_price"`
+}
+
+// MarginTransfer is one top-up of one leg, from GET
+// /v1/positions/{id}/margin-transfers and the reply that asks for one.
+type MarginTransfer struct {
+	ID          string              `json:"id"`
+	Leg         string              `json:"leg"`
+	Coin        string              `json:"coin"`
+	Amount      decimal.Decimal     `json:"amount"`
+	State       MarginTransferState `json:"state"`
+	Error       string              `json:"error,omitempty"`
+	RequestedAt time.Time           `json:"requested_at"`
+	Before      *MarginFigures      `json:"before,omitempty"`
+	After       *MarginFigures      `json:"after,omitempty"`
+}
 
 // PositionStatus is the lifecycle state of a position.
 type PositionStatus string
@@ -262,6 +293,8 @@ type MarginEvent struct {
 	Leg    string          `json:"leg"`
 	Amount decimal.Decimal `json:"amount"`
 	Error  string          `json:"error,omitempty"`
+	// Unknown is a transfer that may or may not have been made.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // SizeEvent is a size increase or reduction of both legs.

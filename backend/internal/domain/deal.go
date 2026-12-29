@@ -193,34 +193,37 @@ const DealEventVersion = 1
 type DealEventKind string
 
 const (
-	EventCreated        DealEventKind = "created"       // CreatedEvent
-	EventOpening        DealEventKind = "opening"       // OpeningEvent
-	EventStep           DealEventKind = "step"          // StepEvent
-	EventNotSent        DealEventKind = "not_sent"      // NotSentEvent: nothing was sent, so no order row says it
-	EventFeedHeld       DealEventKind = "feed_held"     // FeedEvent
-	EventFeedReleased   DealEventKind = "feed_released" // FeedEvent
-	EventOpened         DealEventKind = "opened"        // OpenedEvent
-	EventFailed         DealEventKind = "failed"        // ErrorEvent: the position failed, holding nothing
-	EventRollback       DealEventKind = "rollback"      // RollbackEvent
-	EventSizeRequested  DealEventKind = "size_change_requested"
-	EventSizeChanged    DealEventKind = "size_changed"       // SizeEvent
-	EventSizeFailed     DealEventKind = "size_change_failed" // SizeEvent
-	EventRebalanced     DealEventKind = "rebalanced"         // RebalancedEvent
-	EventMarginRequest  DealEventKind = "margin_transfer_requested"
-	EventMarginDone     DealEventKind = "margin_transferred"     // MarginEvent
-	EventMarginFailed   DealEventKind = "margin_transfer_failed" // MarginEvent
-	EventCloseRequested DealEventKind = "close_requested"        // CloseRequestedEvent
-	EventExitSnapshot   DealEventKind = "exit_snapshot"          // ExitSnapshot, of an operator's close
-	EventCloseNotSent   DealEventKind = "close_not_sent"         // ErrorEvent
-	EventCloseFailed    DealEventKind = "close_failed"           // ErrorEvent
-	EventOrderUnknown   DealEventKind = "order_unknown"          // OrderEvent
-	EventOrderResolved  DealEventKind = "order_resolved"         // OrderEvent
-	EventClosed         DealEventKind = "closed"                 // ClosedEvent
-	EventCancelled      DealEventKind = "cancelled"              // CancelledEvent
-	EventArmed          DealEventKind = "armed"                  // ArmedEvent
-	EventTriggered      DealEventKind = "triggered"              // TriggeredEvent: an armed deal's conditions were met
-	EventExpired        DealEventKind = "expired"                // ExpiredEvent
-	EventLiquidation    DealEventKind = "liquidation_detected"   // LiquidationEvent: the venue forced contracts off a leg
+	EventCreated       DealEventKind = "created"       // CreatedEvent
+	EventOpening       DealEventKind = "opening"       // OpeningEvent
+	EventStep          DealEventKind = "step"          // StepEvent
+	EventNotSent       DealEventKind = "not_sent"      // NotSentEvent: nothing was sent, so no order row says it
+	EventFeedHeld      DealEventKind = "feed_held"     // FeedEvent
+	EventFeedReleased  DealEventKind = "feed_released" // FeedEvent
+	EventOpened        DealEventKind = "opened"        // OpenedEvent
+	EventFailed        DealEventKind = "failed"        // ErrorEvent: the position failed, holding nothing
+	EventRollback      DealEventKind = "rollback"      // RollbackEvent
+	EventSizeRequested DealEventKind = "size_change_requested"
+	EventSizeChanged   DealEventKind = "size_changed"       // SizeEvent
+	EventSizeFailed    DealEventKind = "size_change_failed" // SizeEvent
+	EventRebalanced    DealEventKind = "rebalanced"         // RebalancedEvent
+	EventMarginRequest DealEventKind = "margin_transfer_requested"
+	EventMarginDone    DealEventKind = "margin_transferred"     // MarginEvent
+	EventMarginFailed  DealEventKind = "margin_transfer_failed" // MarginEvent
+	// EventMarginUnknown is a transfer that was sent and that the venue does not
+	// show one way or the other.
+	EventMarginUnknown  DealEventKind = "margin_transfer_unknown" // MarginEvent
+	EventCloseRequested DealEventKind = "close_requested"         // CloseRequestedEvent
+	EventExitSnapshot   DealEventKind = "exit_snapshot"           // ExitSnapshot, of an operator's close
+	EventCloseNotSent   DealEventKind = "close_not_sent"          // ErrorEvent
+	EventCloseFailed    DealEventKind = "close_failed"            // ErrorEvent
+	EventOrderUnknown   DealEventKind = "order_unknown"           // OrderEvent
+	EventOrderResolved  DealEventKind = "order_resolved"          // OrderEvent
+	EventClosed         DealEventKind = "closed"                  // ClosedEvent
+	EventCancelled      DealEventKind = "cancelled"               // CancelledEvent
+	EventArmed          DealEventKind = "armed"                   // ArmedEvent
+	EventTriggered      DealEventKind = "triggered"               // TriggeredEvent: an armed deal's conditions were met
+	EventExpired        DealEventKind = "expired"                 // ExpiredEvent
+	EventLiquidation    DealEventKind = "liquidation_detected"    // LiquidationEvent: the venue forced contracts off a leg
 )
 
 // ArmedEvent is the acceptance of a deal that waits: what it waits for, until
@@ -362,9 +365,12 @@ type RebalancedEvent struct {
 
 // MarginEvent is a transfer of isolated margin on one leg.
 type MarginEvent struct {
-	Leg    string          `json:"leg"`
-	Amount decimal.Decimal `json:"amount"`
-	Error  string          `json:"error,omitempty"`
+	TransferID string          `json:"transfer_id,omitempty"`
+	Leg        string          `json:"leg"`
+	Amount     decimal.Decimal `json:"amount"`
+	Error      string          `json:"error,omitempty"`
+	// Unknown is that the venue does not show whether it was made.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // CloseRequestedEvent is who asked for a close and, when an automatic path
