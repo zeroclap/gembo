@@ -405,7 +405,7 @@ Aster is traded like the others: guarded, one client order ID per order, positio
 - CCXT signs. It is told the main wallet as the account (`cachedWalletAddress`) and the API wallet as the signer, its builder fee is switched off (`builderFee`; CCXT's default charges one and asks the account to approve it), and every signed request gets a nonce of its own (`signing.go`), because Aster refuses one it has seen and CCXT's is the time in milliseconds. A CCXT upgrade is checked against these three.
 - Aster keeps a client order ID unique only among open orders, and documents no code for a duplicate one (`-4116` is assumed). A liquidation and an ADL are read from `forceOrders`. An expired listen key is not reported by CCXT; the REST read of the positions covers it.
 - Where Aster states no liquidation price, none is served: CCXT would work one out.
-- Nothing about it has been seen on a real account yet: no recordings, no `TestRecordedLiquidation`, and the private tests have not run.
+- Of a real account only its reads have been seen (2026-12-29, with nothing but GET requests let out): the signature is accepted, and balance, positions, position and asset mode, income, trades, force orders and funding payments answer and parse, on an account that had never traded; a lookup of an order that does not exist answers -2013. No order or margin call and no position stream has run, so there are no recordings and no `TestRecordedLiquidation`, and the private tests have not run.
 
 ### Adding a new exchange
 
