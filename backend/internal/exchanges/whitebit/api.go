@@ -154,10 +154,10 @@ func parseError(path string, status int, body []byte) *apiError {
 func refused(err error) bool {
 	var e *apiError
 	if errors.As(err, &e) {
-		switch {
-		case e.status == http.StatusTooManyRequests:
+		switch e.status {
+		case http.StatusTooManyRequests:
 			return true
-		case e.status == http.StatusRequestTimeout:
+		case http.StatusRequestTimeout:
 			return false
 		}
 		return e.stated && e.status >= 400 && e.status < 500
