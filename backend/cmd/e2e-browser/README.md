@@ -30,7 +30,7 @@ What it does not have, so that nothing a test does can send an order: an exchang
 Once the API answers, the command has written `-session-file` (mode 0600, in a directory made for the owner alone) and removes it when it stops:
 
 ```json
-{"url": "http://127.0.0.1:18080", "email": "operator@gembo.invalid", "password": "…", "second": {"email": "second@gembo.invalid", "password": "…"}, "environment": "dev", "exchanges": ["aster", "binance", "bybit", "gate", "kucoin", "okx"]}
+{"url": "http://127.0.0.1:18080", "email": "operator@gembo.invalid", "password": "…", "second": {"email": "second@gembo.invalid", "password": "…"}, "environment": "dev", "exchanges": ["aster", "binance", "bybit", "gate", "okx"]}
 ```
 
 The passwords are in no log and no flag. The tests read the file (`frontend/e2e/support/stack.ts`).

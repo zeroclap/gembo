@@ -18,7 +18,7 @@ import (
 
 func TestRecordedExchangesAreTheVenuesWithAMarketsFile(t *testing.T) {
 	root := t.TempDir()
-	for _, f := range []string{"okx/testdata/fixtures/markets.json", "aster/testdata/fixtures/markets.json", "bybit/testdata/fixtures/tickers.json", "htx/client.go"} {
+	for _, f := range []string{"okx/testdata/fixtures/markets.json", "aster/testdata/fixtures/markets.json", "bybit/testdata/fixtures/tickers.json", "gate/client.go", "htx/testdata/fixtures/markets.json"} {
 		path := filepath.Join(root, filepath.FromSlash(f))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -29,7 +29,7 @@ func TestRecordedExchangesAreTheVenuesWithAMarketsFile(t *testing.T) {
 	}
 	got := strings.Join(RecordedExchanges(root), ",")
 	if got != "aster,okx" {
-		t.Errorf("recorded exchanges = %q, want aster,okx: in order, and only those with a markets recording", got)
+		t.Errorf("recorded exchanges = %q, want aster,okx: in order, only those with a markets recording, and not the inactive htx", got)
 	}
 	if got := RecordedExchanges(filepath.Join(root, "missing")); len(got) != 0 {
 		t.Errorf("recorded exchanges of a directory that is not there = %v", got)

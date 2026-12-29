@@ -122,7 +122,10 @@ func RecordedExchanges(root string) []string {
 	files, _ := filepath.Glob(filepath.Join(root, "*", "testdata", "fixtures", "markets.json"))
 	var ids []string
 	for _, f := range files {
-		ids = append(ids, filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f)))))
+		id := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f))))
+		if _, off := config.InactiveReason(id); !off {
+			ids = append(ids, id)
+		}
 	}
 	slices.Sort(ids)
 	return ids

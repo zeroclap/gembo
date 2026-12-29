@@ -24,9 +24,7 @@ import (
 	bitgetex "github.com/zeroclap/gembo/internal/exchanges/bitget"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
-	htxex "github.com/zeroclap/gembo/internal/exchanges/htx"
 	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
-	kucoinex "github.com/zeroclap/gembo/internal/exchanges/kucoin"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/pkg/quotecadence"
@@ -60,7 +58,7 @@ func main() {
 	)
 
 	flag.StringVar(&cfgPath, "config", os.Getenv("CONFIG_PATH"), "path to config file")
-	flag.StringVar(&exchangeList, "exchanges", "bybit,okx,binance,gate,kucoin,aster,htx,bitget", "comma-separated exchange IDs")
+	flag.StringVar(&exchangeList, "exchanges", "bybit,okx,binance,gate,aster,bitget", "comma-separated exchange IDs")
 	flag.StringVar(&symbolList, "symbols", "BTC/USDT:USDT", "comma-separated symbols; when given on the command line, the funding check fails unless every one has a funding row")
 	flag.DurationVar(&timeout, "timeout", 15*time.Second, "per-check timeout")
 	flag.IntVar(&marketSample, "market-sample", 5, "number of markets to print")
@@ -219,6 +217,9 @@ func runCadenceMode(o cadenceOptions, cfg *config.Config, logger *slog.Logger) e
 }
 
 func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, withPrivate bool) (base.Exchange, error) {
+	if reason, off := config.InactiveReason(id); off {
+		return nil, fmt.Errorf("exchange %s is inactive: %s", id, reason)
+	}
 	switch id {
 	case "bybit":
 		opts := []bybitex.Option{}
@@ -253,11 +254,6 @@ func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, w
 			return nil, fmt.Errorf("gate private checks are not implemented in this repo")
 		}
 		return gateex.New(logger), nil
-	case "kucoin":
-		if withPrivate {
-			return nil, fmt.Errorf("kucoin private checks are not implemented in this repo")
-		}
-		return kucoinex.New(logger), nil
 	case "aster":
 		// ASTER_API_KEY is the main wallet's address and ASTER_API_SECRET the
 		// private key of an API wallet made for it.
@@ -269,11 +265,6 @@ func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, w
 			)
 		}
 		return asterex.New(logger, opts...), nil
-	case "htx":
-		if withPrivate {
-			return nil, fmt.Errorf("htx private checks are not implemented in this repo")
-		}
-		return htxex.New(logger), nil
 	case "hyperliquid":
 		if withPrivate {
 			return nil, fmt.Errorf("hyperliquid private checks are not implemented in this repo")

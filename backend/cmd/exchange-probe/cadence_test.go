@@ -395,7 +395,7 @@ func TestEveryRegisteredVenueCanBeMeasured(t *testing.T) {
 		// What the config holds for a venue is kept, and its keys are not passed on.
 		{ID: "okx", Enabled: false, MarketsPollInterval: time.Minute, APIKey: "k", Secret: "s", Passphrase: "p"},
 	}}
-	venues := []string{"bybit", "okx", "binance", "gate", "htx", "aster"}
+	venues := []string{"bybit", "okx", "binance", "gate", "aster"}
 
 	own := registryFor(cfg, venues)
 	reg := exchanges.BuildPublicRegistry(own, discard())

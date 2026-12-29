@@ -17,6 +17,7 @@ import (
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
@@ -485,7 +486,8 @@ func recordedAt(t *testing.T, dir string) time.Time {
 
 // committedRecordings are the exchange recordings committed under
 // internal/exchanges/*/testdata/fixtures, one per venue that has been recorded.
-// A venue is picked up as soon as its recording lands, with no change here.
+// A venue is picked up as soon as its recording lands, with no change here; an
+// inactive one is left out.
 func committedRecordings(t *testing.T) []recording {
 	t.Helper()
 	dirs, err := filepath.Glob("../exchanges/*/testdata/fixtures")
@@ -495,6 +497,9 @@ func committedRecordings(t *testing.T) []recording {
 	var out []recording
 	for _, dir := range dirs {
 		name := filepath.Base(filepath.Dir(filepath.Dir(dir)))
+		if _, off := config.InactiveReason(name); off {
+			continue // the processes under test refuse it
+		}
 		out = append(out, recording{name: name, exchange: name, dir: dir})
 	}
 	if len(out) == 0 {

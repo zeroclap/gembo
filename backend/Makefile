@@ -105,7 +105,7 @@ test-cli-contract:
 # direct egress to the exchanges (non-US for Bybit and Binance) and cgo. Run it
 # before accepting a CCXT release. exitcode=0 leaves the verdict to the command:
 # it judges the race reports itself and exits non-zero on the ones that count.
-RECONNECT_EXCHANGES ?= aster,binance,bitget,bybit,gate,htx,hyperliquid,kucoin,okx
+RECONNECT_EXCHANGES ?= aster,binance,bitget,bybit,gate,hyperliquid,okx
 reconnect-check:
 	@mkdir -p $(BIN_DIR)
 	rm -f $(BIN_DIR)/reconnect-race.*
@@ -132,9 +132,15 @@ private-reconnect-check:
 # pass (issues #5, #27). INTEGRATION_EXCHANGES defaults to every venue that has
 # an integration_test.go; narrow it to record or check one:
 #   make test-integration INTEGRATION_EXCHANGES=gate
-INTEGRATION_EXCHANGES ?= $(sort $(patsubst internal/exchanges/%/integration_test.go,%,$(wildcard internal/exchanges/*/integration_test.go)))
+#
+# An inactive venue is left out, and refused when it is named: its tests would
+# connect to it. The list is that of internal/config/inactive.go, which a test
+# holds it to.
+INACTIVE_EXCHANGES := htx kucoin
+INTEGRATION_EXCHANGES ?= $(filter-out $(INACTIVE_EXCHANGES),$(sort $(patsubst internal/exchanges/%/integration_test.go,%,$(wildcard internal/exchanges/*/integration_test.go))))
 
 test-integration:
+	$(if $(filter $(INACTIVE_EXCHANGES),$(INTEGRATION_EXCHANGES)),$(error inactive, not tested against the venue: $(filter $(INACTIVE_EXCHANGES),$(INTEGRATION_EXCHANGES))))
 	go test -tags integration -count=1 -v $(foreach e,$(INTEGRATION_EXCHANGES),./internal/exchanges/$(e)/...)
 
 # SENDS REAL ORDERS: makes every private call on the CI test accounts, with one
@@ -190,7 +196,7 @@ e2e-public: e2e-public-build
 # internal/e2epublic/recordings_test.go.
 comma := ,
 space := $(empty) $(empty)
-E2E_REPLAY_EXCHANGES ?= $(sort $(patsubst internal/exchanges/%/testdata/fixtures/markets.json,%,$(wildcard internal/exchanges/*/testdata/fixtures/markets.json)))
+E2E_REPLAY_EXCHANGES ?= $(filter-out $(INACTIVE_EXCHANGES),$(sort $(patsubst internal/exchanges/%/testdata/fixtures/markets.json,%,$(wildcard internal/exchanges/*/testdata/fixtures/markets.json))))
 e2e-public-replay-all: e2e-public-build
 	@set -e; for ex in $(E2E_REPLAY_EXCHANGES); do \
 		echo "=== e2e-public replay: $$ex"; \

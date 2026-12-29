@@ -197,6 +197,9 @@ func TestRecordedBinanceSettlementIsToTheSecond(t *testing.T) {
 func TestReplayServesFundingHistoryAsTheLiveAdapterWould(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for venue, dir := range recordedVenues(t) {
+		if _, off := config.InactiveReason(venue); off {
+			continue // it has no live adapter to compare with
+		}
 		t.Run(venue, func(t *testing.T) {
 			live, err := BuildPublicRegistry(&config.Config{Exchanges: []config.ExchangeCfg{{ID: venue, Enabled: true}}}, logger).Get(venue)
 			if err != nil {

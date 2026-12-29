@@ -15,16 +15,17 @@ import (
 	bitgetex "github.com/zeroclap/gembo/internal/exchanges/bitget"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
 	gateex "github.com/zeroclap/gembo/internal/exchanges/gate"
-	htxex "github.com/zeroclap/gembo/internal/exchanges/htx"
 	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
-	kucoinex "github.com/zeroclap/gembo/internal/exchanges/kucoin"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
 // BuildPublicRegistry constructs a base.Registry populated with all enabled
 // exchanges from cfg, configured for public data collection only (no credentials).
+// A venue that is switched off (config.InactiveReason) is never in it, whoever
+// built cfg.
 func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry {
+	cfg = withoutInactive(cfg, logger)
 	// Always (nil, false) unless built with the e2ereplay tag; see replay_off.go.
 	if reg, ok := replayRegistry(cfg, logger); ok {
 		return reg
@@ -50,12 +51,6 @@ func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry
 		case "gate":
 			opts := gatePublicOpts(ecfg)
 			reg.Register(gateex.New(logger, opts...))
-		case "kucoin":
-			opts := kucoinPublicOpts(ecfg)
-			reg.Register(kucoinex.New(logger, opts...))
-		case "htx":
-			opts := htxPublicOpts(ecfg)
-			reg.Register(htxex.New(logger, opts...))
 		case "binance":
 			opts := binancePublicOpts(ecfg)
 			reg.Register(binanceex.New(logger, opts...))
@@ -67,6 +62,23 @@ func BuildPublicRegistry(cfg *config.Config, logger *slog.Logger) *base.Registry
 		}
 	}
 	return reg
+}
+
+// withoutInactive is cfg without the inactive venues it enables. config.Load
+// refuses them already; this is for a config made in code.
+func withoutInactive(cfg *config.Config, logger *slog.Logger) *config.Config {
+	own := *cfg
+	own.Exchanges = nil
+	for _, ecfg := range cfg.Exchanges {
+		if reason, off := config.InactiveReason(ecfg.ID); off {
+			if ecfg.Enabled {
+				logger.Error("exchange is inactive, not registered", "exchange", ecfg.ID, "reason", reason)
+			}
+			continue
+		}
+		own.Exchanges = append(own.Exchanges, ecfg)
+	}
+	return &own
 }
 
 // NewPrivateExchangeFromCredential constructs a PrivateExchange from a stored
@@ -167,28 +179,6 @@ func gatePublicOpts(e config.ExchangeCfg) []gateex.Option {
 	}
 	if e.MarketsPollInterval > 0 {
 		opts = append(opts, gateex.WithMarketsPollInterval(e.MarketsPollInterval))
-	}
-	return opts
-}
-
-func kucoinPublicOpts(e config.ExchangeCfg) []kucoinex.Option {
-	var opts []kucoinex.Option
-	if e.FundingPollInterval > 0 {
-		opts = append(opts, kucoinex.WithFundingPollInterval(e.FundingPollInterval))
-	}
-	if e.MarketsPollInterval > 0 {
-		opts = append(opts, kucoinex.WithMarketsPollInterval(e.MarketsPollInterval))
-	}
-	return opts
-}
-
-func htxPublicOpts(e config.ExchangeCfg) []htxex.Option {
-	var opts []htxex.Option
-	if e.FundingPollInterval > 0 {
-		opts = append(opts, htxex.WithFundingPollInterval(e.FundingPollInterval))
-	}
-	if e.MarketsPollInterval > 0 {
-		opts = append(opts, htxex.WithMarketsPollInterval(e.MarketsPollInterval))
 	}
 	return opts
 }
