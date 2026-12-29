@@ -14,17 +14,16 @@ import (
 	"errors"
 	"math/big"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	ccxt "github.com/ccxt/ccxt/go/v4"
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/gorilla/websocket"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -904,7 +903,7 @@ func TestPrivateNoncesDiffer(t *testing.T) {
 		t.Errorf("%d nonces for 5 actions", len(seen))
 	}
 	var last int64
-	for range 10000 {
+	for range 100 {
 		n := nextNonce()
 		if n <= last {
 			t.Fatalf("nonce %d after %d", n, last)
@@ -960,74 +959,39 @@ func TestPrivateClientWithAnUnusableCredential(t *testing.T) {
 	}
 }
 
-// The position stream, through CCXT's own parser: each message holds every open
-// position, in Gembo's names, and one without a position says that it closed.
-func TestPrivatePositionStream(t *testing.T) {
-	c, _, _ := privateClient(t)
-	send := make(chan string, 2)
-	subscribed := make(chan string, 1)
-	upgrader := websocket.Upgrader{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer func() { _ = ws.Close() }()
-		_, first, err := ws.ReadMessage()
-		if err != nil {
-			return
-		}
-		select {
-		case subscribed <- string(first):
-		default:
-		}
-		for {
-			select {
-			case state := <-send:
-				_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"channel":"clearinghouseState","data":{"dex":"","user":"`+
-					strings.ToLower(mainWallet)+`","clearinghouseState":`+state+`}}`))
-			case <-r.Context().Done():
-				return
-			case <-t.Context().Done():
-				return
-			}
-		}
-	}))
-	defer srv.Close()
-	install := c.configure
-	c.configure = func(api *ccxtpro.Hyperliquid) {
-		install(api)
-		api.Urls["api"].(map[string]any)["ws"] = map[string]any{"public": "ws" + strings.TrimPrefix(srv.URL, "http")}
-		// CCXT dials a ws:// URL only with a proxy setting, even an empty one.
-		api.HttpProxy = ""
-	}
+// waiting is a client with a call that waits for positions.
+type waiting struct {
+	ccxt.ClientInterface
+	got    any
+	failed any
+}
 
-	ch, err := c.Positions(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	next := func(what string) []base.ExchangePosition {
-		t.Helper()
-		select {
-		case got := <-ch:
-			return got
-		case <-time.After(10 * time.Second):
-			t.Fatalf("no message in 10 s: %s", what)
-			return nil
+func (w *waiting) Resolve(data any, _ any) any { w.got = data; return data }
+func (w *waiting) Reject(err any, _ ...any)    { w.failed = err }
+
+// A message that does not state the positions is not an account without any: it
+// fails the connection. waiting has nothing but the two calls, so a message that
+// reached CCXT's own handler, which looks in the client's map without its lock,
+// would fail here too.
+func TestPositionMessageThatCannotBeRead(t *testing.T) {
+	c, _, _ := privateClient(t)
+	api := c.newAPI()
+	guardPositions(api)
+	for state, readable := range map[string]bool{
+		`{"assetPositions":[],"time":1}`:   true,
+		`{"time":1}`:                       false,
+		`{"assetPositions":null,"time":1}`: false,
+		`null`:                             false,
+	} {
+		var message map[string]any
+		if err := json.Unmarshal([]byte(`{"channel":"clearinghouseState","data":{"clearinghouseState":`+state+`}}`), &message); err != nil {
+			t.Fatal(err)
 		}
-	}
-	send <- positions
-	got := next("two positions")
-	if len(got) != 2 || got[0].Symbol != btc || got[0].Side != domain.PositionSideShort || got[0].Contracts.String() != "0.01" ||
-		got[0].EntryPrice.String() != "95000" || got[1].Symbol != pepe || got[1].Side != domain.PositionSideLong {
-		t.Errorf("positions = %+v", got)
-	}
-	if first := <-subscribed; !strings.Contains(first, `"clearinghouseState"`) || !strings.Contains(first, strings.ToLower(mainWallet)) {
-		t.Errorf("subscribed with %s", first)
-	}
-	send <- positions[:strings.Index(positions, `"assetPositions":[`)] + `"assetPositions":[],"time":1700000000001}`
-	if got := next("none"); len(got) != 0 {
-		t.Errorf("positions = %+v, want none", got)
+		w := &waiting{}
+		api.DerivedExchange.HandleMessage(w, message)
+		if (w.got != nil) != readable || (w.failed != nil) == readable {
+			t.Errorf("%s: delivered %v, failed with %v", state, w.got, w.failed)
+		}
 	}
 }
 

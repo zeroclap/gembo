@@ -49,6 +49,7 @@ func (c *Client) Positions(ctx context.Context) (<-chan []base.ExchangePosition,
 // instance. The markets must have been loaded.
 func (c *Client) openPositionSession() positionstream.Source {
 	api := c.newAPI()
+	guardPositions(api)
 	api.SetMarketsFromExchange(&c.api.BaseExchange)
 	return positionstream.Source{
 		API:   &api.BaseExchange,
