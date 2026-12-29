@@ -26,7 +26,7 @@ const positionsUsage = `Usage:
   gembo positions wait ID             wait until a position is closed, open or failed
   gembo positions increase ID QTY     ask for both legs to grow by QTY, in the base asset
   gembo positions reduce ID QTY       ask for both legs to shrink by QTY
-  gembo positions add-margin -leg long|short ID AMOUNT
+  gembo positions add-margin -leg long|short ID AMOUNT|-to-distance PCT
                                       ask for isolated margin to be added to a leg
   gembo positions delete ID           remove a pending position, one that never opened
 `
@@ -689,9 +689,16 @@ func parseStatuses(list string) ([]string, error) {
 }
 
 func (a *app) list(ctx context.Context, args []string) error {
-	var status, symbol string
+	var status, symbol, order string
 	var w watchFlags
-	fs := a.flags("positions list", "gembo positions list [flags]", "List positions, newest first as the API returns them.\n"+watchDescription)
+	fs := a.flags("positions list", "gembo positions list [flags]", `List positions, newest first as the API returns them, with how far each leg is
+from liquidation: the move of the price against it, in percent, that reaches
+its liquidation price. A leg that cannot be judged says why, and is not safe.
+
+With -sort risk the positions with a leg that cannot be judged come first, then
+the others by their nearest leg.
+`+watchDescription)
+	fs.StringVar(&order, "sort", "", "risk: nearest to liquidation first")
 	fs.StringVar(&status, "status", "", "only these statuses, comma separated: "+statusNames())
 	fs.StringVar(&symbol, "symbol", "", "only this symbol")
 	w.register(fs)
@@ -701,6 +708,9 @@ func (a *app) list(ctx context.Context, args []string) error {
 	}
 	if len(rest) > 0 {
 		return usagef("positions list takes flags only, not %q", rest[0])
+	}
+	if order != "" && order != "risk" {
+		return usagef("-sort takes risk, not %q", order)
 	}
 	if err := w.check(fs); err != nil {
 		return err
@@ -717,17 +727,21 @@ func (a *app) list(ctx context.Context, args []string) error {
 		query.Set("symbol", symbol)
 	}
 	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
-		return a.readPositions(ctx, query)
+		return a.readPositions(ctx, query, order == "risk")
 	})
 }
 
-func (a *app) readPositions(ctx context.Context, query url.Values) (reading, error) {
+func (a *app) readPositions(ctx context.Context, query url.Values, byRisk bool) (reading, error) {
 	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/positions", query, nil)
 	if err != nil {
 		return reading{}, err
 	}
-	var ps []Position
-	if err := json.Unmarshal(raw, &ps); err != nil {
+	var ps []PositionView
+	if byRisk {
+		if raw, ps, err = sortByRisk(raw); err != nil {
+			return reading{}, err
+		}
+	} else if err := json.Unmarshal(raw, &ps); err != nil {
 		return reading{}, fmt.Errorf("read positions: %w", err)
 	}
 	var out bytes.Buffer
@@ -737,21 +751,21 @@ func (a *app) readPositions(ctx context.Context, query url.Values) (reading, err
 
 // renderPositions writes a list of positions as of now, the API's time of
 // reading it.
-func renderPositions(out *bytes.Buffer, ps []Position, now time.Time) {
+func renderPositions(out *bytes.Buffer, ps []PositionView, now time.Time) {
 	if len(ps) == 0 {
 		fmt.Fprintln(out, "no positions")
 		return
 	}
 	tw := newTable(out)
-	tw.row("ID\tSTATUS\tCLOSING FOR\tTYPE\tSYMBOL\tLONG\tSHORT\tFILLED LONG/SHORT (BASE)\tCREATED")
+	tw.row("ID\tSTATUS\tCLOSING FOR\tTYPE\tSYMBOL\tLONG\tSHORT\tFILLED LONG/SHORT (BASE)\tTO LIQUIDATION LONG/SHORT\tCREATED")
 	for _, p := range ps {
 		closing := "-"
 		if p.Status == PositionStatusClosing {
-			closing = closingFor(p, now).String()
+			closing = closingFor(p.Position, now).String()
 		}
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s/%s\t%s", clean(p.ID), p.Status, closing, p.ArbitrageType,
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s/%s\t%s / %s\t%s", clean(p.ID), p.Status, closing, p.ArbitrageType,
 			clean(p.Symbol), clean(p.LongExchangeID), clean(p.ShortExchangeID),
-			p.LongFilledBaseQty, p.ShortFilledBaseQty, ts(p.CreatedAt))
+			p.LongFilledBaseQty, p.ShortFilledBaseQty, distanceText(p.LongRisk), distanceText(p.ShortRisk), ts(p.CreatedAt))
 	}
 	tw.flush()
 }
@@ -800,7 +814,7 @@ func (a *app) readPosition(ctx context.Context, id string) (reading, error) {
 	if err != nil {
 		return reading{}, fmt.Errorf("list orders: %w", err)
 	}
-	var p Position
+	var p PositionView
 	if err := json.Unmarshal(posRaw, &p); err != nil {
 		return reading{}, fmt.Errorf("read position: %w", err)
 	}
@@ -847,11 +861,11 @@ func pctOrUnknown(d decimal.NullDecimal) string {
 }
 
 // renderPosition writes a position as of now, the API's time of reading it.
-func renderPosition(out *bytes.Buffer, p Position, orders []ExchangeOrder, now time.Time) {
+func renderPosition(out *bytes.Buffer, p PositionView, orders []ExchangeOrder, now time.Time) {
 	fmt.Fprintf(out, "Position %s\n", clean(p.ID))
 	status := string(p.Status)
 	if p.Status == PositionStatusClosing {
-		status = closingFor(p, now).describe(staleAfterDefault)
+		status = closingFor(p.Position, now).describe(staleAfterDefault)
 	}
 	fmt.Fprintf(out, "  status      %s (%s arbitrage)\n", status, p.ArbitrageType)
 	if p.DealID != "" {
@@ -876,6 +890,19 @@ func renderPosition(out *bytes.Buffer, p Position, orders []ExchangeOrder, now t
 	} {
 		fmt.Fprintf(out, "  %-11s %s, credential %s: filled %s base at %s, mark %s, exit %s, unrealized P&L %s, liquidation %s\n",
 			leg.name, clean(leg.exchange), clean(leg.cred), dec(leg.qty), dec(leg.entry), dec(leg.mark), dec(leg.exit), dec(leg.upnl), dec(leg.liq))
+	}
+	for _, leg := range []struct {
+		name string
+		risk *LegRisk
+	}{{"long", p.LongRisk}, {"short", p.ShortRisk}} {
+		if leg.risk == nil {
+			continue
+		}
+		from := ""
+		if leg.risk.DistancePct.Valid {
+			from = " of " + dec(leg.risk.Price.Decimal)
+		}
+		fmt.Fprintf(out, "  to liquidation  %s leg %s%s\n", leg.name, distanceText(leg.risk), from)
 	}
 	// As the venues last reported it; nothing yet for a position never read.
 	if !p.LongCollateral.IsZero() || !p.ShortCollateral.IsZero() {

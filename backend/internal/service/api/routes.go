@@ -208,6 +208,7 @@ func (h *Handler) routes() []route {
 		auth("POST /v1/positions/{id}/size", h.handleAdjustPositionSize),
 		auth("POST /v1/positions/{id}/margin", h.handleTransferMargin),
 		auth("GET /v1/positions/{id}/margin-transfers", h.handleListMarginTransfers),
+		auth("GET /v1/positions/{id}/margin/preview", h.handlePreviewMargin),
 		auth("DELETE /v1/positions/{id}", h.handleDeletePosition),
 		auth("GET /v1/positions/{id}/orders", h.handleListPositionOrders),
 		auth("GET /v1/positions/{id}/funding", h.handleListPositionFunding),

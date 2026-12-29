@@ -453,10 +453,11 @@ func (h *Handler) handleListPositions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeOK(w, positions)
+	writeOK(w, h.positionViews(r.Context(), positions))
 }
 
-// handleGetPosition returns a single position by ID, enriched with live data.
+// handleGetPosition returns a single position by ID, with how far its legs are
+// from liquidation.
 func (h *Handler) handleGetPosition(w http.ResponseWriter, r *http.Request) {
 	if !h.requirePositionStore(w) {
 		return
@@ -483,7 +484,7 @@ func (h *Handler) handleGetPosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeOK(w, p)
+	writeOK(w, h.positionViews(r.Context(), []domain.Position{*p})[0])
 }
 
 // handleClosePosition marks a position for closing and signals the trader. A

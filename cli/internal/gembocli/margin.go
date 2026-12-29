@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -30,6 +31,12 @@ const addMarginDescription = `Ask position-manager to add isolated margin to one
 a leg that is close to liquidation. AMOUNT is in the coin the leg settles in
 (USDT; USDC on Hyperliquid). Margin can only be added, and a leg on cross
 margin takes none.
+
+With -to-distance PCT, give no AMOUNT: the API works out the margin expected to
+put the liquidation price PCT percent from the price. The question shows the
+amount, where the liquidation price is expected to go and what the account held
+free. It is an estimate from the venue's figures as last read, and what is sent
+is the amount shown.
 
 The API answers before the transfer is made, so without -wait the command says
 only that it asked. position-manager sends the transfer once, reads the leg at
@@ -55,6 +62,20 @@ func legMargin(p Position, leg string) marginLeg {
 	return marginLeg{p.LongExchangeID, p.LongCollateral, p.LongMarginRatio, p.LongLiquidationPrice}
 }
 
+// expectedText says what a preview expects of the transfer.
+func expectedText(p MarginPreview) string {
+	free := "what the account holds free is not known"
+	if p.FreeBalance.Valid {
+		free = fmt.Sprintf("the account held %s %s free", p.FreeBalance.Decimal, clean(p.Coin))
+	}
+	if !p.ExpectedDistancePct.Valid {
+		return fmt.Sprintf("What it does to the liquidation price cannot be estimated (%s); %s.", clean(p.Unknown), free)
+	}
+	return fmt.Sprintf("Expected: the liquidation price goes to about %s, from %s%% away to %s%%; %s.",
+		p.ExpectedLiquidationPrice.Decimal.Round(8), p.DistancePct.Decimal.StringFixed(1),
+		p.ExpectedDistancePct.Decimal.StringFixed(1), free)
+}
+
 // marginTransfers lists a position's margin transfers, newest first.
 func (a *app) marginTransfers(ctx context.Context, position string) ([]MarginTransfer, json.RawMessage, error) {
 	raw, err := a.call(ctx, http.MethodGet, positionPath(position, "/margin-transfers"), nil, nil)
@@ -71,9 +92,10 @@ func (a *app) marginTransfers(ctx context.Context, position string) ([]MarginTra
 func (a *app) addMargin(ctx context.Context, args []string) error {
 	const command = "positions add-margin"
 	var c changeFlags
-	var leg, afterUnknown string
-	fs := a.flags(command, "gembo positions add-margin -leg long|short [-yes] [-wait 5m] [-after-unknown TRANSFER] ID AMOUNT", addMarginDescription)
+	var leg, afterUnknown, toDistance string
+	fs := a.flags(command, "gembo positions add-margin -leg long|short [-yes] [-wait 5m] [-after-unknown TRANSFER] ID AMOUNT|-to-distance PCT", addMarginDescription)
 	fs.StringVar(&leg, "leg", "", "the leg to add it to: long or short (required)")
+	fs.StringVar(&toDistance, "to-distance", "", "instead of AMOUNT: add what is expected to put the liquidation price this many percent away")
 	fs.StringVar(&afterUnknown, "after-unknown", "", "the ID of the leg's transfer that may or may not have been made, after you have checked the venue")
 	c.register(fs, "to see it made or refused")
 	// A negative amount would be read as a flag. Say what is wrong with it.
@@ -90,9 +112,24 @@ func (a *app) addMargin(ctx context.Context, args []string) error {
 	if leg != "long" && leg != "short" {
 		return usagef("-leg must be long or short")
 	}
-	id, amount, err := idAndNumber(command, "AMOUNT", rest)
-	if err != nil {
-		return err
+	var id string
+	var amount decimal.Decimal
+	estimate := url.Values{"leg": {leg}}
+	if toDistance == "" {
+		if id, amount, err = idAndNumber(command, "AMOUNT", rest); err != nil {
+			return err
+		}
+		estimate.Set("amount", amount.String())
+	} else {
+		if len(rest) != 1 {
+			return usagef("%s takes a position ID, and no AMOUNT with -to-distance", command)
+		}
+		id = strings.TrimSpace(rest[0])
+		d, err := decimal.NewFromString(toDistance)
+		if err != nil || !d.IsPositive() || !d.LessThan(decimal.NewFromInt(100)) {
+			return usagef("-to-distance takes a percentage over 0 and under 100, not %q", toDistance)
+		}
+		estimate.Set("to_distance_pct", d.String())
 	}
 	if err := a.checkChange(c); err != nil {
 		return err
@@ -103,6 +140,26 @@ func (a *app) addMargin(ctx context.Context, args []string) error {
 		return err
 	}
 	now := legMargin(p, leg)
+	// What it is expected to do, for the question; with -to-distance, how much.
+	var expected MarginPreview
+	if toDistance != "" || !c.yes {
+		raw, err := a.call(ctx, http.MethodGet, positionPath(id, "/margin/preview"), estimate, nil)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &expected); err != nil {
+			return fmt.Errorf("read the preview: %w", err)
+		}
+		if toDistance != "" {
+			amount = expected.Amount
+			if !amount.IsPositive() {
+				return errors.New("the API named no amount, so nothing was asked for")
+			}
+		}
+		if expected.OverFreeBalance {
+			a.eprintf("gembo: the account held only %s %s free when it was last read\n", expected.FreeBalance.Decimal, clean(expected.Coin))
+		}
+	}
 	// Like a close, and unlike an order that adds exposure, only the guard's
 	// mode holds this back.
 	held := a.heldByMode(ctx, "the margin")
@@ -110,8 +167,9 @@ func (a *app) addMargin(ctx context.Context, args []string) error {
 		a.eprintf("gembo: %s\n", held)
 	}
 	if !c.yes {
-		question := fmt.Sprintf("The %s leg of position %s, on %s: collateral %s, margin ratio %s, liquidation price %s.\nAdd %s %s of margin to it, on %s?",
-			leg, clean(p.ID), clean(now.exchange), dec(now.collateral), dec(now.ratio), dec(now.liquidation), amount, marginCoin(now.exchange), a.target)
+		question := fmt.Sprintf("The %s leg of position %s, on %s: collateral %s, margin ratio %s, liquidation price %s.\n%s\nAdd %s %s of margin to it, on %s?",
+			leg, clean(p.ID), clean(now.exchange), dec(now.collateral), dec(now.ratio), dec(now.liquidation), expectedText(expected),
+			amount, marginCoin(now.exchange), a.target)
 		if err := a.confirm(question); err != nil {
 			return err
 		}

@@ -227,6 +227,22 @@ func TestGemboCLIAddsMargin(t *testing.T) {
 		cli("", append(add, "-yes", "-after-unknown", "transfer-1", "p1", "12.5")...).want(t, 0, "Asked position-manager")
 	})
 
+	t.Run("to a distance, with the amount the API works out", func(t *testing.T) {
+		h, ps, _, cli := ready(t)
+		// Half a base unit at a maintenance rate of 1%, liquidated 10% above the mark.
+		now := time.Now().UTC()
+		p := ps.positions["p1"]
+		p.ShortMarkPrice, p.ShortLiquidationPrice, p.ShortMarginReadAt = dec("61000"), dec("67100"), &now
+		p.ShortMaintenanceMargin, p.ShortNotional = dec("305"), dec("30500")
+		cli("y\n", "positions", "add-margin", "-leg", "short", "-to-distance", "30", "p1").want(t, 0,
+			"from 10.0% away to 30.0%", "about 79300", "Add 6161 USDT", "Asked position-manager to add 6161 USDT")
+		got := h.marginStore.(*storetest.MarginTransfers).All()
+		if len(got) != 1 || !got[0].Amount.Equal(dec("6161")) {
+			t.Errorf("stored %+v", got)
+		}
+		cli("", "positions", "list").want(t, 0, "TO LIQUIDATION", "10.0%")
+	})
+
 	t.Run("-wait sees the transfer done", func(t *testing.T) {
 		h, _, _, cli := ready(t)
 		h.signals = managerThatEnds(h, domain.MarginTransferDone, "")

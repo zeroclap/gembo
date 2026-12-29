@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/store/storetest"
@@ -132,5 +134,107 @@ func TestMarginTransfersAreListedToTheirOwner(t *testing.T) {
 	}
 	if _, err := transfers.ListMarginTransfers(context.Background(), "somebody", "p1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The list and show routes say how far each leg is from liquidation, by the
+// worse of the venue's mark and the quote, and why when they cannot.
+func TestPositionsSayHowFarEachLegIsFromLiquidation(t *testing.T) {
+	h, ps := newSizedHandler("61000", bybitLimits, okxLimits)
+	st := h.store.(*mockStore)
+	now := time.Now().UTC()
+	st.tickers[marketKey("bybit", sizedBTC)] = domain.Ticker{
+		ExchangeID: "bybit", Symbol: sizedBTC, Price: dec("60000"), Bid: dec("60000"), Ask: dec("60001"),
+		SourceTime: now, ReceivedAt: now,
+	}
+	p := openPositionFor(ps)
+	p.LongLiquidationPrice, p.LongMarkPrice, p.LongMarginReadAt = dec("54000"), dec("61000"), &now
+	p.ShortLiquidationPrice, p.ShortMarkPrice = dec("70000"), dec("61000")
+
+	for path, get := range map[string]func() positionView{
+		"show": func() positionView { return data[positionView](t, callGuard(h, "GET", "/v1/positions/p1", "")) },
+		"list": func() positionView { return data[[]positionView](t, callGuard(h, "GET", "/v1/positions", ""))[0] },
+	} {
+		got := get()
+		// The bid is under the mark, so the long leg is judged by it.
+		if r := got.LongRisk; r == nil || !r.DistancePct.Valid || !r.DistancePct.Decimal.Equal(dec("10")) ||
+			!r.Price.Decimal.Equal(dec("60000")) {
+			t.Errorf("%s: long %+v", path, r)
+		}
+		// Never read, whatever it holds.
+		if r := got.ShortRisk; r == nil || r.DistancePct.Valid || r.Unknown != domain.LegRiskNeverRead {
+			t.Errorf("%s: short %+v", path, r)
+		}
+	}
+
+	p.Status = domain.PositionStatusClosed
+	if got := data[positionView](t, callGuard(h, "GET", "/v1/positions/p1", "")); got.LongRisk != nil || got.ShortRisk != nil {
+		t.Errorf("a closed position has %+v and %+v", got.LongRisk, got.ShortRisk)
+	}
+}
+
+// The preview says what an amount is expected to do, or what a distance takes,
+// and changes nothing.
+func TestMarginPreview(t *testing.T) {
+	h, _, transfers, p := marginHandler(t)
+	st := h.store.(*mockStore)
+	now := time.Now().UTC()
+	// Two base units with a maintenance rate of 1%, at 61000 by the mark and no
+	// quote: liquidated at 54900, which is 10% away.
+	p.LongFilledBaseQty, p.LongMarkPrice, p.LongLiquidationPrice = dec("2"), dec("61000"), dec("54900")
+	p.LongMaintenanceMargin, p.LongNotional, p.LongMarginReadAt = dec("1220"), dec("122000"), &now
+	st.balances = []domain.Balance{
+		{UserID: "test-user-id", CredentialID: "cred-long", ExchangeID: "bybit", Currency: "USDT", Free: dec("5000"), UpdatedAt: now},
+		{UserID: "test-user-id", CredentialID: "other", ExchangeID: "bybit", Currency: "USDT", Free: dec("1"), UpdatedAt: now},
+	}
+	preview := func(query string) *httptest.ResponseRecorder {
+		return callGuard(h, "GET", "/v1/positions/p1/margin/preview?"+query, "")
+	}
+
+	got := data[domain.MarginPreview](t, preview("leg=long&to_distance_pct=30"))
+	// To 42700: 12200 of price, times 2 units, times 0.99.
+	if !got.Amount.Equal(dec("24156")) || got.Coin != "USDT" || !got.DistancePct.Decimal.Equal(dec("10")) ||
+		!got.ExpectedLiquidationPrice.Decimal.Equal(dec("42700")) || !got.ExpectedDistancePct.Decimal.Equal(dec("30")) ||
+		!got.FreeBalance.Decimal.Equal(dec("5000")) || !got.OverFreeBalance {
+		t.Errorf("to a distance: %+v", got)
+	}
+	got = data[domain.MarginPreview](t, preview("leg=long&amount=1980"))
+	if !got.ExpectedLiquidationPrice.Decimal.Equal(dec("53900")) || got.OverFreeBalance || got.Unknown != "" {
+		t.Errorf("of an amount: %+v", got)
+	}
+
+	// What cannot be judged: an amount is still previewed, without a result; a
+	// distance is refused.
+	old := now.Add(-time.Hour)
+	p.LongMarginReadAt = &old
+	got = data[domain.MarginPreview](t, preview("leg=long&amount=10"))
+	if got.ExpectedDistancePct.Valid || got.Unknown == "" {
+		t.Errorf("of stale figures: %+v", got)
+	}
+	p.ShortMarginMode = "cross"
+	for query, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		"leg=long&to_distance_pct=30":          {http.StatusConflict, "margin_estimate_unavailable"},
+		"leg=short&amount=10":                  {http.StatusConflict, "cross_margin"},
+		"leg=long":                             {http.StatusBadRequest, "invalid_amount"},
+		"leg=long&amount=1&to_distance_pct=30": {http.StatusBadRequest, "invalid_amount"},
+		"leg=long&amount=-1":                   {http.StatusBadRequest, "invalid_amount"},
+		"leg=long&to_distance_pct=100":         {http.StatusBadRequest, "invalid_distance"},
+		"leg=both&amount=1":                    {http.StatusBadRequest, "invalid_leg"},
+	} {
+		rec := preview(query)
+		if resp := decodeResponse(t, rec); rec.Code != want.status || resp.Error == nil || resp.Error.Code != want.code {
+			t.Errorf("%s: %d %+v, want %d %s", query, rec.Code, resp.Error, want.status, want.code)
+		}
+	}
+	p.LongMarginReadAt = &now
+	rec := preview("leg=long&to_distance_pct=5")
+	if resp := decodeResponse(t, rec); resp.Error == nil || resp.Error.Code != "already_there" {
+		t.Errorf("nearer than it is: %+v", resp.Error)
+	}
+	if got := transfers.All(); len(got) != 0 {
+		t.Errorf("a preview stored %v", got)
 	}
 }

@@ -31,6 +31,8 @@ import (
 // cannot be added without saying what it is read from.
 var wireTypes = map[string]reflect.Type{
 	"Position":           reflect.TypeFor[domain.Position](),
+	"PositionView":       reflect.TypeFor[positionView](),
+	"LegRisk":            reflect.TypeFor[domain.LegRisk](),
 	"LegLiquidation":     reflect.TypeFor[domain.LegLiquidation](),
 	"Offer":              reflect.TypeFor[domain.Offer](),
 	"Actor":              reflect.TypeFor[domain.Actor](),
@@ -47,6 +49,7 @@ var wireTypes = map[string]reflect.Type{
 	"TraceEntry":         reflect.TypeFor[domain.TraceEntry](),
 	"MarginEvent":        reflect.TypeFor[domain.MarginEvent](),
 	"MarginFigures":      reflect.TypeFor[domain.MarginFigures](),
+	"MarginPreview":      reflect.TypeFor[domain.MarginPreview](),
 	"MarginTransfer":     reflect.TypeFor[domain.MarginTransfer](),
 	"SizeEvent":          reflect.TypeFor[domain.SizeEvent](),
 	"RebalancedEvent":    reflect.TypeFor[domain.RebalancedEvent](),
@@ -130,6 +133,10 @@ var wireTypes = map[string]reflect.Type{
 var wireConstants = map[string]string{
 	"CloseNotSentNote":            domain.CloseNotSentNote,
 	"SizeChangeNote":              domain.SizeChangeNote,
+	"LegRiskNeverRead":            string(domain.LegRiskNeverRead),
+	"LegRiskStale":                string(domain.LegRiskStale),
+	"LegRiskNoLiquidationPrice":   string(domain.LegRiskNoLiquidationPrice),
+	"LegRiskNoPrice":              string(domain.LegRiskNoPrice),
 	"MarginTransferRequested":     string(domain.MarginTransferRequested),
 	"MarginTransferSending":       string(domain.MarginTransferSending),
 	"MarginTransferDone":          string(domain.MarginTransferDone),

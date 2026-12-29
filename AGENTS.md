@@ -318,6 +318,8 @@ Adding margin to a leg is a tracked action, sent only by `position-manager` (`in
 - After an `unknown` transfer the API takes another on that leg only when the request names it (`after_unknown`).
 - Margin requests have their own lane, so none waits behind an open or a close. The lane writes the position's error message and no other column: a close or a size change asked for meanwhile stands. Keep it so.
 - The API refuses a negative amount and a leg on cross margin.
+- The amount for a distance, and what an amount is expected to do, are `marginrisk.Needed` and `After`, served by `GET .../margin/preview`. The API does that arithmetic; a client shows it and sends the amount it was given.
+- How far a leg is from liquidation is `marginrisk.Judge`, served by the position list and show routes (`long_risk`, `short_risk`), never stored and never worked out by a client. A leg it cannot judge has no distance and says why: never show or treat one as safe. It informs the operator; nothing acts on it.
 
 ### Private e2e
 

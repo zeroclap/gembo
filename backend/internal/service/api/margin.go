@@ -13,6 +13,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/dealevent"
+	"github.com/zeroclap/gembo/internal/pkg/marginrisk"
 	"github.com/zeroclap/gembo/internal/pkg/pnl"
 	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
@@ -127,15 +128,10 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	exchangeID, credentialID, mode := p.LongExchangeID, p.LongCredentialID, p.LongMarginMode
-	if req.Leg == "short" {
-		exchangeID, credentialID, mode = p.ShortExchangeID, p.ShortCredentialID, p.ShortMarginMode
-	}
-	// WhiteBIT has cross margin alone.
-	if mode == "cross" || exchangeID == "whitebit" {
-		writeErr(w, http.StatusConflict, "cross_margin", fmt.Sprintf(
-			"the %s leg, on %s, is on cross margin: margin cannot be added to one position, only funds to the account",
-			req.Leg, exchangeID))
+	leg := legOf(p, req.Leg)
+	exchangeID, credentialID := leg.exchangeID, leg.credentialID
+	if leg.cross() {
+		writeCrossMargin(w, req.Leg, exchangeID)
 		return
 	}
 
@@ -192,6 +188,128 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 	h.recordEvents(r.Context(), dealevent.New(p, domain.EventMarginRequest, operatorActor(r, au),
 		domain.MarginEvent{TransferID: transfer.ID, Leg: req.Leg, Amount: amount}))
 	writeAccepted(w, marginAccepted{Position: *p, MarginTransfer: transfer})
+}
+
+func writeCrossMargin(w http.ResponseWriter, leg, exchangeID string) {
+	writeErr(w, http.StatusConflict, "cross_margin", fmt.Sprintf(
+		"the %s leg, on %s, is on cross margin: margin cannot be added to one position, only funds to the account",
+		leg, exchangeID))
+}
+
+// riskWords are why a leg cannot be judged, for a message.
+var riskWords = map[domain.LegRiskUnknown]string{
+	domain.LegRiskNeverRead:          "the venue's figures for the leg have not been read",
+	domain.LegRiskStale:              "the venue's figures for the leg are over a minute old",
+	domain.LegRiskNoLiquidationPrice: "the venue states no liquidation price for the leg",
+	domain.LegRiskNoPrice:            "there is no price to measure from",
+}
+
+// handlePreviewMargin says what adding margin to a leg is expected to do: of a
+// given amount, or the amount for a given distance to liquidation. It reads and
+// changes nothing.
+func (h *Handler) handlePreviewMargin(w http.ResponseWriter, r *http.Request) {
+	if !h.requirePositionStore(w) {
+		return
+	}
+	p, au, ok := h.marginPosition(w, r)
+	if !ok {
+		return
+	}
+	if p.Status != domain.PositionStatusOpen && p.Status != domain.PositionStatusPartiallyOpen {
+		writeErr(w, http.StatusConflict, "invalid_status",
+			"position must be 'open' or 'partially_open' to adjust margin, current: "+string(p.Status))
+		return
+	}
+	q := r.URL.Query()
+	side := q.Get("leg")
+	if side != "long" && side != "short" {
+		writeErr(w, http.StatusBadRequest, "invalid_leg", "leg must be 'long' or 'short'")
+		return
+	}
+	amountParam, distanceParam := q.Get("amount"), q.Get("to_distance_pct")
+	if (amountParam == "") == (distanceParam == "") {
+		writeErr(w, http.StatusBadRequest, "invalid_amount", "give amount or to_distance_pct, one of the two")
+		return
+	}
+	var amount, distance decimal.Decimal
+	var err error
+	if amountParam != "" {
+		if amount, err = decimal.NewFromString(amountParam); err != nil || !amount.IsPositive() {
+			writeErr(w, http.StatusBadRequest, "invalid_amount", "amount must be a positive decimal number")
+			return
+		}
+	} else if distance, err = decimal.NewFromString(distanceParam); err != nil ||
+		!distance.IsPositive() || !distance.LessThan(decimal.NewFromInt(100)) {
+		writeErr(w, http.StatusBadRequest, "invalid_distance", "to_distance_pct must be over 0 and under 100")
+		return
+	}
+
+	leg := legOf(p, side)
+	if leg.cross() {
+		writeCrossMargin(w, side, leg.exchangeID)
+		return
+	}
+	if !leg.held.BaseQty.IsPositive() {
+		writeErr(w, http.StatusConflict, "not_held", "the "+side+" leg holds nothing")
+		return
+	}
+	now := time.Now().UTC()
+	if t, err := h.store.GetTicker(r.Context(), leg.exchangeID, p.Symbol); err == nil && t != nil &&
+		t.CheckUsable(now, h.quality) == nil {
+		leg.quoted(t)
+	}
+	risk := marginrisk.Judge(leg.Leg, now)
+	out := domain.MarginPreview{
+		Leg: side, ExchangeID: leg.exchangeID, Coin: pnl.SettleCurrency(leg.exchangeID, p.Symbol),
+		DistancePct: risk.DistancePct,
+	}
+	if leg.LiquidationPrice.IsPositive() {
+		out.LiquidationPrice = decimal.NewNullDecimal(leg.LiquidationPrice)
+	}
+
+	if distanceParam != "" {
+		if risk.Unknown != "" {
+			writeErr(w, http.StatusConflict, "margin_estimate_unavailable",
+				"the amount cannot be worked out: "+riskWords[risk.Unknown]+": give an amount instead")
+			return
+		}
+		amount, err = marginrisk.Needed(leg.Leg, leg.held, distance)
+		if errors.Is(err, marginrisk.ErrAlreadyThere) {
+			writeErr(w, http.StatusConflict, "already_there", fmt.Sprintf(
+				"the %s leg is %s%% from liquidation already: nothing needs adding to reach %s%%",
+				side, risk.DistancePct.Decimal, distance))
+			return
+		}
+		if err != nil {
+			writeErr(w, http.StatusConflict, "margin_estimate_unavailable",
+				"the amount cannot be worked out: "+err.Error()+": give an amount instead")
+			return
+		}
+	}
+	out.Amount = amount
+
+	if risk.Unknown != "" {
+		out.Unknown = riskWords[risk.Unknown]
+	} else if after, err := marginrisk.After(leg.Leg, leg.held, amount); err != nil {
+		out.Unknown = err.Error()
+	} else {
+		out.ExpectedLiquidationPrice = decimal.NewNullDecimal(after.Round(8))
+		out.ExpectedDistancePct = decimal.NewNullDecimal(marginrisk.DistanceTo(side, risk.Price.Decimal, after))
+	}
+
+	// What the account held free when it was last read; unknown if it cannot be.
+	balances, err := h.store.ListBalances(r.Context(), au.ID, leg.exchangeID)
+	if err != nil {
+		slog.Warn("read balances for a margin preview", "exchange", leg.exchangeID, "error", err)
+	}
+	for _, b := range balances {
+		if b.CredentialID == leg.credentialID && b.Currency == out.Coin {
+			out.FreeBalance = decimal.NewNullDecimal(b.Free)
+			out.BalanceAt = &b.UpdatedAt
+			out.OverFreeBalance = amount.GreaterThan(b.Free)
+		}
+	}
+	writeOK(w, out)
 }
 
 // unknownTransfer is the leg's transfer that may or may not have been made, when

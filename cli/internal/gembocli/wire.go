@@ -552,6 +552,45 @@ type Position struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 }
 
+// LegRiskUnknown is why a leg's distance to liquidation cannot be judged.
+type LegRiskUnknown string
+
+const (
+	LegRiskNeverRead          LegRiskUnknown = "never_read"
+	LegRiskStale              LegRiskUnknown = "stale"
+	LegRiskNoLiquidationPrice LegRiskUnknown = "no_liquidation_price"
+	LegRiskNoPrice            LegRiskUnknown = "no_price"
+)
+
+// LegRisk is how far one leg is from liquidation, as the API judged it.
+type LegRisk struct {
+	DistancePct decimal.NullDecimal `json:"distance_pct"`
+	Price       decimal.NullDecimal `json:"price"`
+	Unknown     LegRiskUnknown      `json:"unknown,omitempty"`
+}
+
+// PositionView is a position as GET /v1/positions and /v1/positions/{id} serve
+// it: with how far each leg that holds something is from liquidation.
+type PositionView struct {
+	Position
+	LongRisk  *LegRisk `json:"long_risk,omitempty"`
+	ShortRisk *LegRisk `json:"short_risk,omitempty"`
+}
+
+// MarginPreview is what adding margin to a leg is expected to do, from GET
+// /v1/positions/{id}/margin/preview: an estimate, with nothing sent.
+type MarginPreview struct {
+	Coin                     string              `json:"coin"`
+	Amount                   decimal.Decimal     `json:"amount"`
+	FreeBalance              decimal.NullDecimal `json:"free_balance"`
+	OverFreeBalance          bool                `json:"over_free_balance"`
+	LiquidationPrice         decimal.NullDecimal `json:"liquidation_price"`
+	DistancePct              decimal.NullDecimal `json:"distance_pct"`
+	ExpectedLiquidationPrice decimal.NullDecimal `json:"expected_liquidation_price"`
+	ExpectedDistancePct      decimal.NullDecimal `json:"expected_distance_pct"`
+	Unknown                  string              `json:"unknown,omitempty"`
+}
+
 // ExchangeOrder is one order of a position, from GET /v1/positions/{id}/orders.
 type ExchangeOrder struct {
 	ClientOrderID    string          `json:"client_order_id,omitempty"`

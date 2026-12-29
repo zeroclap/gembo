@@ -5,8 +5,11 @@ package gembocli
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/shopspring/decimal"
 )
 
 // holding is an open position with long and short base quantities on its legs.
@@ -36,6 +39,7 @@ func changeAPI(t *testing.T, seen ...Position) *fakeAPI {
 		Position
 		Transfer MarginTransfer `json:"margin_transfer"`
 	}{seen[0], transferOf(MarginTransferRequested, "")})
+	f.onData("GET /v1/positions/pos-a/margin/preview", http.StatusOK, preview("10"))
 	f.on("DELETE /v1/positions/pos-a", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -267,6 +271,64 @@ func transfers(f *fakeAPI, states ...MarginTransfer) {
 			states = states[1:]
 		}
 	})
+}
+
+// preview is what the API expects of amount added to a leg.
+func preview(amount string) MarginPreview {
+	known := func(v string) decimal.NullDecimal { return decimal.NewNullDecimal(decimalOf(v)) }
+	return MarginPreview{
+		Coin: "USDT", Amount: decimalOf(amount), FreeBalance: known("100"),
+		LiquidationPrice: known("41000"), DistancePct: known("12"),
+		ExpectedLiquidationPrice: known("38000"), ExpectedDistancePct: known("30"),
+	}
+}
+
+// With -to-distance the API names the amount, the question shows it with what it
+// is expected to do, and that amount is what is asked for.
+func TestAddMarginToADistance(t *testing.T) {
+	ready := func(t *testing.T) *fakeAPI {
+		f := changeAPI(t, holding("0.5", "0.5"))
+		f.onData("GET /v1/positions/pos-a/margin/preview", http.StatusOK, preview("24.156"))
+		return f
+	}
+	f := ready(t)
+	r := f.run("n\n", "positions", "add-margin", "pos-a", "-leg", "long", "-to-distance", "30")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "from 12.0% away to 30.0%", "about 38000", "held 100 USDT free", "Add 24.156 USDT", "not confirmed")
+	nothingChanged(t, f)
+	var asked string
+	for _, c := range f.asked() {
+		if strings.Contains(c.Path, "/margin/preview") {
+			asked = c.Path
+		}
+	}
+	mustContain(t, "preview request", asked, "leg=long", "to_distance_pct=30")
+
+	f = ready(t)
+	r = f.run("y\n", "positions", "add-margin", "pos-a", "-leg", "long", "-to-distance", "30")
+	wantCode(t, r, 0)
+	wantExactBody(t, oneChange(t, f, "POST", "/v1/positions/pos-a/margin"), map[string]any{"leg": "long", "amount": "24.156"})
+
+	f = ready(t)
+	for _, args := range [][]string{
+		{"-to-distance", "30", "pos-a", "10"},
+		{"-to-distance", "0", "pos-a"},
+		{"-to-distance", "100", "pos-a"},
+		{"-to-distance", "far", "pos-a"},
+	} {
+		wantCode(t, f.run("y\n", append([]string{"positions", "add-margin", "-leg", "long"}, args...)...), 2)
+	}
+	nothingChanged(t, f)
+
+	// A refusal of the preview sends nothing.
+	f = ready(t)
+	f.on("GET /v1/positions/pos-a/margin/preview", func(w http.ResponseWriter, _ *http.Request) {
+		fail(w, http.StatusConflict, "already_there", "nothing needs adding")
+	})
+	r = f.run("", "positions", "add-margin", "-yes", "-leg", "long", "-to-distance", "5", "pos-a")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "already_there")
+	nothingChanged(t, f)
 }
 
 func TestAddMarginAsksFirstWithTheLegAsItIs(t *testing.T) {
