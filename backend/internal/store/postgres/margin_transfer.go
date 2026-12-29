@@ -134,7 +134,7 @@ func (s *Store) FinishMarginTransfer(ctx context.Context, t *domain.MarginTransf
 	if err != nil {
 		return false, fmt.Errorf("postgres finish margin transfer begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	tag, err := tx.Exec(ctx, `
 		UPDATE margin_transfers SET state = $2, error = $3, finished_at = $4, after_read = $5

@@ -39,7 +39,6 @@ func distanceText(r *LegRisk) string {
 // venue states no liquidation price leaves the other leg's distance to judge
 // the position by; when neither has one it cannot be judged.
 func riskRank(p PositionView) (group int, nearest float64) {
-	group, nearest = 2, 0
 	held, known, unjudged := 0, 0, false
 	for _, r := range []*LegRisk{p.LongRisk, p.ShortRisk} {
 		if r == nil {

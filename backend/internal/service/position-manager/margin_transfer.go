@@ -45,7 +45,7 @@ func (t *Trader) runMarginLane(ctx context.Context) error {
 	// records as not sent.
 	left := t.unfinishedTransfers(ctx)
 	pubsub := t.redis.PSubscribe(ctx, rediskey.UserPositionMarginPattern())
-	defer pubsub.Close()
+	defer func() { _ = pubsub.Close() }()
 
 	var wg sync.WaitGroup
 	defer wg.Wait()
