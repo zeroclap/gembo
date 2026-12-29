@@ -41,7 +41,7 @@ everywhere else unless the owner switches it on.
 ```
 e2e-private [-suites all|open_close,armed,auto_paths,negative,funding]
             [-pairs all|cover|one] [-symbol SYM] [-close-leftovers]
-            [-exchanges bybit,binance,okx] [-deadline D] [-min-free-usdt N]
+            [-exchanges bybit,binance,okx,aster] [-deadline D] [-min-free-usdt N]
             [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
             [-bin-dir DIR] [-config FILE] [-redis-server PATH]
             [-postgres-url URL | -postgres-bin DIR]
@@ -63,7 +63,7 @@ sub-accounts' keys go there.
 | `-pairs` | The pairs of venues the two-venue suites cover. `all`: every pair. `cover`: the two cheapest pairs that together trade every venue. `one`: the cheapest pair. A pair with no market that passes the rules is a failure under `all`, and under `cover` and `one` the mode is met or nothing is sent. |
 | `-symbol` | Restrict the selection to one market, to repeat a run. It must still pass the rules. |
 | `-close-leftovers` | Close a position found open on a test account at the start, and go on. Without it a leftover fails the run **and nothing is closed**: it may not be this run's. |
-| `-deadline` | How long the suites may take. `0` allows for the suites chosen (20 minutes, more with `funding`). The cleanup runs after it with a time of its own. |
+| `-deadline` | How long the suites may take. `0` allows for the suites chosen (26 minutes for `open_close` over every pair, more with `funding`). The cleanup runs after it with a time of its own. |
 | `-min-free-usdt` | The free balance each derivatives wallet needs to start (default 10). The balance is never printed: the check says `ok` or `fail`. |
 | `-expect-ip` | The public address the run must leave from. It is checked **first**, before a key is read, and waits up to `-ip-wait` (3 minutes) for the job's network to come up. It prints `egress_ip ok`, or `egress_ip fail` and sends nothing. Without the flag it is not checked, and an empty value is an error, not a way to switch the check off. |
 
@@ -85,6 +85,9 @@ its flag:
 | `E2E_PRIVATE_SYMBOL` | `-symbol` | one market, or unset for the cheapest |
 | `E2E_PRIVATE_CLOSE_LEFTOVERS` | `-close-leftovers` | `true` or `false` |
 
+`PRIVATE_ONLY_VENUES`, the workflow's `venues` input, narrows `-exchanges` to the
+venues it names, here as in every private command. It never adds one.
+
 A flag on the command line wins. An unset or blank variable changes nothing, and
 a wrong one (a suite that does not exist, `close_leftovers=yes`) is a usage error
 that stops the run before it starts: it is never read as a default.
@@ -94,8 +97,8 @@ funding` does. The stack under test never sees these variables.
 Start it from `infra/ci-private/README.md`, step 8: how to start a run, a
 funding run (7 to 15 minutes before 00, 04, 08, 12, 16 or 20 UTC), how to read the
 result and what to do on `NOT FLAT`. The job has an hour, 4 vCPU and 4 GiB; a
-run's own deadline (33 minutes for the default run, 38 with `funding` named) and
-its cleanup (3 minutes) end well inside the hour.
+run's own deadline (39 minutes for the default run of six pairs, 38 with
+`funding` named) and its cleanup (3 minutes) end well inside the hour.
 
 ## What goes through gembo
 

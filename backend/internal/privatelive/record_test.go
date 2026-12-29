@@ -60,6 +60,19 @@ func TestRedactHidesBalancesAndAccountIDs(t *testing.T) {
 			gone:   []string{"13.13"},
 			stayed: []string{`"asset": "USDT"`},
 		},
+		{
+			name:   "FetchBalance__GET_fapi_v3_balance",
+			body:   `[{"asset":"USDT","balance":"14.14","updateTime":1700000000123}]`,
+			gone:   []string{"14.14", "1700000000123"},
+			stayed: []string{`"asset": "USDT"`},
+		},
+		{
+			name: "CreateOrder_market__POST_fapi_v3_order",
+			body: `{"orderId":7,"updateTime":1700000000123,"from":"0x1111111111111111111111111111111111111111",` +
+				`"newChainData":{"hash":"0x2222222222222222222222222222222222222222222222222222222222222222"}}`,
+			gone:   []string{"0x1111", "0x2222"},
+			stayed: []string{`"orderId": 7`, `"updateTime": 1700000000123`, `"hash": "redacted"`},
+		},
 	} {
 		got, err := Redact(tc.name, []byte(tc.body))
 		if err != nil {
@@ -127,6 +140,42 @@ func TestRecorderKeepsSignedRepliesAndTheyExtract(t *testing.T) {
 	}
 }
 
+// Aster signs in the query or the form body and names the account by its
+// wallet's address, which no recording keeps (issue #243).
+func TestRecorderKnowsAsterSignedRequests(t *testing.T) {
+	for name, tc := range map[string]struct {
+		method, url, body string
+		want              bool
+	}{
+		"a signed read":   {http.MethodGet, "https://fapi.asterdex.com/fapi/v3/balance?user=0x1&signature=ab", "", true},
+		"a signed order":  {http.MethodPost, "https://fapi.asterdex.com/fapi/v3/order", "symbol=BTCUSDT&signature=ab", true},
+		"a public read":   {http.MethodGet, "https://fapi.asterdex.com/fapi/v3/ticker/24hr", "", false},
+		"another venue's": {http.MethodGet, "https://fapi.binance.com/fapi/v1/time?signature=ab", "", false},
+	} {
+		req, err := http.NewRequest(tc.method, tc.url, strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Signed(req); got != tc.want {
+			t.Errorf("%s: signed = %v, want %v", name, got, tc.want)
+		}
+		sent, err := io.ReadAll(req.Body)
+		if err != nil || string(sent) != tc.body {
+			t.Errorf("%s: the body to be sent became %q, %v", name, sent, err)
+		}
+	}
+
+	const address = "0x52908400098527886E0F7030069857D2E4169EE7"
+	got, err := Redact("s__GET_fapi_v3_balance",
+		[]byte(`[{"asset":"USDT","balance":"20.5","owner":"`+address+`","note":"from `+address+`"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(got, []byte(address)) || bytes.Contains(got, []byte("20.5")) {
+		t.Errorf("still there:\n%s", got)
+	}
+}
+
 func TestRecorderWritesNothingThatHoldsAKey(t *testing.T) {
 	rec := &Recorder{replies: map[string][]byte{"s__GET_x": []byte(`{"echo":"the-secret"}`)}}
 	var out bytes.Buffer
@@ -143,7 +192,7 @@ func TestExtractRefusesAPathInARecordingName(t *testing.T) {
 
 // A CCXT upgrade that moves the HTTP client fails here, not on the job.
 func TestRecorderInstallsOnEveryVenue(t *testing.T) {
-	for _, api := range []any{ccxtpro.NewBybit(nil), ccxtpro.NewBinance(nil), ccxtpro.NewOkx(nil)} {
+	for _, api := range []any{ccxtpro.NewAster(nil), ccxtpro.NewBybit(nil), ccxtpro.NewBinance(nil), ccxtpro.NewOkx(nil)} {
 		if err := (&Recorder{}).Install(api); err != nil {
 			t.Error(err)
 		}

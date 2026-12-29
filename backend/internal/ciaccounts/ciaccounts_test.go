@@ -1,6 +1,11 @@
 package ciaccounts
 
-import "testing"
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
@@ -38,5 +43,39 @@ func TestKnown(t *testing.T) {
 	}
 	if Known("gate") {
 		t.Error("gate has no test account")
+	}
+}
+
+func TestNarrowOnlyEverRemovesVenues(t *testing.T) {
+	listed := []string{"bybit", "okx", "aster"}
+	for only, want := range map[string][]string{
+		"":                listed,
+		"  ":              listed,
+		"aster":           {"aster"},
+		" aster , bybit ": {"bybit", "aster"},
+		"okx,okx,":        {"okx"},
+	} {
+		got, err := Narrow(listed, only)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, %v; want %v", only, got, err, want)
+		}
+	}
+	// A venue the run does not have, or none at all, must run nothing.
+	for _, only := range []string{"binance", "aster,binance", "Aster", "all", ",", " , "} {
+		if got, err := Narrow(listed, only); err == nil {
+			t.Errorf("%q: was taken, as %v", only, got)
+		}
+	}
+}
+
+// The workflow and the commands must name the variable alike: a run whose
+// venues were lost on the way would send its orders to every venue.
+func TestTheWorkflowPassesTheVenuesInTheVariableThatIsRead(t *testing.T) {
+	workflow, err := os.ReadFile("../../../.github/workflows/ci-private.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := OnlyEnv + "=${VENUES}"; !strings.Contains(string(workflow), want) {
+		t.Errorf("ci-private.yml does not pass %q to the job", want)
 	}
 }

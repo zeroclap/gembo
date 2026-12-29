@@ -117,7 +117,7 @@ reconnect-check:
 # #68, see cmd/private-reconnect-check/README.md). Needs the CI_* keys in the
 # environment and direct egress, takes about 3 minutes and sends no order. Run it
 # only when the owner says so. PRIVATE_RECONNECT_EXCHANGES narrows it.
-PRIVATE_RECONNECT_EXCHANGES ?= bybit,binance,okx
+PRIVATE_RECONNECT_EXCHANGES ?= bybit,binance,okx,aster
 private-reconnect-check:
 	@mkdir -p $(BIN_DIR)
 	rm -f $(BIN_DIR)/private-reconnect-race.*
@@ -142,7 +142,7 @@ test-integration:
 # keys in the environment and the address they are bound to, so it is normally the
 # private CI job that runs it. Run it only when the owner says so.
 # PRIVATE_INTEGRATION_EXCHANGES narrows it. One venue at a time (-p 1).
-PRIVATE_INTEGRATION_EXCHANGES ?= bybit binance okx
+PRIVATE_INTEGRATION_EXCHANGES ?= bybit binance okx aster
 test-private-integration:
 	go test -tags private_integration -count=1 -v -p 1 -timeout 20m -run '^TestPrivateIntegration$$' \
 		$(foreach e,$(PRIVATE_INTEGRATION_EXCHANGES),./internal/exchanges/$(e)/)

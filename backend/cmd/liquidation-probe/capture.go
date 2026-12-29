@@ -28,8 +28,6 @@ type reply struct {
 }
 
 var (
-	// The headers that say a request was signed: Binance's, Bybit's and OKX's.
-	authHeaders = []string{"X-MBX-APIKEY", "X-BAPI-API-KEY", "OK-ACCESS-KEY"}
 	// The futures trading API of each venue. CCXT also signs requests of its own
 	// that list what the whole account holds; none of those is kept.
 	recordedPath = regexp.MustCompile(`^/(v5/(order|position|execution)/|fapi/|api/v5/(trade|account/positions))`)
@@ -48,8 +46,9 @@ type recorder struct {
 
 // RoundTrip implements http.RoundTripper.
 func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	signed := privatelive.Signed(req)
 	resp, err := r.next.RoundTrip(req)
-	if err != nil || !signed(req.Header) || !recordedPath.MatchString(req.URL.Path) {
+	if err != nil || !signed || !recordedPath.MatchString(req.URL.Path) {
 		return resp, err
 	}
 	body, err := io.ReadAll(resp.Body)
@@ -75,7 +74,8 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	query := req.URL.Query()
-	for _, k := range []string{"signature", "timestamp", "recvWindow"} {
+	// user and signer are Aster's two wallet addresses.
+	for _, k := range []string{"signature", "timestamp", "recvWindow", "user", "signer", "nonce"} {
 		query.Del(k)
 	}
 	request := req.Method + " " + req.URL.Path
@@ -92,16 +92,6 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		r.replies = append(r.replies, entry)
 	}
 	return resp, nil
-}
-
-func signed(h http.Header) bool {
-	for name := range h {
-		// CCXT sets some headers without canonicalizing their names.
-		if slices.ContainsFunc(authHeaders, func(a string) bool { return strings.EqualFold(name, a) }) {
-			return true
-		}
-	}
-	return false
 }
 
 // take returns what was recorded since the last take, under the given phase.

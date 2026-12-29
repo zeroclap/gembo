@@ -10,6 +10,13 @@ go run ./cmd/exchange-probe -exchanges bybit -symbols BTC/USDT:USDT -ws
 
 The checks read markets and funding rates, with `-ws` one ticker stream, and
 with `-private` balances and positions, through a client that can send no order.
+The keys of `-private` are `<EXCHANGE>_API_KEY`, `<EXCHANGE>_API_SECRET` and, for
+OKX, `OKX_API_PASSPHRASE`; a `.env` file in the current directory is read. For
+Aster they are the main wallet's address and an API wallet's private key:
+
+```bash
+ASTER_API_KEY=0xYourMainWallet ASTER_API_SECRET=YourApiWalletKey go run ./cmd/exchange-probe -exchanges aster -private
+```
 With `-symbols`, the funding check fails unless every symbol has a funding row.
 `-help` lists the flags.
 

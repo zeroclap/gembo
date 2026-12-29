@@ -58,7 +58,12 @@ func TestGemboCLICredentialsAgainstTheRealRoutes(t *testing.T) {
 		}
 		slices.Sort(names)
 		for _, name := range names {
-			key := "KEY-" + name + "-0123456789"
+			key, secret := "KEY-"+name+"-0123456789", secret
+			// Aster's pair is the main wallet's address and the API wallet's
+			// private key, which the API checks.
+			if name == "aster" {
+				key, secret = "0x0000000000000000000000000000000123456789", strings.Repeat("7", 64)
+			}
 			stdin := key + "\n" + secret + "\n"
 			if exchangePassphraseRequired[name] {
 				stdin += passphrase + "\n"
@@ -66,6 +71,9 @@ func TestGemboCLICredentialsAgainstTheRealRoutes(t *testing.T) {
 			r := cli(stdin, "credentials", "add", "-exchange", name, "-title", "contract "+name, "-secrets-stdin")
 			r.want(t, 0, "Stored credential", name, "contract "+name, "6789")
 			noSecrets(r)
+			if strings.Contains(r.stdout+r.stderr, secret) {
+				t.Errorf("the secret is in the output of the add for %s", name)
+			}
 			if strings.Contains(r.stdout+r.stderr, key) {
 				t.Errorf("the whole key is in the output of the add for %s", name)
 			}

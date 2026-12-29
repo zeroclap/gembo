@@ -537,8 +537,17 @@ printf '%s\n' "$KEY" "$SECRET" | gembo -api prod credentials add -exchange bybit
 ```
 
 `credentials add` stores a key for `position-manager` and `account-data-collector`
-to trade and read an account with (issue #130). The exchanges are binance, bybit,
-gate and okx.
+to trade and read an account with (issue #130). The exchanges are aster, binance,
+bybit, gate and okx.
+
+For **Aster** the two are wallets, not a key and its secret: the key is the
+address of your main wallet (`0x` and 40 hex digits) and the secret is the
+private key of an API wallet made for it at
+<https://www.asterdex.com/en/api-wallet>. The API refuses the main wallet's own
+private key. The account must be in one-way position mode and single-asset margin
+mode, and Aster serves an account's data only after a deposit. Give the API
+wallet leave to trade futures and nothing else, and allow it from the production
+address only.
 
 - **The secrets are typed, never kept.** The key, the secret and, for OKX only,
   the passphrase are read without echo on a terminal, or with `-secrets-stdin`

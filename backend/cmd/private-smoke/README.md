@@ -10,7 +10,7 @@ place, change or cancel anything.
 ## Use
 
 ```
-private-smoke [-exchanges bybit,binance,okx] [-symbol BTC/USDT:USDT]
+private-smoke [-exchanges bybit,binance,okx,aster] [-symbol BTC/USDT:USDT]
               [-timeout 1m] [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
 ```
 
@@ -24,8 +24,10 @@ No `.env` or config file is read, and the image holds no key.
 | bybit | `CI_BYBIT_API_KEY`, `CI_BYBIT_API_SECRET` |
 | binance | `CI_BINANCE_API_KEY`, `CI_BINANCE_API_SECRET` |
 | okx | `CI_OKX_API_KEY`, `CI_OKX_API_SECRET`, `CI_OKX_API_PASSPHRASE` |
+| aster | `CI_ASTER_API_KEY` (the main wallet's address), `CI_ASTER_API_SECRET` (an API wallet's private key) |
 
-Only the CI sub-accounts' keys (issue #72) go in these variables.
+Only the CI sub-accounts' keys (issue #72) go in these variables. Aster has no
+sub-accounts: use a wallet kept for tests.
 
 ## Output
 

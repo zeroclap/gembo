@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	defaultExchanges = "bybit,binance,okx"
+	defaultExchanges = "bybit,binance,okx,aster"
 	// settleAfter is how long after the last outage a stream is given to recover,
 	// and what the run then watches for: a stream that is still replacing
 	// sessions after it is not recovering.
@@ -168,6 +168,10 @@ func parseFlags(args []string, getenv func(string) string, errOut io.Writer) (co
 			return fail("unknown venue %q in -exchanges", id)
 		}
 		cfg.exchanges = append(cfg.exchanges, id)
+	}
+	var err error
+	if cfg.exchanges, err = ciaccounts.Narrow(cfg.exchanges, getenv(ciaccounts.OnlyEnv)); err != nil {
+		return fail("%v", err)
 	}
 	if cfg.settle > cfg.recovery {
 		return fail("-settle %s is longer than -recovery %s", cfg.settle, cfg.recovery)

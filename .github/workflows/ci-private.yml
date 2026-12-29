@@ -27,10 +27,11 @@ name: Private CI (test accounts)
 # A pull request does not ask by itself: a run that waits for approval holds
 # the concurrency group, so it would hold back every run after it.
 #
-# The run flags of e2e-private reach the job as E2E_PRIVATE_* variables of that
-# one execution. The job's own arguments, which carry the check of its egress
-# address (infra/ci-private/main.tf), are not replaced, and nothing is changed on
-# the job that a later run could inherit.
+# The venues input and the run flags of e2e-private reach the job as variables of
+# that one execution (PRIVATE_ONLY_VENUES, E2E_PRIVATE_*). The job's own
+# arguments, which carry the check of its egress address
+# (infra/ci-private/main.tf), are not replaced, and nothing is changed on the job
+# that a later run could inherit.
 #
 # The public log shows whether the execution passed, and nothing the job read.
 # The account this workflow acts as cannot read the job's logs, and must not be
@@ -49,6 +50,10 @@ on:
         type: choice
         options: [smoke, e2e-private, private-flatten, private-reconnect-check, private-integration]
         default: smoke
+      venues:
+        description: "Only these venues, separated by commas, such as aster or bybit,okx. Empty: every venue the job holds keys for. e2e-private needs two or more"
+        type: string
+        default: ""
       # The next four are the run flags of e2e-private (backend/cmd/e2e-private/
       # README.md). They are refused for any other image, so that a run is never
       # mistaken for one that was narrowed.
@@ -108,6 +113,8 @@ jobs:
       # nothing is passed on that did not match the pattern for it.
       - name: Check the run flags and choose the image
         env:
+          VENUES: ${{ inputs.venues }}
+          HELD_VENUES: ${{ vars.CI_PRIVATE_VENUES }}
           SUITES: ${{ inputs.suites }}
           PAIRS: ${{ inputs.pairs }}
           SYMBOL: ${{ inputs.symbol }}
@@ -118,6 +125,23 @@ jobs:
           SUITES="${SUITES:-all}"
           PAIRS="${PAIRS:-all}"
           CLOSE_LEFTOVERS="${CLOSE_LEFTOVERS:-false}"
+
+          # A run can only narrow what the job holds: a venue's keys are mounted
+          # by Terraform, and CI_PRIVATE_VENUES lists the mounted ones.
+          if [ -n "${VENUES}" ]; then
+            [[ "${VENUES}" =~ ^[a-z]+(,[a-z]+)*$ ]] || { echo "::error::venues must be venue names separated by commas, with no spaces."; exit 1; }
+            IFS=, read -ra named <<< "${VENUES}"
+            for venue in "${named[@]}"; do
+              if [[ ",${HELD_VENUES}," != *",${venue},"* ]]; then
+                echo "::error::${venue} is not in the repository variable CI_PRIVATE_VENUES (${HELD_VENUES}), the venues the job holds keys for: infra/ci-private/README.md, steps 6 and 7."
+                exit 1
+              fi
+            done
+            if [ "${IMAGE_KIND}" = e2e-private ] && [ "$(printf '%s\n' "${named[@]}" | sort -u | wc -l)" -lt 2 ]; then
+              echo "::error::e2e-private opens pairs, so it needs two venues or more."
+              exit 1
+            fi
+          fi
 
           suite='(open_close|armed|auto_paths|negative|funding)'
           suites_re="^(all|${suite}(,${suite})*)\$"
@@ -152,18 +176,26 @@ jobs:
             echo "BUILD_TARGET=docker-build-${name}"
           } >> "${GITHUB_ENV}"
 
+          # One execution's overrides: the job keeps none of them, so none can
+          # carry over to the next run.
+          settings=()
           if [ "${IMAGE_KIND}" = e2e-private ]; then
-            # One execution's overrides: the job keeps none of them, so none can
-            # carry over to the next run. ^@^ makes @ the separator, because the
-            # suites hold commas. An empty symbol is left out: it is the default.
-            overrides="^@^E2E_PRIVATE_SUITES=${SUITES}@E2E_PRIVATE_PAIRS=${PAIRS}@E2E_PRIVATE_CLOSE_LEFTOVERS=${CLOSE_LEFTOVERS}"
+            settings+=("E2E_PRIVATE_SUITES=${SUITES}" "E2E_PRIVATE_PAIRS=${PAIRS}" "E2E_PRIVATE_CLOSE_LEFTOVERS=${CLOSE_LEFTOVERS}")
+            # An empty symbol is left out: it is the default.
             if [ -n "${SYMBOL}" ]; then
-              overrides="${overrides}@E2E_PRIVATE_SYMBOL=${SYMBOL}"
+              settings+=("E2E_PRIVATE_SYMBOL=${SYMBOL}")
             fi
-            echo "RUN_ENV=${overrides}" >> "${GITHUB_ENV}"
+          fi
+          if [ -n "${VENUES}" ]; then
+            settings+=("PRIVATE_ONLY_VENUES=${VENUES}")
+          fi
+          if [ "${#settings[@]}" -gt 0 ]; then
+            # ^@^ makes @ the separator, because suites and venues hold commas.
+            (IFS=@; echo "RUN_ENV=^@^${settings[*]}") >> "${GITHUB_ENV}"
           fi
           # Not secrets: the flags say what the run was asked to do.
           echo "image=${IMAGE_KIND}"
+          echo "venues=${VENUES:-(all the job holds)}"
           if [ "${IMAGE_KIND}" = e2e-private ]; then
             echo "suites=${SUITES} pairs=${PAIRS} symbol=${SYMBOL:-(cheapest)} close_leftovers=${CLOSE_LEFTOVERS}"
           fi
@@ -195,8 +227,8 @@ jobs:
           gcloud run jobs update "${JOB}" --region "${REGION}" --image "${IMAGE}" --quiet
 
       # The exit status is the verdict. No --args: the job's own arguments carry
-      # the check of its address. The run flags of e2e-private go as environment
-      # overrides of this one execution (RUN_ENV, set above).
+      # the check of its address. The venues and the run flags of e2e-private go
+      # as environment overrides of this one execution (RUN_ENV, set above).
       - name: Run the job
         run: |
           args=(run jobs execute "${JOB}" --region "${REGION}" --wait)

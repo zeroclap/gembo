@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
@@ -447,5 +448,23 @@ func TestRaceFailures(t *testing.T) {
 	}
 	if got := raceFailures(path, 7, &out); len(got) != 1 || !strings.Contains(got[0], "1 race reports") {
 		t.Errorf("a guarded report: %v", got)
+	}
+}
+
+func TestARunCanBeNarrowedToSomeOfTheJobsVenues(t *testing.T) {
+	only := "okx"
+	getenv := func(name string) string {
+		if name == ciaccounts.OnlyEnv {
+			return only
+		}
+		return ""
+	}
+	cfg, err := parseFlags([]string{"-exchanges=bybit,okx"}, getenv, io.Discard)
+	if err != nil || strings.Join(cfg.exchanges, ",") != "okx" {
+		t.Errorf("config %+v, error %v", cfg, err)
+	}
+	only = "aster"
+	if _, err := parseFlags([]string{"-exchanges=bybit,okx"}, getenv, io.Discard); err == nil {
+		t.Error("a venue the job does not have was taken")
 	}
 }

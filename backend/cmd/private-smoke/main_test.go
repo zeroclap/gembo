@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 )
@@ -379,7 +380,7 @@ func TestParseFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(o.exchanges, []string{"bybit", "binance", "okx"}) ||
+	if !slices.Equal(o.exchanges, []string{"bybit", "binance", "okx", "aster"}) ||
 		o.symbol != defaultSymbol || o.timeout != defaultTimeout || o.expectIP != nil {
 		t.Errorf("defaults: %+v", o)
 	}
@@ -446,7 +447,7 @@ func TestProcessKeepsLibraryOutputToItself(t *testing.T) {
 func TestProcessWithoutKeys(t *testing.T) {
 	stdout, stderr, code := process(t, "main", nil)
 
-	want := "bybit credentials fail\nbinance credentials fail\nokx credentials fail\n"
+	want := "bybit credentials fail\nbinance credentials fail\nokx credentials fail\naster credentials fail\n"
 	if stdout != want || stderr != "" || code != 1 {
 		t.Errorf("stdout %q, stderr %q, exit code %d", stdout, stderr, code)
 	}
@@ -457,5 +458,16 @@ func TestProcessRefusesBadFlags(t *testing.T) {
 
 	if stdout != "" || !strings.Contains(stderr, `unknown venue "gate"`) || code != 2 {
 		t.Errorf("stdout %q, stderr %q, exit code %d", stdout, stderr, code)
+	}
+}
+
+func TestAVenueTheJobDoesNotHaveStopsTheRun(t *testing.T) {
+	open := func(domain.ExchangeCredential) (reader, error) {
+		t.Error("an account was opened")
+		return nil, errors.New("no")
+	}
+	code := realMain([]string{"-exchanges=bybit,okx"}, lookup(map[string]string{ciaccounts.OnlyEnv: "aster"}), open)
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
 	}
 }

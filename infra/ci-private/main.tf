@@ -37,6 +37,8 @@ locals {
     bybit   = ["CI_BYBIT_API_KEY", "CI_BYBIT_API_SECRET"]
     binance = ["CI_BINANCE_API_KEY", "CI_BINANCE_API_SECRET"]
     okx     = ["CI_OKX_API_KEY", "CI_OKX_API_SECRET", "CI_OKX_API_PASSPHRASE"]
+    # The main wallet's address, and the private key of an API wallet made for it.
+    aster = ["CI_ASTER_API_KEY", "CI_ASTER_API_SECRET"]
   }
   # CI_BYBIT_API_KEY is kept in ci-private-bybit-api-key.
   secret_ids = {
@@ -100,7 +102,7 @@ resource "google_service_account" "workflow" {
   depends_on = [google_project_service.apis]
 }
 
-# What the job runs as. Its only grants are on the seven key secrets.
+# What the job runs as. Its only grants are on the nine key secrets.
 resource "google_service_account" "job" {
   project      = var.project_id
   account_id   = "${local.name}-job"
@@ -351,8 +353,8 @@ resource "google_cloud_run_v2_job" "ci_private" {
 
         # The job checks that it leaves from the reserved address before it
         # uses a key. Every private image takes both flags. An execution must not
-        # override the args: the workflow gives e2e-private's run flags as
-        # environment variables instead (ci-private.yml).
+        # override the args: the workflow gives a run's venues and e2e-private's
+        # run flags as environment variables instead (ci-private.yml).
         args = concat(
           ["-expect-ip=${google_compute_address.egress.address}"],
           length(var.venues) > 0 ? ["-exchanges=${join(",", var.venues)}"] : [],

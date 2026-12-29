@@ -58,14 +58,20 @@ func TestIDFitsEveryVenue(t *testing.T) {
 	}
 }
 
-// What each venue takes, from its documentation: Bybit orderLinkId, Binance
-// newClientOrderId, OKX clOrdId.
+// What each venue takes, from its documentation: Aster newClientOrderId, Bybit
+// orderLinkId, Binance newClientOrderId, OKX clOrdId.
 func TestCheckFormatPerVenue(t *testing.T) {
 	long := func(n int) string { return strings.Repeat("a", n) }
 	cases := []struct {
 		venue, id string
 		ok        bool
 	}{
+		{"aster", long(36), true},
+		{"aster", long(37), false},
+		{"aster", "A.b:c/d_e-f", true},
+		{"aster", "with space", false},
+		{"aster", "with#hash", false},
+
 		{"bybit", long(36), true},
 		{"bybit", long(37), false},
 		{"bybit", "with-dash_and_underscore", true},
@@ -86,6 +92,7 @@ func TestCheckFormatPerVenue(t *testing.T) {
 		{"okx", "with_underscore", false},
 		{"okx", "with.dot", false},
 
+		{"aster", "", false},
 		{"bybit", "", false},
 		{"binance", "", false},
 		{"okx", "", false},

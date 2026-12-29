@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 )
 
 // binDir holds one script per venue in place of its compiled tests.
@@ -33,7 +35,7 @@ func TestRunPassesOnlyWhenEveryVenueDid(t *testing.T) {
 		"a venue ran no tests": {"echo 'testing: warning: no tests to run'", 1, "binance fail"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := binDir(t, map[string]string{"bybit": pass("bybit"), "binance": tc.binance, "okx": pass("okx")})
+			dir := binDir(t, map[string]string{"bybit": pass("bybit"), "binance": tc.binance, "okx": pass("okx"), "aster": pass("aster")})
 			var out bytes.Buffer
 			code := run(context.Background(), []string{"-bin-dir", dir}, nil, &out, &out)
 			if code != tc.code {
@@ -67,5 +69,32 @@ func TestRunRefusesABadCommandLine(t *testing.T) {
 		if code := run(context.Background(), args, nil, &out, &out); code != 2 {
 			t.Errorf("%v: exit %d, want 2:\n%s", args, code, out.String())
 		}
+	}
+}
+
+func TestARunCanBeNarrowedToSomeOfTheJobsVenues(t *testing.T) {
+	ran := filepath.Join(t.TempDir(), "ran")
+	script := func(v string) string {
+		return "echo " + v + " >> " + ran + "; echo 'result " + v + " flat_at_end pass'"
+	}
+	dir := binDir(t, map[string]string{"bybit": script("bybit"), "aster": script("aster")})
+	args := []string{"-bin-dir", dir, "-exchanges", "bybit,aster"}
+
+	t.Setenv(ciaccounts.OnlyEnv, "aster")
+	var out bytes.Buffer
+	if code := run(context.Background(), args, nil, &out, &out); code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out.String())
+	}
+	if got, err := os.ReadFile(ran); err != nil || string(got) != "aster\n" {
+		t.Errorf("ran %q, %v; want aster alone", got, err)
+	}
+
+	// A venue the job does not have runs nothing, not everything.
+	t.Setenv(ciaccounts.OnlyEnv, "okx")
+	if code := run(context.Background(), args, nil, &out, &out); code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+	if got, _ := os.ReadFile(ran); string(got) != "aster\n" {
+		t.Errorf("a test ran: %q", got)
 	}
 }

@@ -30,8 +30,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/e2eprivate"
 	"github.com/zeroclap/gembo/internal/egressip"
+	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
@@ -195,6 +197,9 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (op
 			spec.Venues = append(spec.Venues, v)
 		}
 	}
+	if spec.Venues, err = ciaccounts.Narrow(spec.Venues, getenv(ciaccounts.OnlyEnv)); err != nil {
+		return usage("%v", err)
+	}
 	if err := spec.Validate(); err != nil {
 		return usage("%v", err)
 	}
@@ -263,6 +268,8 @@ func depthReaders(venues []string) (map[string]base.DepthReader, error) {
 	out := map[string]base.DepthReader{}
 	for _, v := range venues {
 		switch v {
+		case "aster":
+			out[v] = asterex.New(logger)
 		case "bybit":
 			out[v] = bybitex.New(logger)
 		case "binance":

@@ -4,6 +4,7 @@ go 1.26.12
 
 require (
 	github.com/ccxt/ccxt/go/v4 v4.5.92
+	github.com/ethereum/go-ethereum v1.17.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // upstream commit that fixes GO-2026-6278 (crypto/rand mask keys). CCXT requires >= v1.5.3, which reverts the fix: never use the v1.5.3 tag
@@ -27,7 +28,6 @@ require (
 	github.com/elliottech/lighter-go v1.0.6 // indirect
 	github.com/elliottech/poseidon_crypto v0.0.15 // indirect
 	github.com/ethereum/c-kzg-4844/v2 v2.1.5 // indirect
-	github.com/ethereum/go-ethereum v1.17.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.7.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/holiman/uint256 v1.3.2 // indirect

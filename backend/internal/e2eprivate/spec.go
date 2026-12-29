@@ -52,7 +52,7 @@ var AllSuites = []string{SuiteOpenClose, SuiteArmed, SuiteAutoPaths, SuiteNegati
 type Pairs string
 
 const (
-	// PairsAll is every pair of the three venues.
+	// PairsAll is every pair of the run's venues.
 	PairsAll Pairs = "all"
 	// PairsCover is two pairs that together trade every venue.
 	PairsCover Pairs = "cover"
@@ -227,13 +227,17 @@ func (s Spec) Validate() error {
 
 // EffectiveDeadline is how long the suites may take. The default allows for the
 // stores to fill, every cycle, and the ledgers to be read, and, when funding is
-// in the run, for the wait for a settlement.
+// in the run, for the wait for a settlement. Twenty minutes hold the cycles of
+// three pairs; each pair over that which open_close trades adds two.
 func (s Spec) EffectiveDeadline() time.Duration {
 	if s.Deadline > 0 {
 		return s.Deadline
 	}
 	t := s.Timing.withDefaults()
 	d := 20 * time.Minute
+	if extra := len(s.AllPairs()) - 3; extra > 0 && s.Pairs == PairsAll && s.has(SuiteOpenClose) {
+		d += time.Duration(extra) * 2 * time.Minute
+	}
 	if s.has(SuiteFunding) {
 		wait := t.FundingMax
 		if s.SuitesNamed {

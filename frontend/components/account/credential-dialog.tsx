@@ -31,7 +31,7 @@ export function CredentialDialog({ exchange, credential, onClose, onSaved }: Cre
   const [error, setError] = useState<string | null>(null);
   const exchangeName = EXCHANGE_META[exchange].label;
   const enterKey = !credential || rotate;
-  const hasPassphrase = EXCHANGE_META[exchange].hasPassphrase;
+  const { hasPassphrase, keyLabel = "API key", secretLabel = "API secret", keyHelp } = EXCHANGE_META[exchange];
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -96,12 +96,13 @@ export function CredentialDialog({ exchange, credential, onClose, onSaved }: Cre
         )}
         {enterKey && (
           <div className="space-y-3">
+            {keyHelp && <p className="text-sm text-muted-foreground">{keyHelp}</p>}
             <div className="space-y-1">
-              <Label htmlFor={keyId}>API key</Label>
+              <Label htmlFor={keyId}>{keyLabel}</Label>
               <Input id={keyId} ref={key} type="password" autoComplete="off" required disabled={saving} />
             </div>
             <div className="space-y-1">
-              <Label htmlFor={secretId}>API secret</Label>
+              <Label htmlFor={secretId}>{secretLabel}</Label>
               <Input id={secretId} ref={secret} type="password" autoComplete="off" required disabled={saving} />
             </div>
             {hasPassphrase && (

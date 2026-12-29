@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	defaultExchanges = "bybit,binance,okx"
+	defaultExchanges = "bybit,binance,okx,aster"
 	// defaultTimeout bounds the work on one account: reading it, the closes, and
 	// the wait for the venue to show it flat.
 	defaultTimeout = 2 * time.Minute
@@ -61,6 +61,10 @@ func realMain(args []string, getenv func(string) string, open opener) int {
 	case errors.Is(err, flag.ErrHelp):
 		return 0
 	case err != nil:
+		return 2
+	}
+	if opts.exchanges, err = ciaccounts.Narrow(opts.exchanges, getenv(ciaccounts.OnlyEnv)); err != nil {
+		fmt.Fprintf(os.Stderr, "private-flatten: %v\n", err)
 		return 2
 	}
 	out := os.Stdout

@@ -73,6 +73,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		}
 		venues = append(venues, v)
 	}
+	venues, err := ciaccounts.Narrow(venues, os.Getenv(ciaccounts.OnlyEnv))
+	if err != nil {
+		return complain("%v", err)
+	}
 
 	// An empty value must not switch the check off: it is what a job sends when
 	// the address it was meant to carry is missing.

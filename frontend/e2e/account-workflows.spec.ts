@@ -77,6 +77,36 @@ test("adds, edits, defaults, rotates and removes exchange credentials", async ({
   expect(watch.problems).toEqual([]);
 });
 
+// Aster's two are wallets: the form names them, and the API refuses a pair that
+// is not an address and a private key.
+test("adds an Aster account by its two wallets", async ({ page }) => {
+  const watch = await watchPage(page, [/^400 POST .*\/credentials$/]);
+  await signInAs(page, readSession());
+  await page.getByRole("link", { name: "Account", exact: true }).first().click();
+  const aster = page.getByRole("region", { name: "Aster" });
+  await aster.getByRole("button", { name: "Add Aster credential" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Title").fill("Aster account");
+  const wallet = "0x" + "1".repeat(36) + "4004";
+  const secret = "7".repeat(64);
+
+  await dialog.getByLabel("Main wallet address", { exact: true }).fill(wallet);
+  await dialog.getByLabel("API wallet private key", { exact: true }).fill("not-a-key");
+  await dialog.getByRole("button", { name: "Add credential" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Re-enter the key details");
+
+  await dialog.getByLabel("Main wallet address", { exact: true }).fill(wallet);
+  await dialog.getByLabel("API wallet private key", { exact: true }).fill(secret);
+  await dialog.getByRole("button", { name: "Add credential" }).click();
+  await expect(aster.getByText("********4004")).toBeVisible();
+  expect(await page.content()).not.toContain(secret);
+
+  await aster.getByRole("button", { name: "Remove Aster account" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect(aster.getByText("Aster account")).toHaveCount(0);
+  expect(watch.problems).toEqual([]);
+});
+
 test("rechecks a removal whose response was lost", async ({ page }) => {
   const watch = await watchPage(page, [/^502 DELETE .*\/credentials\//, /^503 GET .*\/credentials$/]);
   await signInAs(page, readSession().second);

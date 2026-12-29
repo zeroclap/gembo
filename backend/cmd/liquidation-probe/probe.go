@@ -20,6 +20,7 @@ import (
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges"
+	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
@@ -87,6 +88,8 @@ func (a *app) printf(format string, args ...any) {
 func publicAdapter(id string) (publicVenue, error) {
 	logger := slog.New(slog.DiscardHandler)
 	switch id {
+	case "aster":
+		return asterex.New(logger), nil
 	case "bybit":
 		return bybitex.New(logger), nil
 	case "binance":

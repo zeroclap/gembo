@@ -1,0 +1,32 @@
+[
+  {
+    "asset": "USDT",
+    "income": "-0.00228899",
+    "incomeType": "COMMISSION",
+    "info": "13646502",
+    "symbol": "ZECUSDT",
+    "time": 1798535288000,
+    "tradeId": "13646502",
+    "tranId": 9459113646502
+  },
+  {
+    "asset": "USDT",
+    "income": "-0.00049000",
+    "incomeType": "REALIZED_PNL",
+    "info": "13646503",
+    "symbol": "ZECUSDT",
+    "time": 1798535290000,
+    "tradeId": "13646503",
+    "tranId": 9459013646503
+  },
+  {
+    "asset": "USDT",
+    "income": "-0.00228880",
+    "incomeType": "COMMISSION",
+    "info": "13646503",
+    "symbol": "ZECUSDT",
+    "time": 1798535290000,
+    "tradeId": "13646503",
+    "tranId": 9459013646503
+  }
+]

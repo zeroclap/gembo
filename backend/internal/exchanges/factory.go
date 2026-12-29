@@ -85,6 +85,11 @@ func NewPrivateExchangeFromCredential(logger *slog.Logger, cred domain.ExchangeC
 // NewPrivateExchangeFromCredential calls it.
 func newPrivateAdapter(logger *slog.Logger, cred domain.ExchangeCredential) (base.PrivateExchange, error) {
 	switch cred.ExchangeID {
+	case "aster":
+		return asterex.New(logger,
+			asterex.WithAPIKey(cred.APIKey),
+			asterex.WithSecret(cred.APISecret),
+		), nil
 	case "binance":
 		return binanceex.New(logger,
 			binanceex.WithAPIKey(cred.APIKey),

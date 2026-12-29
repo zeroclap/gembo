@@ -55,3 +55,9 @@ reply never came), and the lookup of an order by its client ID. The replies are
 written inline from the venues' documentation, not recorded, and they say
 nothing about what a venue really answers; for the replies a run has seen, see
 Recordings above.
+
+Aster's `testdata/private/income.json` and the replies its `private_test.go`
+writes inline are invented from <https://github.com/asterdex/api-docs> and
+CCXT's parsers, and that test's fake venue checks each request's signature with
+its own copy of Aster's scheme. What a run has seen of Aster (issue #243) is in
+its recordings; they hold no liquidation and no funding payment.

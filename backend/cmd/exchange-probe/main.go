@@ -265,10 +265,16 @@ func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, w
 		}
 		return kucoinex.New(logger), nil
 	case "aster":
+		// ASTER_API_KEY is the main wallet's address and ASTER_API_SECRET the
+		// private key of an API wallet made for it.
+		opts := []asterex.Option{}
 		if withPrivate {
-			return nil, fmt.Errorf("aster private checks are not implemented in this repo")
+			opts = append(opts,
+				asterex.WithAPIKey(cfg.APIKey),
+				asterex.WithSecret(cfg.Secret),
+			)
 		}
-		return asterex.New(logger), nil
+		return asterex.New(logger, opts...), nil
 	case "htx":
 		if withPrivate {
 			return nil, fmt.Errorf("htx private checks are not implemented in this repo")

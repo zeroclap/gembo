@@ -16,6 +16,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/accountflat"
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 )
@@ -175,5 +176,16 @@ func TestNoKeyIsUsedFromAnotherAddress(t *testing.T) {
 				t.Errorf("an order was sent from another address: %v", a.closed)
 			}
 		})
+	}
+}
+
+func TestAVenueTheJobDoesNotHaveStopsTheRun(t *testing.T) {
+	open := func(domain.ExchangeCredential) (accountflat.Venue, error) {
+		t.Error("an account was opened")
+		return nil, errors.New("no")
+	}
+	getenv := func(name string) string { return map[string]string{ciaccounts.OnlyEnv: "aster"}[name] }
+	if code := realMain([]string{"-exchanges=bybit,okx"}, getenv, open); code != 2 {
+		t.Errorf("exit %d, want 2", code)
 	}
 }

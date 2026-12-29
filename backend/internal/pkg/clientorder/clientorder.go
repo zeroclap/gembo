@@ -12,12 +12,12 @@
 // and step always give the same ID, and no other order does. position-manager
 // stores it on the order's record before the order is sent.
 //
-// One ID has to fit all three venues. Bybit's orderLinkId takes up to 36
-// letters, digits, "-" and "_"; Binance's newClientOrderId up to 36 of
+// One ID has to fit every venue. Bybit's orderLinkId takes up to 36 letters,
+// digits, "-" and "_"; Aster's and Binance's newClientOrderId up to 36 of
 // [A-Za-z0-9.:/_-]; OKX's clOrdId up to 32 letters and digits, and nothing else.
 // The ID is therefore "g" and 31 lower-case hex digits: 32 characters, inside
-// the narrowest of the three. It is a hash, so it says nothing by itself; the
-// order's record holds the position, leg, action and step it came from.
+// the narrowest of them. It is a hash, so it says nothing by itself; the order's
+// record holds the position, leg, action and step it came from.
 package clientorder
 
 import (
@@ -58,13 +58,14 @@ type format struct {
 // formats are taken from the venues' documentation. They have not been checked
 // against a real account: see internal/exchanges/base/privatetest.
 var formats = map[string]format{
+	"aster":   {field: "newClientOrderId", maxLen: 36, valid: regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)},
 	"bybit":   {field: "orderLinkId", maxLen: 36, valid: regexp.MustCompile(`^[A-Za-z0-9_-]+$`)},
 	"binance": {field: "newClientOrderId", maxLen: 36, valid: regexp.MustCompile(`^[A-Za-z0-9._:/-]+$`)},
 	"okx":     {field: "clOrdId", maxLen: 32, valid: regexp.MustCompile(`^[A-Za-z0-9]+$`)},
 }
 
 // Venues returns the venues that have a format, sorted.
-func Venues() []string { return []string{"binance", "bybit", "okx"} }
+func Venues() []string { return []string{"aster", "binance", "bybit", "okx"} }
 
 // Check returns an error when venue would not take id as a client order ID. A
 // venue with no format is an error too: nothing is sent to a venue whose rules
