@@ -162,14 +162,6 @@ func (t *Trader) fetchLegState(
 		return nil
 	}
 
-	event := &domain.ExchangePositionEvent{
-		ExchangeID: exchangeID,
-		Symbol:     symbol,
-		Timestamp:  time.Now().UTC(),
-		// Read from the venue just now, so not subject to the position feed (issue #68).
-		Source: domain.PositionEventSourceReconcile,
-	}
-
 	contractSize, csErr := t.contractSizeFor(ctx, exchangeID, symbol)
 	if csErr != nil {
 		contractSize = oneContractSize
@@ -179,26 +171,44 @@ func (t *Trader) fetchLegState(
 			"error", csErr,
 		)
 	}
-	event.ContractSize = contractSize
+	return readEvent(exchangeID, symbol, pos, contractSize)
+}
+
+// readEvent is the event of a position read from its venue just now, with every
+// figure the venue states. A nil position, or one of no contracts, is closed.
+func readEvent(exchangeID, symbol string, pos *base.ExchangePosition, contractSize decimal.Decimal) *domain.ExchangePositionEvent {
+	event := &domain.ExchangePositionEvent{
+		ExchangeID:   exchangeID,
+		Symbol:       symbol,
+		ContractSize: contractSize,
+		Timestamp:    time.Now().UTC(),
+		// Read from the venue just now, so not subject to the position feed (issue #68).
+		Source: domain.PositionEventSourceReconcile,
+	}
 
 	if pos == nil || pos.Contracts.IsZero() {
 		// No position on exchange — treat as fully closed.
 		event.Contracts = decimal.Zero
 		event.BaseQty = decimal.Zero
 		event.Side = domain.PositionSideNone
-	} else {
-		event.Side = pos.Side
-		event.Contracts = pos.Contracts
-		event.BaseQty = contractsToBaseQty(pos.Contracts, contractSize)
-		event.EntryPrice = pos.EntryPrice
-		event.MarkPrice = pos.MarkPrice
-		event.LiquidationPrice = pos.LiquidationPrice
-		event.UnrealizedPnL = pos.UnrealizedPnL
-		event.Leverage = pos.Leverage
-		event.MarginMode = pos.MarginMode
-		event.Notional = pos.Notional
+		return event
 	}
 
+	event.Side = pos.Side
+	event.Contracts = pos.Contracts
+	event.BaseQty = contractsToBaseQty(pos.Contracts, contractSize)
+	event.EntryPrice = pos.EntryPrice
+	event.MarkPrice = pos.MarkPrice
+	event.LiquidationPrice = pos.LiquidationPrice
+	event.UnrealizedPnL = pos.UnrealizedPnL
+	event.Leverage = pos.Leverage
+	event.MarginMode = pos.MarginMode
+	event.Notional = pos.Notional
+	event.InitialMargin = pos.InitialMargin
+	event.MaintenanceMargin = pos.MaintenanceMargin
+	event.MarginRatio = pos.MarginRatio
+	event.Collateral = pos.Collateral
+	event.AdlQuantile = pos.AdlQuantile
 	return event
 }
 
@@ -379,19 +389,11 @@ func (t *Trader) completeStuckOpening(
 	p.LongFilledQty = longPos.Contracts
 	p.LongFilledBaseQty = contractsToBaseQty(longPos.Contracts, p.LongContractSize)
 	p.LongEntryPrice = longPos.EntryPrice
-	p.LongMarkPrice = longPos.MarkPrice
-	p.LongLiquidationPrice = longPos.LiquidationPrice
-	p.LongLeverage = longPos.Leverage
-	p.LongMarginMode = longPos.MarginMode
-	p.LongNotional = longPos.Notional
+	t.applyPositionEvent(p, readEvent(p.LongExchangeID, p.Symbol, longPos, p.LongContractSize), "long")
 	p.ShortFilledQty = shortPos.Contracts
 	p.ShortFilledBaseQty = contractsToBaseQty(shortPos.Contracts, p.ShortContractSize)
 	p.ShortEntryPrice = shortPos.EntryPrice
-	p.ShortMarkPrice = shortPos.MarkPrice
-	p.ShortLiquidationPrice = shortPos.LiquidationPrice
-	p.ShortLeverage = shortPos.Leverage
-	p.ShortMarginMode = shortPos.MarginMode
-	p.ShortNotional = shortPos.Notional
+	t.applyPositionEvent(p, readEvent(p.ShortExchangeID, p.Symbol, shortPos, p.ShortContractSize), "short")
 
 	opened := t.event(ctx, p, domain.EventOpened,
 		domain.OpenedEvent{Status: p.Status, StepsCompleted: p.StepsCompleted})

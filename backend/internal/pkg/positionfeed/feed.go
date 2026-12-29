@@ -89,7 +89,7 @@ func (c Config) withDefaults() Config {
 type Source string
 
 const (
-	SourceStream Source = "stream"
+	SourceStream Source = domain.PositionEventSourceStream
 	SourceREST   Source = "rest"
 )
 

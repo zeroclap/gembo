@@ -38,10 +38,9 @@ type PositionSizeSignal struct {
 	DeltaBaseQty decimal.Decimal `json:"delta_base_qty"`
 }
 
-// PositionMarginSignal asks position-manager to move isolated margin on one leg.
-// A positive amount adds margin.
+// PositionMarginSignal asks position-manager to carry out a stored margin
+// transfer. The transfer, not the signal, says what to send (issue #352).
 type PositionMarginSignal struct {
-	PositionID string          `json:"position_id"`
-	Leg        string          `json:"leg"` // "long" or "short"
-	Amount     decimal.Decimal `json:"amount"`
+	PositionID string `json:"position_id"`
+	TransferID string `json:"transfer_id"`
 }

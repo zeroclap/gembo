@@ -484,7 +484,7 @@ func newTestHandler(ps *mockPositionStore, st *mockStore) *Handler {
 		{ID: "cred-short", UserID: "test-user-id", ExchangeID: "okx", Title: "OKX", APIKey: "k", APISecret: "s", Passphrase: "p", IsDefault: true},
 	}
 	if ps != nil {
-		opts = append(opts, WithPositionStore(ps), WithDealStore(ps))
+		opts = append(opts, WithPositionStore(ps), WithDealStore(ps), WithMarginTransferStore(&storetest.MarginTransfers{}))
 	}
 	opts = append(opts, WithUserStore(us))
 	opts = append(opts, WithJWTSecret(testJWTSecret), WithTokenTTL(time.Hour), WithTokenDenylist(newFakeDenylist()))

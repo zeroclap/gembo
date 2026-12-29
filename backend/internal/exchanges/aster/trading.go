@@ -326,7 +326,7 @@ func (c *Client) TransferIsolatedMargin(ctx context.Context, symbol string, side
 	what := fmt.Sprintf("aster transfer isolated margin %s %.4f", symbol, amount)
 	id, err := c.marketID(symbol)
 	if err != nil {
-		return fmt.Errorf("%s: %w", what, err)
+		return fmt.Errorf("%s: %w: %w", what, base.ErrNotSent, err)
 	}
 	// Not CCXT's AddMargin and ReduceMargin, which round the margin, an amount of
 	// USDT, to the contract's amount step.

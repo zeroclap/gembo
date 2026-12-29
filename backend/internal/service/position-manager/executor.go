@@ -26,7 +26,6 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 		rediskey.UserPositionPendingPattern(),
 		rediskey.UserPositionClosingPattern(),
 		rediskey.UserPositionResizePattern(),
-		rediskey.UserPositionMarginPattern(),
 	)
 	defer pubsub.Close()
 
@@ -111,17 +110,6 @@ func (t *Trader) handleSignal(ctx context.Context, msg *goredis.Message) {
 			t.logUnfinished(ctx, "execute size change failed", sig.PositionID, err)
 		}
 
-	case rediskey.UserPositionMargin(userID):
-		var sig domain.PositionMarginSignal
-		if err := json.Unmarshal([]byte(msg.Payload), &sig); err != nil {
-			t.logger.Warn("received invalid margin signal", "error", err)
-			return
-		}
-		t.logger.Info("received margin signal", "position_id", sig.PositionID,
-			"leg", sig.Leg, "amount", sig.Amount)
-		if err := t.executeMargin(ctx, userID, sig); err != nil {
-			t.logUnfinished(ctx, "execute margin transfer failed", sig.PositionID, err)
-		}
 	}
 }
 

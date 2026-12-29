@@ -5,7 +5,11 @@ package gembocli
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
+
+	"github.com/shopspring/decimal"
 )
 
 // holding is an open position with long and short base quantities on its legs.
@@ -31,7 +35,11 @@ func changeAPI(t *testing.T, seen ...Position) *fakeAPI {
 	readings(f, "pos-a", seen...)
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
 	f.onData("POST /v1/positions/pos-a/size", http.StatusAccepted, seen[0])
-	f.onData("POST /v1/positions/pos-a/margin", http.StatusAccepted, seen[0])
+	f.onData("POST /v1/positions/pos-a/margin", http.StatusAccepted, struct {
+		Position
+		Transfer MarginTransfer `json:"margin_transfer"`
+	}{seen[0], transferOf(MarginTransferRequested, "")})
+	f.onData("GET /v1/positions/pos-a/margin/preview", http.StatusOK, preview("10"))
 	f.on("DELETE /v1/positions/pos-a", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -246,6 +254,83 @@ func collateral(long string) Position {
 	return p
 }
 
+// transferOf is the transfer t-1 of 10 on the long leg, as it stands.
+func transferOf(state MarginTransferState, why string) MarginTransfer {
+	return MarginTransfer{ID: "t-1", Leg: "long", Coin: "USDT", Amount: decimalOf("10"), State: state, Error: why}
+}
+
+// transfers is a fake API that lists pos-a's transfers as each of states in
+// turn, the last one for good.
+func transfers(f *fakeAPI, states ...MarginTransfer) {
+	var mu sync.Mutex
+	f.on("GET /v1/positions/pos-a/margin-transfers", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		reply(w, http.StatusOK, []MarginTransfer{states[0]})
+		if len(states) > 1 {
+			states = states[1:]
+		}
+	})
+}
+
+// preview is what the API expects of amount added to a leg.
+func preview(amount string) MarginPreview {
+	known := func(v string) decimal.NullDecimal { return decimal.NewNullDecimal(decimalOf(v)) }
+	return MarginPreview{
+		Coin: "USDT", Amount: decimalOf(amount), FreeBalance: known("100"),
+		LiquidationPrice: known("41000"), DistancePct: known("12"),
+		ExpectedLiquidationPrice: known("38000"), ExpectedDistancePct: known("30"),
+	}
+}
+
+// With -to-distance the API names the amount, the question shows it with what it
+// is expected to do, and that amount is what is asked for.
+func TestAddMarginToADistance(t *testing.T) {
+	ready := func(t *testing.T) *fakeAPI {
+		f := changeAPI(t, holding("0.5", "0.5"))
+		f.onData("GET /v1/positions/pos-a/margin/preview", http.StatusOK, preview("24.156"))
+		return f
+	}
+	f := ready(t)
+	r := f.run("n\n", "positions", "add-margin", "pos-a", "-leg", "long", "-to-distance", "30")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "from 12.0% away to 30.0%", "about 38000", "held 100 USDT free", "Add 24.156 USDT", "not confirmed")
+	nothingChanged(t, f)
+	var asked string
+	for _, c := range f.asked() {
+		if strings.Contains(c.Path, "/margin/preview") {
+			asked = c.Path
+		}
+	}
+	mustContain(t, "preview request", asked, "leg=long", "to_distance_pct=30")
+
+	f = ready(t)
+	r = f.run("y\n", "positions", "add-margin", "pos-a", "-leg", "long", "-to-distance", "30")
+	wantCode(t, r, 0)
+	wantExactBody(t, oneChange(t, f, "POST", "/v1/positions/pos-a/margin"), map[string]any{"leg": "long", "amount": "24.156"})
+
+	f = ready(t)
+	for _, args := range [][]string{
+		{"-to-distance", "30", "pos-a", "10"},
+		{"-to-distance", "0", "pos-a"},
+		{"-to-distance", "100", "pos-a"},
+		{"-to-distance", "far", "pos-a"},
+	} {
+		wantCode(t, f.run("y\n", append([]string{"positions", "add-margin", "-leg", "long"}, args...)...), 2)
+	}
+	nothingChanged(t, f)
+
+	// A refusal of the preview sends nothing.
+	f = ready(t)
+	f.on("GET /v1/positions/pos-a/margin/preview", func(w http.ResponseWriter, _ *http.Request) {
+		fail(w, http.StatusConflict, "already_there", "nothing needs adding")
+	})
+	r = f.run("", "positions", "add-margin", "-yes", "-leg", "long", "-to-distance", "5", "pos-a")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "already_there")
+	nothingChanged(t, f)
+}
+
 func TestAddMarginAsksFirstWithTheLegAsItIs(t *testing.T) {
 	f := changeAPI(t, holding("0.5", "0.5"))
 	r := f.run("n\n", "positions", "add-margin", "pos-a", "-leg", "long", "10")
@@ -278,7 +363,7 @@ func TestAddMarginSendsTheAmountAndClaimsNoMore(t *testing.T) {
 			r := f.run("", append([]string{"positions", "add-margin"}, args...)...)
 			wantCode(t, r, 0)
 			wantExactBody(t, oneChange(t, f, "POST", "/v1/positions/pos-a/margin"), map[string]any{"leg": "short", "amount": "12.5"})
-			mustContain(t, "stdout", r.stdout, "Asked position-manager to add 12.5 USDT", "the short leg (okx)", "It is not added yet")
+			mustContain(t, "stdout", r.stdout, "Asked position-manager to add 12.5 USDT", "the short leg (okx)", "transfer t-1", "It is not added yet")
 		})
 	}
 }
@@ -307,49 +392,77 @@ func TestAddMarginOfNothingOrLessSendsNothing(t *testing.T) {
 	mustContain(t, "stderr", r.stderr, "margin can only be added")
 }
 
-func TestAddMarginWaitExitsOneWhenTheTransferFails(t *testing.T) {
+func TestAddMarginWaitFollowsTheTransferToItsEnd(t *testing.T) {
 	fastPolls(t)
-	for _, message := range []string{
-		"margin transfer of 10 on the long leg failed: insufficient balance",
-		"margin transfer of 10 on the long leg not sent: order guard refused (mode_off): the order guard mode is off",
-	} {
-		f := changeAPI(t, collateral("50"), collateral("50"), saying(collateral("50"), message))
-		r := f.run("", "positions", "add-margin", "-leg", "long", "-yes", "-wait", "1m", "pos-a", "10")
-		wantCode(t, r, 1)
-		mustContain(t, "stdout", r.stdout, "On "+f.srv.URL, "was not seen to reach", "the transfer failed", "error: "+message)
-		mustNotContain(t, "stdout", r.stdout, "check the venue")
-	}
-}
+	made := transferOf(MarginTransferDone, "")
+	made.Before = &MarginFigures{Collateral: decimalOf("50"), LiquidationPrice: decimalOf("41000")}
+	made.After = &MarginFigures{Collateral: decimalOf("60"), LiquidationPrice: decimalOf("39000")}
 
-func TestAddMarginWaitSeesTheCollateralRise(t *testing.T) {
-	fastPolls(t)
-	// A move of the price is not the transfer; most of the amount is.
-	f := changeAPI(t, collateral("50"), collateral("50.4"), collateral("47"), collateral("59.7"))
+	f := changeAPI(t, collateral("50"))
+	transfers(f, transferOf(MarginTransferRequested, ""), transferOf(MarginTransferSending, ""), made)
 	r := f.run("", "positions", "add-margin", "-leg", "long", "-yes", "-wait", "1m", "pos-a", "10")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "Margin added to the long leg (bybit) of position pos-a on "+f.srv.URL, "collateral 50 -> 59.7")
-	if n := reads(f); n != 4 {
-		t.Errorf("position read %d times, want 4", n)
+	mustContain(t, "stdout", r.stdout, "Margin added to the long leg (bybit) of position pos-a on "+f.srv.URL,
+		"liquidation price 41000 -> 39000", "collateral 50 -> 60")
+
+	f = changeAPI(t, collateral("50"))
+	transfers(f, made)
+	r = f.run("", "-json", "positions", "add-margin", "-leg", "long", "-yes", "-wait", "1m", "pos-a", "10")
+	wantCode(t, r, 0)
+	var got struct {
+		ID       string         `json:"id"`
+		Transfer MarginTransfer `json:"margin_transfer"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &got); err != nil || got.ID != "pos-a" || got.Transfer.State != MarginTransferDone {
+		t.Errorf("stdout = %s (%v)", r.stdout, err)
 	}
 }
 
-func TestAddMarginWaitThatSeesNeitherSaysSo(t *testing.T) {
+func TestAddMarginWaitExitsOneWhenTheTransferIsNotMade(t *testing.T) {
 	fastPolls(t)
 	for name, tt := range map[string]struct {
-		seen []Position
-		want []string
+		end       MarginTransfer
+		want, not []string
 	}{
-		"nothing moved":                {[]Position{collateral("50"), collateral("50.4")}, []string{"collateral 50 -> 50.4"}},
-		"no reading to compare with":   {[]Position{collateral("0"), collateral("60")}, []string{"no collateral reading", "collateral - -> 60"}},
-		"the other leg's rose instead": {[]Position{collateral("50")}, []string{"collateral 50 -> 50"}},
+		"failed": {
+			transferOf(MarginTransferFailed, "insufficient balance"),
+			[]string{"the transfer failed", "error: insufficient balance"}, []string{"check the leg at the venue"},
+		},
+		"unknown": {
+			transferOf(MarginTransferUnknown, "context deadline exceeded"),
+			[]string{"it is not known whether the margin was added", "check the leg at the venue", "-after-unknown t-1 pos-a 10"}, nil,
+		},
+		"not ended": {
+			transferOf(MarginTransferSending, ""),
+			[]string{"the transfer has not ended after 30ms", "see it before you add again"}, nil,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := changeAPI(t, tt.seen...)
+			f := changeAPI(t, collateral("50"))
+			transfers(f, tt.end)
 			r := f.run("", "positions", "add-margin", "-leg", "long", "-yes", "-wait", "30ms", "pos-a", "10")
 			wantCode(t, r, 1)
-			mustContain(t, "stdout", r.stdout, append(tt.want, "the venue has not reported it after 30ms", "check the venue before you add again")...)
+			mustContain(t, "stdout", r.stdout, append(tt.want, "On "+f.srv.URL, "was not seen to reach")...)
+			mustNotContain(t, "stdout", r.stdout, append(tt.not, "Margin added")...)
 		})
 	}
+}
+
+// After a transfer that may or may not have been made, the operator names it.
+func TestAddMarginAfterAnUnknownTransfer(t *testing.T) {
+	f := changeAPI(t, holding("0.5", "0.5"))
+	f.on("POST /v1/positions/pos-a/margin", func(w http.ResponseWriter, _ *http.Request) {
+		fail(w, http.StatusConflict, "margin_transfer_unknown", "add again naming it in after_unknown (t-0)")
+	})
+	r := f.run("", "positions", "add-margin", "-leg", "long", "-yes", "pos-a", "10")
+	wantCode(t, r, 1)
+	mustContain(t, "stderr", r.stderr, "t-0", "-after-unknown")
+
+	f = changeAPI(t, holding("0.5", "0.5"))
+	r = f.run("", "positions", "add-margin", "-leg", "long", "-yes", "-after-unknown", "t-0", "pos-a", "10")
+	wantCode(t, r, 0)
+	wantExactBody(t, oneChange(t, f, "POST", "/v1/positions/pos-a/margin"),
+		map[string]any{"leg": "long", "amount": "10", "after_unknown": "t-0"})
 }
 
 func TestAddMarginSaysWhenTheModeSendsNothing(t *testing.T) {
@@ -363,6 +476,15 @@ func TestAddMarginSaysWhenTheModeSendsNothing(t *testing.T) {
 	f = changeAPI(t, holding("0.5", "0.5"))
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", true))
 	wantCode(t, f.run("", "positions", "add-margin", "-leg", "long", "-yes", "pos-a", "10"), 0)
+}
+
+func TestShowListsTheMarginTransfers(t *testing.T) {
+	f := changeAPI(t, holding("0.5", "0.5"))
+	f.onData("GET /v1/positions/pos-a/orders", http.StatusOK, []ExchangeOrder{})
+	transfers(f, transferOf(MarginTransferUnknown, "no reply"))
+	r := f.run("", "positions", "show", "pos-a")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Margin transfers:", "long  10 USDT  unknown", "(t-1): no reply")
 }
 
 func TestShowPrintsTheMarginOfEachLeg(t *testing.T) {

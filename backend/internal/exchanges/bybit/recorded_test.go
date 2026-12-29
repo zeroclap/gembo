@@ -55,13 +55,15 @@ func TestRecordedOpenPosition(t *testing.T) {
 		"liquidation price": {p.LiquidationPrice.String(), "12.976"},
 		"unrealized pnl":    {p.UnrealizedPnL.String(), "-0.001034"},
 		"leverage":          {p.Leverage.String(), "2"},
+		// The account states it, and the adapter puts it on the position.
+		"margin mode": {p.MarginMode, "isolated"},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("%s: got %q, want %q", field, got[0], got[1])
 		}
 	}
 
-	// The position states no margin mode of its own: the account has it.
+	// Bybit's position states no margin mode of its own: the account has it.
 	mode, leverage, err := c.PositionSettings(context.Background(), *p)
 	if err != nil || mode != "isolated" || leverage.String() != "2" {
 		t.Errorf("settings = %q at %s, %v, want isolated at 2", mode, leverage, err)

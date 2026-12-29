@@ -76,6 +76,10 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 		}
 		reply(w, http.StatusOK, map[string]string{"token": testToken})
 	})
+	// No position has a margin transfer unless a test says it has.
+	f.on("GET /v1/positions/{id}/margin-transfers", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, []MarginTransfer{})
+	})
 	return f
 }
 

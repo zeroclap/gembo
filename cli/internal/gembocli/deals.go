@@ -527,7 +527,12 @@ func heldLines(state DealState, h TraceHeld) []string {
 		return line
 	}
 	for _, m := range h.Margin {
-		lines = append(lines, failed(fmt.Sprintf("margin %s on the %s leg", signed(m.Amount), clean(m.Leg)), m.Error))
+		line := fmt.Sprintf("margin %s on the %s leg", signed(m.Amount), clean(m.Leg))
+		if m.Unknown {
+			lines = append(lines, line+" unknown: "+clean(m.Error))
+			continue
+		}
+		lines = append(lines, failed(line, m.Error))
 	}
 	for _, s := range h.SizeChanges {
 		lines = append(lines, failed(fmt.Sprintf("size %s of %s", clean(s.Action), s.BaseQty), s.Error))

@@ -27,16 +27,47 @@ import (
 // command line reads it.
 const CloseNotSentNote = "close not sent: "
 
-// The error message position-manager leaves on a position when a size change or
-// a margin transfer does not go through: what was asked for, then
-// ChangeFailedNote or ChangeNotSentNote (the order guard refused it), then why.
+// The error message position-manager leaves on a position when a size change
+// does not go through: what was asked for, then ChangeFailedNote or
+// ChangeNotSentNote (the order guard refused it), then why.
 const (
-	SizeChangeNote     = "size %s of %s"                       // the action and the base quantity
-	MarginTransferNote = "margin transfer of %s on the %s leg" // the amount and the leg
+	SizeChangeNote = "size %s of %s" // the action and the base quantity
 
 	ChangeFailedNote  = " failed: "
 	ChangeNotSentNote = " not sent: "
 )
+
+// MarginTransferState is how far a margin transfer got.
+type MarginTransferState string
+
+const (
+	MarginTransferRequested MarginTransferState = "requested"
+	MarginTransferSending   MarginTransferState = "sending"
+	MarginTransferDone      MarginTransferState = "done"
+	MarginTransferFailed    MarginTransferState = "failed"
+	MarginTransferUnknown   MarginTransferState = "unknown"
+)
+
+// MarginFigures is what the venue stated of a leg when it was read for a
+// transfer.
+type MarginFigures struct {
+	Collateral       decimal.Decimal `json:"collateral"`
+	LiquidationPrice decimal.Decimal `json:"liquidation_price"`
+}
+
+// MarginTransfer is one top-up of one leg, from GET
+// /v1/positions/{id}/margin-transfers and the reply that asks for one.
+type MarginTransfer struct {
+	ID          string              `json:"id"`
+	Leg         string              `json:"leg"`
+	Coin        string              `json:"coin"`
+	Amount      decimal.Decimal     `json:"amount"`
+	State       MarginTransferState `json:"state"`
+	Error       string              `json:"error,omitempty"`
+	RequestedAt time.Time           `json:"requested_at"`
+	Before      *MarginFigures      `json:"before,omitempty"`
+	After       *MarginFigures      `json:"after,omitempty"`
+}
 
 // PositionStatus is the lifecycle state of a position.
 type PositionStatus string
@@ -262,6 +293,8 @@ type MarginEvent struct {
 	Leg    string          `json:"leg"`
 	Amount decimal.Decimal `json:"amount"`
 	Error  string          `json:"error,omitempty"`
+	// Unknown is a transfer that may or may not have been made.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // SizeEvent is a size increase or reduction of both legs.
@@ -517,6 +550,45 @@ type Position struct {
 	OpenedAt  *time.Time `json:"opened_at,omitempty"`
 	ClosedAt  *time.Time `json:"closed_at,omitempty"`
 	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// LegRiskUnknown is why a leg's distance to liquidation cannot be judged.
+type LegRiskUnknown string
+
+const (
+	LegRiskNeverRead          LegRiskUnknown = "never_read"
+	LegRiskStale              LegRiskUnknown = "stale"
+	LegRiskNoLiquidationPrice LegRiskUnknown = "no_liquidation_price"
+	LegRiskNoPrice            LegRiskUnknown = "no_price"
+)
+
+// LegRisk is how far one leg is from liquidation, as the API judged it.
+type LegRisk struct {
+	DistancePct decimal.NullDecimal `json:"distance_pct"`
+	Price       decimal.NullDecimal `json:"price"`
+	Unknown     LegRiskUnknown      `json:"unknown,omitempty"`
+}
+
+// PositionView is a position as GET /v1/positions and /v1/positions/{id} serve
+// it: with how far each leg that holds something is from liquidation.
+type PositionView struct {
+	Position
+	LongRisk  *LegRisk `json:"long_risk,omitempty"`
+	ShortRisk *LegRisk `json:"short_risk,omitempty"`
+}
+
+// MarginPreview is what adding margin to a leg is expected to do, from GET
+// /v1/positions/{id}/margin/preview: an estimate, with nothing sent.
+type MarginPreview struct {
+	Coin                     string              `json:"coin"`
+	Amount                   decimal.Decimal     `json:"amount"`
+	FreeBalance              decimal.NullDecimal `json:"free_balance"`
+	OverFreeBalance          bool                `json:"over_free_balance"`
+	LiquidationPrice         decimal.NullDecimal `json:"liquidation_price"`
+	DistancePct              decimal.NullDecimal `json:"distance_pct"`
+	ExpectedLiquidationPrice decimal.NullDecimal `json:"expected_liquidation_price"`
+	ExpectedDistancePct      decimal.NullDecimal `json:"expected_distance_pct"`
+	Unknown                  string              `json:"unknown,omitempty"`
 }
 
 // ExchangeOrder is one order of a position, from GET /v1/positions/{id}/orders.

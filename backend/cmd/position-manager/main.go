@@ -141,6 +141,7 @@ func main() {
 	t := positionmanager.New(reg, ps, rc, log, cfg.PositionManager,
 		positionmanager.WithMarketStore(marketStore),
 		positionmanager.WithUserStore(ps),
+		positionmanager.WithMarginTransferStore(ps),
 		positionmanager.WithGuard(guard),
 		positionmanager.WithQualityPolicy(quality),
 		positionmanager.WithDepthReaders(depthReaders),

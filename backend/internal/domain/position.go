@@ -26,6 +26,9 @@ const (
 
 	ChangeFailedNote  = " failed: "
 	ChangeNotSentNote = " not sent: "
+	// ChangeUnknownNote is of a change that was sent and that the venue does not
+	// show one way or the other.
+	ChangeUnknownNote = " unknown: "
 )
 
 // PositionStatus represents the lifecycle state of a position.
@@ -234,6 +237,12 @@ type Position struct {
 	LongAdlQuantile  int `json:"long_adl_quantile"`
 	ShortAdlQuantile int `json:"short_adl_quantile"`
 
+	// When each leg's margin figures were last read from its venue: by a read of
+	// the position (the REST floor, reconciliation), or by a stream message that
+	// states the liquidation price. Nil when they never were (issue #352).
+	LongMarginReadAt  *time.Time `json:"long_margin_read_at,omitempty"`
+	ShortMarginReadAt *time.Time `json:"short_margin_read_at,omitempty"`
+
 	// Close metadata.
 	CloseReason CloseReason `json:"close_reason,omitempty"`
 
@@ -317,6 +326,11 @@ type PositionFilter struct {
 	Status []PositionStatus
 	Symbol string
 }
+
+// PositionEventSourceStream marks an event made from a message of the venue's
+// position stream, which states only what the venue puts in it: a figure it
+// leaves at zero is not known to be zero.
+const PositionEventSourceStream = "stream"
 
 // PositionEventSourceReconcile is the Source of an event that position-manager
 // made itself, from its own REST read of a venue at startup. The events that

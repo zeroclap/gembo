@@ -24,7 +24,7 @@ import (
 const dryRunStatus = "dry_run"
 
 // guardNote is in every message the guard leaves on a position.
-const guardNote = "order guard refused"
+const guardNote = domain.GuardRefusedText
 
 // approveOpen asks for everything that opening these portions sends: an order on
 // each leg per portion and, when margin is set, the margin settings.

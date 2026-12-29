@@ -18,6 +18,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/store"
+	"github.com/zeroclap/gembo/internal/store/storetest"
 )
 
 // ---------------------------------------------------------------------------
@@ -401,7 +402,9 @@ type mockTradingExchange struct {
 	ledgerQueries []base.LedgerQuery
 	balances      []base.Balance
 	balanceErr    error
-	mu            sync.Mutex
+	// onTransfer, when set, answers a margin transfer instead of adding it.
+	onTransfer func(amount float64) error
+	mu         sync.Mutex
 }
 
 type mockOrderCall struct {
@@ -471,6 +474,8 @@ func (m *mockTradingExchange) FetchOrderByClientID(_ context.Context, _, _ strin
 	return nil, base.ErrOrderNotFound
 }
 func (m *mockTradingExchange) FetchPosition(_ context.Context, _ string) (*base.ExchangePosition, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.fetchedPosition, nil
 }
 func (m *mockTradingExchange) FetchPositions(_ context.Context) ([]base.ExchangePosition, error) {
@@ -519,9 +524,25 @@ func (m *mockTradingExchange) SetMarginMode(_ context.Context, _, mode string, l
 }
 func (m *mockTradingExchange) TransferIsolatedMargin(_ context.Context, _ string, side domain.PositionSide, amount float64) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.marginCalls = append(m.marginCalls, fmt.Sprintf("transfer %s %g", side, amount))
+	answer := m.onTransfer
+	m.mu.Unlock()
+	if answer != nil {
+		return answer(amount)
+	}
+	m.addMargin(amount)
 	return nil
+}
+
+// addMargin is the venue adding margin to the position it holds.
+func (m *mockTradingExchange) addMargin(amount float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fetchedPosition != nil {
+		p := *m.fetchedPosition
+		p.Collateral = p.Collateral.Add(decimal.NewFromFloat(amount))
+		m.fetchedPosition = &p
+	}
 }
 func (m *mockTradingExchange) FetchTrades(_ context.Context, q base.TradeQuery) ([]base.Trade, error) {
 	m.mu.Lock()
@@ -572,12 +593,31 @@ func newTestTrader(ps store.PositionStore, exchanges ...base.PrivateExchange) *T
 		cfg:         config.PositionManagerConfig{Leverage: 1},
 		quality:     domain.DefaultQualityPolicy(),
 		clients:     make(map[string]cachedClient),
+
+		marginClients: make(map[string]cachedClient),
+		margins:       marginStoreOf(ps),
 	}
 	// Tests that are about the order guard set their own (issue #66).
 	setGuard(tr, openSettings())
 	// Every feed is current, unless a test is about one that is not (issue #68).
 	tr.feeds = currentFeeds(tr.logger)
 	return tr
+}
+
+// marginStoreOf keeps margin transfers beside the positions of ps, which takes
+// their notes and events.
+func marginStoreOf(ps store.PositionStore) *storetest.MarginTransfers {
+	m := &storetest.MarginTransfers{Events: ps.AppendDealEvents}
+	if mock, ok := ps.(*mockPositionStore); ok {
+		m.Note = func(_, positionID string, change func(string) string) {
+			mock.mu.Lock()
+			defer mock.mu.Unlock()
+			if p := mock.positions[positionID]; p != nil {
+				p.ErrorMessage = change(p.ErrorMessage)
+			}
+		}
+	}
+	return m
 }
 
 func dec(v string) decimal.Decimal {

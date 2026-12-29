@@ -27,10 +27,12 @@ type Handler struct {
 	// and says how many were listening.
 	signals    signaler
 	guardStore store.OrderGuardStore // nil if PostgreSQL is not configured.
-	pnlStore   store.PnLStore        // nil if PostgreSQL is not configured.
-	ledger     store.LedgerStore     // nil if PostgreSQL is not configured.
-	jwtSecret  string
-	tokenTTL   time.Duration
+	// marginStore keeps margin transfers; nil if PostgreSQL is not configured.
+	marginStore store.MarginTransferStore
+	pnlStore    store.PnLStore    // nil if PostgreSQL is not configured.
+	ledger      store.LedgerStore // nil if PostgreSQL is not configured.
+	jwtSecret   string
+	tokenTTL    time.Duration
 	// environment is the GEMBO_ENV this API runs in, served in health and with
 	// the session; prod when none was given. webOrigins are the origins of the
 	// browser app that may hold a session (session.go): none, no session.
@@ -205,6 +207,8 @@ func (h *Handler) routes() []route {
 		auth("POST /v1/positions/{id}/close", h.handleClosePosition),
 		auth("POST /v1/positions/{id}/size", h.handleAdjustPositionSize),
 		auth("POST /v1/positions/{id}/margin", h.handleTransferMargin),
+		auth("GET /v1/positions/{id}/margin-transfers", h.handleListMarginTransfers),
+		auth("GET /v1/positions/{id}/margin/preview", h.handlePreviewMargin),
 		auth("DELETE /v1/positions/{id}", h.handleDeletePosition),
 		auth("GET /v1/positions/{id}/orders", h.handleListPositionOrders),
 		auth("GET /v1/positions/{id}/funding", h.handleListPositionFunding),

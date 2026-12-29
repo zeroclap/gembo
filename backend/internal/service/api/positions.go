@@ -453,10 +453,11 @@ func (h *Handler) handleListPositions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeOK(w, positions)
+	writeOK(w, h.positionViews(r.Context(), positions))
 }
 
-// handleGetPosition returns a single position by ID, enriched with live data.
+// handleGetPosition returns a single position by ID, with how far its legs are
+// from liquidation.
 func (h *Handler) handleGetPosition(w http.ResponseWriter, r *http.Request) {
 	if !h.requirePositionStore(w) {
 		return
@@ -483,7 +484,7 @@ func (h *Handler) handleGetPosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeOK(w, p)
+	writeOK(w, h.positionViews(r.Context(), []domain.Position{*p})[0])
 }
 
 // handleClosePosition marks a position for closing and signals the trader. A
@@ -666,11 +667,6 @@ func (h *Handler) handleListPositionFunding(w http.ResponseWriter, r *http.Reque
 }
 
 // transferMarginRequest is the JSON body for POST /v1/positions/{id}/margin.
-type transferMarginRequest struct {
-	Leg    string `json:"leg"`    // "long" or "short"
-	Amount string `json:"amount"` // decimal string; positive = add, negative = remove
-}
-
 type adjustPositionSizeRequest struct {
 	Action       string `json:"action"`         // "increase" or "reduce"
 	DeltaBaseQty string `json:"delta_base_qty"` // positive decimal in base asset units
@@ -839,89 +835,4 @@ func (h *Handler) adjustSizeViolations(ctx context.Context, p *domain.Position, 
 		return nil, err
 	}
 	return ordersize.Check(deltaBaseQty, long, short), nil
-}
-
-// handleTransferMargin adjusts the isolated margin on one leg of an open position.
-func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
-	if !h.requirePositionStore(w) {
-		return
-	}
-	if !h.requireUserStore(w) {
-		return
-	}
-
-	id := r.PathValue("id")
-	if id == "" {
-		writeErr(w, http.StatusBadRequest, "missing_id", "position id is required")
-		return
-	}
-
-	au, ok := h.currentAuthUser(w, r)
-	if !ok {
-		return
-	}
-
-	p, err := h.positionStore.GetPosition(r.Context(), au.ID, id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	if p == nil {
-		writeErr(w, http.StatusNotFound, "not_found", "position not found")
-		return
-	}
-
-	// Only open or partially-open positions can have margin adjusted.
-	if p.Status != domain.PositionStatusOpen && p.Status != domain.PositionStatusPartiallyOpen {
-		writeErr(w, http.StatusConflict, "invalid_status",
-			"position must be 'open' or 'partially_open' to adjust margin, current: "+string(p.Status))
-		return
-	}
-
-	var req transferMarginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_body", "invalid JSON body")
-		return
-	}
-	if req.Leg != "long" && req.Leg != "short" {
-		writeErr(w, http.StatusBadRequest, "invalid_leg", "leg must be 'long' or 'short'")
-		return
-	}
-	amount, err := decimal.NewFromString(req.Amount)
-	if err != nil || amount.IsZero() {
-		writeErr(w, http.StatusBadRequest, "invalid_amount", "amount must be a non-zero decimal number")
-		return
-	}
-
-	// Resolve the credential and exchange for the chosen leg.
-	var exchangeID, credentialID string
-	if req.Leg == "long" {
-		exchangeID = p.LongExchangeID
-		credentialID = p.LongCredentialID
-	} else {
-		exchangeID = p.ShortExchangeID
-		credentialID = p.ShortCredentialID
-	}
-
-	cred, err := h.userStore.GetExchangeCredentialByID(r.Context(), au.ID, credentialID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "failed to resolve credential")
-		return
-	}
-	if cred == nil {
-		writeErr(w, http.StatusBadRequest, "invalid_credential", "credential not found for this user")
-		return
-	}
-	if cred.ExchangeID != exchangeID {
-		writeErr(w, http.StatusBadRequest, "invalid_credential_exchange", "credential exchange does not match position leg exchange")
-		return
-	}
-
-	requested := dealevent.New(p, domain.EventMarginRequest, operatorActor(r, au),
-		domain.MarginEvent{Leg: req.Leg, Amount: amount})
-	h.signalPositionManager(w, r, rediskey.UserPositionMargin(au.ID), domain.PositionMarginSignal{
-		PositionID: p.ID,
-		Leg:        req.Leg,
-		Amount:     amount,
-	}, p, requested)
 }

@@ -398,7 +398,8 @@ func (b *builder) held() {
 		}
 	}
 	out.FeedHolds = b.feedHolds()
-	out.Margin, _ = events[domain.MarginEvent](b, domain.PhaseHeld, domain.EventMarginDone, domain.EventMarginFailed)
+	out.Margin, _ = events[domain.MarginEvent](b, domain.PhaseHeld, domain.EventMarginDone, domain.EventMarginFailed,
+		domain.EventMarginUnknown)
 	out.SizeChanges, _ = events[domain.SizeEvent](b, domain.PhaseHeld, domain.EventSizeChanged, domain.EventSizeFailed)
 	out.Rebalances, _ = events[domain.RebalancedEvent](b, domain.PhaseHeld, domain.EventRebalanced)
 	b.out.Held = out
