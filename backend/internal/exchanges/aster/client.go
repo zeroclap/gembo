@@ -1,6 +1,10 @@
-// Package aster implements the exchange.Exchange interface for Aster's USDT
-// perpetuals via CCXT, for public data only (issue #243). Nothing here sends an
-// order or needs a key.
+// Package aster implements the exchange.Exchange and base.PrivateExchange
+// interfaces for Aster's USDT perpetuals via CCXT (issue #243).
+//
+// The private calls are signed by an API wallet on behalf of the account's main
+// wallet (credential.go). Every order goes through Gembo's order guard, as on
+// any venue (internal/pkg/orderguard). CCXT's Aster client charges a builder fee
+// of its own unless told not to; this adapter switches it off.
 //
 // Quotes come from Aster's aggregate !bookTicker stream, which is real time, read
 // by a small client of our own (bookstream.go): one connection carries every
@@ -36,6 +40,17 @@
 //     dropped.
 //   - CCXT's FetchMarkets reads Aster's spot market list too, so a failure of the
 //     spot endpoint fails the markets read.
+//   - Aster documents a client order ID as unique among open orders only, and
+//     lists no code for a duplicate. A refusal of one is read as -4116, Binance's
+//     code, or as what CCXT types as a duplicate; any other code leaves the order
+//     unknown, and it is asked for by its ID. A reduce-only close that is sent
+//     again after the venue answered that it had no such order can be filled
+//     twice, never past flat.
+//   - The position stream does not say that its listen key expired. The REST read
+//     beside it (internal/pkg/positionfeed) goes on, and a quiet session is
+//     replaced.
+//   - A liquidation has not been seen on this account: the trade list does not
+//     mark one, so the venue's force order list is read beside it, as documented.
 package aster
 
 import (
@@ -77,7 +92,7 @@ type priceAPI interface {
 
 // Client is the Aster exchange adapter.
 type Client struct {
-	api     *ccxtpro.Aster // REST; no WebSocket is opened through it
+	api     *ccxtpro.Aster // REST and trading; no WebSocket is opened through it
 	markets ccxtutil.MarketLoader
 	funding fundingAPI // api, except in tests
 	prices  priceAPI   // api, except in tests
@@ -90,7 +105,16 @@ type Client struct {
 	history             ccxtutil.ContractAPI[*ccxtpro.Aster] // the instance funding history is read with
 	depthAPI            ccxtutil.ContractAPI[*ccxtpro.Aster] // and the one order books are read with
 
+	// The credentials of the private calls (credential.go). agent is the API
+	// wallet's address, and empty if there is no usable credential.
+	account  string
+	agentKey string
+	agent    string
+
 	wsTiming wsfeed.Timing // zero: the defaults, except in tests
+
+	// positionStats counts the sessions of the position stream (issue #68).
+	positionStats wsfeed.Stats
 
 	// The book stream (bookstream.go).
 	bookURL      string        // the stream's address; a fake of it in tests
@@ -114,6 +138,13 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	for _, o := range opts {
 		o(c)
 	}
+	if c.account != "" || c.agentKey != "" {
+		agent, err := agentAddress(c.account, c.agentKey)
+		if err != nil {
+			c.logger.Error("credential not usable, private calls will fail", "error", err)
+		}
+		c.agent = agent
+	}
 	c.api = c.newAPI()
 	c.history.New = c.newAPI
 	c.depthAPI.New = c.newAPI
@@ -125,14 +156,29 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 
 // newAPI builds a CCXT Aster instance from the client's configuration.
 func (c *Client) newAPI() *ccxtpro.Aster {
-	api := ccxtpro.NewAster(map[string]interface{}{
-		"options": map[string]any{
-			"defaultType": swapType,
-			"fetchMarkets": map[string]any{
-				"types": []string{swapType},
-			},
+	options := map[string]any{
+		"defaultType": swapType,
+		"fetchMarkets": map[string]any{
+			"types": []string{swapType},
 		},
-	})
+		// CCXT would otherwise add a builder fee of its own to every order, and
+		// before the first signed call ask the account to approve it.
+		"builderFee": false,
+	}
+	config := map[string]interface{}{"options": options}
+	if c.agent != "" {
+		// CCXT knows one wallet, whose key it signs with and whose address it
+		// sends as the user. It takes that address from the key unless these two
+		// options say which it is, and the signer from the third.
+		config["privateKey"] = c.agentKey
+		options["cachedWalletAddress"] = c.account
+		options["privateKeyHashForCachedWalletAddress"] = ccxt.Hash(c.agentKey, ccxt.Keccak, "hex")
+		options["signerAddress"] = c.agent
+	}
+	api := ccxtpro.NewAster(config)
+	if c.agent != "" {
+		api.DerivedExchange = uniqueNonce{api}
+	}
 	if c.configure != nil {
 		c.configure(api)
 	}

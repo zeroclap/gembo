@@ -103,6 +103,8 @@ run "only_the_job_account_reads_the_keys" {
 
   assert {
     condition = toset([for s in google_secret_manager_secret.key : s.secret_id]) == toset([
+      "ci-private-aster-api-key",
+      "ci-private-aster-api-secret",
       "ci-private-binance-api-key",
       "ci-private-binance-api-secret",
       "ci-private-bybit-api-key",
@@ -111,11 +113,11 @@ run "only_the_job_account_reads_the_keys" {
       "ci-private-okx-api-passphrase",
       "ci-private-okx-api-secret",
     ])
-    error_message = "There must be one secret for each of the seven keys."
+    error_message = "There must be one secret for each of the nine keys."
   }
 
   assert {
-    condition     = length(google_secret_manager_secret_iam_member.job_reads_key) == 7 && alltrue([for m in google_secret_manager_secret_iam_member.job_reads_key : m.role == "roles/secretmanager.secretAccessor" && m.member == "serviceAccount:ci-private-job@test-project.iam.gserviceaccount.com"])
+    condition     = length(google_secret_manager_secret_iam_member.job_reads_key) == 9 && alltrue([for m in google_secret_manager_secret_iam_member.job_reads_key : m.role == "roles/secretmanager.secretAccessor" && m.member == "serviceAccount:ci-private-job@test-project.iam.gserviceaccount.com"])
     error_message = "Every secret is readable by the job account, and only by it."
   }
 }

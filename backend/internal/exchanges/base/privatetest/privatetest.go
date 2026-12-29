@@ -40,7 +40,9 @@ type Request struct {
 	Host   string
 	Path   string
 	Query  url.Values
-	Body   string
+	// RawQuery is the query as it was sent, which a signature is made over.
+	RawQuery string
+	Body     string
 }
 
 // Form parses a form-encoded body, as Binance sends.
@@ -172,11 +174,12 @@ func (v *Venue) RoundTrip(req *http.Request) (*http.Response, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	sent := Request{
-		Method: req.Method,
-		Host:   req.URL.Host,
-		Path:   req.URL.Path,
-		Query:  req.URL.Query(),
-		Body:   string(body),
+		Method:   req.Method,
+		Host:     req.URL.Host,
+		Path:     req.URL.Path,
+		Query:    req.URL.Query(),
+		RawQuery: req.URL.RawQuery,
+		Body:     string(body),
 	}
 	v.sent = append(v.sent, sent)
 	route := req.Method + " " + req.URL.Host + req.URL.Path

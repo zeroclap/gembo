@@ -29,6 +29,34 @@ const recordingPrefix = "recording "
 // recorded by the public integration tests.
 var authHeaders = []string{"X-MBX-APIKEY", "X-BAPI-API-KEY", "OK-ACCESS-KEY"}
 
+// asterHost is Aster's futures API. It takes no header: a signed request holds
+// its signature in the query or in the form body.
+const asterHost = "fapi.asterdex.com"
+
+// Signed reports whether req is a signed request to a venue. It leaves the
+// request's body as it was.
+func Signed(req *http.Request) bool {
+	// CCXT sets some headers without canonicalizing their names.
+	for name := range req.Header {
+		if slices.ContainsFunc(authHeaders, func(h string) bool { return strings.EqualFold(name, h) }) {
+			return true
+		}
+	}
+	if req.URL.Host != asterHost {
+		return false
+	}
+	if req.URL.Query().Has("signature") {
+		return true
+	}
+	if req.Body == nil {
+		return false
+	}
+	body, err := io.ReadAll(req.Body)
+	_ = req.Body.Close()
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	return err == nil && bytes.Contains(body, []byte("signature="))
+}
+
 // recordedPath is the futures trading API of each venue, which is what the
 // adapters call. CCXT also signs requests of its own, to wallet, asset and user
 // endpoints that list what the whole account holds: none of those is recorded.
@@ -74,15 +102,7 @@ func (r *Recorder) Step(name string) {
 
 // RoundTrip implements http.RoundTripper.
 func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
-	signed := slices.ContainsFunc(authHeaders, func(h string) bool {
-		// CCXT sets some headers without canonicalizing their names.
-		for name := range req.Header {
-			if strings.EqualFold(name, h) {
-				return true
-			}
-		}
-		return false
-	})
+	signed := Signed(req)
 	resp, err := r.next.RoundTrip(req)
 	if err != nil || !signed || !recordedPath.MatchString(req.URL.Path) {
 		return resp, err
@@ -161,6 +181,8 @@ var (
 	// Bybit builds the ID of a transaction log row from the account's UID:
 	// "<uid>_<symbol>_<number>".
 	uidInID = regexp.MustCompile(`^\d+((?:_[A-Z0-9-]+)(?:_\d+)+)$`)
+	// A wallet's address, which on Aster is what names the account.
+	walletAddress = regexp.MustCompile(`0x[0-9a-fA-F]{40}\b`)
 )
 
 // Redact replaces, in a venue's JSON reply, what identifies the account or says
@@ -229,7 +251,7 @@ func redact(v any, numbers, all bool) any {
 		case all:
 			return "redacted"
 		}
-		return uidInID.ReplaceAllString(x, "1$1")
+		return uidInID.ReplaceAllString(walletAddress.ReplaceAllString(x, "redacted"), "1$1")
 	case json.Number:
 		if all || numbers {
 			return json.Number("1")
@@ -254,7 +276,7 @@ func Extract(log io.Reader, backend string) (int, error) {
 			continue
 		}
 		fields := strings.Fields(rest)
-		if len(fields) != 3 || !slices.Contains([]string{"bybit", "binance", "okx"}, fields[0]) || !recordingName.MatchString(fields[1]) {
+		if len(fields) != 3 || !slices.Contains([]string{"aster", "bybit", "binance", "okx"}, fields[0]) || !recordingName.MatchString(fields[1]) {
 			return n, errors.New("extract: a recording line is not well formed")
 		}
 		packed, err := base64.StdEncoding.DecodeString(fields[2])

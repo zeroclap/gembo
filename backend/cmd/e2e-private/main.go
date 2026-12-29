@@ -32,6 +32,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/e2eprivate"
 	"github.com/zeroclap/gembo/internal/egressip"
+	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
@@ -263,6 +264,8 @@ func depthReaders(venues []string) (map[string]base.DepthReader, error) {
 	out := map[string]base.DepthReader{}
 	for _, v := range venues {
 		switch v {
+		case "aster":
+			out[v] = asterex.New(logger)
 		case "bybit":
 			out[v] = bybitex.New(logger)
 		case "binance":

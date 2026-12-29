@@ -14,6 +14,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/accountflat"
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -125,6 +126,9 @@ type faults struct {
 
 const fakeSymbol = "SOL/USDT:USDT"
 
+// worldVenues are the venues of the fake world: the ones with a test account.
+var worldVenues = slices.Clone(ciaccounts.Venues)
+
 func newWorld() *world {
 	w := &world{
 		now:       time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
@@ -143,18 +147,18 @@ func newWorld() *world {
 	}
 	w.started = w.now
 	w.clock = w
-	for _, v := range []string{"bybit", "binance", "okx"} {
+	for _, v := range worldVenues {
 		w.free[v] = decimal.NewFromInt(50)
 	}
 	return w
 }
 
 // snapshot builds what the stores hold: fifty fillers per venue that fail the
-// rules, and one good contract, listed on all three venues at nearly one price.
+// rules, and one good contract, listed on every venue at nearly one price.
 func (w *world) snapshot() Snapshot {
-	prices := map[string]string{"bybit": "8.000", "binance": "8.010", "okx": "8.020"}
+	prices := map[string]string{"bybit": "8.000", "binance": "8.010", "okx": "8.020", "aster": "8.030"}
 	snap := Snapshot{Now: w.now, Venues: map[string]map[string]*VenueView{}}
-	for _, v := range []string{"bybit", "binance", "okx"} {
+	for _, v := range worldVenues {
 		views := map[string]*VenueView{}
 		mk := func(symbol string, price string, volume string) *VenueView {
 			p := decimal.RequireFromString(price)
@@ -287,7 +291,7 @@ func (w *world) CancelDeal(_ context.Context, id string) error {
 // selection works out for equal rates.
 func (w *world) opportunities() []domain.Arbitrage {
 	var out []domain.Arbitrage
-	venues := []string{"binance", "bybit", "okx"}
+	venues := slices.Sorted(slices.Values(worldVenues))
 	for i, a := range venues {
 		for _, b := range venues[i+1:] {
 			out = append(out, domain.Arbitrage{
@@ -666,7 +670,7 @@ func (w *world) equity() domain.LedgerReconciliation {
 			traded[p.ShortExchangeID]++
 		}
 	}
-	for _, v := range []string{"bybit", "binance", "okx"} {
+	for _, v := range worldVenues {
 		if traded[v] == 0 {
 			continue
 		}
@@ -769,7 +773,7 @@ func (w *world) env() Env {
 	w.snap = w.snapshot()
 	gembo := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(w.gembo))
 	books := map[string]base.DepthReader{}
-	for _, v := range []string{"bybit", "binance", "okx"} {
+	for _, v := range worldVenues {
 		books[v] = worldBooks{w, v}
 	}
 	data := NewPublicData(gembo, books)
@@ -778,7 +782,7 @@ func (w *world) env() Env {
 }
 
 func (w *world) allFlat() bool {
-	for _, v := range []string{"bybit", "binance", "okx"} {
+	for _, v := range worldVenues {
 		if len(w.held[v]) > 0 {
 			return false
 		}

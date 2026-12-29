@@ -73,8 +73,8 @@ func TestRunPassesWhenEverythingWorks(t *testing.T) {
 	if !w.allFlat() || !rep.Flat() {
 		t.Error("an account is not flat after a passing run")
 	}
-	if len(rep.Selected) != 3 {
-		t.Errorf("selected %v, want a market for each of the three pairs", rep.Selected)
+	if len(rep.Selected) != len(DefaultSpec().AllPairs()) {
+		t.Errorf("selected %v, want a market for each pair of venues", rep.Selected)
 	}
 	// Only the monitor's target and stop-loss path is skipped: the fake's monitor
 	// closes by the max hold, which a target cannot be forced to precede.
@@ -179,7 +179,7 @@ func TestSpreadThresholdsAreFromTheExitSpread(t *testing.T) {
 			t.Errorf("target %s is not below the stop %s", req.Target, req.StopLoss)
 		}
 		// The fake's prices rise in this order.
-		rank := map[string]int{"bybit": 0, "binance": 1, "okx": 2}
+		rank := map[string]int{"bybit": 0, "binance": 1, "okx": 2, "aster": 3}
 		if rank[req.Long] >= rank[req.Short] {
 			t.Errorf("long %s short %s: a spread position is long where the price is lower", req.Long, req.Short)
 		}
@@ -511,7 +511,7 @@ func TestTheRunOpensWithAndWithoutAMaxImpact(t *testing.T) {
 			t.Errorf("%s says %q, want the predicted and filled prices", label(s), s.Detail)
 		}
 	}
-	if len(steps(rep, "funding P&L")) != 3 {
+	if len(steps(rep, "funding P&L")) != len(DefaultSpec().AllPairs()) {
 		t.Errorf("%d funding P&L steps, want one per pair", len(steps(rep, "funding P&L")))
 	}
 

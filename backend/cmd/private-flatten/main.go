@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	defaultExchanges = "bybit,binance,okx"
+	defaultExchanges = "bybit,binance,okx,aster"
 	// defaultTimeout bounds the work on one account: reading it, the closes, and
 	// the wait for the venue to show it flat.
 	defaultTimeout = 2 * time.Minute

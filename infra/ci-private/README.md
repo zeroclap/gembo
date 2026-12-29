@@ -24,7 +24,7 @@ All in the non-production project that [ci-egress](../ci-egress/README.md) uses:
 | Cloud Run Job `ci-private` | runs the private-test image: one task, no retries, 4 vCPU, 4 GiB and an hour by default (see [Size and time](#size-and-time)) |
 | Service accounts `ci-private-workflow` and `ci-private-job` | what GitHub acts as, and what the job runs as |
 | Workload Identity pool and provider `ci-private` | GitHub's way in, with its own condition |
-| Seven Secret Manager secrets | one per key part, created without a value |
+| Nine Secret Manager secrets | one per key part, created without a value |
 | VPC network, subnet, router, Cloud NAT, static IP | the one address the venues see |
 | Artifact Registry repository `ci-private` | private-test images |
 | Log bucket, sink and `_Default` exclusion | the job's logs, kept apart |
@@ -37,7 +37,7 @@ service account.
 | Who | What it can do |
 |---|---|
 | Project owners, and anything using an owner's `gcloud` login | everything |
-| `ci-private-job` | read the seven secrets, and nothing else |
+| `ci-private-job` | read the nine secrets, and nothing else |
 | `ci-private-workflow` | push images, update and run the job. It has no grant on a secret or a log, **but it chooses the image the job runs, so whoever becomes it can read the keys through the job** |
 | `ci-egress-runner`, the public CI | has no grant on anything here |
 
@@ -246,6 +246,17 @@ store_key ci-private-binance-api-key ci-private-binance-api-secret
 store_key ci-private-okx-api-key ci-private-okx-api-secret ci-private-okx-api-passphrase
 ```
 
+```bash
+store_key ci-private-aster-api-key ci-private-aster-api-secret
+```
+
+Aster issues no key and secret. The first of its two is the address of the test
+account's **main wallet** (`0x` and 40 hex digits), the second the private key of
+an **API wallet** made for it at <https://www.asterdex.com/en/api-wallet>, with
+leave to trade futures only and allowed from this address only. Never store the
+main wallet's own private key. The account needs a deposit before Aster serves
+anything about it, one-way position mode and single-asset margin mode.
+
 ### 6. Mount the keys and run the check
 
 In `terraform.tfvars`, list the venues whose keys are all stored, for example
@@ -386,11 +397,11 @@ What `e2e-private` needs of the job, and why the defaults are what they are.
 
 **Time: `job_timeout_seconds` = 3600.** A run ends on its own: the suites have a
 deadline, then the cleanup has its own three minutes. The deadline of the default
-run (every suite) is 33 minutes: 20, five for a funding settlement, eight for
-the ledgers. With `funding` named it is 38. The job adds about four minutes at
-its start (up to three of them waiting for its network, see the address check)
-and the cleanup three: **about 45 minutes at the longest**, so an hour leaves a
-margin of more than ten minutes. Cloud Run kills a task at the limit, and a run
+run (every suite, the six pairs of four venues) is 39 minutes: 26 for the cycles,
+five for a funding settlement, eight for the ledgers. With every suite named by
+flag it is 44. The job adds about four minutes at its start (up to three of them
+waiting for its network, see the address check) and the cleanup three: **about 51
+minutes at the longest**, so an hour leaves a margin of nine minutes. Cloud Run kills a task at the limit, and a run
 that is killed does not clean up.
 
 The limit has a ceiling, 4200 s, which Terraform enforces. The workflow gives up

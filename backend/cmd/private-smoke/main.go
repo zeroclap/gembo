@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	defaultExchanges = "bybit,binance,okx"
+	defaultExchanges = "bybit,binance,okx,aster"
 	defaultSymbol    = "BTC/USDT:USDT"
 	defaultTimeout   = time.Minute
 	// tradesSince is how far back the trade list is asked for.

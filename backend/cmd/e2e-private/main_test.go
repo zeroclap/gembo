@@ -40,7 +40,7 @@ func TestDefaultsRunEverythingAndNameNothing(t *testing.T) {
 	if o.spec.Pairs != e2eprivate.PairsAll || o.spec.CloseLeftovers || o.spec.Symbol != "" {
 		t.Errorf("got %+v", o.spec)
 	}
-	if !slices.Equal(o.spec.Venues, []string{"bybit", "binance", "okx"}) {
+	if !slices.Equal(o.spec.Venues, []string{"bybit", "binance", "okx", "aster"}) {
 		t.Errorf("venues %v", o.spec.Venues)
 	}
 }

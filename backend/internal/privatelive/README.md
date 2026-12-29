@@ -1,7 +1,8 @@
 # privatelive
 
 The private integration tests (issue #73): one check for each private call of the
-Bybit, Binance and OKX adapters, on the CI test accounts, **with real orders**.
+Bybit, Binance, OKX and Aster adapters, on the CI test accounts, **with real
+orders**. Aster's has not been run yet (issue #243), so it has no recordings.
 
 The tests are `private_integration_test.go` in each adapter's package (build tag
 `private_integration`); the checks they share are here. Nothing runs them for you.

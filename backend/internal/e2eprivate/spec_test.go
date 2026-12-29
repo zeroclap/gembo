@@ -39,6 +39,7 @@ func TestChoosePairs(t *testing.T) {
 	bb, bo, bno := Pair{"bybit", "binance"}, Pair{"bybit", "okx"}, Pair{"binance", "okx"}
 	cost := map[Pair]decimal.Decimal{bb: dec("3"), bo: dec("1"), bno: dec("2")}
 	spec := DefaultSpec()
+	spec.Venues = []string{"bybit", "binance", "okx"}
 
 	spec.Pairs = PairsAll
 	if got, ok := spec.ChoosePairs(cost); !ok || !slices.Equal(got, []Pair{bo, bno, bb}) {
@@ -62,6 +63,15 @@ func TestChoosePairs(t *testing.T) {
 	}
 	if _, ok := spec.ChoosePairs(nil); ok {
 		t.Error("a mode with no market was met")
+	}
+
+	// With four venues the two pairs that cover them share none.
+	spec = DefaultSpec()
+	spec.Pairs = PairsCover
+	ab, ao := Pair{"binance", "aster"}, Pair{"okx", "aster"}
+	got, ok := spec.ChoosePairs(map[Pair]decimal.Decimal{ab: dec("5"), ao: dec("6"), bo: dec("1"), bb: dec("2"), bno: dec("3")})
+	if !ok || !slices.Equal(got, []Pair{bo, ab}) {
+		t.Errorf("cover of four: %v %v", got, ok)
 	}
 }
 
@@ -99,6 +109,22 @@ func TestEffectiveDeadline(t *testing.T) {
 	named := s.EffectiveDeadline()
 	if base >= withFunding || withFunding >= named {
 		t.Errorf("deadlines %s, %s, %s: funding adds its wait, a named one the longer wait", base, withFunding, named)
+	}
+	// Four venues are six pairs, three more than the twenty minutes hold.
+	s = DefaultSpec()
+	s.Suites = []string{SuiteOpenClose}
+	if got := s.EffectiveDeadline(); got != 26*time.Minute {
+		t.Errorf("six pairs are given %s", got)
+	}
+	s.Pairs = PairsCover
+	if got := s.EffectiveDeadline(); got != 20*time.Minute {
+		t.Errorf("cover is given %s", got)
+	}
+	// The longest run there is must end inside the job's hour (infra/ci-private).
+	s = DefaultSpec()
+	s.SuitesNamed = true
+	if got := s.EffectiveDeadline(); got > 50*time.Minute {
+		t.Errorf("every suite named is given %s", got)
 	}
 	s.Deadline = time.Hour
 	if s.EffectiveDeadline() != time.Hour {

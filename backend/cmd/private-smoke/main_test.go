@@ -379,7 +379,7 @@ func TestParseFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(o.exchanges, []string{"bybit", "binance", "okx"}) ||
+	if !slices.Equal(o.exchanges, []string{"bybit", "binance", "okx", "aster"}) ||
 		o.symbol != defaultSymbol || o.timeout != defaultTimeout || o.expectIP != nil {
 		t.Errorf("defaults: %+v", o)
 	}
@@ -446,7 +446,7 @@ func TestProcessKeepsLibraryOutputToItself(t *testing.T) {
 func TestProcessWithoutKeys(t *testing.T) {
 	stdout, stderr, code := process(t, "main", nil)
 
-	want := "bybit credentials fail\nbinance credentials fail\nokx credentials fail\n"
+	want := "bybit credentials fail\nbinance credentials fail\nokx credentials fail\naster credentials fail\n"
 	if stdout != want || stderr != "" || code != 1 {
 		t.Errorf("stdout %q, stderr %q, exit code %d", stdout, stderr, code)
 	}

@@ -64,7 +64,7 @@ Changes of direction need the owner's approval in an issue.
 | `make e2e-private` | **Sends real orders** on the CI test accounts (issue #74): starts every service under `GEMBO_ENV=ci`, opens and closes positions with the `gembo` CLI (built from `../cli`), checks what each venue and ledger say, and ends with every account flat. Needs the `CI_*` keys in the environment, `redis-server` and Postgres. Run only when the owner says so. `E2E_PRIVATE_ARGS` passes flags. See `backend/cmd/e2e-private/README.md` |
 | `make docker-build-e2e-private` / `docker-build-private-flatten` | Build the `e2e-private` image (every service, `gembo` from `../cli`, Redis and Postgres) and the `private-flatten` image (closes what the test accounts hold with nothing but their keys) |
 | `make docker-build-private-reconnect-check` | Build the `private-reconnect-check` image, with the race detector compiled in, so that the private CI can run the check from the address the test accounts' keys are bound to (issue #68) |
-| `make test-private-integration` | **Sends real orders** on the CI test accounts (issue #73): one test per private CCXT call on Bybit, Binance and OKX (`-tags private_integration`), ending flat. Needs the `CI_*` keys and the address they are bound to, so the private CI job normally runs it (`image=private-integration`, built by `make docker-build-private-integration` with `cmd/private-integration` as its runner). Run only when the owner says so. A change to a private call is accepted only with it. See `backend/internal/privatelive/README.md` |
+| `make test-private-integration` | **Sends real orders** on the CI test accounts (issue #73): one test per private CCXT call on Bybit, Binance, OKX and Aster (`-tags private_integration`), ending flat. Needs the `CI_*` keys and the address they are bound to, so the private CI job normally runs it (`image=private-integration`, built by `make docker-build-private-integration` with `cmd/private-integration` as its runner). Run only when the owner says so. A change to a private call is accepted only with it. See `backend/internal/privatelive/README.md` |
 | `make docker-up` / `docker-down` | Full stack via docker-compose |
 | `make release-test` | Plays the production VM on this machine (issue #76): builds releases into a local registry, deploys, rolls back, fails a migration, backs up and restores. Needs Docker with Compose, `curl` and `openssl`, and ports 5055 and 18080; compiles every image, so it takes several minutes. See `backend/deployments/release/README.md` |
 
@@ -295,7 +295,7 @@ Every order carries a client order ID, and the order is stored with it before it
 - Every order that is sent gets an `orders` row holding the venue's order ID, or its fills are never collected.
 - Nothing is estimated: a missing fill or a fee with no recorded price makes the report incomplete and is named in its issues.
 
-`position-manager` also reads each venue's own ledger (Bybit's transaction log, Binance's income, OKX's bills) and records each account's equity, and the API compares the two with the P&L (issue #70). `internal/pkg/reconcile` does the comparing and its package doc has the rules.
+`position-manager` also reads each venue's own ledger (Bybit's transaction log, Binance's and Aster's income, OKX's bills) and records each account's equity, and the API compares the two with the P&L (issue #70). `internal/pkg/reconcile` does the comparing and its package doc has the rules.
 
 - A ledger row is stored once per account; a ledger is claimed as read for a span only when every page of it came back, so a comparison over a span that was not read says so instead of treating a missing row as zero.
 - A row that matches no position is shown as unowned, never dropped: the balance moved by it.
@@ -305,7 +305,7 @@ Every order carries a client order ID, and the order is stored with it before it
 
 The position feed says only that contracts are gone. Whether the venue took them (a liquidation or an auto-deleveraging) is read from its trades, after the fact, by a client that can send nothing: no order waits for it or is decided by it (issue #221). `internal/service/position-manager/liquidation.go` has when it looks and what it cannot see.
 
-- `FetchTrades` asked for every trade of a symbol returns the venue's own orders too and marks them (`base.Trade.Forced`). Bybit: `execType` `BustTrade`/`AdlTrade` (CCXT asks for `Trade` only, so each is a request of its own) and `createType` `CreateByLiq`. OKX: the fill's `subType` 100-107 and 125-128. Binance: the trade list does not say, so `/fapi/v1/forceOrders` is read beside it. A new private venue marks them too.
+- `FetchTrades` asked for every trade of a symbol returns the venue's own orders too and marks them (`base.Trade.Forced`). Bybit: `execType` `BustTrade`/`AdlTrade` (CCXT asks for `Trade` only, so each is a request of its own) and `createType` `CreateByLiq`. OKX: the fill's `subType` 100-107 and 125-128. Binance: the trade list does not say, so `/fapi/v1/forceOrders` is read beside it. Aster: the same, at `/fapi/v3/forceOrders` (not yet seen on a real account). A new private venue marks them too.
 - A real liquidation of each of the three was read on 2026-12-17 (DOGE on throwaway positions, 50x or 75x), and `TestRecordedLiquidation` in each adapter reads its recorded replies. Bybit lists it only under `execType=BustTrade`, with `createType` `CreateByTakeOver_PassThrough` and no `orderLinkId`; OKX's fill has `subType` 106 and the order `category` full_liquidation; Binance's is a reduce-only IOC limit named `autoclose-...` in `forceOrders`, and its trade has a fee of 0. An auto-deleveraging cannot be provoked and has not been seen: its values (`AdlTrade`, `subType` 125-128, `autoCloseType=ADL`) are the venues' documented ones.
 - `positions.liquidations` is written by `RecordLiquidation` alone. A leg taken whole makes the close reason `liquidated`, which the store applies in SQL, so a writer holding an older copy cannot undo it.
 
@@ -389,13 +389,23 @@ How often a venue's quotes move and how long they take to arrive is measured wit
 
 ### Position feed (issue #68)
 
-The private position streams of Bybit, Binance and OKX follow the same rules, with differences that come from what they are:
+The private position streams of Bybit, Binance, OKX and Aster follow the same rules, with differences that come from what they are:
 
 - They run under `wsfeed` through `internal/exchanges/base/positionstream` (`wsfeed.Watching`, a session per fresh CCXT instance, a failed or stalled one replaced). An account that holds nothing is quiet and a dead connection is found by CCXT's ping, so the quiet limit (`positionstream.Idle`) is only a backstop; replacing sessions often would leak Binance's listen-key keepalive timers.
 - A stream is never the only source. `internal/pkg/positionfeed` adds a REST read of the open positions every 15 s, which gives the initial state (Bybit's first message holds one position, OKX has no initial read), finds a position that closed (Binance and OKX report one as zero contracts, REST just stops listing it) and bounds how old the view can be. `account-data-collector` publishes each credential's events (with when they were read and from which source) and a heartbeat (`rediskey.UserPositionFeed`, no account data).
 - `position-manager` starts no automatic order from a feed that is not current (`internal/service/position-manager/feed_gate.go`): the reactor's auto-close and rebalance and the spread monitor are held, with a rate-limited warning that names the venue and the credential id and nothing of the account. Held means before the guard and before anything is written; the guard's own rules are not weakened. A missing heartbeat counts as stale. An operator's close and reconciliation are never held. A new automatic path that decides from position events or from the feed's state calls the gate, and gets `streamFed: true` in `orderPaths` (`order_guard_test.go`), which runs every path under a stale feed.
 - An error text from CCXT can name the URL of a private stream, which can hold a secret (Binance's listen key): it goes through `ccxtutil.RedactURLs` before it is logged or published.
 - A change to a private stream is accepted only with `make private-reconnect-check` (`backend/cmd/private-reconnect-check/README.md`), which the owner runs on the test accounts.
+
+### Aster's private side (issue #243)
+
+Aster is traded like the others: guarded, one client order ID per order, position feed, fills, ledger. What differs, in `internal/exchanges/aster`:
+
+- A credential is two wallets: `api_key` is the account's **main wallet address** and `api_secret` the private key of an **API wallet** made for it at Aster. `aster.CheckCredential` refuses anything else, the main wallet's own key above all, when the API stores a key and when a client is built. Aster serves nothing about an account before it has a deposit, and Gembo assumes one-way position mode and single-asset margin.
+- CCXT signs. It is told the main wallet as the account (`cachedWalletAddress`) and the API wallet as the signer, its builder fee is switched off (`builderFee`; CCXT's default charges one and asks the account to approve it), and every signed request gets a nonce of its own (`signing.go`), because Aster refuses one it has seen and CCXT's is the time in milliseconds. A CCXT upgrade is checked against these three.
+- Aster keeps a client order ID unique only among open orders, and documents no code for a duplicate one (`-4116` is assumed). A liquidation and an ADL are read from `forceOrders`. An expired listen key is not reported by CCXT; the REST read of the positions covers it.
+- Where Aster states no liquidation price, none is served: CCXT would work one out.
+- Nothing about it has been seen on a real account yet: no recordings, no `TestRecordedLiquidation`, and the private tests have not run.
 
 ### Adding a new exchange
 

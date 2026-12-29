@@ -41,8 +41,10 @@ const usage = `usage: liquidation-probe <command> -legs VENUE:SIDE[,VENUE:SIDE] 
   collect  save the replies for trades already made (-since). Reads only.
   close    close what is left of -symbol on each leg's account. REAL ORDERS.
 
-VENUE is bybit, binance or okx; SIDE is long or short.
+VENUE is aster, bybit, binance or okx; SIDE is long or short.
 Keys: LIQ_<VENUE>_API_KEY, LIQ_<VENUE>_API_SECRET, LIQ_OKX_API_PASSPHRASE.
+For aster the key is the main wallet's address and the secret an API wallet's
+private key.
 `
 
 type legSpec struct {
@@ -70,7 +72,7 @@ func parseLegs(list string) ([]legSpec, error) {
 	for _, part := range strings.Split(list, ",") {
 		venue, side, ok := strings.Cut(strings.TrimSpace(part), ":")
 		if !ok || !ciaccounts.Known(venue) {
-			return nil, fmt.Errorf("-legs: %q is not VENUE:SIDE with a venue of bybit, binance or okx", part)
+			return nil, fmt.Errorf("-legs: %q is not VENUE:SIDE with a venue of aster, bybit, binance or okx", part)
 		}
 		if side != string(domain.PositionSideLong) && side != string(domain.PositionSideShort) {
 			return nil, fmt.Errorf("-legs: %q: the side is long or short", part)
