@@ -11,6 +11,9 @@ venues from one fixed address. It runs one of five images, chosen by the run:
 | `private-reconnect-check` | cuts the connections of each account's position stream and checks that it comes back, under the race detector; no orders (issue #68). [README](../../backend/cmd/private-reconnect-check/README.md) |
 | `private-integration` | one test for each private call, with a **real order** on each test account, ending flat (issue #73). [README](../../backend/internal/privatelive/README.md) |
 
+Every image can be narrowed to some of the venues for one run: see
+[Choosing the venues of a run](#choosing-the-venues-of-a-run).
+
 The owner applies it.
 [`ci-private.yml`](../../.github/workflows/ci-private.yml) runs it, only when
 someone asks: see [The workflow](#the-workflow).
@@ -506,11 +509,28 @@ A pass is the last line, `PASS`. What each result line means, and what to do wit
 the recorded replies, is in
 [their README](../../backend/internal/privatelive/README.md).
 
-**How the flags reach the job.** The job's own arguments carry the address check
+### Choosing the venues of a run
+
+The `venues` input runs any image on only some of the venues, such as `aster` or
+`bybit,okx`. Empty runs every venue the job holds keys for.
+
+```bash
+gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=private-integration -f venues=aster
+```
+
+It can only narrow. A venue's keys reach the job when Terraform mounts them
+(step 6), so list every venue whose keys are stored there, set
+`CI_PRIVATE_VENUES` to match (step 7), and choose per run. A venue that is not in
+that variable fails the run before anything is built, and a name the job does not
+hold stops the command before it reads a key. `e2e-private` opens pairs, so it
+needs two or more. After a narrowed run that left something open,
+`private-flatten` may be narrowed the same way or left to close everything.
+
+**How the choices reach the job.** The job's own arguments carry the address check
 (`-expect-ip`) and the venues, and a `gcloud run jobs execute --args` replaces
-them. So the workflow does not use it: it gives `E2E_PRIVATE_SUITES`,
-`_PAIRS`, `_CLOSE_LEFTOVERS` and, when one is set, `_SYMBOL` as environment
-overrides of that one execution (`--update-env-vars`), and `e2e-private` reads
+them. So the workflow does not use it: it gives `PRIVATE_ONLY_VENUES`,
+`E2E_PRIVATE_SUITES`, `_PAIRS`, `_CLOSE_LEFTOVERS` and `_SYMBOL`, each when it
+applies, as environment overrides of that one execution (`--update-env-vars`), and `e2e-private` reads
 them as the defaults of its flags. The job itself is not changed, so nothing
 carries over to the next run, and `terraform plan` shows no difference after
 one. The workflow account may do this with the `roles/run.developer` it already

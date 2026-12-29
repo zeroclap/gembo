@@ -353,8 +353,8 @@ resource "google_cloud_run_v2_job" "ci_private" {
 
         # The job checks that it leaves from the reserved address before it
         # uses a key. Every private image takes both flags. An execution must not
-        # override the args: the workflow gives e2e-private's run flags as
-        # environment variables instead (ci-private.yml).
+        # override the args: the workflow gives a run's venues and e2e-private's
+        # run flags as environment variables instead (ci-private.yml).
         args = concat(
           ["-expect-ip=${google_compute_address.egress.address}"],
           length(var.venues) > 0 ? ["-exchanges=${join(",", var.venues)}"] : [],

@@ -74,6 +74,10 @@ func realMain(args []string, getenv func(string) string, open opener) int {
 	case err != nil:
 		return 2
 	}
+	if opts.exchanges, err = ciaccounts.Narrow(opts.exchanges, getenv(ciaccounts.OnlyEnv)); err != nil {
+		fmt.Fprintf(os.Stderr, "private-smoke: %v\n", err)
+		return 2
+	}
 
 	out := os.Stdout
 	if err := silence(); err != nil {

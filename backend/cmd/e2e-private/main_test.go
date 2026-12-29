@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/e2eprivate"
 	"github.com/zeroclap/gembo/internal/egressip"
 )
@@ -273,5 +274,19 @@ func TestDepthReadersCoverTheVenuesOfTheRun(t *testing.T) {
 	}
 	if _, err := depthReaders([]string{"gate"}); err == nil {
 		t.Error("a venue with no reader was accepted")
+	}
+}
+
+func TestARunCanBeNarrowedToSomeOfTheJobsVenues(t *testing.T) {
+	o := parseEnv(t, map[string]string{ciaccounts.OnlyEnv: "aster,bybit"}, "-exchanges=bybit,okx,aster")
+	if !slices.Equal(o.spec.Venues, []string{"bybit", "aster"}) {
+		t.Errorf("venues %v", o.spec.Venues)
+	}
+	// One venue makes no pair, and a venue the job does not have is not added.
+	for _, only := range []string{"aster", "bybit,binance"} {
+		getenv := func(name string) string { return map[string]string{ciaccounts.OnlyEnv: only}[name] }
+		if _, err := parseFlags([]string{"-exchanges=bybit,okx,aster"}, getenv, io.Discard); err == nil {
+			t.Errorf("%q: accepted", only)
+		}
 	}
 }

@@ -85,6 +85,9 @@ its flag:
 | `E2E_PRIVATE_SYMBOL` | `-symbol` | one market, or unset for the cheapest |
 | `E2E_PRIVATE_CLOSE_LEFTOVERS` | `-close-leftovers` | `true` or `false` |
 
+`PRIVATE_ONLY_VENUES`, the workflow's `venues` input, narrows `-exchanges` to the
+venues it names, here as in every private command. It never adds one.
+
 A flag on the command line wins. An unset or blank variable changes nothing, and
 a wrong one (a suite that does not exist, `close_leftovers=yes`) is a usage error
 that stops the run before it starts: it is never read as a default.

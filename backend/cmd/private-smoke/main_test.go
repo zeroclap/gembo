@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 )
@@ -457,5 +458,16 @@ func TestProcessRefusesBadFlags(t *testing.T) {
 
 	if stdout != "" || !strings.Contains(stderr, `unknown venue "gate"`) || code != 2 {
 		t.Errorf("stdout %q, stderr %q, exit code %d", stdout, stderr, code)
+	}
+}
+
+func TestAVenueTheJobDoesNotHaveStopsTheRun(t *testing.T) {
+	open := func(domain.ExchangeCredential) (reader, error) {
+		t.Error("an account was opened")
+		return nil, errors.New("no")
+	}
+	code := realMain([]string{"-exchanges=bybit,okx"}, lookup(map[string]string{ciaccounts.OnlyEnv: "aster"}), open)
+	if code != 2 {
+		t.Errorf("exit %d, want 2", code)
 	}
 }

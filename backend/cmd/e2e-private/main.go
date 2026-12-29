@@ -30,6 +30,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 	"github.com/zeroclap/gembo/internal/e2eprivate"
 	"github.com/zeroclap/gembo/internal/egressip"
 	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
@@ -195,6 +196,9 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (op
 		if v = strings.TrimSpace(v); v != "" {
 			spec.Venues = append(spec.Venues, v)
 		}
+	}
+	if spec.Venues, err = ciaccounts.Narrow(spec.Venues, getenv(ciaccounts.OnlyEnv)); err != nil {
+		return usage("%v", err)
 	}
 	if err := spec.Validate(); err != nil {
 		return usage("%v", err)

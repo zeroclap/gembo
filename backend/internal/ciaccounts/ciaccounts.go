@@ -7,6 +7,8 @@
 package ciaccounts
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zeroclap/gembo/internal/domain"
@@ -27,6 +29,41 @@ var venueKeys = map[string]keyVars{
 	"binance": {apiKey: "CI_BINANCE_API_KEY", apiSecret: "CI_BINANCE_API_SECRET"},
 	"okx":     {apiKey: "CI_OKX_API_KEY", apiSecret: "CI_OKX_API_SECRET", passphrase: "CI_OKX_API_PASSPHRASE"},
 	"aster":   {apiKey: "CI_ASTER_API_KEY", apiSecret: "CI_ASTER_API_SECRET"},
+}
+
+// OnlyEnv narrows one run of a private command to some of its venues. The
+// private CI's job names its venues in its arguments, which one run must not
+// replace, so the workflow's venues input arrives in this variable.
+const OnlyEnv = "PRIVATE_ONLY_VENUES"
+
+// Narrow returns the venues of listed that only names, separated by commas, in
+// the order of listed. A blank only leaves listed as it is. It can never add a
+// venue: a name that is not listed is an error, and so is naming none, so that
+// a mistake runs nothing instead of everything.
+func Narrow(listed []string, only string) ([]string, error) {
+	if strings.TrimSpace(only) == "" {
+		return listed, nil
+	}
+	named := map[string]bool{}
+	for _, id := range strings.Split(only, ",") {
+		if id = strings.TrimSpace(id); id == "" {
+			continue
+		}
+		if !slices.Contains(listed, id) {
+			return nil, fmt.Errorf("%s names %q, which is not a venue of this run (%s)", OnlyEnv, id, strings.Join(listed, ","))
+		}
+		named[id] = true
+	}
+	var out []string
+	for _, id := range listed {
+		if named[id] {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s names no venue", OnlyEnv)
+	}
+	return out, nil
 }
 
 // Known reports whether a venue has a test account.

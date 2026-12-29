@@ -169,6 +169,10 @@ func parseFlags(args []string, getenv func(string) string, errOut io.Writer) (co
 		}
 		cfg.exchanges = append(cfg.exchanges, id)
 	}
+	var err error
+	if cfg.exchanges, err = ciaccounts.Narrow(cfg.exchanges, getenv(ciaccounts.OnlyEnv)); err != nil {
+		return fail("%v", err)
+	}
 	if cfg.settle > cfg.recovery {
 		return fail("-settle %s is longer than -recovery %s", cfg.settle, cfg.recovery)
 	}
