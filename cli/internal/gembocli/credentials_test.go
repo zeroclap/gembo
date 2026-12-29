@@ -253,23 +253,28 @@ func TestCredentialsAddOnATerminalAsksNothingMoreThanBybitNeeds(t *testing.T) {
 	mustNotContain(t, "stderr", r.stderr, "Passphrase")
 }
 
-// Aster's two are wallets, so it asks for them by what they are (issue #243).
-func TestCredentialsAddAsksForAstersTwoWallets(t *testing.T) {
-	f := credentialsAPI(t)
-	term := &terminal{secrets: []string{testKey, testSecret}}
-	r := f.runOnTerminal(signedInDir(t, f.srv.URL), term, "credentials", "add", "-exchange", "aster", "-title", "Aster")
-	wantCode(t, r, 0)
-	if term.reads != 2 {
-		t.Fatalf("hidden reads = %d, want 2", term.reads)
+// Aster's and Hyperliquid's two are wallets, so it asks for them by what they are
+// (issues #243, #246).
+func TestCredentialsAddAsksForTheTwoWallets(t *testing.T) {
+	for _, venue := range []string{"aster", "hyperliquid"} {
+		t.Run(venue, func(t *testing.T) {
+			f := credentialsAPI(t)
+			term := &terminal{secrets: []string{testKey, testSecret}}
+			r := f.runOnTerminal(signedInDir(t, f.srv.URL), term, "credentials", "add", "-exchange", venue, "-title", "Main")
+			wantCode(t, r, 0)
+			if term.reads != 2 {
+				t.Fatalf("hidden reads = %d, want 2", term.reads)
+			}
+			mustContain(t, "stderr", r.stderr, "Main wallet address: ", "API wallet private key: ")
+			mustNotContain(t, "stderr", r.stderr, "API secret: ")
+			body := decodeBody(t, f.askedFor("POST", "/v1/account/credentials")[0])
+			if body["exchange_id"] != venue || body["api_key"] != testKey || body["api_secret"] != testSecret {
+				t.Errorf("body = %v", body)
+			}
+			assertNoSecret(t, "stdout", r.stdout)
+			assertNoSecret(t, "stderr", r.stderr)
+		})
 	}
-	mustContain(t, "stderr", r.stderr, "Main wallet address: ", "API wallet private key: ")
-	mustNotContain(t, "stderr", r.stderr, "API secret: ")
-	body := decodeBody(t, f.askedFor("POST", "/v1/account/credentials")[0])
-	if body["exchange_id"] != "aster" || body["api_key"] != testKey || body["api_secret"] != testSecret {
-		t.Errorf("body = %v", body)
-	}
-	assertNoSecret(t, "stdout", r.stdout)
-	assertNoSecret(t, "stderr", r.stderr)
 }
 
 func TestCredentialsAddWhenTheTerminalFailsSendsNothing(t *testing.T) {

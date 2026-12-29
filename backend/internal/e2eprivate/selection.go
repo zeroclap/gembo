@@ -1,6 +1,7 @@
 package e2eprivate
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sort"
@@ -231,7 +232,7 @@ func SelectOne(rules Rules, snap Snapshot, venue string) []Candidate {
 	for symbol, v := range snap.Venues[venue] {
 		m := v.Market
 		if slices.Contains(rules.Deny, symbol) ||
-			m.MarketType != domain.MarketTypePerpetual || m.SettleAsset != "USDT" ||
+			m.MarketType != domain.MarketTypePerpetual || m.SettleAsset != SettleCoin(venue) ||
 			m.TradingStatus != domain.TradingStatusTrading || m.AssetClass != domain.AssetClassCrypto ||
 			venueWhy(rules, snap.Now, v) != "" {
 			continue
@@ -254,11 +255,38 @@ func sortByCost(cs []Candidate) {
 	})
 }
 
+// undatedVenue does not say when it listed a contract. Its adapter can say whether
+// one was traded on a given day (tradedOn).
+const undatedVenue = "hyperliquid"
+
+type tradedOn interface {
+	TradedOn(ctx context.Context, symbol string, day time.Time) (bool, error)
+}
+
+// ReadBook reads a candidate's order book. On a venue that does not date its
+// contracts it first checks that this one was already traded MinListedDays ago,
+// and is an error otherwise: the rule is the same, asked where a request is spent
+// on a few candidates and not on every contract.
+func ReadBook(ctx context.Context, rules Rules, r base.DepthReader, symbol string, levels int, now time.Time) (base.OrderBook, error) {
+	if v, ok := r.(tradedOn); ok {
+		traded, err := v.TradedOn(ctx, symbol, now.AddDate(0, 0, -rules.MinListedDays))
+		if err != nil {
+			return base.OrderBook{}, err
+		}
+		if !traded {
+			return base.OrderBook{}, fmt.Errorf("%s: %s", symbol, WhyListedAge)
+		}
+	}
+	return r.FetchOrderBook(ctx, symbol, levels)
+}
+
 // venueWhy checks the rules of each venue on its own.
 func venueWhy(rules Rules, now time.Time, views ...*VenueView) string {
 	for _, v := range views {
 		listed := v.Market.ListedAt
-		if listed.IsZero() || now.Sub(listed) < time.Duration(rules.MinListedDays)*24*time.Hour {
+		// ReadBook checks the age where the venue states none.
+		undated := listed.IsZero() && v.Market.ExchangeID == undatedVenue
+		if !undated && (listed.IsZero() || now.Sub(listed) < time.Duration(rules.MinListedDays)*24*time.Hour) {
 			return WhyListedAge
 		}
 		if !v.Ticker.Usable {

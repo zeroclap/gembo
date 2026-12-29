@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	defaultExchanges = "bybit,binance,okx,aster"
+	defaultExchanges = "bybit,binance,okx,aster,hyperliquid"
 	// settleAfter is how long after the last outage a stream is given to recover,
 	// and what the run then watches for: a stream that is still replacing
 	// sessions after it is not recovering.

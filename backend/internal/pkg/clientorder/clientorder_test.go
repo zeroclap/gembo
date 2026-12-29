@@ -59,7 +59,8 @@ func TestIDFitsEveryVenue(t *testing.T) {
 }
 
 // What each venue takes, from its documentation: Aster newClientOrderId, Bybit
-// orderLinkId, Binance newClientOrderId, OKX clOrdId.
+// orderLinkId, Binance newClientOrderId, OKX clOrdId. Hyperliquid's cloid is made of
+// Gembo's own form of ID only.
 func TestCheckFormatPerVenue(t *testing.T) {
 	long := func(n int) string { return strings.Repeat("a", n) }
 	cases := []struct {
@@ -92,7 +93,14 @@ func TestCheckFormatPerVenue(t *testing.T) {
 		{"okx", "with_underscore", false},
 		{"okx", "with.dot", false},
 
+		{"hyperliquid", "g0123456789abcdef0123456789abcde", true},
+		{"hyperliquid", "g0123456789abcdef0123456789abcd", false},
+		{"hyperliquid", "a0123456789abcdef0123456789abcde", false},
+		{"hyperliquid", "g0123456789ABCDEF0123456789abcde", false},
+		{"hyperliquid", "0xe0123456789abcdef0123456789abcde", false},
+
 		{"aster", "", false},
+		{"hyperliquid", "", false},
 		{"bybit", "", false},
 		{"binance", "", false},
 		{"okx", "", false},

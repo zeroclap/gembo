@@ -270,10 +270,10 @@ func TestCreateExchangeCredential_RequiresPassphraseForOKX(t *testing.T) {
 	}
 }
 
-// An Aster credential is the main wallet's address and the API wallet's private
-// key (issue #243). One that is not that, the main wallet's own key above all,
+// An Aster or Hyperliquid credential is the main wallet's address and the API
+// wallet's private key (issues #243, #246). One that is not that, the main wallet's own key above all,
 // is not stored, and the refusal does not repeat the key.
-func TestCreateExchangeCredential_Aster(t *testing.T) {
+func TestCreateExchangeCredential_TwoWallets(t *testing.T) {
 	key, err := crypto.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -293,18 +293,20 @@ func TestCreateExchangeCredential_Aster(t *testing.T) {
 		"an address as the key": {wallet, wallet, http.StatusBadRequest, "API wallet's private key"},
 		"an exchange-style key": {"abcdef123456", "secret123", http.StatusBadRequest, "main wallet's address"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			us := newMockUserStore()
-			us.usersByID["test-user-id"] = &domain.User{ID: "test-user-id", Email: "acc@example.com"}
-			body := `{"exchange_id":"aster","title":"Main","api_key":"` + tc.account + `","api_secret":"` + tc.secret + `"}`
-			rec := serveCredential(t, us, http.MethodPost, "/v1/account/credentials", body)
-			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) {
-				t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
-			}
-			if strings.Contains(rec.Body.String(), secret) {
-				t.Errorf("the reply holds the key: %s", rec.Body.String())
-			}
-		})
+		for venue := range walletCredentialChecks {
+			t.Run(venue+"/"+name, func(t *testing.T) {
+				us := newMockUserStore()
+				us.usersByID["test-user-id"] = &domain.User{ID: "test-user-id", Email: "acc@example.com"}
+				body := `{"exchange_id":"` + venue + `","title":"Main","api_key":"` + tc.account + `","api_secret":"` + tc.secret + `"}`
+				rec := serveCredential(t, us, http.MethodPost, "/v1/account/credentials", body)
+				if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) {
+					t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
+				}
+				if strings.Contains(rec.Body.String(), secret) {
+					t.Errorf("the reply holds the key: %s", rec.Body.String())
+				}
+			})
+		}
 	}
 }
 

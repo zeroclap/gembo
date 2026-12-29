@@ -13,6 +13,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/pnl"
 	"github.com/zeroclap/gembo/internal/pkg/reconcile"
 )
 
@@ -43,6 +44,7 @@ func Run(t *testing.T, venue, symbol string, page base.LedgerPage, fills []Fill,
 	if len(page.Entries) == 0 {
 		t.Fatal("the recorded ledger is empty")
 	}
+	settle := pnl.SettleCurrency(venue, symbol)
 	at := page.Entries[0].Timestamp
 	closed := at.Add(time.Minute)
 
@@ -54,9 +56,9 @@ func Run(t *testing.T, venue, symbol string, page base.LedgerPage, fills []Fill,
 	in := reconcile.Input{
 		Position: p,
 		PnL: domain.PositionPnL{
-			PositionID: p.ID, Currency: "USDT", Complete: true,
+			PositionID: p.ID, Currency: settle, Complete: true,
 			Long: domain.LegPnL{
-				Leg: "long", ExchangeID: venue,
+				Leg: "long", ExchangeID: venue, Currency: settle,
 				PricePnL: decimal.RequireFromString(pricePnL), Funding: decimal.RequireFromString(funding),
 			},
 		},
@@ -69,7 +71,7 @@ func Run(t *testing.T, venue, symbol string, page base.LedgerPage, fills []Fill,
 		}
 		currency := f.FeeCurrency
 		if currency == "" {
-			currency = "USDT"
+			currency = settle
 		}
 		in.Fills = append(in.Fills, domain.Fill{
 			PositionID: p.ID, ExchangeID: venue, ExchangeOrderID: f.OrderID, TradeID: f.TradeID,

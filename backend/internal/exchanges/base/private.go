@@ -159,8 +159,9 @@ type PrivateExchange interface {
 	// symbol: one REST call, for the checks that the account is flat (issue #74).
 	// An entry of zero contracts is not listed, so an empty list means flat. A
 	// venue that answers with something that is not a list is an error, never
-	// an empty list. Only the contracts Gembo trades are asked for: the USDT
-	// linear perpetuals.
+	// an empty list. Only the contracts Gembo trades are asked for: the linear
+	// perpetuals settled in USDT, or in the venue's own settle coin
+	// (domain.VenueSettleAsset).
 	FetchPositions(ctx context.Context) ([]ExchangePosition, error)
 
 	// FetchBalance returns account balances (single REST call, for on-demand use).

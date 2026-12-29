@@ -35,8 +35,8 @@ variable "venues" {
   default     = []
 
   validation {
-    condition     = alltrue([for v in var.venues : contains(["bybit", "binance", "okx", "aster"], v)]) && length(distinct(var.venues)) == length(var.venues)
-    error_message = "venues may hold only bybit, binance, okx and aster, each once."
+    condition     = alltrue([for v in var.venues : contains(["bybit", "binance", "okx", "aster", "hyperliquid"], v)]) && length(distinct(var.venues)) == length(var.venues)
+    error_message = "venues may hold only bybit, binance, okx, aster and hyperliquid, each once."
   }
 }
 
@@ -63,7 +63,8 @@ variable "job_timeout_seconds" {
 
     The default is an hour: the longest e2e-private run (every suite named by
     flag, on four venues) allows its suites 44 minutes, its cleanup 3 and the
-    start about 4. That leaves a margin of nine minutes. The ceiling keeps it inside
+    start about 4. That leaves a margin of nine minutes. With five venues the
+    suites are allowed 52, so set the ceiling, 4200. The ceiling keeps it inside
     ci-private.yml's timeout-minutes (90) less 20 minutes for the build and the
     push: when the workflow gives up first, the concurrency group lets the next
     run start while this execution still holds the accounts.

@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/zeroclap/gembo/internal/ciaccounts"
 )
 
 func TestParseSuites(t *testing.T) {
@@ -125,6 +127,12 @@ func TestEffectiveDeadline(t *testing.T) {
 	s.SuitesNamed = true
 	if got := s.EffectiveDeadline(); got > 50*time.Minute {
 		t.Errorf("every suite named is given %s", got)
+	}
+	// Hyperliquid named too: ten pairs, inside the job's ceiling of 70 minutes with
+	// seven for its start and the cleanup.
+	s.Venues = slices.Clone(ciaccounts.Venues)
+	if got := s.EffectiveDeadline(); got != 52*time.Minute {
+		t.Errorf("ten pairs are given %s", got)
 	}
 	s.Deadline = time.Hour
 	if s.EffectiveDeadline() != time.Hour {

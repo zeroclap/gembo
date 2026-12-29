@@ -4,8 +4,8 @@ Runs the position feed of each CI test account on the venue's private stream,
 cuts its connections five times, and checks that the stream's session is
 replaced, a socket opens again and the REST read of the open positions goes on
 (issue #68). It is `cmd/reconnect-check` for the private position streams of
-Bybit, Binance, OKX and Aster. Built with the race detector, it also checks CCXT for the
-data races that crashed the collector (issue #42).
+Bybit, Binance, OKX, Aster and Hyperliquid. Built with the race detector, it also
+checks CCXT for the data races that crashed the collector (issue #42).
 
 ```bash
 make private-reconnect-check                                # every venue

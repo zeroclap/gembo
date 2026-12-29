@@ -15,7 +15,8 @@ For each venue you test:
 1. A **new sub-account** used for nothing else, with about $10 of USDT in the
    futures wallet (Bybit unified, Binance USDⓈ-M futures, OKX trading). The
    probe refuses an account with more than $25 free or with any open position.
-   Aster has no sub-accounts: use a wallet kept for this alone.
+   On Aster, which has no sub-accounts, and on Hyperliquid, whose money is USDC,
+   use a wallet kept for this alone.
 2. **One-way (net) position mode**, which Gembo assumes. On Bybit leave auto-add
    margin off; on Binance leave multi-assets mode off; on Aster leave multi-asset
    margin off.
@@ -26,7 +27,8 @@ Only Docker is needed. `run.sh` reads the keys from `.env` in this folder, which
 git ignores, one `NAME=value` a line with no quotes: `LIQ_BYBIT_API_KEY`,
 `LIQ_BYBIT_API_SECRET` (and so for `BINANCE` and `OKX`, plus
 `LIQ_OKX_API_PASSPHRASE`, and `LIQ_ASTER_API_KEY`, the main wallet's address,
-with `LIQ_ASTER_API_SECRET`, an API wallet's private key). The `CI_*` variables are never read: to use the CI
+with `LIQ_ASTER_API_SECRET`, an API wallet's private key; the same two for
+`HYPERLIQUID`). The `CI_*` variables are never read: to use the CI
 test accounts, put their keys in under the `LIQ_` names. Keep it readable by you
 alone (`chmod 600`) and delete it when you are done.
 

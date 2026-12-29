@@ -1,8 +1,13 @@
 # privatelive
 
 The private integration tests (issue #73): one check for each private call of the
-Bybit, Binance, OKX and Aster adapters, on the CI test accounts, **with real
-orders**.
+Bybit, Binance, OKX, Aster and Hyperliquid adapters, on the CI test accounts,
+**with real orders**.
+
+On Hyperliquid no market passes today, so a run there makes the read-only checks,
+sends nothing and fails: its smallest order, 10 USDC, does not fit the `ci` cap of
+10 with the 10 % the rules keep over a minimum. The owner decides whether to raise
+it (issue #246).
 
 The tests are `private_integration_test.go` in each adapter's package (build tag
 `private_integration`); the checks they share are here. Nothing runs them for you.

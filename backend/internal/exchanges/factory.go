@@ -112,6 +112,11 @@ func newPrivateAdapter(logger *slog.Logger, cred domain.ExchangeCredential) (bas
 			bybitex.WithAPIKey(cred.APIKey),
 			bybitex.WithSecret(cred.APISecret),
 		), nil
+	case "hyperliquid":
+		return hyperliquidex.New(logger,
+			hyperliquidex.WithAPIKey(cred.APIKey),
+			hyperliquidex.WithSecret(cred.APISecret),
+		), nil
 	case "okx":
 		if cred.Passphrase == "" {
 			return nil, fmt.Errorf("okx credential %s requires passphrase", cred.ID)

@@ -85,6 +85,14 @@ its flag:
 | `E2E_PRIVATE_SYMBOL` | `-symbol` | one market, or unset for the cheapest |
 | `E2E_PRIVATE_CLOSE_LEFTOVERS` | `-close-leftovers` | `true` or `false` |
 
+Hyperliquid is not in the default: name it to trade it. Its smallest order is
+worth 10 USDC, and with 10% headroom that is above the `ci` cap of 10, so today
+**no market there passes the size rule** and a run that names it fails without
+sending anything. Raising the caps (`configs/config.yaml` and
+`e2eprivate.DefaultRules`) is the owner's decision (issue #246). With a fifth
+venue a run covers ten pairs and may take 52 minutes, so on the private CI job set
+`job_timeout_seconds` to 4200 first.
+
 `PRIVATE_ONLY_VENUES`, the workflow's `venues` input, narrows `-exchanges` to the
 venues it names, here as in every private command. It never adds one.
 

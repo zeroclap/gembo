@@ -59,9 +59,9 @@ func TestGemboCLICredentialsAgainstTheRealRoutes(t *testing.T) {
 		slices.Sort(names)
 		for _, name := range names {
 			key, secret := "KEY-"+name+"-0123456789", secret
-			// Aster's pair is the main wallet's address and the API wallet's
-			// private key, which the API checks.
-			if name == "aster" {
+			// These venues' pair is the main wallet's address and the API
+			// wallet's private key, which the API checks.
+			if walletCredentialChecks[name] != nil {
 				key, secret = "0x0000000000000000000000000000000123456789", strings.Repeat("7", 64)
 			}
 			stdin := key + "\n" + secret + "\n"

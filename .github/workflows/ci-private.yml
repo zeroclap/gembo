@@ -51,7 +51,7 @@ on:
         options: [smoke, e2e-private, private-flatten, private-reconnect-check, private-integration]
         default: smoke
       venues:
-        description: "Only these venues, separated by commas, such as aster or bybit,okx. Empty: every venue the job holds keys for. e2e-private needs two or more"
+        description: "Only these venues, separated by commas, such as hyperliquid or bybit,okx. Empty: every venue the job holds keys for. e2e-private needs two or more"
         type: string
         default: ""
       # The next four are the run flags of e2e-private (backend/cmd/e2e-private/

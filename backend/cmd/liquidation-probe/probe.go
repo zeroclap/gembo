@@ -19,11 +19,13 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/e2eprivate"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	asterex "github.com/zeroclap/gembo/internal/exchanges/aster"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
+	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
 	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -94,6 +96,8 @@ func publicAdapter(id string) (publicVenue, error) {
 		return bybitex.New(logger), nil
 	case "binance":
 		return binanceex.New(logger), nil
+	case "hyperliquid":
+		return hyperliquidex.New(logger), nil
 	case "okx":
 		return okxex.New(logger), nil
 	}
@@ -251,17 +255,18 @@ func checkAccount(ctx context.Context, id string, v venue, maxWallet, margin dec
 	if err != nil {
 		return fmt.Errorf("%s: read the balance (check the key, its permissions and its IP list): %w", id, err)
 	}
+	settle := e2eprivate.SettleCoin(id)
 	free := decimal.Zero
 	for _, b := range balances {
-		if b.Currency == "USDT" {
+		if b.Currency == settle {
 			free = b.Free
 		}
 	}
 	if free.GreaterThan(maxWallet) {
-		return fmt.Errorf("%s: the account has more than $%s of free USDT: use a throwaway sub-account (or raise -max-wallet)", id, maxWallet)
+		return fmt.Errorf("%s: the account has more than $%s of free %s: use a throwaway sub-account (or raise -max-wallet)", id, maxWallet, settle)
 	}
 	if free.LessThan(margin.Mul(decimal.NewFromInt(2))) {
-		return fmt.Errorf("%s: not enough free USDT in the derivatives wallet for $%s of margin and the fees", id, margin.StringFixed(3))
+		return fmt.Errorf("%s: not enough free %s in the derivatives wallet for $%s of margin and the fees", id, settle, margin.StringFixed(3))
 	}
 	positions, err := v.FetchPositions(ctx)
 	if err != nil {

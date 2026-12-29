@@ -149,19 +149,40 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 // ticker reads one market's price, for the guard to value an order at.
 func (a Adapter) ticker(venue string) tickerFunc {
 	return func(_ context.Context, symbol string) (*domain.Ticker, error) {
-		raw, err := a.CCXT.FetchTicker(symbol)
+		name, _ := ccxtutil.VenueSymbol(venue, symbol)
+		raw, err := a.CCXT.FetchTicker(name)
 		if err != nil {
 			return nil, fmt.Errorf("fetch ticker %s: %w", symbol, err)
 		}
-		t := ccxtutil.MapTicker(raw, venue, time.Now().UTC())
+		t := tickerOf(raw, venue, symbol, time.Now().UTC())
 		return &t, nil
 	}
 }
 
+// tickerOf maps CCXT's ticker of the contract Gembo names symbol. CCXT states
+// Hyperliquid's volume of 24 h in money alone.
+func tickerOf(raw ccxt.Ticker, venue, symbol string, now time.Time) domain.Ticker {
+	t := ccxtutil.MapTicker(raw, venue, now)
+	t.Symbol = symbol
+	if t.Volume24h.IsZero() && raw.QuoteVolume != nil && t.Price.IsPositive() {
+		t.Volume24h = decimal.NewFromFloat(*raw.QuoteVolume).Div(t.Price)
+	}
+	return t
+}
+
 func (a Adapter) data(venue string) marketData {
+	names := map[string]string{} // CCXT's name of a contract, to Gembo's
 	return marketData{
-		venue:   venue,
-		markets: a.Client.Markets,
+		venue: venue,
+		markets: func(ctx context.Context) ([]domain.Market, error) {
+			markets, err := a.Client.Markets(ctx)
+			for _, m := range markets {
+				if name, ok := ccxtutil.VenueSymbol(venue, m.Symbol); ok {
+					names[name] = m.Symbol
+				}
+			}
+			return markets, err
+		},
 		tickers: func(context.Context) ([]domain.Ticker, error) {
 			now := time.Now().UTC()
 			raw, err := a.CCXT.FetchTickers()
@@ -176,7 +197,11 @@ func (a Adapter) data(venue string) marketData {
 			}
 			out := make([]domain.Ticker, 0, len(raw.Tickers))
 			for symbol, r := range raw.Tickers {
-				t := ccxtutil.MapTicker(r, venue, now)
+				name, ok := names[symbol]
+				if !ok {
+					continue
+				}
+				t := tickerOf(r, venue, name, now)
 				if b, ok := books.Tickers[symbol]; ok {
 					best := ccxtutil.MapBidAsk(b, venue, now)
 					t.Bid, t.Ask = best.Bid, best.Ask
@@ -186,12 +211,15 @@ func (a Adapter) data(venue string) marketData {
 			return out, nil
 		},
 		nextFunding: func(_ context.Context, symbol string) (time.Time, error) {
-			raw, err := a.CCXT.FetchFundingRate(symbol)
+			name, _ := ccxtutil.VenueSymbol(venue, symbol)
+			raw, err := a.CCXT.FetchFundingRate(name)
 			if err != nil {
 				return time.Time{}, fmt.Errorf("fetch funding rate %s: %w", symbol, err)
 			}
 			return ccxtutil.MapFundingRate(raw, venue, time.Now().UTC()).NextFundingTime, nil
 		},
-		book: a.Client.FetchOrderBook,
+		book: func(ctx context.Context, symbol string, limit int) (base.OrderBook, error) {
+			return e2eprivate.ReadBook(ctx, e2eprivate.DefaultRules(), a.Client, symbol, limit, time.Now().UTC())
+		},
 	}
 }

@@ -64,6 +64,7 @@ import (
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/agentwallet"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
@@ -139,7 +140,7 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 		o(c)
 	}
 	if c.account != "" || c.agentKey != "" {
-		agent, err := agentAddress(c.account, c.agentKey)
+		agent, err := agentwallet.Address(c.account, c.agentKey)
 		if err != nil {
 			c.logger.Error("credential not usable, private calls will fail", "error", err)
 		}

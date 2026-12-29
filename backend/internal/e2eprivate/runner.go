@@ -218,7 +218,7 @@ func (r *runner) startChecks(ctx context.Context) bool {
 				return "", fmt.Errorf("could not read the balance: %w", err)
 			}
 			if free.LessThan(decimal.NewFromInt(int64(r.spec.MinFreeUSD))) {
-				return "", fmt.Errorf("less than %d USDT free in the derivatives wallet", r.spec.MinFreeUSD)
+				return "", fmt.Errorf("less than %d %s free in the derivatives wallet", r.spec.MinFreeUSD, SettleCoin(venue))
 			}
 			return "", nil
 		}) && ok

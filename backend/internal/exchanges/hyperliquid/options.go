@@ -20,3 +20,15 @@ func WithMarketsPollInterval(d time.Duration) Option {
 func WithTickersPollInterval(d time.Duration) Option {
 	return func(c *Client) { c.tickersPollInterval = d }
 }
+
+// WithAPIKey sets the address of the account's main wallet, which private calls
+// are about. It is public, and a credential's api_key.
+func WithAPIKey(account string) Option {
+	return func(c *Client) { c.account = account }
+}
+
+// WithSecret sets the private key of the account's API wallet, which signs
+// private calls. It is a credential's api_secret. See credential.go.
+func WithSecret(agentKey string) Option {
+	return func(c *Client) { c.agentKey = agentKey }
+}

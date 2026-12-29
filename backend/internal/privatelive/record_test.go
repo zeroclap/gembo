@@ -156,7 +156,7 @@ func TestRecorderKnowsAsterSignedRequests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := Signed(req); got != tc.want {
+		if _, got := Private(req); got != tc.want {
 			t.Errorf("%s: signed = %v, want %v", name, got, tc.want)
 		}
 		sent, err := io.ReadAll(req.Body)
@@ -176,6 +176,58 @@ func TestRecorderKnowsAsterSignedRequests(t *testing.T) {
 	}
 }
 
+// Hyperliquid has one path for all it serves, public and private, and no
+// signature on a read, so the request's body says what it is (issue #246).
+func TestRecorderKnowsHyperliquidsRequests(t *testing.T) {
+	const address = "0x52908400098527886e0f7030069857d2e4169ee7"
+	for body, want := range map[string]string{
+		`{"type":"clearinghouseState","user":"` + address + `"}`:          "POST_info_clearinghouseState",
+		`{"type":"orderStatus","user":"` + address + `","oid":1}`:         "POST_info_orderStatus",
+		`{"type":"userNonFundingLedgerUpdates","user":"` + address + `"}`: "",
+		`{"type":"spotClearinghouseState","user":"` + address + `"}`:      "",
+		`{"type":"metaAndAssetCtxs"}`:                                     "",
+		`{"type":"l2Book","coin":"BTC"}`:                                  "",
+		`not JSON`:                                                        "",
+	} {
+		req, err := http.NewRequest(http.MethodPost, "https://api.hyperliquid.xyz/info", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint, ok := Private(req)
+		if ok != (want != "") || (ok && endpoint != want) {
+			t.Errorf("%s: %q, %v, want %q", body, endpoint, ok, want)
+		}
+		if sent, err := io.ReadAll(req.Body); err != nil || string(sent) != body {
+			t.Errorf("the body to be sent became %q, %v", sent, err)
+		}
+	}
+	req, err := http.NewRequest(http.MethodPost, "https://api.hyperliquid.xyz/exchange",
+		strings.NewReader(`{"action":{"type":"order"},"nonce":1,"signature":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpoint, ok := Private(req); !ok || endpoint != "POST_exchange_order" {
+		t.Errorf("an order: %q, %v", endpoint, ok)
+	}
+
+	got, err := Redact("s__POST_info_clearinghouseState", []byte(`{"marginSummary":{"accountValue":"61.23","totalRawUsd":"51.51"},`+
+		`"withdrawable":"41.41","assetPositions":[{"position":{"coin":"BTC","szi":"0.01","entryPx":"95000.0",`+
+		`"leverage":{"type":"isolated","value":2,"rawUsd":"-71.71"}}}],"user":"`+address+`","feeToken":"USDC"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"61.23", "51.51", "41.41", "71.71", address} {
+		if bytes.Contains(got, []byte(gone)) {
+			t.Errorf("%s is still there:\n%s", gone, got)
+		}
+	}
+	for _, kept := range []string{`"BTC"`, `"0.01"`, `"95000.0"`, `"USDC"`} {
+		if !bytes.Contains(got, []byte(kept)) {
+			t.Errorf("%s is gone:\n%s", kept, got)
+		}
+	}
+}
+
 func TestRecorderWritesNothingThatHoldsAKey(t *testing.T) {
 	rec := &Recorder{replies: map[string][]byte{"s__GET_x": []byte(`{"echo":"the-secret"}`)}}
 	var out bytes.Buffer
@@ -192,7 +244,7 @@ func TestExtractRefusesAPathInARecordingName(t *testing.T) {
 
 // A CCXT upgrade that moves the HTTP client fails here, not on the job.
 func TestRecorderInstallsOnEveryVenue(t *testing.T) {
-	for _, api := range []any{ccxtpro.NewAster(nil), ccxtpro.NewBybit(nil), ccxtpro.NewBinance(nil), ccxtpro.NewOkx(nil)} {
+	for _, api := range []any{ccxtpro.NewAster(nil), ccxtpro.NewBybit(nil), ccxtpro.NewBinance(nil), ccxtpro.NewHyperliquid(nil), ccxtpro.NewOkx(nil)} {
 		if err := (&Recorder{}).Install(api); err != nil {
 			t.Error(err)
 		}

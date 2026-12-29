@@ -1,6 +1,7 @@
 // Package hyperliquid implements the exchange.Exchange interface for the
-// perpetuals of Hyperliquid's main dex, for public data only (issue #246, phase 1
-// of #241). Nothing here sends an order or needs a key or a wallet.
+// perpetuals of Hyperliquid's main dex (issue #246). Public data needs no key;
+// with the two wallets of an account (credential.go) it is a
+// base.PrivateExchange too.
 //
 // The contracts are margined and settled in USDC, and CCXT names them
 // BASE/USDC:USDC, but the venue prices them in USDT, except HYPE and PURR. A
@@ -49,6 +50,29 @@
 // The request weights that the budgets of the API and the collector are stated
 // against are the venue's published ones, and have not been measured.
 //
+// The private side:
+//
+//   - Actions are signed here and CCXT only carries them (act, in signing.go, says
+//     why). Reads are public requests about the main wallet's address, so a key
+//     that does not belong to the account shows only when it signs.
+//   - A market order is a limit order, 5 % past the best price, that is cancelled
+//     for what it does not take at once. The venue refuses one worth less than 10
+//     USDC.
+//   - The venue has no error codes, only text (refusal, orderError).
+//   - An account's money is its perpetual balance, or, where the account keeps one
+//     balance for spot and perpetuals, its spot USDC (oneBalance). A mode that is
+//     not known is an error.
+//   - Fills are the venue's userFillsByTime, which reaches back 10,000 of them, and
+//     the ledger is made of those, the funding and the transfers (ledger.go), as
+//     the venue has no list of all three.
+//
+// Seen on public accounts, not on one of Gembo's (2026-12-29): the shape of every
+// read, the position stream, and that a withdrawal costs its fee on top. Written
+// from the venue's documentation alone: what an order, a leverage and a margin
+// change are answered with. Not known: the text for a client order ID used before,
+// the mark on an auto-deleveraged fill (its direction is assumed to say so), and
+// whether a reduce-only order under 10 USDC is taken.
+//
 // What it cannot see:
 //
 //   - Builder-deployed (HIP-3) dexes, TradFi among them: they are not loaded.
@@ -71,7 +95,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -79,6 +105,7 @@ import (
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base/agentwallet"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
 )
@@ -126,6 +153,14 @@ type Client struct {
 
 	wsTiming wsfeed.Timing // zero: the defaults, except in tests
 
+	// The credential of the private calls (credential.go). agent is the API
+	// wallet's address, and empty if there is no usable credential.
+	account  string
+	agentKey string
+	agent    string
+	// positionStats counts the sessions of the position stream (issue #68).
+	positionStats wsfeed.Stats
+
 	// The book stream (bookstream.go).
 	bookURL  string        // the stream's address; a fake of it in tests
 	bookPing time.Duration // between pings
@@ -150,6 +185,13 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 	for _, o := range opts {
 		o(c)
 	}
+	if c.account != "" || c.agentKey != "" {
+		agent, err := agentwallet.Address(c.account, c.agentKey)
+		if err != nil {
+			c.logger.Error("credential not usable, private calls will fail", "error", err)
+		}
+		c.agent = agent
+	}
 	c.api = c.newAPI()
 	c.history.New = c.newAPI
 	c.depthAPI.New = c.newAPI
@@ -162,14 +204,19 @@ func New(logger *slog.Logger, opts ...Option) *Client {
 // newAPI builds a CCXT Hyperliquid instance from the client's configuration.
 // Left alone it loads the spot markets and the builder-deployed dexes too.
 func (c *Client) newAPI() *ccxtpro.Hyperliquid {
-	api := ccxtpro.NewHyperliquid(map[string]interface{}{
+	config := map[string]interface{}{
 		"options": map[string]any{
 			"defaultType": swapType,
 			"fetchMarkets": map[string]any{
 				"types": []any{swapType},
 			},
 		},
-	})
+	}
+	if c.agent != "" {
+		// Whose positions its stream is about. It gets no key: see signing.go.
+		config["walletAddress"] = strings.ToLower(c.account)
+	}
+	api := ccxtpro.NewHyperliquid(config)
 	if c.configure != nil {
 		c.configure(api)
 	}
@@ -310,13 +357,20 @@ func retryable(err error) bool {
 }
 
 // postInfo sends one request of the info endpoint and decodes its reply into out.
-func (c *Client) postInfo(requestType string, out any) (err error) {
+func (c *Client) postInfo(requestType string, out any) error {
+	return c.postInfoWith(requestType, nil, out)
+}
+
+// postInfoWith is postInfo for a request that has fields besides its type.
+func (c *Client) postInfoWith(requestType string, fields map[string]any, out any) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("%s panic: %v", requestType, r)
 		}
 	}()
-	reply := <-c.info.PublicPostInfo(map[string]any{"type": requestType})
+	request := map[string]any{"type": requestType}
+	maps.Copy(request, fields)
+	reply := <-c.info.PublicPostInfo(request)
 	if reply.Err != nil {
 		return fmt.Errorf("%s: %w", requestType, reply.Err)
 	}
@@ -324,6 +378,10 @@ func (c *Client) postInfo(requestType string, out any) (err error) {
 	raw, err := json.Marshal(reply.Value)
 	if err != nil {
 		return fmt.Errorf("%s: %w", requestType, err)
+	}
+	if string(raw) == "null" {
+		// It would decode as a reply that holds nothing.
+		return fmt.Errorf("%s: %w: it is empty", requestType, errUnreadable)
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("%s: %w: %w", requestType, errUnreadable, err)
