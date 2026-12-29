@@ -43,7 +43,7 @@ Optional: `GEMBO_API_BIND` (the address the API is published on, `127.0.0.1` by
 default) and `GEMBO_API_PORT` (8080), `EXCHANGES`, `ORDER_GUARD_MODE` with the
 `ORDER_GUARD_*` switches, all off by default, and `TRADER_CROSS_MARGIN_EXCHANGES`
 (venues whose legs are opened in cross margin, `whitebit` for one with no isolated
-margin; none by default). Compose reads the file, so put a value that contains `$`
+margin; `whitebit` by default, `none` to name no venue). Compose reads the file, so put a value that contains `$`
 in single quotes.
 
 ## Deploy a version

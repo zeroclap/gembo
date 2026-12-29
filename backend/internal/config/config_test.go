@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
@@ -283,8 +285,8 @@ func TestMarketFilterFor(t *testing.T) {
 	}
 }
 
-// A venue is opened in cross margin only when it is named, and none is named by
-// default.
+// A venue is opened in cross margin only when it is named. The committed file
+// names WhiteBIT, and "none" in the environment takes that back.
 func TestCrossMarginExchangesConfig(t *testing.T) {
 	cfg := defaults()
 	cfg.PositionManager.MarginMode = "isolated"
@@ -300,5 +302,22 @@ func TestCrossMarginExchangesConfig(t *testing.T) {
 	}
 	if got, other := cfg.PositionManager.MarginModeFor("whitebit"), cfg.PositionManager.MarginModeFor("okx"); got != "cross" || other != "isolated" {
 		t.Errorf("whitebit %s, okx %s", got, other)
+	}
+	t.Setenv("TRADER_CROSS_MARGIN_EXCHANGES", "none")
+	applyEnv(&cfg)
+	if got := cfg.PositionManager.MarginModeFor("whitebit"); got != "isolated" {
+		t.Errorf("none: %s", got)
+	}
+
+	raw, err := os.ReadFile("../../configs/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file Config
+	if err := yaml.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if got := file.PositionManager.CrossMarginExchanges; !slices.Equal(got, []string{"whitebit"}) {
+		t.Errorf("committed file names %q", got)
 	}
 }

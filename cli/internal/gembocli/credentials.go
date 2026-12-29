@@ -127,8 +127,8 @@ wallet and the secret is the private key of an API wallet made for it, at
 asterdex.com/en/api-wallet or app.hyperliquid.xyz/API. Never give the main
 wallet's own private key.
 
-WhiteBIT has no isolated margin: position-manager opens there only if whitebit
-is named in its trader.cross_margin_exchanges setting. Without the key's
+WhiteBIT has no isolated margin: position-manager opens there in cross margin,
+unless whitebit is taken out of its trader.cross_margin_exchanges setting. Without the key's
 permission to transfer, which it does not need, the account's ledger holds no
 transfers.
 

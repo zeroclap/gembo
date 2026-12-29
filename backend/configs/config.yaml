@@ -120,11 +120,12 @@ trader:
   leverage: 1
   margin_mode: "isolated"     # isolated | cross
   # Venues whose legs are opened in cross margin whatever margin_mode says, for
-  # one with no isolated margin (WhiteBIT, issue #337). Empty by default: a cross
-  # leg is backed by the whole account on that venue. A venue with cross margin
-  # alone that is not named here refuses an open before any order.
-  # TRADER_CROSS_MARGIN_EXCHANGES, separated by commas.
-  cross_margin_exchanges: []
+  # one with no isolated margin (WhiteBIT, issue #337). WhiteBIT is named: a
+  # cross leg is backed by the whole account on that venue. A venue with cross
+  # margin alone that is not named here refuses an open before any order.
+  # TRADER_CROSS_MARGIN_EXCHANGES, separated by commas, replaces the list;
+  # "none" empties it.
+  cross_margin_exchanges: [whitebit]
   funding_check_interval: 5m
 
 # Order guard — checked by position-manager before every order and margin call

@@ -558,9 +558,9 @@ it: if the wallet is not the account's, the first open fails and sends no order.
 
 For **WhiteBIT** they are an API key and its secret. The venue has cross margin
 alone and one leverage for the whole account, which it changes only while the
-account holds no position and no order, and `position-manager` opens there only if
-`whitebit` is named in its `trader.cross_margin_exchanges` setting
-(`TRADER_CROSS_MARGIN_EXCHANGES`). The account must be in one-way position mode.
+account holds no position and no order. `position-manager` opens there while
+`whitebit` is named in its `trader.cross_margin_exchanges` setting, as it is by
+default (`TRADER_CROSS_MARGIN_EXCHANGES=none` turns it off). The account must be in one-way position mode.
 The key needs no permission to transfer or withdraw; without the permission to
 transfer, which also lets it read transfers, the ledger holds none, so a change of
 equity from money moved is not explained.

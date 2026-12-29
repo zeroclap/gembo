@@ -219,10 +219,10 @@ type PositionManagerConfig struct {
 	FundingCheckInterval time.Duration `yaml:"funding_check_interval"`
 	// CrossMarginExchanges are the venues whose positions are opened in cross
 	// margin whatever MarginMode says, for one that has no other (WhiteBIT, issue
-	// #337). None by default: a position of a cross-margin leg is backed by the
-	// whole of that account, which the operator decides, not a default. A venue
-	// that has no isolated margin and is not named refuses the open before any
-	// order is sent.
+	// #337). The committed configuration names WhiteBIT: a position of a
+	// cross-margin leg is backed by the whole of that account. A venue that has
+	// no isolated margin and is not named refuses the open before any order is
+	// sent.
 	CrossMarginExchanges []string `yaml:"cross_margin_exchanges"`
 }
 
@@ -548,7 +548,9 @@ func applyEnv(cfg *Config) {
 		cfg.PositionManager.MarginMode = v
 	}
 	if v := os.Getenv("TRADER_CROSS_MARGIN_EXCHANGES"); v != "" {
-		cfg.PositionManager.CrossMarginExchanges = splitCSV(v)
+		// "none" names no venue: an empty variable keeps the file's list.
+		cfg.PositionManager.CrossMarginExchanges = slices.DeleteFunc(splitCSV(v),
+			func(id string) bool { return id == "none" })
 	}
 	if v := os.Getenv("TRADER_FUNDING_CHECK_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
