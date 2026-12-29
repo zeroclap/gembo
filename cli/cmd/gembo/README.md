@@ -538,7 +538,7 @@ printf '%s\n' "$KEY" "$SECRET" | gembo -api prod credentials add -exchange bybit
 
 `credentials add` stores a key for `position-manager` and `account-data-collector`
 to trade and read an account with (issue #130). The exchanges are aster, binance,
-bybit, gate and okx.
+bybit, gate, hyperliquid and okx.
 
 For **Aster** the two are wallets, not a key and its secret: the key is the
 address of your main wallet (`0x` and 40 hex digits) and the secret is the
@@ -548,6 +548,13 @@ private key. The account must be in one-way position mode and single-asset margi
 mode, and Aster serves an account's data only after a deposit. Give the API
 wallet leave to trade futures and nothing else, and allow it from the production
 address only.
+
+For **Hyperliquid** they are the same two: the main wallet's address and the
+private key of an API wallet made for it at <https://app.hyperliquid.xyz/API>. An
+API wallet can trade and cannot withdraw. Use one for Gembo alone, since the
+venue counts the actions of each API wallet by itself, and note the date it
+expires, after which every order is refused. The key can only be checked by using
+it: if the wallet is not the account's, the first open fails and sends no order.
 
 - **The secrets are typed, never kept.** The key, the secret and, for OKX only,
   the passphrase are read without echo on a terminal, or with `-secrets-stdin`

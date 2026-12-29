@@ -61,3 +61,10 @@ writes inline are invented from <https://github.com/asterdex/api-docs> and
 CCXT's parsers, and that test's fake venue checks each request's signature with
 its own copy of Aster's scheme. What a run has seen of Aster (issue #243) is in
 its recordings; they hold no liquidation and no funding payment.
+
+Hyperliquid's `user_fills.json`, `user_funding.json` and `user_transfers.json`
+have the shape that public accounts' lists had on 2026-12-29, with invented rows.
+What its `private_test.go` has the exchange endpoint answer is written from
+<https://hyperliquid.gitbook.io/hyperliquid-docs>. That test checks each action's
+signature with an implementation of its own, which is checked in turn against the
+vectors of the venue's Python SDK (issue #246).

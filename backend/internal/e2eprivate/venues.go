@@ -2,7 +2,6 @@ package e2eprivate
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -86,7 +85,16 @@ func (v *AccountVenues) account(venue string) (account, error) {
 	return a, nil
 }
 
-// FreeUSD is the free USDT of the venue's derivatives wallet.
+// SettleCoin is the coin a venue's account holds its margin in.
+func SettleCoin(venue string) string {
+	if coin, own := domain.VenueSettleAsset(venue); own {
+		return coin
+	}
+	return "USDT"
+}
+
+// FreeUSD is the free balance of the venue's derivatives wallet, in the coin its
+// contracts settle in, which counts as dollars.
 func (v *AccountVenues) FreeUSD(ctx context.Context, venue string) (decimal.Decimal, error) {
 	a, err := v.account(venue)
 	if err != nil {
@@ -97,11 +105,11 @@ func (v *AccountVenues) FreeUSD(ctx context.Context, venue string) (decimal.Deci
 		return decimal.Zero, err
 	}
 	for _, b := range balances {
-		if b.Currency == "USDT" {
+		if b.Currency == SettleCoin(venue) {
 			return b.Free, nil
 		}
 	}
-	return decimal.Zero, errors.New("the account has no USDT balance listed")
+	return decimal.Zero, fmt.Errorf("the account has no %s balance listed", SettleCoin(venue))
 }
 
 // Open lists everything the account holds.

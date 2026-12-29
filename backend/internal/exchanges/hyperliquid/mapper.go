@@ -76,3 +76,11 @@ func withSchedule(fr ccxt.FundingRate, s fundingSchedule, now time.Time) ccxt.Fu
 	fr.FundingTimestamp = &stamp
 	return fr
 }
+
+// contractNamed is the market of the main dex's contract of a coin, whose CCXT
+// currency is base, with its names alone.
+func contractNamed(base, coin string) ccxt.MarketInterface {
+	settle := settleCoin
+	symbol := base + "/" + settle + ":" + settle
+	return ccxt.MarketInterface{Symbol: &symbol, BaseCurrency: &base, BaseName: &coin, QuoteCurrency: &settle, Settle: &settle}
+}

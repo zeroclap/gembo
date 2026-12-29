@@ -133,7 +133,7 @@ func newWorld() *world {
 	w := &world{
 		now:       time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
 		mode:      orderguard.ModeLive,
-		capUSD:    decimal.NewFromInt(10),
+		capUSD:    decimal.NewFromInt(12),
 		positions: map[string]*domain.Position{},
 		deals:     map[string]*domain.DealTrace{},
 		armed:     map[string]ArmRequest{},
@@ -156,7 +156,7 @@ func newWorld() *world {
 // snapshot builds what the stores hold: fifty fillers per venue that fail the
 // rules, and one good contract, listed on every venue at nearly one price.
 func (w *world) snapshot() Snapshot {
-	prices := map[string]string{"bybit": "8.000", "binance": "8.010", "okx": "8.020", "aster": "8.030"}
+	prices := map[string]string{"bybit": "8.000", "binance": "8.010", "okx": "8.020", "aster": "8.030", "hyperliquid": "8.040"}
 	snap := Snapshot{Now: w.now, Venues: map[string]map[string]*VenueView{}}
 	for _, v := range worldVenues {
 		views := map[string]*VenueView{}

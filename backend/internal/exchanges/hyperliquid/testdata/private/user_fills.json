@@ -1,0 +1,6 @@
+[
+  {"coin": "BTC", "px": "95000.0", "sz": "0.01", "side": "B", "time": 1700000000000, "startPosition": "0.0", "dir": "Open Long", "closedPnl": "0.0", "hash": "0x0a", "oid": 5001, "crossed": true, "fee": "0.4275", "tid": 101, "feeToken": "USDC", "twapId": null},
+  {"coin": "@107", "px": "20.0", "sz": "1.0", "side": "B", "time": 1700000000000, "startPosition": "0.0", "dir": "Buy", "closedPnl": "0.0", "hash": "0x0b", "oid": 5002, "crossed": true, "fee": "0.0007", "tid": 102, "feeToken": "HYPE", "twapId": null},
+  {"coin": "BTC", "px": "95100.0", "sz": "0.004", "side": "A", "time": 1700000000000, "startPosition": "0.01", "dir": "Close Long", "closedPnl": "0.4", "hash": "0x0c", "oid": 5003, "crossed": true, "fee": "0.17118", "tid": 103, "feeToken": "USDC", "twapId": null},
+  {"coin": "BTC", "px": "95050.0", "sz": "0.006", "side": "A", "time": 1700000000000, "startPosition": "0.006", "dir": "Close Long", "closedPnl": "0.3", "hash": "0x0c", "oid": 5003, "crossed": true, "fee": "0.256635", "tid": 104, "feeToken": "USDC", "twapId": null}
+]

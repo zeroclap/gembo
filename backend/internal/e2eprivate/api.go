@@ -212,7 +212,7 @@ func (d *PublicData) Book(ctx context.Context, venue, symbol string) (base.Order
 	if !ok {
 		return base.OrderBook{}, fmt.Errorf("no order book reader for %s", venue)
 	}
-	return r.FetchOrderBook(ctx, symbol, depthLevels)
+	return ReadBook(ctx, DefaultRules(), r, symbol, depthLevels, d.now())
 }
 
 // Snapshot reads each venue's markets, tickers and funding rates with gembo.

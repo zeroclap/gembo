@@ -37,6 +37,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	binanceex "github.com/zeroclap/gembo/internal/exchanges/binance"
 	bybitex "github.com/zeroclap/gembo/internal/exchanges/bybit"
+	hyperliquidex "github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	okxex "github.com/zeroclap/gembo/internal/exchanges/okx"
 )
 
@@ -274,6 +275,8 @@ func depthReaders(venues []string) (map[string]base.DepthReader, error) {
 			out[v] = bybitex.New(logger)
 		case "binance":
 			out[v] = binanceex.New(logger)
+		case "hyperliquid":
+			out[v] = hyperliquidex.New(logger)
 		case "okx":
 			out[v] = okxex.New(logger)
 		default:

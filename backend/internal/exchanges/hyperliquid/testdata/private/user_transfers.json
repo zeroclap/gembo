@@ -1,0 +1,5 @@
+[
+  {"time": 1700000000000, "hash": "0x0d", "delta": {"type": "deposit", "usdc": "57.0"}},
+  {"time": 1700000000000, "hash": "0x0e", "delta": {"type": "withdraw", "usdc": "9.0", "nonce": 1795509868958000, "fee": "1.0"}},
+  {"time": 1700000000000, "hash": "0x0f", "delta": {"type": "cStakingTransfer", "token": "HYPE", "amount": "50.0", "isDeposit": true}}
+]

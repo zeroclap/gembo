@@ -35,7 +35,7 @@ func TestRunPassesOnlyWhenEveryVenueDid(t *testing.T) {
 		"a venue ran no tests": {"echo 'testing: warning: no tests to run'", 1, "binance fail"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := binDir(t, map[string]string{"bybit": pass("bybit"), "binance": tc.binance, "okx": pass("okx"), "aster": pass("aster")})
+			dir := binDir(t, map[string]string{"bybit": pass("bybit"), "binance": tc.binance, "okx": pass("okx"), "aster": pass("aster"), "hyperliquid": pass("hyperliquid")})
 			var out bytes.Buffer
 			code := run(context.Background(), []string{"-bin-dir", dir}, nil, &out, &out)
 			if code != tc.code {

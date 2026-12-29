@@ -266,10 +266,15 @@ func newExchangeClient(id string, logger *slog.Logger, cfg config.ExchangeCfg, w
 		}
 		return asterex.New(logger, opts...), nil
 	case "hyperliquid":
+		// The two are wallets, as Aster's are.
+		opts := []hyperliquidex.Option{}
 		if withPrivate {
-			return nil, fmt.Errorf("hyperliquid private checks are not implemented in this repo")
+			opts = append(opts,
+				hyperliquidex.WithAPIKey(cfg.APIKey),
+				hyperliquidex.WithSecret(cfg.Secret),
+			)
 		}
-		return hyperliquidex.New(logger), nil
+		return hyperliquidex.New(logger, opts...), nil
 	case "bitget":
 		if withPrivate {
 			return nil, fmt.Errorf("bitget private checks are not implemented in this repo")

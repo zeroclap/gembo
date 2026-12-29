@@ -121,8 +121,8 @@ func TestSameSizeOnBothLegsAndEveryVenue(t *testing.T) {
 			t.Errorf("order size %s differs from %s: the same size is used on every venue", req.Quantity, qty)
 		}
 		value := req.Quantity.Mul(decimal.RequireFromString("8"))
-		if value.LessThan(decimal.RequireFromString("5.5")) || value.GreaterThan(decimal.NewFromInt(10)) {
-			t.Errorf("an order worth about %s is outside the 5.50 to 10 range", value)
+		if value.LessThan(decimal.RequireFromString("5.5")) || value.GreaterThan(decimal.NewFromInt(12)) {
+			t.Errorf("an order worth about %s is outside the 5.50 to 12 range", value)
 		}
 	}
 }

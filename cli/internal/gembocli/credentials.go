@@ -25,11 +25,12 @@ const credentialsUsage = `Usage:
 // contract test adds a credential for every exchange it lists, so that a venue
 // added there and not here fails there and not in front of an operator.
 var credentialExchanges = map[string]bool{
-	"aster":   false,
-	"binance": false,
-	"bybit":   false,
-	"gate":    false,
-	"okx":     true,
+	"aster":       false,
+	"binance":     false,
+	"bybit":       false,
+	"gate":        false,
+	"hyperliquid": false,
+	"okx":         true,
 }
 
 func credentialExchangeNames() string {
@@ -120,9 +121,10 @@ the key, the secret, and the passphrase for OKX only:
 Use a key that may trade and read, and may not withdraw or transfer, and that
 only the production address may use.
 
-Aster takes no key of its own making. The key is the address of your main wallet
-and the secret is the private key of an API wallet made for it at
-asterdex.com/en/api-wallet. Never give the main wallet's own private key.
+Aster and Hyperliquid take no key and secret. The key is the address of your main
+wallet and the secret is the private key of an API wallet made for it, at
+asterdex.com/en/api-wallet or app.hyperliquid.xyz/API. Never give the main
+wallet's own private key.
 
 A running account-data-collector picks the key up within a few seconds.
 `
@@ -200,9 +202,9 @@ func (a *app) readCredentialSecrets(req *credentialRequest, needsPassphrase, fro
 		{"API key", "API key: ", &req.APIKey},
 		{"API secret", "API secret: ", &req.APISecret},
 	}
-	// Aster's two are wallets, and giving the wrong one must be hard: the main
-	// wallet's private key is never asked for.
-	if req.ExchangeID == "aster" {
+	// These venues' two are wallets, and giving the wrong one must be hard: the
+	// main wallet's private key is never asked for.
+	if req.ExchangeID == "aster" || req.ExchangeID == "hyperliquid" {
 		secrets = []secret{
 			{"main wallet address", "Main wallet address: ", &req.APIKey},
 			{"API wallet private key", "API wallet private key: ", &req.APISecret},

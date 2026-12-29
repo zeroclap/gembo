@@ -38,7 +38,8 @@ locals {
     binance = ["CI_BINANCE_API_KEY", "CI_BINANCE_API_SECRET"]
     okx     = ["CI_OKX_API_KEY", "CI_OKX_API_SECRET", "CI_OKX_API_PASSPHRASE"]
     # The main wallet's address, and the private key of an API wallet made for it.
-    aster = ["CI_ASTER_API_KEY", "CI_ASTER_API_SECRET"]
+    aster       = ["CI_ASTER_API_KEY", "CI_ASTER_API_SECRET"]
+    hyperliquid = ["CI_HYPERLIQUID_API_KEY", "CI_HYPERLIQUID_API_SECRET"]
   }
   # CI_BYBIT_API_KEY is kept in ci-private-bybit-api-key.
   secret_ids = {

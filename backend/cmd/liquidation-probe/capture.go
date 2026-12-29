@@ -46,9 +46,9 @@ type recorder struct {
 
 // RoundTrip implements http.RoundTripper.
 func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
-	signed := privatelive.Signed(req)
+	endpoint, private := privatelive.Private(req)
 	resp, err := r.next.RoundTrip(req)
-	if err != nil || !signed || !recordedPath.MatchString(req.URL.Path) {
+	if err != nil || !private || !recordedPath.MatchString(req.URL.Path) {
 		return resp, err
 	}
 	body, err := io.ReadAll(resp.Body)
@@ -67,7 +67,7 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	// privatelive.Redact reads the endpoint out of the name, after "__".
-	name := "probe__" + unsafeName.ReplaceAllString(req.Method+"_"+strings.Trim(req.URL.Path, "/"), "_")
+	name := "probe__" + unsafeName.ReplaceAllString(endpoint, "_")
 	clean, err := privatelive.Redact(name, plain)
 	if err != nil {
 		clean = []byte(`"not JSON, not kept"`)
@@ -78,7 +78,7 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	for _, k := range []string{"signature", "timestamp", "recvWindow", "user", "signer", "nonce"} {
 		query.Del(k)
 	}
-	request := req.Method + " " + req.URL.Path
+	request := strings.Replace(endpoint, "_", " /", 1)
 	if q := query.Encode(); q != "" {
 		request += "?" + q
 	}

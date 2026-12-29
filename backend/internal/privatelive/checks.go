@@ -19,6 +19,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/accountflat"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/e2eprivate"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/clientorder"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -162,7 +163,7 @@ func (r *run) checks() {
 		if err != nil {
 			return err
 		}
-		return checkBalance(balances)
+		return checkBalance(balances, e2eprivate.SettleCoin(c.ID()))
 	})
 	flat := r.check("FetchPositions_flat_at_start", true, func() error {
 		open, err := c.FetchPositions(r.ctx)
@@ -666,20 +667,20 @@ func orElse(err error, text string) error {
 }
 
 // checkBalance never says what the balance is.
-func checkBalance(balances []base.Balance) error {
+func checkBalance(balances []base.Balance, coin string) error {
 	for _, b := range balances {
-		if b.Currency != "USDT" {
+		if b.Currency != coin {
 			continue
 		}
 		if b.Free.IsNegative() || b.Total.LessThan(b.Free) {
-			return errors.New("the USDT balance does not add up: free is negative or above the total")
+			return fmt.Errorf("the %s balance does not add up: free is negative or above the total", coin)
 		}
 		if b.Free.LessThan(minFreeUSDT) {
-			return fmt.Errorf("less than %s USDT is free in the derivatives wallet", minFreeUSDT)
+			return fmt.Errorf("less than %s %s is free in the derivatives wallet", minFreeUSDT, coin)
 		}
 		return nil
 	}
-	return errors.New("the account has no USDT balance listed")
+	return fmt.Errorf("the account has no %s balance listed", coin)
 }
 
 func checkFilled(o *domain.ExchangeOrder, id, clientID string, m Market) error {

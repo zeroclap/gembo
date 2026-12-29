@@ -72,8 +72,8 @@ func TestStackStartsUnderTheCIProfile(t *testing.T) {
 	if !g.AutoClose || !g.Rebalance || !g.SpreadMonitor || !g.Reconcile || !g.ArmedEntry {
 		t.Errorf("an automatic path is off: %+v", g)
 	}
-	if !g.MaxOrderNotional.Equal(decimal.NewFromInt(10)) || g.Halted {
-		t.Errorf("order cap %s halted=%v, want the ci cap 10 and no halt", g.MaxOrderNotional, g.Halted)
+	if !g.MaxOrderNotional.Equal(decimal.NewFromInt(12)) || g.Halted {
+		t.Errorf("order cap %s halted=%v, want the ci cap 12 and no halt", g.MaxOrderNotional, g.Halted)
 	}
 
 	// The kill switch can be set and cleared by the operator the run created.

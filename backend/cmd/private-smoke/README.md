@@ -10,7 +10,7 @@ place, change or cancel anything.
 ## Use
 
 ```
-private-smoke [-exchanges bybit,binance,okx,aster] [-symbol BTC/USDT:USDT]
+private-smoke [-exchanges bybit,binance,okx,aster,hyperliquid] [-symbol BTC/USDT:USDT]
               [-timeout 1m] [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
 ```
 
@@ -25,9 +25,12 @@ No `.env` or config file is read, and the image holds no key.
 | binance | `CI_BINANCE_API_KEY`, `CI_BINANCE_API_SECRET` |
 | okx | `CI_OKX_API_KEY`, `CI_OKX_API_SECRET`, `CI_OKX_API_PASSPHRASE` |
 | aster | `CI_ASTER_API_KEY` (the main wallet's address), `CI_ASTER_API_SECRET` (an API wallet's private key) |
+| hyperliquid | `CI_HYPERLIQUID_API_KEY` (the main wallet's address), `CI_HYPERLIQUID_API_SECRET` (an API wallet's private key) |
 
 Only the CI sub-accounts' keys (issue #72) go in these variables. Aster has no
-sub-accounts: use a wallet kept for tests.
+sub-accounts: use a wallet kept for tests, and one on Hyperliquid too. What
+Hyperliquid is asked here is public, by the main wallet's address, so a pass says
+nothing about its API wallet's key.
 
 ## Output
 

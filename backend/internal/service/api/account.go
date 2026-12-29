@@ -9,15 +9,23 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/aster"
+	"github.com/zeroclap/gembo/internal/exchanges/hyperliquid"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
 var exchangePassphraseRequired = map[string]bool{
-	"aster":   false,
-	"binance": false,
-	"bybit":   false,
-	"gate":    false,
-	"okx":     true,
+	"aster":       false,
+	"binance":     false,
+	"bybit":       false,
+	"gate":        false,
+	"hyperliquid": false,
+	"okx":         true,
+}
+
+// walletCredentialChecks are for the venues whose credential is two wallets.
+var walletCredentialChecks = map[string]func(account, agentKey string) error{
+	"aster":       aster.CheckCredential,
+	"hyperliquid": hyperliquid.CheckCredential,
 }
 
 // keyMask stands for the hidden part of an api_key. No venue issues a key with
@@ -147,7 +155,7 @@ func validateCredentialRequest(req upsertExchangeCredentialRequest, stored *doma
 
 	hasPassphrase, ok := exchangePassphraseRequired[req.ExchangeID]
 	if !ok {
-		return req, "exchange_id must be one of: aster, binance, bybit, gate, okx"
+		return req, "exchange_id must be one of: aster, binance, bybit, gate, hyperliquid, okx"
 	}
 	if req.Title == "" {
 		return req, "title is required"
@@ -167,11 +175,12 @@ func validateCredentialRequest(req upsertExchangeCredentialRequest, stored *doma
 	if !hasPassphrase {
 		req.Passphrase = ""
 	}
-	// Aster's pair is two wallets, not a key and its secret: api_key is the main
-	// wallet's address and api_secret the API wallet's private key. A wrong one,
-	// the main wallet's own key above all, is refused before it is stored.
-	if req.ExchangeID == "aster" {
-		if err := aster.CheckCredential(req.APIKey, req.APISecret); err != nil {
+	// Aster's and Hyperliquid's pair is two wallets, not a key and its secret:
+	// api_key is the main wallet's address and api_secret the API wallet's private
+	// key. A wrong one, the main wallet's own key above all, is refused before it
+	// is stored.
+	if check, ok := walletCredentialChecks[req.ExchangeID]; ok {
+		if err := check(req.APIKey, req.APISecret); err != nil {
 			return req, err.Error()
 		}
 	}

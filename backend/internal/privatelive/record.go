@@ -33,9 +33,61 @@ var authHeaders = []string{"X-MBX-APIKEY", "X-BAPI-API-KEY", "OK-ACCESS-KEY"}
 // its signature in the query or in the form body.
 const asterHost = "fapi.asterdex.com"
 
-// Signed reports whether req is a signed request to a venue. It leaves the
-// request's body as it was.
-func Signed(req *http.Request) bool {
+// hyperliquidHost has two paths: /exchange, for signed actions, and /info, for
+// everything that is read. What is read of an account is asked for by its address
+// and is not signed; the type in the body says what it is.
+const hyperliquidHost = "api.hyperliquid.xyz"
+
+// hyperliquidKinds are the requests on Hyperliquid whose replies are kept: what
+// the parser tests need and no more. What an account holds outside its positions,
+// and what it was paid in and out, is not recorded.
+var hyperliquidKinds = []string{
+	"order", "updateLeverage", "updateIsolatedMargin",
+	"orderStatus", "userFillsByTime", "userFunding", "clearinghouseState",
+}
+
+// Private reports whether req asks a venue for something of the account's own, or
+// to act for it, and names what: the method and the path, and on Hyperliquid the
+// type of the request too. It leaves the request's body as it was.
+func Private(req *http.Request) (endpoint string, ok bool) {
+	endpoint = req.Method + "_" + strings.Trim(req.URL.Path, "/")
+	if req.URL.Host != hyperliquidHost {
+		return endpoint, signed(req)
+	}
+	var sent struct {
+		Type   string `json:"type"`
+		User   string `json:"user"`
+		Action struct {
+			Type string `json:"type"`
+		} `json:"action"`
+	}
+	if json.Unmarshal(readBody(req), &sent) != nil {
+		return endpoint, false
+	}
+	kind := sent.Type
+	if sent.Action.Type != "" {
+		kind = sent.Action.Type
+	}
+	return endpoint + "_" + kind, (sent.User != "" || sent.Action.Type != "") && slices.Contains(hyperliquidKinds, kind)
+}
+
+// readBody reads a request's body and puts it back.
+func readBody(req *http.Request) []byte {
+	if req.Body == nil {
+		return nil
+	}
+	body, err := io.ReadAll(req.Body)
+	_ = req.Body.Close()
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	return body
+}
+
+// signed reports whether req is a signed request to a venue other than
+// Hyperliquid.
+func signed(req *http.Request) bool {
 	// CCXT sets some headers without canonicalizing their names.
 	for name := range req.Header {
 		if slices.ContainsFunc(authHeaders, func(h string) bool { return strings.EqualFold(name, h) }) {
@@ -48,19 +100,13 @@ func Signed(req *http.Request) bool {
 	if req.URL.Query().Has("signature") {
 		return true
 	}
-	if req.Body == nil {
-		return false
-	}
-	body, err := io.ReadAll(req.Body)
-	_ = req.Body.Close()
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	return err == nil && bytes.Contains(body, []byte("signature="))
+	return bytes.Contains(readBody(req), []byte("signature="))
 }
 
 // recordedPath is the futures trading API of each venue, which is what the
 // adapters call. CCXT also signs requests of its own, to wallet, asset and user
 // endpoints that list what the whole account holds: none of those is recorded.
-var recordedPath = regexp.MustCompile(`^/(v5/(order|position|execution|account)/|fapi/|api/v5/(trade|account)/)`)
+var recordedPath = regexp.MustCompile(`^/(v5/(order|position|execution|account)/|fapi/|api/v5/(trade|account)/|(exchange|info)$)`)
 
 // Recorder keeps the venue's replies to the signed trading requests of a run,
 // the last one for each check, method and path. It records bodies only: no URL
@@ -102,9 +148,9 @@ func (r *Recorder) Step(name string) {
 
 // RoundTrip implements http.RoundTripper.
 func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
-	signed := Signed(req)
+	endpoint, private := Private(req)
 	resp, err := r.next.RoundTrip(req)
-	if err != nil || !signed || !recordedPath.MatchString(req.URL.Path) {
+	if err != nil || !private || !recordedPath.MatchString(req.URL.Path) {
 		return resp, err
 	}
 	body, err := io.ReadAll(resp.Body)
@@ -127,14 +173,14 @@ func (r *Recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 	if r.replies == nil {
 		r.replies = map[string][]byte{}
 	}
-	r.replies[replyName(r.step, req.Method, req.URL.Path)] = plain
+	r.replies[replyName(r.step, endpoint)] = plain
 	return resp, nil
 }
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 
-func replyName(step, method, path string) string {
-	return unsafeName.ReplaceAllString(step+"__"+method+"_"+strings.Trim(path, "/"), "_")
+func replyName(step, endpoint string) string {
+	return unsafeName.ReplaceAllString(step+"__"+endpoint, "_")
 }
 
 // Write prints each recorded reply, redacted, as one line:
@@ -177,13 +223,13 @@ var (
 	// Fields that identify the account or a key, wherever they are.
 	identityField = regexp.MustCompile(`(?i)(uid$|userid|accountid|acctid|subacct|apikey|secret|passphrase|password|listenkey|token|email|label|note|^ips?$|alias)`)
 	// Fields that say how much the account holds.
-	holdingField = regexp.MustCompile(`(?i)(bal|equity|wallet|avail|cash|withdraw|^free|locked|frozen|^eq|eqUsd|totalmargin|totalinitial|totalmaint)`)
+	holdingField = regexp.MustCompile(`(?i)(bal|equity|wallet|avail|cash|withdraw|^free|locked|frozen|^eq|eqUsd|totalmargin|totalinitial|totalmaint|marginsummary|rawusd)`)
 	// Bybit builds the ID of a transaction log row from the account's UID:
 	// "<uid>_<symbol>_<number>".
 	uidInID = regexp.MustCompile(`^\d+((?:_[A-Z0-9-]+)(?:_\d+)+)$`)
-	// A wallet's address, which on Aster is what names the account, and the hash
-	// of a transaction on Aster's chain, which an order reply carries
-	// (newChainData) and which may lead back to it.
+	// A wallet's address, which on Aster and Hyperliquid is what names the account,
+	// and the hash of a transaction on their chains, which Aster's order reply
+	// (newChainData) and Hyperliquid's fills carry and which may lead back to it.
 	onChain = regexp.MustCompile(`0x(?:[0-9a-fA-F]{64}|[0-9a-fA-F]{40})\b`)
 )
 
@@ -226,6 +272,9 @@ func redact(v any, numbers, all bool) any {
 				// A string of the venue's own that can hold anything. Empty means
 				// there is no next page.
 				out[k] = ""
+			case !all && k == "feeToken":
+				// The coin a Hyperliquid fee was paid in, not a token that signs in.
+				out[k] = redact(val, numbers, false)
 			case all || identityField.MatchString(k):
 				out[k] = redact(val, numbers, true)
 			case numbers && k == "updateTime":
@@ -282,7 +331,7 @@ func Extract(log io.Reader, backend string) (int, error) {
 			continue
 		}
 		fields := strings.Fields(rest)
-		if len(fields) != 3 || !slices.Contains([]string{"aster", "bybit", "binance", "okx"}, fields[0]) || !recordingName.MatchString(fields[1]) {
+		if len(fields) != 3 || !slices.Contains([]string{"aster", "bybit", "binance", "hyperliquid", "okx"}, fields[0]) || !recordingName.MatchString(fields[1]) {
 			return n, errors.New("extract: a recording line is not well formed")
 		}
 		packed, err := base64.StdEncoding.DecodeString(fields[2])

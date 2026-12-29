@@ -14,21 +14,23 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
-// keyVars names the environment variables that hold one venue's key. Aster's two
-// are wallets: the key is the account's main wallet address, and the secret the
-// private key of an API wallet made for it, never of the main wallet.
+// keyVars names the environment variables that hold one venue's key. Aster's and
+// Hyperliquid's two are wallets: the key is the account's main wallet address, and
+// the secret the private key of an API wallet made for it, never of the main
+// wallet.
 type keyVars struct {
 	apiKey, apiSecret, passphrase string
 }
 
 // Venues lists the venues that have a test account, in the order they are run.
-var Venues = []string{"bybit", "binance", "okx", "aster"}
+var Venues = []string{"bybit", "binance", "okx", "aster", "hyperliquid"}
 
 var venueKeys = map[string]keyVars{
-	"bybit":   {apiKey: "CI_BYBIT_API_KEY", apiSecret: "CI_BYBIT_API_SECRET"},
-	"binance": {apiKey: "CI_BINANCE_API_KEY", apiSecret: "CI_BINANCE_API_SECRET"},
-	"okx":     {apiKey: "CI_OKX_API_KEY", apiSecret: "CI_OKX_API_SECRET", passphrase: "CI_OKX_API_PASSPHRASE"},
-	"aster":   {apiKey: "CI_ASTER_API_KEY", apiSecret: "CI_ASTER_API_SECRET"},
+	"bybit":       {apiKey: "CI_BYBIT_API_KEY", apiSecret: "CI_BYBIT_API_SECRET"},
+	"binance":     {apiKey: "CI_BINANCE_API_KEY", apiSecret: "CI_BINANCE_API_SECRET"},
+	"okx":         {apiKey: "CI_OKX_API_KEY", apiSecret: "CI_OKX_API_SECRET", passphrase: "CI_OKX_API_PASSPHRASE"},
+	"aster":       {apiKey: "CI_ASTER_API_KEY", apiSecret: "CI_ASTER_API_SECRET"},
+	"hyperliquid": {apiKey: "CI_HYPERLIQUID_API_KEY", apiSecret: "CI_HYPERLIQUID_API_SECRET"},
 }
 
 // OnlyEnv narrows one run of a private command to some of its venues. The

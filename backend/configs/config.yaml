@@ -129,9 +129,10 @@ order_guard:
   # One profile per GEMBO_ENV, in USDT. A cap that is zero or missing refuses
   # every order that opens or increases exposure; it never means "no limit".
   caps:
-    # Confirmed by the owner for the CI test accounts (issue #66).
+    # Confirmed by the owner for the CI test accounts (issue #66). The order cap
+    # leaves room for Hyperliquid's smallest order, 10 USDC (issue #246).
     ci:
-      max_order_notional_usd: "10"
+      max_order_notional_usd: "12"
       max_leg_notional_usd: "15"
       max_leverage: 2
       max_daily_realized_loss_usd: "10"
