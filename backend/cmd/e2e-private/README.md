@@ -90,6 +90,13 @@ worth 10 USDC, so with 10% headroom each order there is worth about $11. With a 
 venue a run covers ten pairs and may take 52 minutes, so on the private CI job set
 `job_timeout_seconds` to 4200 first.
 
+WhiteBIT is not in the default either: name it to trade it (issue #337). It has no
+isolated margin over its API, so the run starts `position-manager` with
+`TRADER_CROSS_MARGIN_EXCHANGES=whitebit`, and the leverage set there, 2x, is the
+whole account's. Its market list states no listing date, so a contract is taken
+only if it was traded 30 days ago (`TradedOn`). Its smallest order on almost every
+market is 5 USDT; BTC's smallest size is over the `ci` cap, so it is never picked.
+
 `PRIVATE_ONLY_VENUES`, the workflow's `venues` input, narrows `-exchanges` to the
 venues it names, here as in every private command. It never adds one.
 

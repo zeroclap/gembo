@@ -1,0 +1,5 @@
+{"data": [
+  {"id": "0b0a1a2a-0000-4000-8000-000000000003", "currency": "USDT", "amount": "5", "from_balance": "collateral", "to_balance": "main", "created_at": 1700000400},
+  {"id": "0b0a1a2a-0000-4000-8000-000000000002", "currency": "USDT", "amount": "7", "from_balance": "main", "to_balance": "spot", "created_at": 1700000050},
+  {"id": "0b0a1a2a-0000-4000-8000-000000000001", "currency": "USDT", "amount": "100", "from_balance": "main", "to_balance": "collateral", "created_at": 1700000050}
+], "limit": 100, "offset": 0}

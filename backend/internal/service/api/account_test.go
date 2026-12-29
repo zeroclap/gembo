@@ -310,6 +310,25 @@ func TestCreateExchangeCredential_TwoWallets(t *testing.T) {
 	}
 }
 
+// A WhiteBIT credential is a key and a secret, with no passphrase: one sent is
+// not stored.
+func TestCreateExchangeCredential_WhiteBIT(t *testing.T) {
+	us := newMockUserStore()
+	us.usersByID["test-user-id"] = &domain.User{ID: "test-user-id", Email: "acc@example.com"}
+	rec := serveCredential(t, us, http.MethodPost, "/v1/account/credentials",
+		`{"exchange_id":"whitebit","title":"Main","api_key":"made-up-api-key","api_secret":"made-up-secret","passphrase":"not-used"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
+	}
+	stored, err := us.ListExchangeCredentialsByUserID(context.Background(), "test-user-id")
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored %d, err %v", len(stored), err)
+	}
+	if c := stored[0]; c.ExchangeID != "whitebit" || c.APIKey != "made-up-api-key" || c.APISecret != "made-up-secret" || c.Passphrase != "" {
+		t.Errorf("stored %+v", c.ExchangeID)
+	}
+}
+
 // storedCredential is what the tests below seed: the values no response may carry.
 func storedCredential(exchangeID string) domain.ExchangeCredential {
 	c := domain.ExchangeCredential{

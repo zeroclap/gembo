@@ -59,6 +59,12 @@ type Adapter struct {
 	// TwoPositions opens a second position, to see what the first message of the
 	// position stream holds with two open (Bybit).
 	TwoPositions bool
+	// MarginMode and AbsenceUnprovable are Account's.
+	MarginMode        string
+	AbsenceUnprovable bool
+	// Signed is what sends the adapter's signed requests, when that is not the
+	// CCXT instance: the recorder is put on it (WhiteBIT, issue #337).
+	Signed any
 }
 
 // Test makes the checks on a venue's test account, each as a subtest of t. It
@@ -89,7 +95,11 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 
 	a := build(cred)
 	rec := &Recorder{}
-	if err := rec.Install(a.CCXT); err != nil {
+	signed := a.Signed
+	if signed == nil {
+		signed = a.CCXT
+	}
+	if err := rec.Install(signed); err != nil {
 		t.Fatal(err)
 	}
 	guard, approve, err := newGuard(cfg, venue, a.ticker(venue))
@@ -101,10 +111,12 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
 	account := Account{
-		Client:         client,
-		Approve:        approve,
-		FundingHistory: a.FundingHistory,
-		Settings:       a.Settings,
+		Client:            client,
+		Approve:           approve,
+		FundingHistory:    a.FundingHistory,
+		Settings:          a.Settings,
+		MarginMode:        a.MarginMode,
+		AbsenceUnprovable: a.AbsenceUnprovable,
 		Pick: func(ctx context.Context) (Market, error) {
 			return pick(ctx, e2eprivate.DefaultRules(), a.data(venue))
 		},

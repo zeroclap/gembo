@@ -1,0 +1,4 @@
+[
+  {"positionId": 11, "market": "BTC_PERP", "openDate": 1700000100.5, "modifyDate": 1700000140.5, "amount": "0", "basePrice": "45000", "realizedFunding": "-0.0123", "liquidationPrice": null, "liquidationState": null, "orderDetail": {"id": 5002, "tradeAmount": "0.001", "price": "45700", "tradeFee": "0.025135", "fundingFee": null, "realizedPnl": "0.7"}, "side": "BOTH", "isHedge": false},
+  {"positionId": 11, "market": "BTC_PERP", "openDate": 1700000100.5, "modifyDate": 1700000100.5, "amount": "0.001", "basePrice": "45000", "realizedFunding": "0", "liquidationPrice": null, "liquidationState": null, "orderDetail": {"id": 5001, "tradeAmount": "0.001", "price": "45000", "tradeFee": "0.02475", "fundingFee": null, "realizedPnl": null}, "side": "BOTH", "isHedge": false}
+]

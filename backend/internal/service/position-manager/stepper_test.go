@@ -664,6 +664,42 @@ func TestConfigureExchangeWithLeverage_NoMarginMode(t *testing.T) {
 	}
 }
 
+// marginModes records the mode each call asked for.
+type marginModes struct {
+	mockTradingExchange
+	asked []string
+}
+
+func (m *marginModes) SetMarginMode(_ context.Context, _, mode string, _ int) error {
+	m.asked = append(m.asked, mode)
+	return nil
+}
+
+// A venue named in trader.cross_margin_exchanges is opened in cross margin and
+// every other one in the configured mode; with none named, none is.
+func TestConfigureExchangeWithLeverage_CrossMarginByVenue(t *testing.T) {
+	for _, tc := range []struct {
+		named []string
+		venue string
+		want  string
+	}{
+		{nil, "whitebit", "isolated"},
+		{[]string{"whitebit"}, "whitebit", "cross"},
+		{[]string{"whitebit"}, "bybit", "isolated"},
+	} {
+		tr := newTestTrader(newMockPositionStore())
+		tr.cfg.MarginMode = "isolated"
+		tr.cfg.CrossMarginExchanges = tc.named
+		exch := &marginModes{mockTradingExchange: mockTradingExchange{id: tc.venue}}
+		if err := tr.configureExchangeWithLeverage(context.Background(), exch, "BTC/USDT:USDT", 2); err != nil {
+			t.Fatal(err)
+		}
+		if len(exch.asked) != 1 || exch.asked[0] != tc.want {
+			t.Errorf("%s with %v named: asked %v, want %s", tc.venue, tc.named, exch.asked, tc.want)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Tests: executeSteppedOpen wiring from executeOpen
 // ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -216,6 +217,21 @@ type PositionManagerConfig struct {
 	Leverage             int           `yaml:"leverage"`
 	MarginMode           string        `yaml:"margin_mode"`
 	FundingCheckInterval time.Duration `yaml:"funding_check_interval"`
+	// CrossMarginExchanges are the venues whose positions are opened in cross
+	// margin whatever MarginMode says, for one that has no other (WhiteBIT, issue
+	// #337). The committed configuration names WhiteBIT: a position of a
+	// cross-margin leg is backed by the whole of that account. A venue that has
+	// no isolated margin and is not named refuses the open before any order is
+	// sent.
+	CrossMarginExchanges []string `yaml:"cross_margin_exchanges"`
+}
+
+// MarginModeFor is the margin mode a position's leg on a venue is opened in.
+func (c PositionManagerConfig) MarginModeFor(exchangeID string) string {
+	if slices.Contains(c.CrossMarginExchanges, exchangeID) {
+		return "cross"
+	}
+	return c.MarginMode
 }
 
 // MarketFilterConfig controls which markets are included in the data pipeline.
@@ -530,6 +546,11 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("TRADER_MARGIN_MODE"); v != "" {
 		cfg.PositionManager.MarginMode = v
+	}
+	if v := os.Getenv("TRADER_CROSS_MARGIN_EXCHANGES"); v != "" {
+		// "none" names no venue: an empty variable keeps the file's list.
+		cfg.PositionManager.CrossMarginExchanges = slices.DeleteFunc(splitCSV(v),
+			func(id string) bool { return id == "none" })
 	}
 	if v := os.Getenv("TRADER_FUNDING_CHECK_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {

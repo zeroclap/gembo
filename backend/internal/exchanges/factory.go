@@ -130,6 +130,11 @@ func newPrivateAdapter(logger *slog.Logger, cred domain.ExchangeCredential) (bas
 			okxex.WithSecret(cred.APISecret),
 			okxex.WithPassphrase(cred.Passphrase),
 		), nil
+	case "whitebit":
+		return whitebitex.New(logger,
+			whitebitex.WithAPIKey(cred.APIKey),
+			whitebitex.WithSecret(cred.APISecret),
+		), nil
 	default:
 		return nil, fmt.Errorf("exchange %s is not supported for private collection", cred.ExchangeID)
 	}

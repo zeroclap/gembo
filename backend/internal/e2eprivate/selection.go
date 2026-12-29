@@ -255,9 +255,9 @@ func sortByCost(cs []Candidate) {
 	})
 }
 
-// undatedVenue does not say when it listed a contract. Its adapter can say whether
-// one was traded on a given day (tradedOn).
-const undatedVenue = "hyperliquid"
+// undatedVenues do not say when they listed a contract. Their adapters can say
+// whether one was traded on a given day (tradedOn).
+var undatedVenues = []string{"hyperliquid", "whitebit"}
 
 type tradedOn interface {
 	TradedOn(ctx context.Context, symbol string, day time.Time) (bool, error)
@@ -285,7 +285,7 @@ func venueWhy(rules Rules, now time.Time, views ...*VenueView) string {
 	for _, v := range views {
 		listed := v.Market.ListedAt
 		// ReadBook checks the age where the venue states none.
-		undated := listed.IsZero() && v.Market.ExchangeID == undatedVenue
+		undated := listed.IsZero() && slices.Contains(undatedVenues, v.Market.ExchangeID)
 		if !undated && (listed.IsZero() || now.Sub(listed) < time.Duration(rules.MinListedDays)*24*time.Hour) {
 			return WhyListedAge
 		}

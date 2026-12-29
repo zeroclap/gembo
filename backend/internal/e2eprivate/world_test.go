@@ -156,7 +156,7 @@ func newWorld() *world {
 // snapshot builds what the stores hold: fifty fillers per venue that fail the
 // rules, and one good contract, listed on every venue at nearly one price.
 func (w *world) snapshot() Snapshot {
-	prices := map[string]string{"bybit": "8.000", "binance": "8.010", "okx": "8.020", "aster": "8.030", "hyperliquid": "8.040"}
+	prices := map[string]string{"bybit": "8.000", "binance": "8.010", "okx": "8.020", "aster": "8.030", "hyperliquid": "8.040", "whitebit": "8.050"}
 	snap := Snapshot{Now: w.now, Venues: map[string]map[string]*VenueView{}}
 	for _, v := range worldVenues {
 		views := map[string]*VenueView{}

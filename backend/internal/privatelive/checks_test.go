@@ -44,6 +44,7 @@ type venue struct {
 	snapshotDrops    int   // open positions missing from a new stream's first message
 	secondTimesOut   bool  // the second order fills, and the call fails
 	ledgerMovesMore  bool  // a trade's row moves margin on top of its fee
+	crossOnly        bool  // cross margin, and no order is ever shown to be absent
 
 	// One funding payment of an earlier run: what the funding history says of it,
 	// and what the ledger says it moved. Empty for none.
@@ -96,7 +97,7 @@ func (v *venue) open() []base.ExchangePosition {
 func (v *venue) position(market string) base.ExchangePosition {
 	p := base.ExchangePosition{
 		Symbol: market, Side: domain.PositionSideLong, Contracts: *v.holding(market),
-		EntryPrice: decimal.RequireFromString("0.12"), Leverage: decimal.NewFromInt(leverage), MarginMode: marginMode,
+		EntryPrice: decimal.RequireFromString("0.12"), Leverage: decimal.NewFromInt(leverage), MarginMode: v.mode(),
 	}
 	if v.statesNoSettings {
 		p.Leverage, p.MarginMode = decimal.Zero, ""
@@ -217,7 +218,17 @@ func (v *venue) FetchOrderByClientID(_ context.Context, clientID, _ string) (*do
 	if o, ok := v.orders[clientID]; ok {
 		return o, nil
 	}
+	if v.crossOnly {
+		return nil, errors.New("the venue lists no such order, which proves nothing")
+	}
 	return nil, base.ErrOrderNotFound
+}
+
+func (v *venue) mode() string {
+	if v.crossOnly {
+		return "cross"
+	}
+	return marginMode
 }
 
 func (v *venue) FetchTrades(_ context.Context, q base.TradeQuery) ([]base.Trade, error) {
@@ -305,6 +316,30 @@ func failed(results map[string]error) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// A venue with cross margin only, which cannot be shown to hold no order under a
+// client order ID (WhiteBIT, issue #337): no margin is added, and a lookup of an
+// order that was never sent has to fail without saying there is none.
+func TestRunOnACrossMarginVenue(t *testing.T) {
+	v := newVenue()
+	v.crossOnly = true
+	results := runChecks(t, v, func(a *Account) { a.MarginMode, a.AbsenceUnprovable = "cross", true })
+	if got := failed(results); len(got) != 0 {
+		t.Errorf("failed: %v: %v", got, results)
+	}
+	if !errors.Is(results["TransferIsolatedMargin_add"], ErrNothingToCheck) {
+		t.Errorf("TransferIsolatedMargin_add = %v, want nothing to check", results["TransferIsolatedMargin_add"])
+	}
+	if slices.Contains(v.sent, "add_margin") {
+		t.Error("margin was added")
+	}
+
+	// A venue that answers that there is no such order is not one of these.
+	wrong := runChecks(t, newVenue(), func(a *Account) { a.AbsenceUnprovable = true })
+	if wrong["FetchOrderByClientID_unknown"] == nil {
+		t.Error("FetchOrderByClientID_unknown passed on ErrOrderNotFound")
+	}
 }
 
 func TestRunPassesOnAVenueThatBehaves(t *testing.T) {

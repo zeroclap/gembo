@@ -2,8 +2,8 @@
 // test account, with real orders, and leaves the account flat (issue #73).
 // See README.md.
 //
-// It is run by the tests with the build tag private_integration in the Bybit,
-// Binance and OKX packages, and by nothing else.
+// It is run by the tests with the build tag private_integration in the adapters'
+// packages, and by nothing else.
 package privatelive
 
 import (
@@ -26,8 +26,9 @@ import (
 )
 
 const (
-	// leverage and marginMode are what a position is held at. Isolated, because
-	// margin can only be added to an isolated position.
+	// leverage and marginMode are what a position is held at, unless the venue has
+	// no such mode (Account.MarginMode). Isolated, because margin can only be added
+	// to an isolated position.
 	leverage   = 2
 	marginMode = "isolated"
 	// marginAdd is the margin added to the position, in USDT. It returns to the
@@ -71,6 +72,14 @@ type Account struct {
 	// Settings reads the margin mode and leverage a position is held at, for a
 	// venue whose position does not state both. Nil reads them off the position.
 	Settings func(ctx context.Context, p base.ExchangePosition) (mode string, leverage decimal.Decimal, err error)
+	// MarginMode is the margin mode a position is opened in; empty is isolated.
+	// Where it is not isolated there is no margin to add, and that check is not
+	// made.
+	MarginMode string
+	// AbsenceUnprovable says that the venue cannot be shown to hold no order under
+	// a client order ID, so the adapter never answers ErrOrderNotFound (WhiteBIT,
+	// issue #337).
+	AbsenceUnprovable bool
 	// Second chooses a market to hold beside first, to see what the position
 	// stream says first with two positions open. Nil opens no second position.
 	Second func(ctx context.Context, first Market) (Market, error)
@@ -201,6 +210,12 @@ func (r *run) checks() {
 	runID := "private-integration-" + c.ID() + "-" + strconv.FormatInt(start.UnixNano(), 10)
 	r.check("FetchOrderByClientID_unknown", true, func() error {
 		_, err := c.FetchOrderByClientID(r.ctx, clientorder.ID(runID, "long", "open", 99), m.Symbol)
+		if r.a.AbsenceUnprovable {
+			if err != nil && !errors.Is(err, base.ErrOrderNotFound) {
+				return nil
+			}
+			return fmt.Errorf("want an error that is not ErrOrderNotFound, got %w", orElse(err, "no error"))
+		}
 		if errors.Is(err, base.ErrOrderNotFound) {
 			return nil
 		}
@@ -280,14 +295,14 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 		return err
 	})
 	r.check("SetMarginMode", approved, func() error {
-		return c.SetMarginMode(openCtx, m.Symbol, marginMode, leverage)
+		return c.SetMarginMode(openCtx, m.Symbol, r.marginMode(), leverage)
 	})
 	r.check("SetMarginMode_already_set", approved, func() error {
 		again, err := r.a.Approve(r.ctx, m)
 		if err != nil {
 			return err
 		}
-		return c.SetMarginMode(again, m.Symbol, marginMode, leverage)
+		return c.SetMarginMode(again, m.Symbol, r.marginMode(), leverage)
 	})
 
 	// Subscribed before the order, so that the order is a change the stream has
@@ -356,8 +371,8 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 				return err
 			}
 		}
-		if mode != marginMode || !lev.Equal(decimal.NewFromInt(leverage)) {
-			return fmt.Errorf("the position is %q at leverage %s, want %q at %d", mode, lev, marginMode, leverage)
+		if want := r.marginMode(); mode != want || !lev.Equal(decimal.NewFromInt(leverage)) {
+			return fmt.Errorf("the position is %q at leverage %s, want %q at %d", mode, lev, want, leverage)
 		}
 		return nil
 	})
@@ -372,6 +387,9 @@ func (r *run) trade(m Market, runID string, start time.Time) {
 		return checkPosition(open[0], m)
 	})
 	r.check("TransferIsolatedMargin_add", held, func() error {
+		if mode := r.marginMode(); mode != marginMode {
+			return fmt.Errorf("%w: the position is in %s margin, which none can be added to", ErrNothingToCheck, mode)
+		}
 		return c.TransferIsolatedMargin(r.ctx, m.Symbol, domain.PositionSideLong, marginAdd)
 	})
 	// After the margin, which is a second change for the stream to report: of
@@ -495,7 +513,7 @@ func (r *run) twoOpen(first Market, runID string, held bool) {
 		if err != nil {
 			return err
 		}
-		if err := c.SetMarginMode(openCtx, second.Symbol, marginMode, leverage); err != nil {
+		if err := c.SetMarginMode(openCtx, second.Symbol, r.marginMode(), leverage); err != nil {
 			return err
 		}
 		// A call that fails may still have opened it.
@@ -569,6 +587,14 @@ func (r *run) twoOpen(first Market, runID string, held bool) {
 			return nil
 		})
 	})
+}
+
+// marginMode is the mode this venue's positions are opened in.
+func (r *run) marginMode() string {
+	if r.a.MarginMode != "" {
+		return r.a.MarginMode
+	}
+	return marginMode
 }
 
 func (r *run) note(text string) {

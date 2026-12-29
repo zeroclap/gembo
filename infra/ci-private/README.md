@@ -27,7 +27,7 @@ All in the non-production project that [ci-egress](../ci-egress/README.md) uses:
 | Cloud Run Job `ci-private` | runs the private-test image: one task, no retries, 4 vCPU, 4 GiB and an hour by default (see [Size and time](#size-and-time)) |
 | Service accounts `ci-private-workflow` and `ci-private-job` | what GitHub acts as, and what the job runs as |
 | Workload Identity pool and provider `ci-private` | GitHub's way in, with its own condition |
-| Eleven Secret Manager secrets | one per key part, created without a value |
+| Thirteen Secret Manager secrets | one per key part, created without a value |
 | VPC network, subnet, router, Cloud NAT, static IP | the one address the venues see |
 | Artifact Registry repository `ci-private` | private-test images |
 | Log bucket, sink and `_Default` exclusion | the job's logs, kept apart |
@@ -40,7 +40,7 @@ service account.
 | Who | What it can do |
 |---|---|
 | Project owners, and anything using an owner's `gcloud` login | everything |
-| `ci-private-job` | read the eleven secrets, and nothing else |
+| `ci-private-job` | read the thirteen secrets, and nothing else |
 | `ci-private-workflow` | push images, update and run the job. It has no grant on a secret or a log, **but it chooses the image the job runs, so whoever becomes it can read the keys through the job** |
 | `ci-egress-runner`, the public CI | has no grant on anything here |
 
@@ -257,6 +257,10 @@ store_key ci-private-aster-api-key ci-private-aster-api-secret
 store_key ci-private-hyperliquid-api-key ci-private-hyperliquid-api-secret
 ```
 
+```bash
+store_key ci-private-whitebit-api-key ci-private-whitebit-api-secret
+```
+
 Aster issues no key and secret. The first of its two is the address of the test
 account's **main wallet** (`0x` and 40 hex digits), the second the private key of
 an **API wallet** made for it at <https://www.asterdex.com/en/api-wallet>, with
@@ -268,6 +272,12 @@ Hyperliquid's two are the same: the test account's main wallet address and the
 private key of an API wallet made for it at <https://app.hyperliquid.xyz/API>, one
 kept for this job alone. The venue binds no key to an address. Its account holds
 USDC.
+
+WhiteBIT's key needs leave to read the account and to trade collateral (futures),
+and none to withdraw, allowed from this address only. Without leave to read
+transfers the ledger holds no transfer rows, and a warning says so. The account
+needs USDT in its collateral balance and one-way position mode. It has no testnet,
+so it is a real account: keep it small.
 
 ### 6. Mount the keys and run the check
 
@@ -412,7 +422,9 @@ deadline, then the cleanup has its own three minutes. The deadline of the defaul
 run (every suite, the six pairs of four venues) is 39 minutes: 26 for the cycles,
 five for a funding settlement, eight for the ledgers. With every suite named by
 flag it is 44. A fifth venue makes ten pairs and the longest run 52 minutes, so set
-`job_timeout_seconds` to its ceiling when five are mounted. The job adds about four minutes at its start (up to three of them
+`job_timeout_seconds` to its ceiling when five are mounted. A sixth makes fifteen
+pairs and up to 62 minutes, which leaves no margin there: name at most five with
+the `venues` input, or use `pairs=cover`. The job adds about four minutes at its start (up to three of them
 waiting for its network, see the address check) and the cleanup three: **about 51
 minutes at the longest**, so an hour leaves a margin of nine minutes. Cloud Run kills a task at the limit, and a run
 that is killed does not clean up.

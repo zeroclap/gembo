@@ -148,11 +148,15 @@ func (t Timing) withDefaults() Timing {
 	return t
 }
 
-// DefaultVenues are the test accounts' venues but Hyperliquid, which a run takes
-// when it is named (issue #246). With it a run covers ten pairs, which can take
-// longer than the private CI job's default limit of an hour allows.
+// onRequest are the venues a run takes only when they are named: Hyperliquid
+// (issue #246) and WhiteBIT (issue #337). With either a run covers ten pairs or
+// more, which can take longer than the private CI job's default limit of an hour
+// allows.
+var onRequest = []string{"hyperliquid", "whitebit"}
+
+// DefaultVenues are the test accounts' venues but those on request.
 func DefaultVenues() []string {
-	return slices.DeleteFunc(slices.Clone(ciaccounts.Venues), func(v string) bool { return v == "hyperliquid" })
+	return slices.DeleteFunc(slices.Clone(ciaccounts.Venues), func(v string) bool { return slices.Contains(onRequest, v) })
 }
 
 // DefaultSpec is a run with the defaults: every suite, every pair, no leftovers

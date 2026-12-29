@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,6 +126,11 @@ func childEnv(e stackEnv, pprofPort int, mode orderguard.Mode) []string {
 		"LOG_LEVEL=info",
 		"LOG_FORMAT=json",
 	)
+	// WhiteBIT has no isolated margin, so position-manager opens a position there
+	// only where the operator takes cross margin for it (issue #337).
+	if slices.Contains(e.exchanges, "whitebit") {
+		env = append(env, "TRADER_CROSS_MARGIN_EXCHANGES=whitebit")
+	}
 	if mode != "" {
 		env = append(env,
 			"ORDER_GUARD_MODE="+string(mode),

@@ -1,0 +1,1 @@
+{"orderId": 5001, "clientOrderId": "gopen1", "market": "BTC_PERP", "side": "buy", "type": "market", "timestamp": 1700000100.5, "dealMoney": "45", "dealStock": "0.001", "amount": "0.001", "left": "0", "dealFee": "0.02475", "status": "FILLED", "stp": "no", "positionSide": "BOTH", "reduceOnly": false}

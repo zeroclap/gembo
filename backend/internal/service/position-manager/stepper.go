@@ -613,15 +613,16 @@ func freeOf(balances []base.Balance, coin string) decimal.Decimal {
 }
 
 // configureExchangeWithLeverage sets margin mode and leverage on an exchange
-// using per-position leverage rather than the global config.
+// using per-position leverage rather than the global config. The mode is the
+// configured one, or cross on a venue named in trader.cross_margin_exchanges.
 func (t *Trader) configureExchangeWithLeverage(
 	ctx context.Context,
 	exch base.PrivateExchange,
 	symbol string,
 	leverage int,
 ) error {
-	if t.cfg.MarginMode != "" {
-		if err := exch.SetMarginMode(ctx, symbol, t.cfg.MarginMode, leverage); err != nil {
+	if mode := t.cfg.MarginModeFor(exch.ID()); mode != "" {
+		if err := exch.SetMarginMode(ctx, symbol, mode, leverage); err != nil {
 			return fmt.Errorf("set margin mode: %w", err)
 		}
 	}

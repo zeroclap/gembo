@@ -22,7 +22,7 @@ import (
 // call leaves the factory without the order guard around it.
 
 // privateVenues is every venue the factory builds a private client for.
-var privateVenues = []string{"aster", "binance", "bybit", "hyperliquid", "okx"}
+var privateVenues = []string{"aster", "binance", "bybit", "hyperliquid", "okx", "whitebit"}
 
 func TestFactoryReturnsOnlyGuardedClients(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)

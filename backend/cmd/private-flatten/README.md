@@ -8,7 +8,7 @@ what `e2e-private` ends with in its own cleanup (`internal/accountflat`).
 ## Use
 
 ```
-private-flatten [-exchanges bybit,binance,okx,aster,hyperliquid] [-timeout 2m]
+private-flatten [-exchanges bybit,binance,okx,aster,hyperliquid,whitebit] [-timeout 2m]
                  [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
 ```
 
