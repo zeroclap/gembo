@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/e2epublic"
 )
 
@@ -113,13 +114,16 @@ func fixturesOf(exchange string) string {
 	return filepath.Join(exchangesRoot, exchange, "testdata", "fixtures")
 }
 
-// recordedExchanges lists the exchanges that have a recording, which are the
-// ones a replay run of several covers by default.
+// recordedExchanges lists the exchanges that have a recording and are not inactive
+// (config.InactiveReason), which are the ones a replay run of several covers by default.
 func recordedExchanges() []string {
 	files, _ := filepath.Glob(fixturesOf("*") + string(filepath.Separator) + "markets.json")
 	var ids []string
 	for _, f := range files {
-		ids = append(ids, filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f)))))
+		id := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(f))))
+		if _, off := config.InactiveReason(id); !off {
+			ids = append(ids, id)
+		}
 	}
 	slices.Sort(ids)
 	return ids

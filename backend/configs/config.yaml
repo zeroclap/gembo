@@ -58,13 +58,15 @@ exchanges:
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 
+  # Inactive: kept, and refused if enabled (internal/config/inactive.go).
   - id: kucoin
-    enabled: true
+    enabled: false
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 
+  # Inactive: kept, and refused if enabled (internal/config/inactive.go).
   - id: htx
-    enabled: true
+    enabled: false
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 

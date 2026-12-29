@@ -345,6 +345,9 @@ func Load(path string) (*Config, error) {
 	// Apply environment variable overrides.
 	applyEnv(&cfg)
 
+	if err := checkInactive(&cfg); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
 }
 

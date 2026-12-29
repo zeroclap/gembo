@@ -1,12 +1,12 @@
 # reconnect-check
 
-Runs the Aster, Binance, Bitget, Bybit, Gate, HTX, Hyperliquid, KuCoin and OKX
+Runs the Aster, Binance, Bitget, Bybit, Gate, Hyperliquid and OKX
 adapters on live public data, cuts their connections five times, and checks that
 the ticker streams come back (issue #40). Built with the race detector, it also
 checks CCXT for the data races that crashed the collector (issue #42).
 
 ```bash
-make reconnect-check                          # all nine venues
+make reconnect-check                          # all seven venues
 make reconnect-check RECONNECT_EXCHANGES=gate # one venue
 ```
 
@@ -32,7 +32,7 @@ WebSocket, runs with the unit tests:
    ones for 5 s.
 4. Watches for 60 s after the last outage ends.
 
-A venue with separate price and book streams (Binance, Gate, HTX, KuCoin, Aster,
+A venue with separate price and book streams (Binance, Gate, Aster,
 Hyperliquid) is judged on both. Hyperliquid's books are one connection with a
 `bbo` subscription per contract, so a cut takes down every book at once; it
 passed on 2026-12-27 (167 quote streams, every busy one heard again, a
@@ -100,7 +100,10 @@ minutes of silence and replaces the session, at most once in 30 minutes.
 With the race detector the share of price streams heard from also fell more
 than the rule allows (89.3% to 79.5%); without it, it did not (95.3% to 98.1%).
 
-### HTX
+### HTX (inactive)
+
+HTX and KuCoin are switched off and no longer in this check ("Inactive venues"
+in AGENTS.md). What was measured before that:
 
 Passed on 2026-12-27: 129 busy quote streams, none not resumed, and every stream
 heard from after the outages. Its race reports are two of CCXT's teardown pairs,
