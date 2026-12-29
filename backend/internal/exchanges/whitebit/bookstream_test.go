@@ -106,12 +106,6 @@ func (f *fakeStream) readRequests(d *fakeDial) {
 	}
 }
 
-func (f *fakeStream) dialCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.dials)
-}
-
 func (f *fakeStream) dial(n int) *fakeDial {
 	f.mu.Lock()
 	defer f.mu.Unlock()
