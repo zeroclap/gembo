@@ -56,6 +56,11 @@ const (
 	TopicDealExpired         NotificationTopic = "deal.expired"
 	TopicChannelDisabled     NotificationTopic = "channel.disabled"
 	TopicChannelTest         NotificationTopic = "channel.test"
+	// What the risk watcher says of a leg (issue #360).
+	TopicPositionLiquidationNear  NotificationTopic = "position.liquidation_near"
+	TopicPositionLiquidationClear NotificationTopic = "position.liquidation_clear"
+	TopicPositionRiskUnknown      NotificationTopic = "position.risk_unknown"
+	TopicPositionRiskKnown        NotificationTopic = "position.risk_known"
 )
 
 // Notification is one thing one user should know. Title and Body are written

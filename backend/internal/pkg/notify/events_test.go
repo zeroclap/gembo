@@ -116,9 +116,11 @@ func TestEachEventMakesItsNotification(t *testing.T) {
 		})
 	}
 	// Every topic is either made from an event here or raised by what it is about:
-	// the guard, and the channels (channel.go).
+	// the guard, the channels (channel.go) and the risk watcher (risk.go).
 	raised := []domain.NotificationTopic{
 		domain.TopicGuardHalted, domain.TopicGuardResumed, domain.TopicChannelDisabled, domain.TopicChannelTest,
+		domain.TopicPositionLiquidationNear, domain.TopicPositionLiquidationClear,
+		domain.TopicPositionRiskUnknown, domain.TopicPositionRiskKnown,
 	}
 	for _, topic := range Topics() {
 		if !made[topic] && !slices.Contains(raised, topic) {
