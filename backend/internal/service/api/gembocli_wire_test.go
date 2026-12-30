@@ -146,6 +146,8 @@ var wireTypes = map[string]reflect.Type{
 	// Liquidation warnings (issue #360).
 	"LiquidationLevels":        reflect.TypeFor[domain.LiquidationLevels](),
 	"LiquidationLevelSettings": reflect.TypeFor[domain.LiquidationLevelSettings](),
+	// The distances at which a rule is close (issue #371).
+	"RuleWarningDistances": reflect.TypeFor[domain.RuleWarningDistances](),
 	// Where it is pushed (issue #358).
 	"Delivery":         reflect.TypeFor[domain.Delivery](),
 	"Destination":      reflect.TypeFor[domain.Destination](),

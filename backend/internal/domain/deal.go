@@ -256,6 +256,8 @@ type WorkEndedEvent struct {
 	Reason string    `json:"reason"`
 	// Exit says that exit rules go on after the entry ended.
 	Exit bool `json:"exit"`
+	// Summary is what the side that ended had filled.
+	Summary *WorkSummary `json:"summary,omitempty"`
 }
 
 // WorkChangedEvent is the operator setting, changing or cancelling rules.
@@ -474,6 +476,9 @@ const (
 type ClosedEvent struct {
 	CloseReason     CloseReason     `json:"close_reason"`
 	TotalFundingPnL decimal.Decimal `json:"total_funding_pnl"`
+	// Work is what the exit of a work order had filled, when its own close
+	// ended the position (issue #371).
+	Work *WorkSummary `json:"work,omitempty"`
 }
 
 // LiquidationEvent is one order of the venue's own that took contracts off a leg,

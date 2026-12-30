@@ -69,6 +69,9 @@ type Trader struct {
 	ledger store.LedgerStore
 	// risk keeps what the risk watcher told (issue #360). Nil watches nothing.
 	risk store.RiskWatchStore
+	// ruleWatch keeps what the rule watcher told of the work orders (issue
+	// #371). Nil watches none.
+	ruleWatch store.WorkWatchStore
 	// executions is the execution log (issue #362). Nil records nothing.
 	executions *execlog.Log
 
@@ -255,6 +258,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.work != nil {
 		g.Go(func() error {
 			return t.runWorkEvaluator(ctx)
+		})
+	}
+
+	if t.work != nil && t.ruleWatch != nil && t.marketStore != nil {
+		g.Go(func() error {
+			return newRuleWatcher(t).run(ctx)
 		})
 	}
 

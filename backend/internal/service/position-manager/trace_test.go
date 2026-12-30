@@ -76,6 +76,10 @@ func TestEveryOrderPathLeavesItsEvents(t *testing.T) {
 						switch {
 						case feed == "stale" && path.streamFed:
 							want = kinds(domain.EventFeedHeld, domain.EventFeedHeld)
+							// A rule order says what holds it, the feed too.
+							if path.arm != nil {
+								want = append(want, domain.EventWorkHeld)
+							}
 						case mode != orderguard.ModeLive, halted && path.increases:
 							want = path.traced.refused
 						}

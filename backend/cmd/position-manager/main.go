@@ -163,6 +163,7 @@ func main() {
 		positionmanager.WithArmedDeals(ps),
 		positionmanager.WithWorkOrders(ps),
 		positionmanager.WithRiskWatch(ps),
+		positionmanager.WithRuleWatch(ps),
 		positionmanager.WithEventInterval(cfg.ArbitrageWorker.MinInterval()),
 	)
 

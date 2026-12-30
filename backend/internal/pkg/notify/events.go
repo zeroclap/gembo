@@ -201,10 +201,14 @@ func fromEvent(e domain.NotifiableEvent) (domain.Notification, int, bool) {
 	case domain.EventClosed:
 		p := payload[domain.ClosedEvent](e)
 		n.Topic, n.Data = domain.TopicPositionClosed, data(struct {
-			CloseReason domain.CloseReason `json:"close_reason"`
-		}{p.CloseReason})
+			CloseReason domain.CloseReason  `json:"close_reason"`
+			Work        *domain.WorkSummary `json:"work,omitempty"`
+		}{p.CloseReason, p.Work})
 		n.Title = "Position closed: " + e.Symbol
 		n.Body = fmt.Sprintf("%s was closed: %s.", pair, closedBecause(p.CloseReason))
+		if p.Work != nil {
+			n.Body += filled(p.Work, domain.WorkExit)
+		}
 		if p.CloseReason == domain.CloseReasonStopLoss || p.CloseReason == domain.CloseReasonExitStopLoss {
 			n.Severity = domain.SeverityWarning
 			n.Title = "Stop-loss: " + e.Symbol
@@ -216,7 +220,32 @@ func fromEvent(e domain.NotifiableEvent) (domain.Notification, int, bool) {
 		n.Topic, n.Data = domain.TopicDealTriggered, data(p)
 		n.Title = "Armed deal triggered: " + e.Symbol
 		n.Body = "The conditions of " + pair + " were met and Gembo is opening it."
+		if e.HasRules {
+			n.Title = "Entry started: " + e.Symbol
+			n.Body = "An entry rule of " + pair + " held and Gembo is sending the first chunk."
+		}
 		dedupe("triggered")
+
+	case domain.EventWorkEnded:
+		p := payload[domain.WorkEndedEvent](e)
+		n.Data = data(p)
+		n.Topic, n.Title, n.Body = workEnded(p, e.Symbol, pair)
+		if needsALook(p.Reason) {
+			n.Severity = domain.SeverityWarning
+		}
+		// An order's side ends once, and another order of the deal can end too.
+		once("work_ended")
+
+	case domain.EventCancelled:
+		// An entry by rules that was cancelled before it sent anything has no
+		// position and no work_ended of its own.
+		if !e.HasRules || payload[domain.CancelledEvent](e).Reason != domain.CancelledBeforeEntry {
+			return n, 0, false
+		}
+		n.Topic = domain.TopicDealEntryEnded
+		n.Title = "Entry cancelled: " + e.Symbol
+		n.Body = "The entry of " + pair + " by rules was cancelled before anything was sent."
+		dedupe("cancelled")
 
 	case domain.EventExpired:
 		n.Topic, n.Data = domain.TopicDealExpired, data(payload[domain.ExpiredEvent](e))
@@ -282,4 +311,114 @@ func closedBecause(reason domain.CloseReason) string {
 		return "no reason was recorded"
 	}
 	return string(reason)
+}
+
+// workEnded is the topic, title and body of the end of one side of an order.
+func workEnded(p domain.WorkEndedEvent, symbol, pair string) (domain.NotificationTopic, string, string) {
+	side, topic := "entry", domain.TopicDealEntryEnded
+	if p.Phase == domain.WorkExit {
+		side, topic = "exit", domain.TopicDealExitEnded
+	}
+	title := fmt.Sprintf("%s ended: %s", capitalized(side), symbol)
+	if p.Reason == domain.WorkComplete {
+		title = fmt.Sprintf("%s complete: %s", capitalized(side), symbol)
+	}
+	body := fmt.Sprintf("The %s of %s by rules %s.", side, pair, endedBecause(p.Reason))
+	held := false
+	if p.Summary != nil {
+		held = p.Summary.BaseQty.IsPositive()
+		body += filled(p.Summary, p.Phase)
+		if !held && p.Phase == domain.WorkEntry {
+			body += " Nothing was entered."
+		}
+	}
+	switch {
+	case p.Exit:
+		body += " Its exit rules are now watching."
+	case p.Phase == domain.WorkExit:
+		body += " The position is held: close it yourself, or set new exit rules."
+	case held:
+		body += " The position is held, and nothing more is sent by itself."
+	}
+	return topic, title, body
+}
+
+// filled is what one side of an order had filled, as sentences of a body, and
+// nothing when it had filled nothing.
+func filled(s *domain.WorkSummary, phase domain.WorkPhase) string {
+	if !s.BaseQty.IsPositive() {
+		return ""
+	}
+	verb, fundingAt := "Entered", "at the first fill"
+	if phase == domain.WorkExit {
+		verb, fundingAt = "The exit closed", "at its end"
+	}
+	out := fmt.Sprintf(" %s %s in %s", verb, s.BaseQty, chunks(s.Chunks))
+	if s.SpreadPct.Valid {
+		out += fmt.Sprintf(" at a spread of %s%%", s.SpreadPct.Decimal.Round(4))
+	}
+	if s.FundingAPRPct.Valid {
+		out += fmt.Sprintf(", funding %s%% APR %s", s.FundingAPRPct.Decimal.Round(2), fundingAt)
+	}
+	out += "."
+	switch {
+	case s.Rule > 0:
+		out += fmt.Sprintf(" Rule %d (%s) sent the last chunk.", s.Rule, s.RuleText)
+	case s.Trigger == domain.ChunkByStopLoss:
+		out += " The stop-loss sent the last order."
+	case s.Trigger == domain.ChunkByMaxHold:
+		out += " The longest holding time sent the last order."
+	}
+	return out
+}
+
+func chunks(n int) string {
+	if n == 1 {
+		return "1 chunk"
+	}
+	return fmt.Sprintf("%d chunks", n)
+}
+
+// endedBecause says how one side of an order ended.
+func endedBecause(reason string) string {
+	switch reason {
+	case domain.WorkComplete:
+		return "is complete"
+	case domain.WorkCancelled:
+		return "was cancelled"
+	case domain.WorkExpired:
+		return "ran out of time"
+	case domain.WorkLegFailed:
+		return "stopped, because one leg of a chunk did not fill as the other did"
+	case domain.WorkUnknownOrder:
+		return "stopped, because the result of an order is unknown"
+	case domain.WorkInterrupted:
+		return "stopped, because position-manager stopped during a chunk"
+	case domain.WorkPositionReduced:
+		return "stopped, because the position holds less than it had filled"
+	case domain.WorkRemainderSmall:
+		return "stopped, because what is left is below the venues' smallest order"
+	case domain.WorkKeptAtMaxHold:
+		return "stopped at its longest holding time and left the position"
+	case domain.WorkFailed:
+		return "failed"
+	}
+	return "ended: " + reason
+}
+
+// needsALook reports whether an end left something for the user to check.
+func needsALook(reason string) bool {
+	switch reason {
+	case domain.WorkLegFailed, domain.WorkUnknownOrder, domain.WorkInterrupted, domain.WorkPositionReduced,
+		domain.WorkFailed:
+		return true
+	}
+	return false
+}
+
+func capitalized(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

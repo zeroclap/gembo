@@ -53,6 +53,12 @@ var topics = map[domain.NotificationTopic]domain.Severity{
 	domain.TopicPositionLiquidationClear: domain.SeverityInfo,
 	domain.TopicPositionRiskUnknown:      domain.SeverityWarning,
 	domain.TopicPositionRiskKnown:        domain.SeverityInfo,
+	// An end that left something for the user to look at is raised as a warning.
+	domain.TopicDealEntryEnded: domain.SeverityInfo,
+	domain.TopicDealExitEnded:  domain.SeverityInfo,
+	domain.TopicDealRuleClose:  domain.SeverityInfo,
+	// A held stop-loss is raised as critical.
+	domain.TopicDealStuck: domain.SeverityWarning,
 }
 
 // Topics is every topic there is, in order of name.

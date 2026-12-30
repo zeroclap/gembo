@@ -131,6 +131,7 @@ func main() {
 		handlerOpts = append(handlerOpts, serviceapi.WithDealStore(ps), serviceapi.WithWorkOrderStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithNotificationStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithLiquidationLevelStore(ps))
+		handlerOpts = append(handlerOpts, serviceapi.WithRuleWarningStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithPnLStore(ps), serviceapi.WithLedgerStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithUserStore(ps))
 	}

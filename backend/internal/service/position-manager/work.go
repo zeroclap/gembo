@@ -42,6 +42,7 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/execlog"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/pkg/rulefigures"
+	"github.com/zeroclap/gembo/internal/pkg/rulewatch"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -62,6 +63,8 @@ const (
 	workSummaryEvery = time.Minute
 	// workQueue is how many orders can wait for the executor at once.
 	workQueue = 16
+	// feedStaleDetail is what is said of an order that the feed gate holds.
+	feedStaleDetail = "the position feed is not current"
 )
 
 // workAction is what the executor is asked to do with an order.
@@ -100,9 +103,11 @@ type workOrders struct {
 	skipped map[string]string          // why the last decision not to send was
 }
 
+// workHold is what holds an order: why, since when it has without a gap, and
+// when it was last found to.
 type workHold struct {
-	reason string
-	since  time.Time
+	reason, detail string
+	since, seen    time.Time
 }
 
 // WithWorkOrders sets the store of the work orders. Without one, or without
@@ -186,6 +191,17 @@ func (w *workOrders) heldBy(id string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.held[id].reason
+}
+
+// holding is what holds an order, as the rule watcher reads it, or nil.
+func (w *workOrders) holding(id string) *rulewatch.Hold {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	h, ok := w.held[id]
+	if !ok {
+		return nil
+	}
+	return &rulewatch.Hold{Reason: h.reason, Detail: h.detail, Since: h.since, Seen: h.seen}
 }
 
 // requestOf is the deal's request of an order.
@@ -321,10 +337,14 @@ func (t *Trader) holdWork(ctx context.Context, o *domain.WorkOrder, reason, deta
 	w.wait(o.ID, backoff)
 
 	w.mu.Lock()
-	changed := w.held[o.ID].reason != reason
-	if changed {
-		w.held[o.ID] = workHold{reason: reason, since: w.now()}
+	h, now := w.held[o.ID], w.now()
+	changed := h.reason != reason
+	// A hold that was gone for a while and is back has lasted since now.
+	if changed || now.Sub(h.seen) > rulewatch.HoldCurrent {
+		h = workHold{reason: reason, since: now}
 	}
+	h.detail, h.seen = detail, now
+	w.held[o.ID] = h
 	said := w.said[o.ID][reason]
 	w.mu.Unlock()
 	if !changed {
@@ -395,6 +415,7 @@ func endOrder(row *domain.WorkOrder, reason string) {
 func (t *Trader) endedEvent(ctx context.Context, row *domain.WorkOrder, phase domain.WorkPhase, reason string) domain.DealEvent {
 	return workEvent(row, domain.EventWorkEnded, t.workActor(ctx, phase), domain.WorkEndedEvent{
 		Phase: phase, Reason: reason, Exit: row.State != domain.WorkEnded,
+		Summary: domain.SummarizeWork(row, phase),
 	})
 }
 

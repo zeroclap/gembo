@@ -111,7 +111,7 @@ func (t *Trader) firstChunk(ctx context.Context, o *domain.WorkOrder, confirmed 
 		OpportunityKey: domain.OpportunityKey(o.Strategy, o.Symbol, o.LongExchangeID, o.ShortExchangeID),
 	}
 	if !t.armedFeedReady(ctx, d, p) {
-		t.work.wait(o.ID, t.work.holdBackoff)
+		t.holdWork(ctx, o, "feed_stale", feedStaleDetail, t.work.holdBackoff)
 		return
 	}
 	for _, leg := range []string{"long", "short"} {
@@ -342,7 +342,7 @@ func (t *Trader) entryChunk(ctx context.Context, o *domain.WorkOrder, confirmed 
 		return
 	}
 	if !t.feedReady(ctx, p, orderguard.PathArmedEntry) {
-		t.work.wait(o.ID, t.work.holdBackoff)
+		t.holdWork(ctx, o, "feed_stale", feedStaleDetail, t.work.holdBackoff)
 		return
 	}
 	if !t.work.bookDue(o.LongExchangeID, o.ShortExchangeID) {
@@ -445,6 +445,6 @@ func (t *Trader) claimChunk(ctx context.Context, o *domain.WorkOrder, phase doma
 		t.work.wait(o.ID, t.work.holdBackoff)
 		return false
 	}
-	o.State, o.Chunks = row.State, row.Chunks
+	o.State, o.Chunks, o.Progress = row.State, row.Chunks, row.Progress
 	return true
 }

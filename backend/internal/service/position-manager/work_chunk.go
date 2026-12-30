@@ -21,9 +21,9 @@ import (
 
 // What made a chunk go out.
 const (
-	triggerRule     = "rule"
-	triggerStopLoss = "stop_loss"
-	triggerMaxHold  = "max_hold"
+	triggerRule     = domain.ChunkByRule
+	triggerStopLoss = domain.ChunkByStopLoss
+	triggerMaxHold  = domain.ChunkByMaxHold
 )
 
 // errRemainderSmall is that what is left of an order is below the venues'

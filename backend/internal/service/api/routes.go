@@ -39,6 +39,9 @@ type Handler struct {
 	// liquidationLevels are the users' levels of liquidation warnings (issue
 	// #360); nil if PostgreSQL is not configured.
 	liquidationLevels store.LiquidationLevelStore
+	// ruleWarnings are the users' distances at which an entry or exit rule is
+	// close (issue #371); nil without PostgreSQL.
+	ruleWarnings store.RuleWarningStore
 	// channelBox encrypts the addresses of webhooks, and webhookPolicy says
 	// which may be added (issue #358); without a box no channel is.
 	channelBox    secretBox
@@ -272,6 +275,11 @@ func (h *Handler) routes() []route {
 		// tells a user (issue #360).
 		auth("GET /v1/liquidation-warnings", h.handleGetLiquidationWarnings),
 		auth("PUT /v1/liquidation-warnings", h.handleSetLiquidationWarnings),
+
+		// How near its limit an entry or exit rule must be for position-manager
+		// to tell a user that it is close (issue #371).
+		auth("GET /v1/rule-warnings", h.handleGetRuleWarnings),
+		auth("PUT /v1/rule-warnings", h.handleSetRuleWarnings),
 
 		// WebSocket: authenticated by requireAuth before the upgrade, with a bearer
 		// token or the browser's session cookie and its origin (issue #275); the
