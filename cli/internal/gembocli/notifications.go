@@ -1,8 +1,8 @@
 package gembocli
 
 // The inbox (issue #356): what happened to the operator's positions, which the
-// notifier service stores for each user. These commands read it and mark it
-// read; nothing here sends anything anywhere.
+// notifier service stores for each user. These commands read it, mark it read
+// and keep where it is pushed (channels.go); nothing here sends anything itself.
 
 import (
 	"bytes"
@@ -20,7 +20,8 @@ const notificationsUsage = `Usage:
   gembo notifications list [-unread] [-severity S] [-limit N] [-before NUMBER] [-watch]
   gembo notifications show ID
   gembo notifications read ID...
-  gembo notifications read -all`
+  gembo notifications read -all
+  gembo notifications channels list|add webhook|update|test|remove`
 
 const notificationListDescription = `
 Lists the inbox, the newest first: liquidations, legs lost, closes and opens that
@@ -33,8 +34,9 @@ list says so and the exit status is 1: nothing new reaches the inbox meanwhile.
 `
 
 const notificationShowDescription = `
-Shows one notification: its text, the position and deal it is about, the figures
-and, when there is one, the error of the venue or of Gembo behind it.
+Shows one notification: its text, the position and deal it is about, the figures,
+when there is one the error of the venue or of Gembo behind it, and how its
+delivery to each channel went.
 `
 
 const notificationReadDescription = `
@@ -61,6 +63,8 @@ func (a *app) notifications(ctx context.Context, args []string) error {
 		return a.notificationsShow(ctx, args[1:])
 	case "read":
 		return a.notificationsMarkRead(ctx, args[1:])
+	case "channels":
+		return a.channels(ctx, args[1:])
 	}
 	return usagef("unknown notifications subcommand %q\n\n%s", args[0], notificationsUsage)
 }
@@ -220,6 +224,16 @@ func (a *app) notificationsShow(ctx context.Context, args []string) error {
 	row("error", clean(n.Detail))
 	row("id", clean(n.ID))
 	tw.flush()
+	if len(n.Deliveries) > 0 {
+		fmt.Fprintln(&out, "\nPushed to:")
+		tw = newTable(&out)
+		tw.row("CHANNEL\tSTATE\tATTEMPTS\tDELIVERED\tNEXT TRY\tERROR")
+		for _, d := range n.Deliveries {
+			tw.row("%s\t%s\t%d\t%s\t%s\t%s", clean(d.Destination), clean(string(d.State)), d.Attempts,
+				tsPtr(d.DeliveredAt), tsPtr(d.NextAttemptAt), orDash(d.LastError))
+		}
+		tw.flush()
+	}
 	if n.PositionID != "" {
 		fmt.Fprintf(&out, "\nThe position: %s\n", a.command("positions show "+clean(n.PositionID)))
 	}

@@ -38,14 +38,17 @@ Issue #75 provides it:
 | `DATABASE_URL` | Neon's **direct** connection string, not the pooled one: the migrations and `pg_dump` need a session of their own. Postgres 17 or older, which is what the backup image's `pg_dump` reads |
 | `AUTH_JWT_SECRET` | at least 32 bytes |
 | `CREDENTIALS_ENCRYPTION_KEY_BASE64` | 32 bytes in base64 |
+| `NOTIFICATIONS_ENCRYPTION_KEY_BASE64` | 32 bytes in base64, a different key: it encrypts the addresses of users' webhooks |
 | `BACKUP_BUCKET` | `terraform output backup_bucket` in `infra/prod` |
 
 Optional: `GEMBO_API_BIND` (the address the API is published on, `127.0.0.1` by
 default) and `GEMBO_API_PORT` (8080), `EXCHANGES`, `ORDER_GUARD_MODE` with the
 `ORDER_GUARD_*` switches, all off by default, and `TRADER_CROSS_MARGIN_EXCHANGES`
 (venues whose legs are opened in cross margin, `whitebit` for one with no isolated
-margin; `whitebit` by default, `none` to name no venue). Compose reads the file, so put a value that contains `$`
-in single quotes.
+margin; `whitebit` by default, `none` to name no venue), and
+`NOTIFICATIONS_ALLOWED_NETWORKS` (networks a user's webhook may reach although
+they are not public, such as `10.0.0.0/8`; none by default). Compose reads the
+file, so put a value that contains `$` in single quotes.
 
 ## Deploy a version
 

@@ -114,15 +114,15 @@ run "the_vm_is_a_plain_one_that_cannot_be_logged_into_by_key" {
   }
 }
 
-run "the_vm_reads_its_three_secrets_and_holds_none" {
+run "the_vm_reads_its_four_secrets_and_holds_none" {
   command = apply
 
   assert {
     condition = alltrue([
       for k, m in google_secret_manager_secret_iam_member.vm_reads :
       m.role == "roles/secretmanager.secretAccessor" && m.member == "serviceAccount:gembo-vm@test-project.iam.gserviceaccount.com"
-    ]) && length(google_secret_manager_secret_iam_member.vm_reads) == 3
-    error_message = "The VM must be able to read each of the three secrets, and only read."
+    ]) && length(google_secret_manager_secret_iam_member.vm_reads) == 4
+    error_message = "The VM must be able to read each of the four secrets, and only read."
   }
 
   # The secrets stay in the project's region.
@@ -137,7 +137,10 @@ run "the_vm_reads_its_three_secrets_and_holds_none" {
   # The VM is told the names of the secrets, never a value.
   assert {
     condition = alltrue([
-      for k in ["gembo-secret-database-url", "gembo-secret-auth-jwt-secret", "gembo-secret-credentials-encryption-key"] :
+      for k in [
+        "gembo-secret-database-url", "gembo-secret-auth-jwt-secret",
+        "gembo-secret-credentials-encryption-key", "gembo-secret-notifications-encryption-key",
+      ] :
       startswith(google_compute_instance.prod.metadata[k], "gembo-")
     ])
     error_message = "The instance must name each secret for the startup script."

@@ -34,6 +34,17 @@ type Config struct {
 	Depth           DepthConfig           `yaml:"depth"`
 	ArbitrageWorker ArbitrageWorkerConfig `yaml:"arbitrage_worker"`
 	OrderGuard      OrderGuardConfig      `yaml:"order_guard"`
+	Notifications   NotificationsConfig   `yaml:"notifications"`
+}
+
+// NotificationsConfig is what the delivery of notifications is set to (issue
+// #358). The api and notifier read it.
+type NotificationsConfig struct {
+	// AllowedNetworks are networks, such as 10.0.0.0/8, that a webhook may
+	// reach although they are not public: a receiver on a private network. Only
+	// the server's configuration sets it, never the API. Env override:
+	// NOTIFICATIONS_ALLOWED_NETWORKS (comma-separated).
+	AllowedNetworks []string `yaml:"allowed_networks"`
 }
 
 // OrderGuardConfig is what the check before every order and margin call
@@ -153,6 +164,11 @@ type SecurityConfig struct {
 	// CredentialsEncryptionKeyBase64 is a base64-encoded 32-byte key for
 	// encrypting exchange credentials at rest.
 	CredentialsEncryptionKeyBase64 string `yaml:"credentials_encryption_key_base64"`
+	// NotificationsEncryptionKeyBase64 is a base64-encoded 32-byte key of its
+	// own for the addresses and signing secrets of webhooks, so that notifier,
+	// which calls addresses that users typed, never holds the key to exchange
+	// credentials (issue #358).
+	NotificationsEncryptionKeyBase64 string `yaml:"notifications_encryption_key_base64"`
 }
 
 // AuthConfig holds authentication settings.
@@ -506,6 +522,12 @@ func applyEnv(cfg *Config) {
 
 	if v := os.Getenv("CREDENTIALS_ENCRYPTION_KEY_BASE64"); v != "" {
 		cfg.Security.CredentialsEncryptionKeyBase64 = v
+	}
+	if v := os.Getenv("NOTIFICATIONS_ENCRYPTION_KEY_BASE64"); v != "" {
+		cfg.Security.NotificationsEncryptionKeyBase64 = v
+	}
+	if v := os.Getenv("NOTIFICATIONS_ALLOWED_NETWORKS"); v != "" {
+		cfg.Notifications.AllowedNetworks = splitCSV(v)
 	}
 
 	// Exchange credential overrides: <EXCHANGE_ID>_API_KEY, <EXCHANGE_ID>_SECRET, <EXCHANGE_ID>_PASSPHRASE.

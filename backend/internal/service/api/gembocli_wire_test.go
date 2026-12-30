@@ -127,6 +127,11 @@ var wireTypes = map[string]reflect.Type{
 	"Notification":      reflect.TypeFor[domain.Notification](),
 	"NotificationList":  reflect.TypeFor[notificationList](),
 	"NotificationsRead": reflect.TypeFor[notificationsRead](),
+	// Where it is pushed (issue #358).
+	"Delivery":         reflect.TypeFor[domain.Delivery](),
+	"Destination":      reflect.TypeFor[domain.Destination](),
+	"DestinationReply": reflect.TypeFor[destinationReply](),
+	"TestReply":        reflect.TypeFor[testReply](),
 	// The market data routes serve views that add the API's judgement of a reading.
 	"TickerView":      reflect.TypeFor[tickerView](),
 	"TickerRow":       reflect.TypeFor[tickerRow](),
@@ -180,6 +185,9 @@ var wireConstants = map[string]string{
 	"SeverityCritical": string(domain.SeverityCritical),
 	"SeverityWarning":  string(domain.SeverityWarning),
 	"SeverityInfo":     string(domain.SeverityInfo),
+
+	"DeliveryDelivered": string(domain.DeliveryDelivered),
+	"DeliveryFailed":    string(domain.DeliveryFailed),
 
 	"FundingNoHistory":              string(domain.FundingNoHistory),
 	"FundingListedAfterWindowStart": string(domain.FundingListedAfterWindowStart),

@@ -307,7 +307,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # Fills each user's inbox from the deal timeline (issue #356).
+  # Fills each user's inbox from the deal timeline (issue #356) and pushes it to
+  # their webhooks (#358), with NOTIFICATIONS_ENCRYPTION_KEY_BASE64 from ../.env.
   notifier:
     image: golang:1.26-alpine
     networks: [gembo]

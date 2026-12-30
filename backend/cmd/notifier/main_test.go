@@ -11,10 +11,12 @@ func TestMain(m *testing.M) { startuptest.Main(m, main) }
 const ready = "notifier starting"
 
 // complete is a configuration the notifier starts with outside dev, once its
-// DATABASE_URL points at a database. It needs no key of any kind.
+// DATABASE_URL points at a database. Its key is the one of webhooks, never the
+// one of exchange credentials.
 var complete = map[string]string{
-	"GEMBO_ENV":    "prod",
-	"DATABASE_URL": startuptest.UnreachableDatabase,
+	"GEMBO_ENV":                           "prod",
+	"DATABASE_URL":                        startuptest.UnreachableDatabase,
+	"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": startuptest.NotificationKey,
 }
 
 func TestRefusesToStart(t *testing.T) {
@@ -24,6 +26,9 @@ func TestRefusesToStart(t *testing.T) {
 		want string            // the setting the refusal names
 	}{
 		{"unknown environment", map[string]string{"GEMBO_ENV": "staging"}, "GEMBO_ENV"},
+		{"no notifications key", map[string]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": ""}, "NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
+		{"unusable notifications key", map[string]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": "c2hvcnQ="}, "NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
+		{"bad allow-list", map[string]string{"NOTIFICATIONS_ALLOWED_NETWORKS": "everything"}, "NOTIFICATIONS_ALLOWED_NETWORKS"},
 		{
 			"unset environment is prod",
 			map[string]string{"GEMBO_ENV": "", "DATABASE_URL": "postgres://gembo:gembo@127.0.0.1:1/gembo"},

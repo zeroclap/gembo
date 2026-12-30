@@ -71,6 +71,16 @@ Commands:
   notifications show ID one notification, with its figures and the error behind it
   notifications read ID...
                         mark notifications read (-all for every one)
+  notifications channels list
+                        where notifications are pushed besides the inbox, and how that goes
+  notifications channels add webhook
+                        post them to a webhook, signed; the URL is asked for, never a flag
+  notifications channels update ID
+                        change one, or switch it off or on
+  notifications channels test ID
+                        send a test and say whether it arrived
+  notifications channels remove ID
+                        remove one
   auth login            sign in to the API and keep the session (-email, -password-stdin)
   auth status           who is signed in to the API, and until when
   auth logout           end the stored token at the API, and forget it (-all, -everywhere)

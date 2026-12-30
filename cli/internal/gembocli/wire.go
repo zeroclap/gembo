@@ -1300,6 +1300,7 @@ type Notification struct {
 	Data       json.RawMessage   `json:"data,omitempty"`
 	OccurredAt time.Time         `json:"occurred_at"`
 	ReadAt     *time.Time        `json:"read_at"`
+	Deliveries []Delivery        `json:"deliveries,omitempty"`
 }
 
 // NotificationList is a page of the inbox. NotifierSeenAt is nil until notifier
@@ -1308,6 +1309,58 @@ type NotificationList struct {
 	Notifications  []Notification `json:"notifications"`
 	Unread         int            `json:"unread"`
 	NotifierSeenAt *time.Time     `json:"notifier_seen_at"`
+}
+
+// DeliveryState is where one delivery of a notification is.
+type DeliveryState string
+
+const (
+	DeliveryDelivered DeliveryState = "delivered"
+	DeliveryFailed    DeliveryState = "failed"
+)
+
+// Delivery is one notification to one channel, from GET /v1/notifications/{id}.
+type Delivery struct {
+	Destination   string        `json:"destination"`
+	Kind          string        `json:"kind"`
+	State         DeliveryState `json:"state"`
+	Attempts      int           `json:"attempts"`
+	NextAttemptAt *time.Time    `json:"next_attempt_at,omitempty"`
+	LastError     string        `json:"last_error,omitempty"`
+	DeliveredAt   *time.Time    `json:"delivered_at"`
+}
+
+// Destination is one channel notifications are pushed to, from GET
+// /v1/notification-destinations. The API never serves its address: Target is its
+// host and last characters.
+type Destination struct {
+	ID              string     `json:"id"`
+	Kind            string     `json:"kind"`
+	Name            string     `json:"name"`
+	Target          string     `json:"target"`
+	Enabled         bool       `json:"enabled"`
+	DisabledReason  string     `json:"disabled_reason,omitempty"`
+	MinSeverity     Severity   `json:"min_severity"`
+	Topics          []string   `json:"topics"`
+	Minimal         bool       `json:"minimal"`
+	HeldUntil       *time.Time `json:"held_until,omitempty"`
+	Pending         int        `json:"pending"`
+	Failed          int        `json:"failed"`
+	LastDeliveredAt *time.Time `json:"last_delivered_at"`
+	LastError       string     `json:"last_error,omitempty"`
+}
+
+// DestinationReply is what adding and changing a channel answer. Secret is set
+// when a signing secret was just made, and is never served again.
+type DestinationReply struct {
+	Destination
+	Secret string `json:"secret,omitempty"`
+}
+
+// TestReply is what testing a channel answers: the notification that is the
+// test.
+type TestReply struct {
+	NotificationID string `json:"notification_id"`
 }
 
 // NotificationsRead is what POST /v1/notifications/read answers.

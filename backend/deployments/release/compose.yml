@@ -67,6 +67,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:?}
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?}
       CREDENTIALS_ENCRYPTION_KEY_BASE64: ${CREDENTIALS_ENCRYPTION_KEY_BASE64:?}
+      # Encrypts the addresses of users' webhooks, a key of its own (issue #358).
+      NOTIFICATIONS_ENCRYPTION_KEY_BASE64: ${NOTIFICATIONS_ENCRYPTION_KEY_BASE64:?}
+      NOTIFICATIONS_ALLOWED_NETWORKS: ${NOTIFICATIONS_ALLOWED_NETWORKS:-}
     ports:
       # This machine only, unless the env file says otherwise.
       - "${GEMBO_API_BIND:-127.0.0.1}:${GEMBO_API_PORT:-8080}:8080"
@@ -100,14 +103,16 @@ services:
       TRADER_CROSS_MARGIN_EXCHANGES: ${TRADER_CROSS_MARGIN_EXCHANGES:-}
     depends_on: *after-migration
 
-  # Fills each user's inbox (issue #356). It needs the database alone: no
-  # Redis, and no exchange key.
+  # Fills each user's inbox (issue #356) and pushes it to their webhooks
+  # (#358). It needs the database alone: no Redis, and no exchange key.
   notifier:
     <<: *service
     image: ${GEMBO_IMAGE_NOTIFIER:?}
     environment:
       GEMBO_ENV: prod
       DATABASE_URL: ${DATABASE_URL:?}
+      NOTIFICATIONS_ENCRYPTION_KEY_BASE64: ${NOTIFICATIONS_ENCRYPTION_KEY_BASE64:?}
+      NOTIFICATIONS_ALLOWED_NETWORKS: ${NOTIFICATIONS_ALLOWED_NETWORKS:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

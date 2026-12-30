@@ -46,6 +46,7 @@ import (
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/internal/pkg/webhook"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -845,4 +846,46 @@ func TestGemboCLIReadsTheInbox(t *testing.T) {
 	cli("notifications", "read", mineID).want(t, 0, "Marked 1 read.")
 	cli("notifications", "read", "-all").want(t, 0, "Marked 1 read.")
 	cli("notifications", "read", theirsID).want(t, 1, "nothing was marked")
+}
+
+// The channel commands against the real handlers and routes (issue #358). What
+// a command sends is what the API takes, and what it prints is what the API
+// answers.
+func TestGemboCLIKeepsTheChannels(t *testing.T) {
+	f := newFakeInbox()
+	f.deliveries = []domain.Delivery{{Destination: "pager", State: domain.DeliveryDelivered}}
+	h := newInboxHandler(f)
+	box := channelBox(t)
+	WithChannels(box, webhook.Policy{})(h)
+	srv := gemboServer(t, h)
+	cli := func(stdin string, args ...string) cliRun {
+		return runGembo(t, srv.URL, stdin, append([]string{"notifications", "channels"}, args...)...)
+	}
+
+	cli("", "list").want(t, 0, "No channels.")
+	cli(hookURL+"\n", "add", "webhook", "-name", "pager", "-url-stdin", "-severity", "warning", "-topics", "position.*").
+		want(t, 0, "Added channel pager", "hooks.example.com/…1234", "whsec_")
+	if len(f.destinations) != 1 || held(t, box, f.destinations[0].Settings).URL != hookURL ||
+		f.destinations[0].MinSeverity != domain.SeverityWarning {
+		t.Fatalf("stored %+v", f.destinations)
+	}
+	id := f.destinations[0].ID
+	cli("https://10.0.0.1/x\n", "add", "webhook", "-name", "lan", "-url-stdin").want(t, 1, "invalid_destination")
+	cli("", "list").want(t, 0, "pager", "warning", "position.*", id)
+
+	cli("", "test", id).want(t, 0, "Delivered to pager.")
+	if len(f.tests) != 1 || f.tests[0].Topic != domain.TopicChannelTest {
+		t.Fatalf("raised %+v", f.tests)
+	}
+	cli("", "update", "-rotate-secret", id).want(t, 0, "Updated channel pager", "whsec_")
+	cli("", "update", "-disable", "-topics", "all", id).want(t, 0, "off", "topics all")
+	p := f.patches[len(f.patches)-1]
+	if p.Enabled == nil || *p.Enabled || p.Topics == nil || len(*p.Topics) != 0 {
+		t.Errorf("patch %+v", p)
+	}
+	cli("", "test", id).want(t, 1, "destination_disabled")
+	cli("", "remove", "-yes", id).want(t, 0, "Removed the channel pager")
+	if len(f.destinations) != 0 {
+		t.Errorf("left %+v", f.destinations)
+	}
 }

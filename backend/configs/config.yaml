@@ -32,6 +32,16 @@ database:
 # Env override: CREDENTIALS_ENCRYPTION_KEY_BASE64
 security:
   credentials_encryption_key_base64: ""
+  # A key of its own for the addresses and signing secrets of webhooks (issue
+  # #358), also 32 bytes in base64: the api and notifier need it outside
+  # GEMBO_ENV=dev. Env override: NOTIFICATIONS_ENCRYPTION_KEY_BASE64
+  notifications_encryption_key_base64: ""
+
+# Where webhooks may go (issue #358). A webhook reaches public addresses only;
+# name here the networks of a receiver of your own, such as 10.0.0.0/8.
+# Env override: NOTIFICATIONS_ALLOWED_NETWORKS (comma-separated)
+notifications:
+  allowed_networks: []
 
 # Exchanges — controls which exchanges are active and their poll intervals.
 # The EXCHANGES env var is the authoritative filter: when set, only the listed

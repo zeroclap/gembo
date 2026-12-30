@@ -217,8 +217,8 @@ func (s *Store) MarkAllNotificationsRead(ctx context.Context, userID string) (in
 // NotifierStatus is notifier's last heartbeat, and zero when it never ran.
 func (s *Store) NotifierStatus(ctx context.Context) (domain.NotifierStatus, error) {
 	var status domain.NotifierStatus
-	err := s.pool.QueryRow(ctx, `SELECT seen_at, backlog FROM notifier_status WHERE id = 1`).
-		Scan(&status.SeenAt, &status.Backlog)
+	err := s.pool.QueryRow(ctx, `SELECT seen_at, backlog, delivery_backlog FROM notifier_status WHERE id = 1`).
+		Scan(&status.SeenAt, &status.Backlog, &status.DeliveryBacklog)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.NotifierStatus{}, nil
 	}
@@ -233,10 +233,12 @@ func (s *Store) NotifierStatus(ctx context.Context) (domain.NotifierStatus, erro
 func (s *Store) SaveNotifierStatus(ctx context.Context) (domain.NotifierStatus, error) {
 	var status domain.NotifierStatus
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO notifier_status (id, seen_at, backlog)
-		VALUES (1, NOW(), (SELECT count(*) FROM deal_events WHERE notified_at IS NULL))
-		ON CONFLICT (id) DO UPDATE SET seen_at = EXCLUDED.seen_at, backlog = EXCLUDED.backlog
-		RETURNING seen_at, backlog`).Scan(&status.SeenAt, &status.Backlog)
+		INSERT INTO notifier_status (id, seen_at, backlog, delivery_backlog)
+		VALUES (1, NOW(), (SELECT count(*) FROM deal_events WHERE notified_at IS NULL),
+			(SELECT count(*) FROM notification_deliveries WHERE state IN ('pending', 'sending')))
+		ON CONFLICT (id) DO UPDATE SET seen_at = EXCLUDED.seen_at, backlog = EXCLUDED.backlog,
+			delivery_backlog = EXCLUDED.delivery_backlog
+		RETURNING seen_at, backlog, delivery_backlog`).Scan(&status.SeenAt, &status.Backlog, &status.DeliveryBacklog)
 	if err != nil {
 		return domain.NotifierStatus{}, fmt.Errorf("postgres save notifier status: %w", err)
 	}
@@ -324,16 +326,33 @@ func (s *Store) NotifyPass(ctx context.Context, limit int, render func([]domain.
 	}
 
 	// The CTE calls a volatile function, so it is run once, in its order.
-	tag, err := tx.Exec(ctx, `
+	rows, err := tx.Query(ctx, `
 		WITH numbered AS (
 			SELECT id, nextval('notification_numbers') AS number
 			FROM (SELECT id FROM notifications WHERE number IS NULL ORDER BY created_at, id) AS waiting
 		)
-		UPDATE notifications n SET number = numbered.number FROM numbered WHERE n.id = numbered.id`)
+		UPDATE notifications n SET number = numbered.number FROM numbered WHERE n.id = numbered.id
+		RETURNING n.id, n.user_id, n.topic, n.severity, n.number, COALESCE(n.only_destination_id::text, ''),
+			n.occurred_at < NOW() - make_interval(secs => $1)`, domain.MaxPushAge.Seconds())
 	if err != nil {
 		return fail(fmt.Errorf("number the notifications: %w", err))
 	}
-	pass.Numbered = int(tag.RowsAffected())
+	var joined []numbered
+	for rows.Next() {
+		var n numbered
+		if err := rows.Scan(&n.ID, &n.UserID, &n.Topic, &n.Severity, &n.Number, &n.only, &n.stale); err != nil {
+			rows.Close()
+			return fail(fmt.Errorf("number the notifications: %w", err))
+		}
+		joined = append(joined, n)
+	}
+	if err := rows.Err(); err != nil {
+		return fail(fmt.Errorf("number the notifications: %w", err))
+	}
+	pass.Numbered = len(joined)
+	if pass.Queued, err = queueDeliveries(ctx, tx, joined); err != nil {
+		return fail(err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fail(err)
 	}

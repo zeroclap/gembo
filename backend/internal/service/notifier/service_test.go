@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,9 @@ import (
 
 // fake records what notifier asks of the store.
 type fake struct {
+	mu      sync.Mutex
+	queue   []domain.ClaimedDelivery // claimed one by one, in order
+	results []domain.DeliveryResult
 	passes  []store.NotifyPass // answered in order, then empty
 	passErr error
 	passed  int
@@ -23,6 +28,8 @@ type fake struct {
 }
 
 func (f *fake) NotifyPass(context.Context, int, func([]domain.NotifiableEvent) []domain.EventNotification) (store.NotifyPass, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.passed++
 	if f.passErr != nil {
 		return store.NotifyPass{}, f.passErr
@@ -33,6 +40,29 @@ func (f *fake) NotifyPass(context.Context, int, func([]domain.NotifiableEvent) [
 	p := f.passes[0]
 	f.passes = f.passes[1:]
 	return p, nil
+}
+
+// ClaimDeliveries hands out the queue, one of a destination at a time.
+func (f *fake) ClaimDeliveries(_ context.Context, _ time.Duration, limit int) ([]domain.ClaimedDelivery, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := min(limit, len(f.queue))
+	out := f.queue[:n]
+	f.queue = f.queue[n:]
+	return out, nil
+}
+
+func (f *fake) FinishDelivery(_ context.Context, _ domain.ClaimedDelivery, r domain.DeliveryResult) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.results = append(f.results, r)
+	return true, nil
+}
+
+func (f *fake) finished() []domain.DeliveryResult {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.results)
 }
 
 func (f *fake) SaveNotifierStatus(context.Context) (domain.NotifierStatus, error) {

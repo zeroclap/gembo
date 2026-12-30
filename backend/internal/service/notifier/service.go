@@ -1,19 +1,23 @@
-// Package notifier fills each user's inbox (issue #356, design in #350). It
-// reads the deal events that position-manager and the api wrote, stores the
-// notifications internal/pkg/notify makes of them, and numbers every
-// notification, whoever raised it. It sends nothing and calls no venue.
+// Package notifier fills each user's inbox (issue #356, design in #350) and
+// pushes what joins it to the user's destinations (issue #358). It reads the
+// deal events that position-manager and the api wrote, stores the notifications
+// internal/pkg/notify makes of them, numbers every notification, whoever raised
+// it, and queues a delivery of each to each destination that wants it. It calls
+// no venue, and no order waits for it.
 //
 // Everything it knows is in Postgres, and one pass is one transaction, so it can
 // be stopped or killed at any moment: what it had not finished is done by the
-// next pass, once. While it is down the inbox does not move, and it catches up
-// when it runs again.
+// next pass, once, and a push it had not recorded is made again. While it is
+// down the inbox does not move, and it catches up when it runs again.
 package notifier
 
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
+	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/notify"
 	"github.com/zeroclap/gembo/internal/store"
 )
@@ -42,9 +46,18 @@ type Service struct {
 
 	interval time.Duration
 
+	// The delivery of what joins the inbox; without a sender nothing is sent.
+	senders              map[domain.ChannelKind]Sender
+	cipher               Decrypter
+	sendTimeout          time.Duration
+	firstRetry, maxRetry time.Duration
+	// wake tells the delivery that a pass queued something.
+	wake chan struct{}
+
 	// When each was last done.
 	beat, pruned time.Time
 	// When each lasting fault was last logged.
+	mu     sync.Mutex
 	logged map[string]time.Time
 }
 
@@ -59,16 +72,26 @@ func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = 
 
 // New returns a notifier over st.
 func New(st store.NotifierStore, log *slog.Logger, opts ...Option) *Service {
-	s := &Service{store: st, log: log, now: time.Now, interval: interval, logged: map[string]time.Time{}}
+	s := &Service{
+		store: st, log: log, now: time.Now, interval: interval,
+		senders: map[domain.ChannelKind]Sender{}, sendTimeout: sendTimeout,
+		firstRetry: firstRetry, maxRetry: maxRetry, wake: make(chan struct{}, 1),
+		logged: map[string]time.Time{},
+	}
 	for _, o := range opts {
 		o(s)
 	}
 	return s
 }
 
-// Run passes until ctx ends. A pass that fails is tried again: nothing is lost
-// while the database cannot be reached.
+// Run passes, and sends, until ctx ends. A pass that fails is tried again:
+// nothing is lost while the database cannot be reached.
 func (s *Service) Run(ctx context.Context) error {
+	var delivering sync.WaitGroup
+	defer delivering.Wait()
+	if len(s.senders) > 0 {
+		delivering.Go(func() { s.deliver(ctx) })
+	}
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	for {
@@ -124,8 +147,14 @@ func (s *Service) cycle(ctx context.Context) {
 }
 
 // report logs what a pass did, with the longest time from something happening to
-// its notification being stored.
+// its notification being stored, and wakes the delivery when it queued some.
 func (s *Service) report(ctx context.Context, pass store.NotifyPass) {
+	if pass.Queued > 0 {
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
 	if len(pass.Stored) > 0 {
 		now := s.now()
 		var longest time.Duration
@@ -148,6 +177,8 @@ func (s *Service) fault(ctx context.Context, kind, message string, args ...any) 
 		return
 	}
 	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if now.Sub(s.logged[kind]) < repeatInterval {
 		return
 	}

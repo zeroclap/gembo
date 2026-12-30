@@ -14,9 +14,10 @@ import (
 const (
 	testJWTSecret     = "test-jwt-secret-0123456789abcdefghij"
 	testCredentialKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	testNotifyKey     = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA="
 )
 
-var allNeeds = Needs{JWTSecret: true, Database: true, CredentialKey: true}
+var allNeeds = Needs{JWTSecret: true, Database: true, CredentialKey: true, NotificationKey: true}
 
 // secured is a configuration that passes every check.
 func secured(env Env) Config {
@@ -24,6 +25,7 @@ func secured(env Env) Config {
 	cfg.Env = env
 	cfg.Auth.JWTSecret = testJWTSecret
 	cfg.Security.CredentialsEncryptionKeyBase64 = testCredentialKey
+	cfg.Security.NotificationsEncryptionKeyBase64 = testNotifyKey
 	cfg.Database.URL = "postgres://gembo:Zq8-private@db.internal:5432/gembo?sslmode=require"
 	return cfg
 }
@@ -54,6 +56,21 @@ func TestCheckStartup(t *testing.T) {
 			"credential key not base64",
 			func(c *Config) { c.Security.CredentialsEncryptionKeyBase64 = "!!!" },
 			[]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64"},
+		},
+		{
+			"no notifications key",
+			func(c *Config) { c.Security.NotificationsEncryptionKeyBase64 = "" },
+			[]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
+		},
+		{
+			"notifications key of the wrong size",
+			func(c *Config) { c.Security.NotificationsEncryptionKeyBase64 = "c2hvcnQ=" },
+			[]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
+		},
+		{
+			"the notifications key is the credential key",
+			func(c *Config) { c.Security.NotificationsEncryptionKeyBase64 = testCredentialKey },
+			[]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
 		},
 		{
 			"development database password, as a URL",
@@ -110,9 +127,10 @@ func TestCheckStartupHoldsABinaryOnlyToWhatItUses(t *testing.T) {
 		t.Errorf("a binary using no secret: %v", err)
 	}
 	for name, needs := range map[string]Needs{
-		"AUTH_JWT_SECRET":                   {JWTSecret: true},
-		"DATABASE_URL":                      {Database: true},
-		"CREDENTIALS_ENCRYPTION_KEY_BASE64": {CredentialKey: true},
+		"AUTH_JWT_SECRET":                     {JWTSecret: true},
+		"DATABASE_URL":                        {Database: true},
+		"CREDENTIALS_ENCRYPTION_KEY_BASE64":   {CredentialKey: true},
+		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": {NotificationKey: true},
 	} {
 		err := cfg.CheckStartup(needs)
 		if err == nil || !strings.Contains(err.Error(), name) {

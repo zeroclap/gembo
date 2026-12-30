@@ -229,8 +229,13 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
 | `flatten [-stale-after 5m] [-wait 5m]` | Asks for every open or partially open position to be closed. |
 | `notifications list [-unread] [-severity S] [-limit N] [-before NUMBER] [-watch]` | The inbox, newest first (`GET /v1/notifications`): what happened to your positions, what is unread, and a warning, with exit 1, when the notifier has not been seen. |
-| `notifications show ID` | One notification (`GET /v1/notifications/{id}`): its text, the position and deal it is about, the figures, and the venue's or Gembo's error behind it, which never leaves the inbox. |
+| `notifications show ID` | One notification (`GET /v1/notifications/{id}`): its text, the position and deal it is about, the figures, the venue's or Gembo's error behind it, which never leaves the inbox, and how its delivery to each channel went. |
 | `notifications read ID...\|-all` | Marks notifications read (`POST /v1/notifications/read`). Marks none when one ID is not yours. |
+| `notifications channels list` | Where notifications are pushed besides the inbox (`GET /v1/notification-destinations`): what each takes, what waits to be sent, what was given up in the last day and why the last attempt failed ([Channels](#channels)). |
+| `notifications channels add webhook -name NAME [-severity S] [-topics T,T] [-minimal] [-url-stdin]` | Adds a webhook (`POST /v1/notification-destinations`). The URL is asked for without echo, or read from standard input, never taken from a flag. Prints the signing secret once. |
+| `notifications channels update [-name N] [-enable] [-disable] [-severity S] [-topics T] [-minimal] [-new-url] [-url-stdin] [-rotate-secret] ID` | Changes a channel, switches it off or on, replaces its URL or signing secret (`PUT /v1/notification-destinations/{id}`). |
+| `notifications channels test [-wait D] ID` | Sends one channel a test and waits to say whether the receiver took it (`POST /v1/notification-destinations/{id}/test`). |
+| `notifications channels remove [-yes] ID` | Asks, then removes a channel (`DELETE /v1/notification-destinations/{id}`). |
 | `health` | Whether the API answers (`GET /v1/health`), and how much funding history is stored for each venue. Needs no sign-in. Exits 1 when the API does not answer, whatever else it says ([Health and flush](#health-and-flush)). |
 | `flush [-yes]` | Asks, then deletes the market data the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
 
@@ -726,8 +731,8 @@ The inbox holds what happened to your positions: a liquidation, contracts that
 are gone and Gembo did not close, a close or an open that failed, an order in
 doubt, a margin transfer, a spread stop or target, an armed deal that expired,
 a halt or resume of the order guard, and each position opened or closed (issue
-#356). The `notifier` service fills it from what `position-manager` records;
-nothing is pushed anywhere yet, so look or watch.
+#356). The `notifier` service fills it from what `position-manager` records.
+To be told without looking, add a [channel](#channels).
 
 - `list` shows the newest 20 (`-limit`, at most 500); `-before NUMBER` reads the
   older ones, as the last line of a full page says.
@@ -738,6 +743,58 @@ nothing is pushed anywhere yet, so look or watch.
 - `read -all` marks everything unread, including what arrived since you last
   listed.
 - A notification is kept for a year.
+
+### Channels
+
+```
+gembo notifications channels add webhook -name pager -severity warning
+gembo notifications channels list
+gembo notifications channels test CHANNEL_ID
+gembo notifications channels update -disable CHANNEL_ID
+```
+
+A channel is where Gembo pushes what reaches your inbox (issue #358). The only
+kind is a webhook: Gembo posts JSON to your address, and `notifier` does the
+sending. The API stores the address and the signing secret encrypted with a key
+of their own, and neither is served again: a list shows the host and the last
+characters.
+
+- The address usually holds a token, so `add` and `update -new-url` ask for it
+  without echo, or read it from standard input with `-url-stdin`. It is never a
+  flag or an argument.
+- It must be `https` and reach a public address. An internal one is refused when
+  it is added, and again by `notifier` each time it connects. An operator allows
+  a private network in the server's configuration
+  (`NOTIFICATIONS_ALLOWED_NETWORKS`); no request can. In `dev` and `ci`, plain
+  `http` to this machine is taken too.
+- `-severity` is the least urgent severity pushed, and `-topics` the topics,
+  such as `position.*,liquidation`; without them everything is. `-minimal` sends
+  only how urgent a notification is, for a receiver you would not tell more.
+- A receiver that answers 410 switches its channel off, and the others are told.
+  Any other answer but a 2xx is tried again, with growing waits, for 24 hours;
+  `Retry-After` is honoured up to an hour. Redirects are not followed.
+- What happened over 24 hours ago is listed in the inbox and not pushed.
+- A delivery is tried until the receiver takes it, so it can arrive twice: the
+  `webhook-id` header is the same both times.
+
+#### What a webhook receives
+
+```json
+{"version":1,"id":"NOTIFICATION_ID","type":"position.close_failed","timestamp":"2027-01-05T10:00:00Z",
+ "data":{"severity":"critical","title":"...","body":"...","symbol":"BTC/USDT:USDT","venue":"bybit",
+         "position_id":"...","deal_id":"...","group_key":"...","figures":{}}}
+```
+
+With `-minimal`, `type` is `notification` and `data` holds only the severity and
+a title and body that say to look. No message holds a key, an account, an email,
+a balance or a venue's error text.
+
+It is signed by the [Standard Webhooks](https://www.standardwebhooks.com/)
+headers: `webhook-id`, `webhook-timestamp` (seconds since 1970) and
+`webhook-signature`, `v1,` then the base64 HMAC-SHA256 of
+`<id>.<timestamp>.<body>` with the secret, which is the base64 after `whsec_`.
+Check it, and refuse a timestamp far from your clock, so that a copied request
+cannot be replayed. Answer with a 2xx within 10 seconds.
 
 ### Opportunities
 

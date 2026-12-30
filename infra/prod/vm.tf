@@ -16,9 +16,10 @@ locals {
     gembo-exchanges       = var.exchanges
     gembo-initial-release = var.initial_release
 
-    gembo-secret-database-url               = google_secret_manager_secret.prod["DATABASE_URL"].secret_id
-    gembo-secret-auth-jwt-secret            = google_secret_manager_secret.prod["AUTH_JWT_SECRET"].secret_id
-    gembo-secret-credentials-encryption-key = google_secret_manager_secret.prod["CREDENTIALS_ENCRYPTION_KEY_BASE64"].secret_id
+    gembo-secret-database-url                 = google_secret_manager_secret.prod["DATABASE_URL"].secret_id
+    gembo-secret-auth-jwt-secret              = google_secret_manager_secret.prod["AUTH_JWT_SECRET"].secret_id
+    gembo-secret-credentials-encryption-key   = google_secret_manager_secret.prod["CREDENTIALS_ENCRYPTION_KEY_BASE64"].secret_id
+    gembo-secret-notifications-encryption-key = google_secret_manager_secret.prod["NOTIFICATIONS_ENCRYPTION_KEY_BASE64"].secret_id
   }
 }
 

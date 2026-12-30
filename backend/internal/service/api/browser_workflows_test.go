@@ -181,6 +181,16 @@ var gemboWorkflows = []browserWorkflow{
 		what: "mark notifications read, one by one or all"},
 	{name: "-watch of notifications", kind: compositeWorkflow, task: 355,
 		what: "new notifications as they arrive"},
+	{name: "notifications channels list", kind: commandWorkflow, task: 355, routes: []string{"GET /v1/notification-destinations"},
+		what: "where notifications are pushed, and how that goes: waiting, given up, and why the last attempt failed"},
+	{name: "notifications channels add webhook", kind: commandWorkflow, task: 355, routes: []string{"POST /v1/notification-destinations"},
+		what: "add a webhook, whose address is a secret: in the browser it appears in no log, URL, cached form state or error, and the signing secret is shown once"},
+	{name: "notifications channels update", kind: commandWorkflow, task: 355, routes: []string{"PUT /v1/notification-destinations/{id}"},
+		what: "change a channel's filters, switch it off or on, and replace its address or signing secret"},
+	{name: "notifications channels test", kind: commandWorkflow, task: 355, routes: []string{"POST /v1/notification-destinations/{id}/test"},
+		what: "send a test and show whether the receiver took it"},
+	{name: "notifications channels remove", kind: commandWorkflow, task: 355, routes: []string{"DELETE /v1/notification-destinations/{id}"},
+		what: "ask, then remove a channel"},
 
 	// ---- Deals and results
 	{name: "deals list", kind: commandWorkflow, task: 283, routes: []string{"GET /v1/deals"},

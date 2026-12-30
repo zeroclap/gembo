@@ -28,6 +28,12 @@ type fakeInbox struct {
 	next  int64
 	seen  time.Time
 	err   error
+
+	// What channels_test.go looks at.
+	destinations []domain.Destination
+	patches      []store.DestinationPatch
+	tests        []domain.Notification
+	deliveries   []domain.Delivery
 }
 
 func newFakeInbox() *fakeInbox {

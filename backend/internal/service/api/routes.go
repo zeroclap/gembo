@@ -11,6 +11,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/webhook"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -33,6 +34,10 @@ type Handler struct {
 	ledger      store.LedgerStore // nil if PostgreSQL is not configured.
 	// notifications is each user's inbox; nil if PostgreSQL is not configured.
 	notifications store.NotificationStore
+	// channelBox encrypts the addresses of webhooks, and webhookPolicy says
+	// which may be added (issue #358); without a box no channel is.
+	channelBox    secretBox
+	webhookPolicy webhook.Policy
 	jwtSecret     string
 	tokenTTL      time.Duration
 	// environment is the GEMBO_ENV this API runs in, served in health and with
@@ -241,6 +246,14 @@ func (h *Handler) routes() []route {
 		auth("GET /v1/notifications", h.handleListNotifications),
 		auth("GET /v1/notifications/{id}", h.handleGetNotification),
 		auth("POST /v1/notifications/read", h.handleReadNotifications),
+
+		// Where they are pushed: the user's webhooks, which notifier calls (issue
+		// #358).
+		auth("GET /v1/notification-destinations", h.handleListDestinations),
+		auth("POST /v1/notification-destinations", h.handleCreateDestination),
+		auth("PUT /v1/notification-destinations/{id}", h.handleUpdateDestination),
+		auth("DELETE /v1/notification-destinations/{id}", h.handleDeleteDestination),
+		auth("POST /v1/notification-destinations/{id}/test", h.handleTestDestination),
 
 		// WebSocket: authenticated by requireAuth before the upgrade, with a bearer
 		// token or the browser's session cookie and its origin (issue #275); the

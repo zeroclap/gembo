@@ -22,7 +22,7 @@ func TestChildEnvInheritsNoCredentials(t *testing.T) {
 	}
 	cfg := StackConfig{Exchange: "bybit", Policy: DefaultSpec("bybit").Policy()}
 
-	env := ChildEnv(parent, cfg, "127.0.0.1:7000", "127.0.0.1", 7001, 7002, "ephemeral", "ephemeral-key", "/abs/config.yaml")
+	env := ChildEnv(parent, cfg, "127.0.0.1:7000", "127.0.0.1", 7001, 7002, "ephemeral", "ephemeral-key", "ephemeral-notify-key", "/abs/config.yaml")
 
 	got := map[string]string{}
 	for _, kv := range env {
@@ -42,7 +42,8 @@ func TestChildEnvInheritsNoCredentials(t *testing.T) {
 		"EXCHANGES": "bybit", "REDIS_ADDR": "127.0.0.1:7000", "SERVER_HOST": "127.0.0.1", "SERVER_PORT": "7001",
 		"PPROF_ADDR": "127.0.0.1:7002", "AUTH_JWT_SECRET": "ephemeral", "CONFIG_PATH": "/abs/config.yaml",
 		"GEMBO_ENV": "ci", "CREDENTIALS_ENCRYPTION_KEY_BASE64": "ephemeral-key",
-		"PATH": "/usr/bin", "HOME": "/home/op", "HTTPS_PROXY": "http://proxy:3128",
+		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": "ephemeral-notify-key",
+		"PATH":                                "/usr/bin", "HOME": "/home/op", "HTTPS_PROXY": "http://proxy:3128",
 		"QUOTE_MAX_TICKER_AGE": "10s", "QUOTE_MAX_FUNDING_AGE": "2m30s", "QUOTE_MAX_FUTURE_SKEW": "2s",
 	}
 	for k, v := range want {
@@ -285,7 +286,7 @@ func TestChildEnvNamesEveryExchange(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := ChildEnv(nil, tt.cfg, "127.0.0.1:7000", "127.0.0.1", 7001, 7002, "s", "k", "/c.yaml")
+			env := ChildEnv(nil, tt.cfg, "127.0.0.1:7000", "127.0.0.1", 7001, 7002, "s", "k", "n", "/c.yaml")
 			var got string
 			for _, kv := range env {
 				if v, ok := strings.CutPrefix(kv, "EXCHANGES="); ok {

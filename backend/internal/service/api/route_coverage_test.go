@@ -79,6 +79,12 @@ var coveredRoutes = map[string]string{
 	"GET /v1/notifications/{id}":  "notifications show ID",
 	"POST /v1/notifications/read": "notifications read ID...|-all",
 
+	"GET /v1/notification-destinations":            "notifications channels list",
+	"POST /v1/notification-destinations":           "notifications channels add webhook",
+	"PUT /v1/notification-destinations/{id}":       "notifications channels update ID",
+	"DELETE /v1/notification-destinations/{id}":    "notifications channels remove ID",
+	"POST /v1/notification-destinations/{id}/test": "notifications channels test ID",
+
 	"GET /v1/health":   "health",
 	"DELETE /v1/flush": "flush",
 }
@@ -215,6 +221,13 @@ var browserPendingRoutes = map[string]int{
 	"GET /v1/notifications":       355,
 	"GET /v1/notifications/{id}":  355,
 	"POST /v1/notifications/read": 355,
+	// And where they are pushed (#358): adding a webhook takes its address, a
+	// secret, under the rule of an exchange key.
+	"GET /v1/notification-destinations":            355,
+	"POST /v1/notification-destinations":           355,
+	"PUT /v1/notification-destinations/{id}":       355,
+	"DELETE /v1/notification-destinations/{id}":    355,
+	"POST /v1/notification-destinations/{id}/test": 355,
 }
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not

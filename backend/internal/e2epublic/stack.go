@@ -148,7 +148,7 @@ func filterEnv(parent []string) []string {
 // passthrough variables of parent plus the explicit settings below. Nothing
 // else is inherited. GEMBO_ENV=ci holds the processes to the same startup
 // checks as production, so a run also shows that they start when configured.
-func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPort, pprofPort int, jwtSecret, credentialKey, configPath string) []string {
+func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPort, pprofPort int, jwtSecret, credentialKey, notificationKey, configPath string) []string {
 	return append(filterEnv(parent),
 		"GEMBO_ENV=ci",
 		"EXCHANGES="+strings.Join(cfg.exchangeIDs(), ","),
@@ -159,6 +159,7 @@ func ChildEnv(parent []string, cfg StackConfig, redisAddr, apiHost string, apiPo
 		"PPROF_ADDR="+net.JoinHostPort(apiHost, strconv.Itoa(pprofPort)),
 		"AUTH_JWT_SECRET="+jwtSecret,
 		"CREDENTIALS_ENCRYPTION_KEY_BASE64="+credentialKey,
+		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64="+notificationKey,
 		"LOG_LEVEL=info",
 		"LOG_FORMAT=json",
 		"QUOTE_MAX_TICKER_AGE="+cfg.Policy.MaxTickerAge.String(),
@@ -204,7 +205,7 @@ func replayEnv(cfg StackConfig) ([]string, error) {
 const startAttempts = 3
 
 // StartStack starts Redis, the collector, the API and, when asked, the worker
-// on loopback ports, with an ephemeral random JWT secret and credential key,
+// on loopback ports, with an ephemeral random JWT secret and encryption keys,
 // and waits until the API answers. The caller must Stop it.
 //
 // A port is chosen before the process that is to listen on it starts, and in
@@ -326,6 +327,11 @@ func startStackOnce(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if err != nil {
 		return fail(err)
 	}
+	// The API starts only with a key for webhooks of its own (issue #358).
+	notificationKey, err := randomBase64(32)
+	if err != nil {
+		return fail(err)
+	}
 
 	redisProc, err := startProc("redis", redisPath, []string{
 		"--port", strconv.Itoa(redisPort), "--bind", "127.0.0.1",
@@ -346,7 +352,7 @@ func startStackOnce(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		return fail(fmt.Errorf("e2e start stack: redis did not become ready: %w\n%s", err, redisProc.tail.String()))
 	}
 
-	env := ChildEnv(cfg.ParentEnv, cfg, redisAddr, "127.0.0.1", apiPort, pprofPort, secret, credentialKey, configPath)
+	env := ChildEnv(cfg.ParentEnv, cfg, redisAddr, "127.0.0.1", apiPort, pprofPort, secret, credentialKey, notificationKey, configPath)
 	collectorEnv := env
 	if cfg.Mode == ModeReplay {
 		collectorEnv = append(append([]string(nil), env...), replaySettings...)
