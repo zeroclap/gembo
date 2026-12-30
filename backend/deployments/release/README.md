@@ -92,6 +92,15 @@ not rolled back: the older release finds a newer schema and leaves it alone. Tha
 works because **every migration keeps the release before it working** (AGENTS.md,
 Database migrations).
 
+**Entry and exit by rules (issue #362) stop in a release from before them.** It
+runs no work order: nothing is entered by rules (a deal armed with rules is not
+entered at all), and **exit rules, their stop-loss and their max hold are not
+acted on** while it runs. Before rolling back past them, see what waits with
+`gembo rules list`, and cancel it with `gembo rules cancel`, or watch those
+positions yourself. An order that is left is taken up again when a newer release
+is deployed. One whose position was closed in between sends nothing, but it can
+stay in `gembo rules list`: cancel it.
+
 If a deploy fails after the migration, because a service does not stay up,
 `current` still points at the last release that worked:
 
