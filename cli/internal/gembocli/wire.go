@@ -1363,6 +1363,20 @@ type TestReply struct {
 	NotificationID string `json:"notification_id"`
 }
 
+// LiquidationLevels are the distances to liquidation, in percent, at which the
+// operator is told about a leg. PUT /v1/liquidation-warnings takes them.
+type LiquidationLevels struct {
+	WarnPct   decimal.Decimal `json:"warn_pct"`
+	UrgentPct decimal.Decimal `json:"urgent_pct"`
+}
+
+// LiquidationLevelSettings are the levels as GET /v1/liquidation-warnings serves
+// them. Default is that none were set.
+type LiquidationLevelSettings struct {
+	LiquidationLevels
+	Default bool `json:"default"`
+}
+
 // NotificationsRead is what POST /v1/notifications/read answers.
 type NotificationsRead struct {
 	Marked int `json:"marked"`

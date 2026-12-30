@@ -236,6 +236,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `notifications channels update [-name N] [-enable] [-disable] [-severity S] [-topics T] [-minimal] [-new-url] [-url-stdin] [-rotate-secret] ID` | Changes a channel, switches it off or on, replaces its URL or signing secret (`PUT /v1/notification-destinations/{id}`). |
 | `notifications channels test [-wait D] ID` | Sends one channel a test and waits to say whether the receiver took it (`POST /v1/notification-destinations/{id}/test`). |
 | `notifications channels remove [-yes] ID` | Asks, then removes a channel (`DELETE /v1/notification-destinations/{id}`). |
+| `notifications liquidation-warnings [-warn PCT] [-urgent PCT]` | Shows the distances to liquidation at which a leg is told about (`GET /v1/liquidation-warnings`); with `-warn` or `-urgent`, sets them (`PUT /v1/liquidation-warnings`) ([Liquidation warnings](#liquidation-warnings)). |
 | `health` | Whether the API answers (`GET /v1/health`), and how much funding history is stored for each venue. Needs no sign-in. Exits 1 when the API does not answer, whatever else it says ([Health and flush](#health-and-flush)). |
 | `flush [-yes]` | Asks, then deletes the market data the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
 
@@ -727,7 +728,8 @@ gembo notifications show NOTIFICATION_ID
 gembo notifications read -all
 ```
 
-The inbox holds what happened to your positions: a liquidation, contracts that
+The inbox holds what happened to your positions: a liquidation, a leg that is
+close to one ([warnings](#liquidation-warnings)), contracts that
 are gone and Gembo did not close, a close or an open that failed, an order in
 doubt, a margin transfer, a spread stop or target, an armed deal that expired,
 a halt or resume of the order guard, and each position opened or closed (issue
@@ -1152,7 +1154,43 @@ judged, then the rest by their nearest leg. A leg whose venue states no
 liquidation price leaves the other leg to judge the position by; when neither
 venue states one, the position is listed with those that cannot be judged.
 
-This is shown and nothing more: no warning is sent and nothing acts on it.
+You are also [warned](#liquidation-warnings) when a leg gets close. Nothing acts
+on a distance: no order is sent and no margin added because of it.
+
+### Liquidation warnings
+
+```
+gembo notifications liquidation-warnings
+gembo notifications liquidation-warnings -warn 25 -urgent 10
+```
+
+`position-manager` judges each leg of your open and partly open positions every 5
+seconds, as `positions list` does, and puts what is new in your
+[inbox](#notifications), from where it goes to your [channels](#channels) (issue
+#360).
+
+| Topic | Severity | When |
+|---|---|---|
+| `position.liquidation_near` | warning, then critical | A leg went to `-warn` or under, to `-urgent` or under, or to half of `-urgent` or under. |
+| `position.liquidation_clear` | info | A leg told about has been at least a tenth above `-warn` for 5 minutes. |
+| `position.risk_unknown` | warning | A leg could not be judged for 2 minutes, with the reason. It is not safe for that. |
+| `position.risk_known` | info | A leg told as unknown has been judged for 5 minutes. |
+
+- **Once for each level.** A leg that stays under a level, or moves back and forth
+  between two, is not told about again, also after a restart. Once told clear,
+  the next time is news again.
+- The defaults are 30 and 15. A level you do not name stays as it is. `-warn`
+  is at most 90, and `-urgent` over 0 and at most `-warn`.
+- They are the levels of a leg at up to 2x, and of a leg on cross margin. At
+  more than 2x they are smaller in proportion, since such a leg starts closer to
+  liquidation: at 5x the defaults are 12 and 6.
+- A long leg at 1x on margin of its own has no liquidation price to state, and is
+  not told as unknown. `positions show` still says `unknown (none stated)`.
+- A warning names the command that adds margin, with the distance to add to. On
+  cross margin it says to add funds to the account or to close.
+- A position that is opening or closing is not judged, and nothing is judged
+  while `position-manager` is down. Do not take silence for safety then:
+  `positions list` says `unknown (stale)`.
 
 ### Adding margin
 

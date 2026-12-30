@@ -127,6 +127,9 @@ var wireTypes = map[string]reflect.Type{
 	"Notification":      reflect.TypeFor[domain.Notification](),
 	"NotificationList":  reflect.TypeFor[notificationList](),
 	"NotificationsRead": reflect.TypeFor[notificationsRead](),
+	// Liquidation warnings (issue #360).
+	"LiquidationLevels":        reflect.TypeFor[domain.LiquidationLevels](),
+	"LiquidationLevelSettings": reflect.TypeFor[domain.LiquidationLevelSettings](),
 	// Where it is pushed (issue #358).
 	"Delivery":         reflect.TypeFor[domain.Delivery](),
 	"Destination":      reflect.TypeFor[domain.Destination](),

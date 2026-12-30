@@ -321,7 +321,16 @@ Adding margin to a leg is a tracked action, sent only by `position-manager` (`in
 - Margin requests have their own lane, so none waits behind an open or a close. The lane writes the position's error message and no other column: a close or a size change asked for meanwhile stands. Keep it so.
 - The API refuses a negative amount and a leg on cross margin.
 - The amount for a distance, and what an amount is expected to do, are `marginrisk.Needed` and `After`, served by `GET .../margin/preview`. The API does that arithmetic; a client shows it and sends the amount it was given.
-- How far a leg is from liquidation is `marginrisk.Judge`, served by the position list and show routes (`long_risk`, `short_risk`), never stored and never worked out by a client. A leg it cannot judge has no distance and says why: never show or treat one as safe. It informs the operator; nothing acts on it.
+- How far a leg is from liquidation is `marginrisk.Judge`, served by the position list and show routes (`long_risk`, `short_risk`), never stored and never worked out by a client. A leg it cannot judge has no distance and says why: never show or treat one as safe. It informs the operator, who is also warned (below); nothing acts on it.
+
+### Liquidation warnings (issue #360)
+
+`position-manager`'s risk watcher (`risk_watcher.go`) judges every held leg of the open and partly open positions every 5 s with `marginrisk.Judge` and puts what is news in the user's inbox. `internal/pkg/riskwatch` decides what is news and has the rules: once per level (warn, urgent, half of urgent), clear after 5 minutes at a tenth above warn, unknown after 2 minutes, levels smaller in proportion above 2x.
+
+- **It only warns.** The watcher holds no exchange client, guard or executor, so it can send no order and move no margin, and nothing waits for it. An automatic action on a distance would be a new order path: its own `Path`, switch and owner's decision.
+- What was told of a leg (`position_risk_watch`) is stored in one transaction with the notifications (`SaveLegWatch`), so that a restart repeats nothing and a warning that was not stored is not taken as told.
+- A leg that cannot be judged is told as such, never taken for one that is clear. The one exception to telling is a long leg at 1x on its own margin, which has no liquidation price to state.
+- The levels are each user's (`liquidation_levels`, `GET`/`PUT /v1/liquidation-warnings`, `gembo notifications liquidation-warnings`), 30 % and 15 % with none set. Only distances are warned about: no figure predicts a liquidation, since the phase before found such rules right 17 to 51 % of the time (issue #352).
 
 ### Notifications (issue #356)
 

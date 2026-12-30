@@ -85,6 +85,9 @@ var coveredRoutes = map[string]string{
 	"DELETE /v1/notification-destinations/{id}":    "notifications channels remove ID",
 	"POST /v1/notification-destinations/{id}/test": "notifications channels test ID",
 
+	"GET /v1/liquidation-warnings": "notifications liquidation-warnings",
+	"PUT /v1/liquidation-warnings": "notifications liquidation-warnings -warn PCT -urgent PCT",
+
 	"GET /v1/health":   "health",
 	"DELETE /v1/flush": "flush",
 }
@@ -228,6 +231,10 @@ var browserPendingRoutes = map[string]int{
 	"PUT /v1/notification-destinations/{id}":       355,
 	"DELETE /v1/notification-destinations/{id}":    355,
 	"POST /v1/notification-destinations/{id}/test": 355,
+
+	// The levels of liquidation warnings (#360), with the notifications.
+	"GET /v1/liquidation-warnings": 355,
+	"PUT /v1/liquidation-warnings": 355,
 }
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not
