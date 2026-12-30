@@ -113,6 +113,17 @@ the version before the failed one (here 17 failed, so 16):
 sudo /opt/gembo/current/compose.sh run --rm --no-deps --entrypoint sh backup -c 'psql "$DATABASE_URL" -c "UPDATE schema_migrations SET version = 16, dirty = false"'
 ```
 
+## The execution log
+
+`position-manager` keeps its execution log (issue #362) on the `executions`
+volume of the VM, a file a day for a year: a record of why each chunk of an entry
+or exit order was or was not sent. It is not in the database or in the backups.
+Copy it off before destroying the VM:
+
+```bash
+sudo /opt/gembo/current/compose.sh cp position-manager:/var/lib/gembo/executions ./executions
+```
+
 ## Backups
 
 There are two:

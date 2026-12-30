@@ -242,6 +242,19 @@ Every position has a deal (issue #210; design in #205): a thin row made with it,
 - `make bench-gate` (CI) holds the cost of an event on a position write under 1 ms.
 - Deals are read with `ReadDeal`/`ReadDeals` (issues #211, #212): one repeatable-read, read-only transaction, always by user. `internal/pkg/dealtrace` assembles one deal and defines every per-deal figure; `internal/pkg/dealreport` only groups and adds them up, so that `deals show` and `deals report` cannot disagree. A figure the rows do not give is null with its reason, never a zero or an estimate, and the P&L is `position_pnl`'s, not recomputed. A new event kind that a figure reads goes in `dealtrace.EventKinds`, which is all a report reads.
 
+### Execution log
+
+Every decision of an entry or exit order is recorded in the execution log (`internal/pkg/execlog`, issue #362), so that a job can tell what worked without anyone measuring by hand. A later feature that decides to trade logs the same way:
+
+- **One writer.** Records are written by `execlog.Log` alone, from `position-manager`. It goes to the process's log and to a file a day in `trader.execution_log_dir` (`TRADER_EXECUTION_LOG_DIR`, a volume in a release), kept a year. It never fails or holds up a caller.
+- **It explains, it does not record.** Orders, fills and the deal's timeline stay in Postgres as what happened; nothing reads the log to decide anything.
+- **Joinable:** deal, position, work order, chunk, venues, symbol, and an order's client order ID, on every record.
+- **Stable:** field names and `SchemaVersion` are a contract, amounts are decimal strings, an unknown figure is null, times UTC. A field added, removed, renamed or given a new meaning bumps the version (`TestSchemaIsPinned`, `TestEverySampleSetsEveryField`).
+- **Bounded:** on a change, plus one summary a period while an order waits, never one a quote.
+- **Safe:** no key, balance, account, credential or venue error text; a code of ours says why.
+
+In `dry_run` nothing is sent, and the decisions are logged all the same.
+
 ### Armed entry
 
 `POST /v1/deals` with `enter: "when"` arms a deal that `position-manager` opens by itself (issue #216). `internal/service/position-manager/armed.go` says what the evaluator does and does not do, `armed_evaluator.go` what wakes it; `internal/service/api/armed.go` what an arm must state. It evaluates a deal when its pair's offer is written or removed, and still ticks every 2 s (issue #252, task 6 of #240). It is the one automatic path that opens, real money:

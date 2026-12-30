@@ -101,6 +101,11 @@ services:
       # Venues opened in cross margin, for one with no isolated margin (issue
       # #337). Empty: the configuration's list (whitebit). "none": no venue.
       TRADER_CROSS_MARGIN_EXCHANGES: ${TRADER_CROSS_MARGIN_EXCHANGES:-}
+      # The execution log (issue #362), on a volume that Docker's log rotation
+      # does not reach.
+      TRADER_EXECUTION_LOG_DIR: /var/lib/gembo/executions
+    volumes:
+      - executions:/var/lib/gembo/executions
     depends_on: *after-migration
 
   # Fills each user's inbox (issue #356) and pushes it to their webhooks
@@ -127,3 +132,5 @@ services:
 
 volumes:
   redis-data:
+  # The execution log: one file a day, a year of them.
+  executions:

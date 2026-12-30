@@ -240,6 +240,12 @@ type PositionManagerConfig struct {
 	// no isolated margin and is not named refuses the open before any order is
 	// sent.
 	CrossMarginExchanges []string `yaml:"cross_margin_exchanges"`
+	// ExecutionLogDir is where the execution log (issue #362) is kept, a file a
+	// day. Empty: its records go to the process's log only, which rotates.
+	ExecutionLogDir string `yaml:"execution_log_dir"`
+	// ExecutionLogKeep is how long a day's file is kept; 0 is the default, a
+	// year.
+	ExecutionLogKeep time.Duration `yaml:"execution_log_keep"`
 }
 
 // MarginModeFor is the margin mode a position's leg on a venue is opened in.
@@ -573,6 +579,9 @@ func applyEnv(cfg *Config) {
 		// "none" names no venue: an empty variable keeps the file's list.
 		cfg.PositionManager.CrossMarginExchanges = slices.DeleteFunc(splitCSV(v),
 			func(id string) bool { return id == "none" })
+	}
+	if v := os.Getenv("TRADER_EXECUTION_LOG_DIR"); v != "" {
+		cfg.PositionManager.ExecutionLogDir = v
 	}
 	if v := os.Getenv("TRADER_FUNDING_CHECK_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
