@@ -34,6 +34,17 @@ type DealReport struct {
 	Groups []DealReportGroup `json:"groups"`
 	// LeftOut names each deal that is not in the edge figures, and why.
 	LeftOut []DealLeftOut `json:"left_out"`
+	// Rules lists each deal that ran by rules, with what they did.
+	Rules []DealReportRules `json:"rules"`
+}
+
+// DealReportRules is one deal that ran by rules.
+type DealReportRules struct {
+	DealID     string `json:"deal_id"`
+	PositionID string `json:"position_id,omitempty"`
+	TraceRules
+	// Gaps says why a figure that is null is not known.
+	Gaps []string `json:"gaps"`
 }
 
 // DealReportGroup is the figures of the deals with one value of the dimension.

@@ -35,8 +35,13 @@ type mockPositionStore struct {
 	// event is noticed (see TestMain).
 	events  []domain.DealEvent
 	written map[string]domain.PositionStatus
+	// held is the contracts of each leg as the store last had them, so that it
+	// stamps a fill as the real one does.
+	held map[string][2]decimal.Decimal
 	// deals are the armed deals, and those that were (armed_test.go).
 	deals []*domain.Deal
+	// works are the work orders (work_store_test.go).
+	works []*domain.WorkOrder
 }
 
 func newMockPositionStore() *mockPositionStore {
@@ -45,6 +50,7 @@ func newMockPositionStore() *mockPositionStore {
 		orders:    nil,
 		funding:   make(map[string][]domain.FundingPayment),
 		written:   make(map[string]domain.PositionStatus),
+		held:      make(map[string][2]decimal.Decimal),
 	}
 }
 
@@ -53,6 +59,19 @@ func (m *mockPositionStore) see(p *domain.Position) {
 	if _, ok := m.written[p.ID]; !ok {
 		m.written[p.ID] = p.Status
 	}
+	if _, ok := m.held[p.ID]; !ok {
+		m.held[p.ID] = [2]decimal.Decimal{p.LongFilledQty, p.ShortFilledQty}
+	}
+}
+
+// stampFill records on p that a leg grew, as the store's update does.
+func (m *mockPositionStore) stampFill(p *domain.Position) {
+	before, ok := m.held[p.ID]
+	if ok && (p.LongFilledQty.GreaterThan(before[0]) || p.ShortFilledQty.GreaterThan(before[1])) {
+		now := time.Now().UTC()
+		p.LastFillAt = &now
+	}
+	m.held[p.ID] = [2]decimal.Decimal{p.LongFilledQty, p.ShortFilledQty}
 }
 
 func (m *mockPositionStore) record(events []domain.DealEvent) {
@@ -129,6 +148,23 @@ func (m *mockPositionStore) ListPositions(_ context.Context, f domain.PositionFi
 	return out, nil
 }
 
+func (m *mockPositionStore) ChangePosition(ctx context.Context, userID, id string, change store.PositionChange) (*domain.Position, error) {
+	p, err := m.GetPosition(ctx, userID, id)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	row := *p
+	events, err := change(&row)
+	if err != nil {
+		return p, err
+	}
+	*p = row // the tests hold the stored value
+	if err := m.UpdatePosition(ctx, p, events...); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position, events ...domain.DealEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -136,7 +172,9 @@ func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position
 		noteUntraced(fmt.Sprintf("%s: %s -> %s", p.ID, before, p.Status))
 	}
 	m.written[p.ID] = p.Status
+	m.stampFill(p)
 	m.positions[p.ID] = p
+	m.followWork(p)
 	m.record(events)
 	return nil
 }
@@ -224,7 +262,9 @@ func (m *mockPositionStore) UpdateOrder(_ context.Context, o *domain.ExchangeOrd
 	defer m.mu.Unlock()
 	for i := range m.orders {
 		if m.orders[i].ID == o.ID {
+			unapplied := m.orders[i].Unapplied
 			m.orders[i] = *o
+			m.orders[i].Unapplied = unapplied
 		}
 	}
 	return nil
@@ -240,6 +280,36 @@ func (m *mockPositionStore) ListOrdersByPosition(_ context.Context, userID, posi
 		}
 	}
 	return out, nil
+}
+
+func (m *mockPositionStore) ListUnappliedOrders(_ context.Context) ([]domain.ExchangeOrder, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ExchangeOrder
+	for _, o := range m.orders {
+		if o.Unapplied {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// ApplyFills does both writes or neither, as the store's transaction does.
+func (m *mockPositionStore) ApplyFills(ctx context.Context, _ string, p *domain.Position, orderIDs []string,
+	events ...domain.DealEvent) error {
+	if p != nil {
+		if err := m.UpdatePosition(ctx, p, events...); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.orders {
+		if slices.Contains(orderIDs, m.orders[i].ID) {
+			m.orders[i].Unapplied = false
+		}
+	}
+	return nil
 }
 
 func (m *mockPositionStore) ListUnresolvedOrders(_ context.Context) ([]domain.ExchangeOrder, error) {
@@ -1138,6 +1208,89 @@ func TestRebalanceOtherLeg_ReducesShort(t *testing.T) {
 	// ShortFilledQty = 1.0 - 0.4 (filled) = 0.6
 	if !updated.ShortFilledQty.Equal(dec("0.6")) {
 		t.Errorf("expected ShortFilledQty 0.6, got %s", updated.ShortFilledQty)
+	}
+}
+
+// A read taken before a size increase shows the smaller size it had. It is not
+// a partial close, and nothing is reduced for it; one taken afterwards is
+// (issue #362).
+func TestReactorIgnoresAReadOlderThanTheLastFill(t *testing.T) {
+	ps := newMockPositionStore()
+	p := newOpenPosition()
+	ps.positions[p.ID] = p
+
+	okxMock := &mockTradingExchange{id: "okx"}
+	tr := newTestTrader(ps, &mockTradingExchange{id: "bybit"}, okxMock)
+
+	readAt := time.Now().UTC().Add(-2 * time.Second)
+	// The increase: both legs now hold 0.2.
+	grown, err := ps.GetPosition(context.Background(), p.UserID, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grown.LongFilledQty, grown.ShortFilledQty = dec("0.2"), dec("0.2")
+	if err := ps.UpdatePosition(context.Background(), grown); err != nil {
+		t.Fatal(err)
+	}
+	if grown.LastFillAt == nil {
+		t.Fatal("the write that grew the legs stamped no fill")
+	}
+
+	long := &domain.ExchangePositionEvent{
+		UserID: p.UserID, CredentialID: p.LongCredentialID, ExchangeID: "bybit", Symbol: p.Symbol,
+		Side: domain.PositionSideLong, Contracts: dec("0.1"), Source: domain.PositionEventSourceStream,
+	}
+	for _, at := range []time.Time{readAt, *grown.LastFillAt, grown.LastFillAt.Add(fillSettle - time.Millisecond)} {
+		old := *long
+		old.Timestamp = at
+		if err := tr.handlePositionEvent(context.Background(), &old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closed := *long
+	closed.Contracts, closed.Timestamp = decimal.Zero, readAt
+	if err := tr.handlePositionEvent(context.Background(), &closed); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(okxMock.createdOrders); n != 0 {
+		t.Fatalf("%d orders sent on reads older than the fill, want none", n)
+	}
+	got, _ := ps.GetPosition(context.Background(), p.UserID, p.ID)
+	if !got.LongFilledQty.Equal(dec("0.2")) || !got.ShortFilledQty.Equal(dec("0.2")) || got.Status != domain.PositionStatusOpen {
+		t.Fatalf("position = %s/%s %s, want 0.2/0.2 open", got.LongFilledQty, got.ShortFilledQty, got.Status)
+	}
+
+	// A read taken once the fill has settled is a real partial close.
+	later := *long
+	later.Timestamp = grown.LastFillAt.Add(fillSettle)
+	if err := tr.handlePositionEvent(context.Background(), &later); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(okxMock.createdOrders); n != 1 {
+		t.Fatalf("%d orders sent on a later partial close, want 1", n)
+	}
+}
+
+func TestReadBeforeFill(t *testing.T) {
+	filled := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	p := &domain.Position{LastFillAt: &filled}
+	before := filled.Add(-time.Second)
+	cases := []struct {
+		name  string
+		p     *domain.Position
+		event domain.ExchangePositionEvent
+		want  bool
+	}{
+		{"older", p, domain.ExchangePositionEvent{Timestamp: before}, true},
+		{"reconciliation", p, domain.ExchangePositionEvent{Timestamp: before, Source: domain.PositionEventSourceReconcile}, false},
+		{"of unknown age", p, domain.ExchangePositionEvent{}, false},
+		{"no fill recorded", &domain.Position{}, domain.ExchangePositionEvent{Timestamp: before}, false},
+		{"later", p, domain.ExchangePositionEvent{Timestamp: filled.Add(fillSettle)}, false},
+	}
+	for _, c := range cases {
+		if got := readBeforeFill(c.p, &c.event); got != c.want {
+			t.Errorf("%s: readBeforeFill = %t, want %t", c.name, got, c.want)
+		}
 	}
 }
 

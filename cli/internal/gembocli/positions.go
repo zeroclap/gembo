@@ -105,7 +105,7 @@ func (o *openFlags) register(fs *flag.FlagSet, forOpen bool) {
 	fs.StringVar(&o.slippage, "slippage", "", "the older name of -max-impact; give one of the two")
 	fs.StringVar(&o.target, "target-spread", "", "a spread position: close when the spread falls to this percent")
 	fs.StringVar(&o.stopLoss, "stop-loss-spread", "", "a spread position: close when the spread widens to this percent")
-	fs.DurationVar(&o.maxHold, "max-hold", 0, "a spread position: close after this long, like 4h; 0 has no limit")
+	fs.Func("max-hold", "a spread position, or exit rules: close after this long, like 4h or 7d; 0 has no limit", holdFlag(&o.maxHold))
 	fs.Func("min-net-apr", "a funding position: create nothing unless the net APR after fees is still at least this, in percent", decimalFlag(&o.minNetAPR))
 	fs.Func("min-net-spread", "a spread position: create nothing unless the net spread is still at least this, in percent", decimalFlag(&o.minNetSpread))
 	fs.Func("max-offer-age", "create nothing unless the older quote behind the API's read of the opportunity is at most this old, like 5s", ageFlag(&o.maxOfferAge))
@@ -232,6 +232,9 @@ type createRequest struct {
 	// Of an armed deal only (EnterWhen).
 	ExpiresAt string `json:"expires_at,omitempty"`
 	MinTopUSD string `json:"min_top_usd,omitempty"`
+	// The rules of a deal that is entered and exited by them (issue #362).
+	Entry *entryBlock `json:"entry,omitempty"`
+	Exit  *exitBlock  `json:"exit,omitempty"`
 }
 
 // createOffer is the opportunity as it was shown, sent back with the open.

@@ -34,7 +34,8 @@ func (m *mockPositionStore) ListArmedDeals(context.Context) ([]domain.Deal, erro
 	defer m.mu.Unlock()
 	var out []domain.Deal
 	for _, d := range m.deals {
-		if d.State == domain.DealStateArmed {
+		if d.State == domain.DealStateArmed && !slices.ContainsFunc(m.works,
+			func(w *domain.WorkOrder) bool { return w.DealID == d.ID }) {
 			out = append(out, *d)
 		}
 	}
@@ -59,6 +60,11 @@ func (m *mockPositionStore) ExpireDeal(_ context.Context, _, id string, expired 
 		return false, nil
 	}
 	d.State, d.EndReason = domain.DealStateExpired, "expired"
+	for _, w := range m.works {
+		if w.DealID == id && w.State != domain.WorkEnded {
+			w.State, w.EndReason, w.EntryEndReason = domain.WorkEnded, domain.WorkExpired, domain.WorkExpired
+		}
+	}
 	m.record([]domain.DealEvent{expired})
 	return true, nil
 }

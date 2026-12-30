@@ -131,6 +131,16 @@ var gemboWorkflows = []browserWorkflow{
 		what: "store a deal that position-manager opens by itself, with real orders, when its conditions are met"},
 	{name: "deals cancel", kind: commandWorkflow, task: 281, routes: []string{"POST /v1/deals/{id}/cancel"},
 		what: "ask, then cancel a deal that has not entered"},
+	{name: "rules list", kind: commandWorkflow, task: 270, routes: []string{"GET /v1/work-orders"},
+		what: "the entry and exit orders that run by rules"},
+	{name: "rules show", kind: commandWorkflow, task: 270, routes: []string{"GET /v1/work-orders/{id}"},
+		what: "one of them: what it has filled, each condition against its limit and what holds it"},
+	{name: "rules add", kind: commandWorkflow, task: 270, routes: []string{"POST /v1/work-orders"},
+		what: "ask, then give an open position rules that close it with real orders"},
+	{name: "rules change", kind: commandWorkflow, task: 270, routes: []string{"PUT /v1/work-orders/{id}"},
+		what: "ask, then replace a running order's rules or their terms"},
+	{name: "rules cancel", kind: commandWorkflow, task: 270, routes: []string{"DELETE /v1/work-orders/{id}"},
+		what: "ask, then stop the entry, the exit rules or both, sending no order"},
 
 	// ---- Positions and execution
 	{name: "positions list", kind: commandWorkflow, task: 279, routes: []string{"GET /v1/positions"},

@@ -253,7 +253,8 @@ func TestGemboCLIDriverOfTheE2EOnTheOrderGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !v.Published || !v.Listening || v.Mode != "live" || v.Halted || !v.AutoClose || !v.Rebalance ||
-			!v.SpreadMonitor || !v.Reconcile || !v.ArmedEntry || !v.MaxOrderNotional.Equal(decimal.NewFromInt(100000)) {
+			!v.SpreadMonitor || !v.Reconcile || !v.ArmedEntry || !v.ExitOrder ||
+			!v.MaxOrderNotional.Equal(decimal.NewFromInt(100000)) || !v.MaxLegNotional.Equal(decimal.NewFromInt(100000)) {
 			t.Errorf("guard: %+v", v)
 		}
 		if err := g.Halt(ctx, "e2e-private"); err != nil {
@@ -322,6 +323,77 @@ func TestGemboCLIDriverOfTheE2EOnArmedDeals(t *testing.T) {
 	if n, _ := a.Stored(""); n != 0 {
 		t.Errorf("%d positions stored", n)
 	}
+}
+
+// What the rules suite does (issue #362): arms with entry and exit rules, reads
+// the order, changes it, cancels a side and then all of it, and gives an open
+// position exit rules.
+func TestGemboCLIDriverOfTheE2EOnRules(t *testing.T) {
+	a := api.NewDriverRulesAPI(t)
+	g, ctx := driver(a), context.Background()
+	num := decimal.RequireFromString
+	req := e2eprivate.RulesRequest{
+		OpenRequest: e2eprivate.OpenRequest{
+			Symbol: api.DriverSymbol, Long: "bybit", Short: "okx", Quantity: num("0.5"), Leverage: 2,
+			MaxImpact: num("0.5"), StopLoss: num("5"), MaxHold: time.Hour,
+		},
+		Enter: []string{"funding_apr > 5 and spread > 0"}, Exit: []string{"spread < 0"},
+		ExitAll: []string{"funding_apr < -50"}, Chunk: num("0.1"), ExitChunk: num("0.2"),
+		ConfirmFor: 2 * time.Second, ExpiresIn: 90 * time.Second, AtMaxHold: domain.AtMaxHoldClose,
+	}
+	a.Do(func() {
+		d, w, err := g.ArmRules(ctx, req)
+		if err != nil || d.State != domain.DealStateArmed || w.ID == "" || w.DealID != d.ID {
+			t.Fatalf("arm: %+v, %+v, %v", d, w, err)
+		}
+		e, x := w.Entry, w.Exit
+		if e == nil || len(e.Rules) != 1 || !e.ChunkSize.Equal(num("0.1")) || e.ConfirmForMs != 2000 ||
+			!e.MaxImpactPct.Equal(num("0.5")) || time.Until(e.ExpiresAt) > 2*time.Minute {
+			t.Errorf("entry terms %+v", e)
+		}
+		if x == nil || len(x.Rules) != 2 || !x.Rules[1].AllAtOnce || !x.ChunkSize.Equal(num("0.2")) ||
+			!x.StopLossSpreadPct.Equal(num("5")) || x.MaxHoldMs != time.Hour.Milliseconds() || x.AtMaxHold != domain.AtMaxHoldClose {
+			t.Errorf("exit terms %+v", x)
+		}
+
+		got, err := g.Rules(ctx, w.ID)
+		if err != nil || got.State != domain.WorkWaiting || got.Phase != domain.WorkEntry {
+			t.Fatalf("show: %+v, %v", got, err)
+		}
+		got, err = g.ChangeRules(ctx, w.ID, e2eprivate.RulesRequest{Enter: []string{"funding_apr > 6 and spread > 0"}})
+		if err != nil || got.Entry == nil || got.Entry.Rules[0].Conditions[0].Limit.String() != "6" ||
+			!got.Entry.ChunkSize.Equal(num("0.1")) || got.Exit == nil || len(got.Exit.Rules) != 2 {
+			t.Errorf("change: %+v, %v", got, err)
+		}
+		if got, err = g.CancelRules(ctx, w.ID, "exit"); err != nil || got.Exit != nil || got.State == domain.WorkEnded {
+			t.Errorf("cancel the exit: %+v, %v", got, err)
+		}
+		if got, err = g.CancelRules(ctx, w.ID, "all"); err != nil || got.State != domain.WorkEnded ||
+			got.EndReason != domain.WorkCancelled {
+			t.Errorf("cancel: %+v, %v", got, err)
+		}
+		var ae *e2eprivate.APIError
+		if _, err := g.CancelRules(ctx, w.ID, "all"); !errors.As(err, &ae) || ae.Code != "work_order_ended" {
+			t.Errorf("a second cancel: %v", err)
+		}
+
+		exit := e2eprivate.RulesRequest{
+			Exit: []string{"spread < 100", "funding_apr < -100000"}, AtMaxHold: domain.AtMaxHoldClose,
+			OpenRequest: e2eprivate.OpenRequest{MaxHold: 24 * time.Hour}, ConfirmFor: 2 * time.Second,
+		}
+		added, err := g.AddRules(ctx, api.DriverWorkPositionID, exit)
+		if err != nil || added.Phase != domain.WorkExit || added.PositionID != api.DriverWorkPositionID ||
+			added.Entry != nil || added.Exit == nil || len(added.Exit.Rules) != 2 {
+			t.Fatalf("add: %+v, %v", added, err)
+		}
+		if _, err := g.AddRules(ctx, api.DriverWorkPositionID, exit); !errors.As(err, &ae) || ae.Code != "work_order_exists" {
+			t.Errorf("a second add: %v", err)
+		}
+		got, err = g.ChangeRules(ctx, added.ID, e2eprivate.RulesRequest{Exit: []string{"spread < 50"}, ExitChunk: num("0.1")})
+		if err != nil || got.Exit == nil || len(got.Exit.Rules) != 1 || !got.Exit.ChunkSize.Equal(num("0.1")) {
+			t.Errorf("change the exit: %+v, %v", got, err)
+		}
+	})
 }
 
 func TestGemboCLIDriverOfTheE2EOnSpreadLimits(t *testing.T) {

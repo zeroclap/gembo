@@ -52,6 +52,7 @@ echo 'backup: uploaded gs://b/gembo-1.dump (1234 bytes)' >"$work/ssh.out"
 
 run yes down
 check "down stops the VM after a backup that says uploaded" 'stopped && grep -q "sudo /opt/gembo/current/compose.sh run --rm -T backup once" "$work/calls"'
+check "down asks about open positions and waiting deals" 'grep -q "positions list -status" "$work/out" && grep -q "deals list -state proposed,armed" "$work/out"'
 
 run no down
 check "down stops nothing when the positions check is not confirmed" '! stopped && ! grep -q "compute ssh" "$work/calls"'

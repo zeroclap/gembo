@@ -54,6 +54,9 @@ const (
 	CloseReasonTargetReached CloseReason = "target_reached" // spread converged to target (spread arb)
 	CloseReasonStopLoss      CloseReason = "stop_loss"      // spread widened beyond stop-loss (spread arb)
 	CloseReasonTimeout       CloseReason = "timeout"        // max hold duration exceeded (spread arb)
+	CloseReasonExitRule      CloseReason = "exit_rule"      // an exit rule of a work order (issue #362)
+	CloseReasonExitStopLoss  CloseReason = "exit_stop_loss" // the stop-loss of a work order's exit
+	CloseReasonExitMaxHold   CloseReason = "exit_max_hold"  // the max hold of a work order's exit
 	CloseReasonFailed        CloseReason = "close_failed"   // not closed: a close or a rollback did not complete, the position is still held
 )
 
@@ -243,6 +246,10 @@ type Position struct {
 	LongMarginReadAt  *time.Time `json:"long_margin_read_at,omitempty"`
 	ShortMarginReadAt *time.Time `json:"short_margin_read_at,omitempty"`
 
+	// LastFillAt is when a leg last grew in the records, set by the store on the
+	// write that grew it (issue #362). Nil when none has.
+	LastFillAt *time.Time `json:"-"`
+
 	// Close metadata.
 	CloseReason CloseReason `json:"close_reason,omitempty"`
 
@@ -300,8 +307,16 @@ type ExchangeOrder struct {
 	// "failed" (the venue does not have it) or "dry_run" (never sent).
 	Status      string          `json:"status"`
 	RawResponse json.RawMessage `json:"raw_response,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	// Unapplied says that the order changes the size of an open position and
+	// the position does not hold its fill yet (issue #362). Set when the order
+	// is stored; cleared only by store.PositionStore.ApplyFills.
+	Unapplied bool `json:"-"`
+	// WorkOrderID and WorkChunk are the work order and its chunk that the order
+	// is of, "" and 0 for any other (issue #362).
+	WorkOrderID string    `json:"-"`
+	WorkChunk   int       `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // FundingPayment represents a single funding fee payment received or paid

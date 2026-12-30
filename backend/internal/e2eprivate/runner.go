@@ -59,6 +59,11 @@ type runner struct {
 	// armed holds the deals this run armed, so that the cleanup cancels any
 	// that still waits.
 	armed []string
+	// ruleOrders are the work orders the run armed or gave a position, so that
+	// the cleanup can cancel what still waits.
+	ruleOrders []string
+	// maxLeg is the leg cap the stack enforces.
+	maxLeg decimal.Decimal
 	// settle holds the positions whose P&L and ledger verdict are checked at the
 	// end of the run.
 	settle []settleItem
@@ -134,6 +139,8 @@ func (r *runner) run(ctx context.Context) {
 			r.suiteOpenClose(ctx)
 		case SuiteArmed:
 			r.suiteArmed(ctx)
+		case SuiteRules:
+			r.suiteRules(ctx)
 		case SuiteAutoPaths:
 			r.suiteAutoPaths(ctx)
 		case SuiteNegative:
@@ -271,7 +278,8 @@ func (r *runner) waitReady(ctx context.Context) bool {
 		for name, on := range map[string]bool{
 			"auto_close": last.AutoClose, "rebalance": last.Rebalance,
 			"spread_monitor": last.SpreadMonitor, "reconcile": last.Reconcile,
-			"armed_entry": last.ArmedEntry || !r.spec.has(SuiteArmed),
+			"armed_entry": last.ArmedEntry || !r.spec.has(SuiteArmed) && !r.spec.has(SuiteRules),
+			"exit_order":  last.ExitOrder || !r.spec.has(SuiteRules),
 		} {
 			if !on {
 				off = append(off, name)
@@ -286,6 +294,7 @@ func (r *runner) waitReady(ctx context.Context) bool {
 		if !last.MaxOrderNotional.Equal(r.spec.Rules.MaxOrderUSD) {
 			return "", fmt.Errorf("the order cap is %s, the run sizes orders to %s", last.MaxOrderNotional, r.spec.Rules.MaxOrderUSD)
 		}
+		r.maxLeg = last.MaxLegNotional
 		if last.Halted {
 			return "", errors.New("the kill switch is on")
 		}
@@ -330,7 +339,7 @@ func (r *runner) waitReady(ctx context.Context) bool {
 // selectMarkets picks the cheapest market that passes the rules for each pair,
 // and decides which pairs the run covers. Nothing is sent when nothing passes.
 func (r *runner) selectMarkets(ctx context.Context) bool {
-	if !r.spec.has(SuiteOpenClose) && !r.spec.has(SuiteArmed) && !r.spec.has(SuiteAutoPaths) && !r.spec.has(SuiteNegative) {
+	if !slices.ContainsFunc(r.spec.Suites, func(s string) bool { return s != SuiteFunding }) {
 		return true // the funding suite selects its own
 	}
 	found := map[Pair]Candidate{}
@@ -525,6 +534,13 @@ func (r *runner) cleanup() {
 		var refused *APIError
 		if err := r.env.API.CancelDeal(ctx, id); err != nil && !errors.As(err, &refused) {
 			r.progress("cleanup: an armed deal could not be cancelled: %v", err)
+		}
+	}
+	// Work orders that still wait are cancelled the same way.
+	for _, id := range r.ruleOrders {
+		var refused *APIError
+		if err := r.env.API.CancelRules(ctx, id); err != nil && !errors.As(err, &refused) {
+			r.progress("cleanup: a work order could not be cancelled: %v", err)
 		}
 	}
 	// Through Gembo first, so that its records say closed.

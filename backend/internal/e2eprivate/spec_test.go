@@ -131,12 +131,13 @@ func TestEffectiveDeadline(t *testing.T) {
 	// Hyperliquid named too: ten pairs, inside the job's ceiling of 70 minutes with
 	// seven for its start and the cleanup.
 	s.Venues = append(DefaultVenues(), "hyperliquid")
-	if got := s.EffectiveDeadline(); got != 52*time.Minute {
+	if got := s.EffectiveDeadline(); got != 58*time.Minute {
 		t.Errorf("ten pairs are given %s", got)
 	}
-	// Every venue: fifteen pairs, which the ceiling holds with a minute to spare.
+	// Every venue: fifteen pairs, which the ceiling does not hold, so the job's
+	// documentation says to name five at most.
 	s.Venues = slices.Clone(ciaccounts.Venues)
-	if got := s.EffectiveDeadline(); got != 62*time.Minute {
+	if got := s.EffectiveDeadline(); got != 68*time.Minute {
 		t.Errorf("fifteen pairs are given %s", got)
 	}
 	s.Deadline = time.Hour

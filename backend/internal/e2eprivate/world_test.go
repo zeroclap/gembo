@@ -19,6 +19,7 @@ import (
 	"github.com/zeroclap/gembo/internal/e2epublic"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/depth"
+	"github.com/zeroclap/gembo/internal/pkg/execlog"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -33,7 +34,14 @@ type world struct {
 	mode    orderguard.Mode
 	halted  bool
 	capUSD  decimal.Decimal
+	capLeg  decimal.Decimal
 	started time.Time
+
+	// the work orders, oldest first, and the execution log
+	work    []*ruleOrder
+	execLog []execlog.Record
+	// resendNext is that position-manager forgot the leg cap when it started.
+	resendNext bool
 
 	positions map[string]*domain.Position
 	deals     map[string]*domain.DealTrace // by deal ID
@@ -116,6 +124,23 @@ type faults struct {
 	dealLosesClose   bool // no close_requested event is recorded
 	dealHoldsAnother bool // the stored offer is not the one that was sent
 
+	// of entry and exit by rules
+	exitSwitchedOff  bool // position-manager has the exit_order path off
+	rulesNeverEnter  bool
+	rulesEnterAnyway bool // a rule that does not hold sends a chunk
+	rulesNeverExit   bool
+	legCapIgnored    bool // the chunk that is over the cap is sent
+	restartResends   bool // a restart sends the chunk the cap held
+	ruleCancelKeeps  bool // a cancel is answered and the order goes on
+	expiryIgnored    bool
+	stopLossIgnored  bool
+	maxHoldIgnored   bool
+	wrongExitRule    bool   // the order says another rule fired
+	wrongEndReason   string // an order that would end so says it failed
+	logDropsOrder    string // no record of how "open long" and the like ended
+	logNoEnd         bool
+	traceLosesRules  bool
+
 	// of armed entry
 	armedNeverEnters bool
 	armedIgnoresEdge bool // a deal is entered whatever edge it waits for
@@ -131,9 +156,11 @@ var worldVenues = slices.Clone(ciaccounts.Venues)
 
 func newWorld() *world {
 	w := &world{
-		now:       time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
-		mode:      orderguard.ModeLive,
-		capUSD:    decimal.NewFromInt(12),
+		now:    time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC),
+		mode:   orderguard.ModeLive,
+		capUSD: decimal.NewFromInt(12),
+		// Two orders of the world's contract, at about $8, fit under it.
+		capLeg:    decimal.NewFromInt(20),
 		positions: map[string]*domain.Position{},
 		deals:     map[string]*domain.DealTrace{},
 		armed:     map[string]ArmRequest{},
@@ -309,6 +336,7 @@ func (w *world) opportunities() []domain.Arbitrage {
 // tick moves every position on by what the stack would have done in the meantime.
 func (w *world) tick() {
 	w.enterArmed()
+	defer w.workTick()
 	ids := make([]string, 0, len(w.positions))
 	for id := range w.positions {
 		ids = append(ids, id)
@@ -380,6 +408,7 @@ func (w *world) addOrder(p *domain.Position, leg, venue string, side domain.Orde
 		PositionID: p.ID, ExchangeID: venue, ExchangeOrderID: id, Symbol: p.Symbol, Side: side, Leg: leg,
 		// What position-manager records for a filled order: the venue's status.
 		Action: action, FilledQty: qty, FilledBaseQty: qty, Status: "closed",
+		ClientOrderID: fmt.Sprintf("cid-%s-%d", p.ID, len(w.orders[p.ID])),
 	})
 }
 
@@ -716,6 +745,7 @@ func (w *world) RestartPositionManager(_ context.Context, mode orderguard.Mode) 
 	if w.f.restartFails == mode {
 		return errors.New("position-manager would not start")
 	}
+	w.resendNext = w.f.restartResends
 	w.mode = mode
 	return nil
 }
@@ -778,7 +808,8 @@ func (w *world) env() Env {
 	}
 	data := NewPublicData(gembo, books)
 	data.now = w.Now
-	return Env{Gembo: gembo, API: w, Venues: w, Market: data, Stack: w, Clock: w, Commit: "test"}
+	return Env{Gembo: gembo, API: w, Venues: w, Market: data, Stack: w, Clock: w, Commit: "test",
+		ExecutionLog: w.executionLog}
 }
 
 func (w *world) allFlat() bool {

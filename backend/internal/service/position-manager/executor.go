@@ -49,6 +49,11 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 				return nil
 			}
 
+		case s := <-t.workReady():
+			if !t.afterRequests(ctx, ch, func() { t.runWork(ctx, s) }) {
+				return nil
+			}
+
 		case msg, ok := <-ch:
 			if !ok {
 				return nil
@@ -59,9 +64,15 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 }
 
 // enterAfterRequests carries out the requests that are waiting on ch, and then
-// enters the armed deal d: no close waits behind an open that nobody asked for.
-// It reports false when ch is closed.
+// enters the armed deal d.
 func (t *Trader) enterAfterRequests(ctx context.Context, ch <-chan *goredis.Message, d domain.Deal) bool {
+	return t.afterRequests(ctx, ch, func() { t.enterArmed(ctx, d) })
+}
+
+// afterRequests carries out the requests that are waiting on ch, and then then:
+// no close waits behind an order that nobody asked for. It reports false when ch
+// is closed.
+func (t *Trader) afterRequests(ctx context.Context, ch <-chan *goredis.Message, then func()) bool {
 	for {
 		select {
 		case msg, ok := <-ch:
@@ -70,7 +81,7 @@ func (t *Trader) enterAfterRequests(ctx context.Context, ch <-chan *goredis.Mess
 			}
 			t.handleSignal(ctx, msg)
 		default:
-			t.enterArmed(ctx, d)
+			then()
 			return true
 		}
 	}
@@ -438,7 +449,8 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 	p.ClosedAt = &now
 	// The spread monitor marks a position with why it is closing it, which stays.
 	// Any other close that gets here was asked for through the API.
-	if closePath(p.CloseReason) != orderguard.PathSpreadMonitor {
+	// So does a work order's.
+	if closePath(p.CloseReason) == orderguard.PathOperator {
 		p.CloseReason = domain.CloseReasonNormal
 	}
 	clearCloseFailure(p)
@@ -506,12 +518,16 @@ func (t *Trader) placeAndPoll(
 	)
 
 	logger.Info("placing market order", "client_order_id", orderRec.ClientOrderID)
+	done := t.logWorkOrder(ctx, orderRec, contracts, requestedBaseQty, false)
 	result, err := t.sendOrder(ctx, exch, orderRec, symbol, side, amount, false)
 	if err != nil {
+		done(err)
 		return nil, fmt.Errorf("create market order: %w", err)
 	}
 
-	return t.pollOrder(ctx, exch, symbol, result, orderRec, logger, contracts, requestedBaseQty, contractSize)
+	filled, err := t.pollOrder(ctx, exch, symbol, result, orderRec, logger, contracts, requestedBaseQty, contractSize)
+	done(err)
+	return filled, err
 }
 
 // closeAndPoll places a reduce-only market order and polls until it reaches a
@@ -535,12 +551,16 @@ func (t *Trader) closeAndPoll(
 	)
 
 	logger.Info("placing close market order", "client_order_id", orderRec.ClientOrderID)
+	done := t.logWorkOrder(ctx, orderRec, contracts, requestedBaseQty, true)
 	result, err := t.sendOrder(ctx, exch, orderRec, symbol, side, amount, true)
 	if err != nil {
+		done(err)
 		return nil, fmt.Errorf("close market order: %w", err)
 	}
 
-	return t.pollOrder(ctx, exch, symbol, result, orderRec, logger, contracts, requestedBaseQty, contractSize)
+	filled, err := t.pollOrder(ctx, exch, symbol, result, orderRec, logger, contracts, requestedBaseQty, contractSize)
+	done(err)
+	return filled, err
 }
 
 // pollOrder polls an exchange order until it reaches a terminal state.

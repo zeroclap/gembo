@@ -20,6 +20,10 @@ type DealRecord struct {
 	Orders   []ExchangeOrder
 	// PnL is the stored P&L of the position, nil when none is stored.
 	PnL *PositionPnL
+	// WorkOrders are the deal's work orders, oldest first, none when it never
+	// had one (issue #362). There is more than one when exit rules were given
+	// after an order had ended.
+	WorkOrders []WorkOrder
 }
 
 // DealFilter selects deals to read. A zero field does not filter.
@@ -45,6 +49,9 @@ type DealTrace struct {
 	Funding *TraceFunding `json:"funding"`
 	Exit    TraceExit     `json:"exit"`
 	Result  TraceResult   `json:"result"`
+	// Rules is how the deal's rules entered and exited it, null for a deal
+	// with no work order.
+	Rules *TraceRules `json:"rules"`
 	// Orders names the orders of the position; the venue facts of each are at
 	// GET /v1/positions/{id}/orders and /pnl.
 	Orders []TraceOrder `json:"orders"`
@@ -63,6 +70,7 @@ const (
 	PhaseFunding TracePhase = "funding"
 	PhaseExit    TracePhase = "exit"
 	PhaseResult  TracePhase = "result"
+	PhaseRules   TracePhase = "rules"
 )
 
 // TraceGap is something a phase does not say, and why.
@@ -215,6 +223,52 @@ const (
 type DealNoEdge struct {
 	Reason string `json:"reason"`
 	Detail string `json:"detail"`
+}
+
+// TraceRules is how a deal that ran by rules (issue #362) was entered and
+// exited.
+type TraceRules struct {
+	WorkOrderID string    `json:"work_order_id"`
+	Phase       WorkPhase `json:"phase"`
+	State       WorkState `json:"state"`
+	// EndReason is how the order ended and EntryEndReason how its entry did,
+	// empty while they run.
+	EndReason      string `json:"end_reason,omitempty"`
+	EntryEndReason string `json:"entry_end_reason,omitempty"`
+	// Chunks counts the chunks sent, of both sides.
+	Chunks int `json:"chunks"`
+	// WaitedSecs is from when the order was accepted to its first fill, and
+	// LastedSecs to when it ended.
+	WaitedSecs *int64 `json:"waited_secs"`
+	LastedSecs *int64 `json:"lasted_secs"`
+	// FundingReceived is the funding of the stored P&L: received less paid.
+	FundingReceived decimal.NullDecimal `json:"funding_received"`
+	// The pair's funding APR when the order was accepted, at its first fill and
+	// when it ended.
+	FundingAPRAtArm       decimal.NullDecimal `json:"funding_apr_at_arm"`
+	FundingAPRAtFirstFill decimal.NullDecimal `json:"funding_apr_at_first_fill"`
+	FundingAPRAtEnd       decimal.NullDecimal `json:"funding_apr_at_end"`
+	// Entry and Exit are each side, null for a side with no rules and no fill.
+	Entry *TraceRuleSide `json:"entry"`
+	Exit  *TraceRuleSide `json:"exit"`
+}
+
+// TraceRuleSide is one side of a deal's rules: the entry or the exit.
+type TraceRuleSide struct {
+	// Rules are the side's rules as an operator writes them, and Rule the
+	// number, from 1, of the one that sent the last chunk; 0 before one did.
+	Rules []string `json:"rules"`
+	Rule  int      `json:"rule"`
+	// Trigger is what ended an exit: "rule", "stop_loss" or "max_hold".
+	Trigger string `json:"trigger,omitempty"`
+	Chunks  int    `json:"chunks"`
+	// BaseQty is what the side's chunks filled, in base units.
+	BaseQty decimal.Decimal `json:"base_qty"`
+	// SpreadPct is the spread the side's chunks filled at, and SpreadAtArmPct
+	// the same at the books' prices for the whole size when the order was
+	// accepted, both as the rules measure it.
+	SpreadPct      decimal.NullDecimal `json:"spread_pct"`
+	SpreadAtArmPct decimal.NullDecimal `json:"spread_at_arm_pct"`
 }
 
 // TraceOrder names an order of the position.

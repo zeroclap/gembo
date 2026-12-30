@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -16,6 +17,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
 // holdPosition keeps the position reactor off a position while its size is being
@@ -43,11 +45,30 @@ func (t *Trader) openPosition(ctx context.Context, userID, id string) (*domain.P
 	return p, nil
 }
 
-// legFill is one order that filled, and whether it added to the leg.
+// legFill is one order that filled, and whether it added to the leg. record is
+// its stored order, when the fill is to be marked applied.
 type legFill struct {
 	leg      string
 	increase bool
 	order    *domain.ExchangeOrder
+	record   *domain.ExchangeOrder
+}
+
+// appliedOrders is the ids of the records that leave nothing more to add to the
+// position once fills are written: those whose fill is one of them, and those
+// whose result is known and filled nothing.
+func appliedOrders(fills []legFill, records []*domain.ExchangeOrder) []string {
+	var ids []string
+	for _, r := range records {
+		if r.ID == "" {
+			continue
+		}
+		added := slices.ContainsFunc(fills, func(f legFill) bool { return f.record == r })
+		if added || (!unresolved(r.Status) && !r.FilledQty.IsPositive()) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
 }
 
 // resizeLeg is one leg's part of a size change.
@@ -105,6 +126,7 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 		}
 		l.contracts = baseQtyToContracts(sig.DeltaBaseQty, legContractSize(p, l.name))
 		l.record = orderIntent(p, l.name, action, l.contracts)
+		l.record.Unapplied = true
 	}
 
 	// The api checked the size when it was asked; the venues' limits and prices
@@ -157,7 +179,7 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 	var fills []legFill
 	for _, l := range legs {
 		if l.err == nil {
-			fills = append(fills, legFill{leg: l.name, increase: increase, order: l.filled})
+			fills = append(fills, legFill{leg: l.name, increase: increase, order: l.filled, record: &l.record})
 			if !increase {
 				t.recordRealized(ctx, p, l.name, legEntryPrice(p, l.name), l.filled)
 			}
@@ -174,15 +196,17 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 		if p.SizeType == domain.SizeTypeQuantity {
 			p.RequestedSize = decimal.Max(decimal.Zero, p.RequestedSize.Add(delta))
 		}
-		return t.persistFills(ctx, userID, p, fills, sizeEvent(domain.EventSizeChanged, ""))
+		return t.persistFills(ctx, userID, p, fills, []*domain.ExchangeOrder{&legs[0].record, &legs[1].record},
+			sizeEvent(domain.EventSizeChanged, ""))
 	}
 
-	problems, undone := t.undoResize(ctx, p, increase, legs)
+	problems, undone, putBack := t.undoResize(ctx, p, increase, legs)
 	fills = append(fills, undone...)
 	p.ErrorMessage = what + domain.ChangeFailedNote + strings.Join(problems, "; ")
 	events := append(t.unknownOrders(ctx, p, sentOrder{&legs[0].record, legs[0].err}, sentOrder{&legs[1].record, legs[1].err}),
 		sizeEvent(domain.EventSizeFailed, strings.Join(problems, "; ")))
-	if err := t.persistFills(ctx, userID, p, fills, events...); err != nil {
+	records := append([]*domain.ExchangeOrder{&legs[0].record, &legs[1].record}, putBack...)
+	if err := t.persistFills(ctx, userID, p, fills, records, events...); err != nil {
 		return err
 	}
 	return errors.New(p.ErrorMessage)
@@ -208,7 +232,8 @@ func (t *Trader) increaseRequest(p *domain.Position, legs ...*resizeLeg) ordergu
 // what went wrong, and returns the orders it filled. Undoing a reduction adds
 // exposure, so the guard decides it like any increase: refused, the legs stay
 // unequal and the position says so.
-func (t *Trader) undoResize(ctx context.Context, p *domain.Position, increase bool, legs []*resizeLeg) (problems []string, fills []legFill) {
+func (t *Trader) undoResize(ctx context.Context, p *domain.Position, increase bool, legs []*resizeLeg) (
+	problems []string, fills []legFill, records []*domain.ExchangeOrder) {
 	for _, l := range legs {
 		if l.err == nil {
 			continue
@@ -230,6 +255,8 @@ func (t *Trader) undoResize(ctx context.Context, p *domain.Position, increase bo
 			action = "open"
 		}
 		record := orderIntent(p, l.name, action, contracts)
+		record.Unapplied = true
+		records = append(records, &record)
 		sendCtx, err := ctx, error(nil)
 		send := t.closeAndPoll
 		if increase {
@@ -250,12 +277,12 @@ func (t *Trader) undoResize(ctx context.Context, p *domain.Position, increase bo
 			continue
 		}
 		problems = append(problems, fmt.Sprintf("the %s leg was put back", l.name))
-		fills = append(fills, legFill{leg: l.name, increase: !increase, order: filled})
+		fills = append(fills, legFill{leg: l.name, increase: !increase, order: filled, record: &record})
 		if increase {
 			t.recordRealized(ctx, p, l.name, l.filled.AveragePrice, filled)
 		}
 	}
-	return problems, fills
+	return problems, fills, records
 }
 
 // applyFill moves a leg's recorded quantity, and its average entry price, by one
@@ -288,9 +315,11 @@ func applyFill(p *domain.Position, f legFill) {
 }
 
 // persistFills writes a size change onto the position as it is now, so that what
-// others changed while the orders were out is kept, with the events of it.
+// others changed while the orders were out is kept, with the events of it. The
+// orders whose fills it adds, and those that filled nothing, are marked applied
+// in the same transaction; the rest stay for the next start (issue #362).
 func (t *Trader) persistFills(ctx context.Context, userID string, changed *domain.Position, fills []legFill,
-	events ...domain.DealEvent) error {
+	records []*domain.ExchangeOrder, events ...domain.DealEvent) error {
 	ctx = context.WithoutCancel(ctx)
 	p, err := t.store.GetPosition(ctx, userID, changed.ID)
 	if err != nil || p == nil {
@@ -302,6 +331,9 @@ func (t *Trader) persistFills(ctx context.Context, userID string, changed *domai
 		applyFill(p, f)
 	}
 	p.RequestedBaseQty, p.RequestedSize, p.ErrorMessage = requestedBase, requested, note
-	t.persistAndPublish(ctx, p, events...)
+	if err := t.store.ApplyFills(ctx, userID, p, appliedOrders(fills, records), events...); err != nil {
+		t.logger.Error("update position", "position_id", p.ID, "error", err)
+	}
+	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
 	return nil
 }

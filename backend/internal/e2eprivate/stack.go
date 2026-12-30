@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/execlog"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/procrun"
 	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
@@ -107,6 +108,9 @@ type stackEnv struct {
 	// notificationKey is the key of webhooks, which the API starts only with
 	// (issue #358).
 	notificationKey string
+	// executionLogDir is where position-manager keeps the execution log
+	// (issue #362), which the run reads back.
+	executionLogDir string
 }
 
 // childEnv builds a process's environment from scratch: the passthrough variables
@@ -129,6 +133,7 @@ func childEnv(e stackEnv, pprofPort int, mode orderguard.Mode) []string {
 		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64="+e.notificationKey,
 		"LOG_LEVEL=info",
 		"LOG_FORMAT=json",
+		"TRADER_EXECUTION_LOG_DIR="+e.executionLogDir,
 	)
 	// WhiteBIT has no isolated margin, so position-manager opens a position there
 	// only where the operator takes cross margin for it (issue #337).
@@ -143,6 +148,7 @@ func childEnv(e stackEnv, pprofPort int, mode orderguard.Mode) []string {
 			"ORDER_GUARD_SPREAD_MONITOR=true",
 			"ORDER_GUARD_RECONCILE=true",
 			"ORDER_GUARD_ARMED_ENTRY=true",
+			"ORDER_GUARD_EXIT_ORDER=true",
 		)
 	}
 	return env
@@ -265,6 +271,7 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		parent: cfg.ParentEnv, exchanges: cfg.Exchanges, configPath: configPath,
 		redisAddr: redisAddr, databaseURL: s.dbURL, apiHost: "127.0.0.1", apiPort: apiPort,
 		jwtSecret: secret, credentialKey: key, notificationKey: notificationKey,
+		executionLogDir: filepath.Join(dir, "execution-log"),
 	}
 	if err := s.seedOperator(ctx); err != nil {
 		return fail(err)
@@ -332,6 +339,10 @@ func (s *Stack) RestartPositionManager(_ context.Context, mode orderguard.Mode) 
 	}
 	return s.startService(binPositions, mode)
 }
+
+// ExecutionLog reads what position-manager recorded of its entries and exits by
+// rules.
+func (s *Stack) ExecutionLog() ([]execlog.Record, error) { return execlog.Read(s.env.executionLogDir) }
 
 // ---- database ------------------------------------------------------------------
 

@@ -579,6 +579,54 @@ func exitLines(e TraceExit) []string {
 	return lines
 }
 
+func secsText(secs *int64) string {
+	if secs == nil {
+		return "-"
+	}
+	return holdText(*secs)
+}
+
+// ruleState is how an order by rules stands, in words.
+func ruleState(r TraceRules) string {
+	if r.State == workEnded {
+		return "ended " + clean(r.EndReason)
+	}
+	return clean(r.State) + " in " + clean(r.Phase)
+}
+
+// sideLine is one side of a deal's rules: which fired and what was got.
+func sideLine(name string, s *TraceRuleSide) string {
+	fired := "no rule has fired"
+	switch {
+	case s.Trigger == "stop_loss" || s.Trigger == "max_hold":
+		fired = "ended by the " + strings.ReplaceAll(s.Trigger, "_", "-")
+	case s.Rule > 0 && s.Rule <= len(s.Rules):
+		fired = fmt.Sprintf("rule %d fired (%s)", s.Rule, clean(s.Rules[s.Rule-1]))
+	case s.Rule > 0:
+		fired = fmt.Sprintf("rule %d fired", s.Rule)
+	}
+	return fmt.Sprintf("%s: %s · %d chunk(s), %s base · spread got %s, when armed %s",
+		name, fired, s.Chunks, s.BaseQty, nullPct(s.SpreadPct), nullPct(s.SpreadAtArmPct))
+}
+
+func ruleDealLines(r TraceRules) []string {
+	lines := []string{fmt.Sprintf("work order %s: %s · %d chunk(s) in all · first fill after %s · lasted %s",
+		clean(r.WorkOrderID), ruleState(r), r.Chunks, secsText(r.WaitedSecs), secsText(r.LastedSecs))}
+	if r.Entry != nil {
+		line := sideLine("entry", r.Entry)
+		if r.EntryEndReason != "" {
+			line += " · ended " + clean(r.EntryEndReason)
+		}
+		lines = append(lines, line)
+	}
+	if r.Exit != nil {
+		lines = append(lines, sideLine("exit", r.Exit))
+	}
+	return append(lines, fmt.Sprintf("funding APR: when armed %s, at the first fill %s, at the end %s · funding received %s",
+		nullPct(r.FundingAPRAtArm), nullPct(r.FundingAPRAtFirstFill), nullPct(r.FundingAPRAtEnd),
+		dealAmount(r.FundingReceived, "")))
+}
+
 func resultLines(r TraceResult) []string {
 	complete := "complete"
 	switch {
@@ -630,6 +678,9 @@ func renderDeal(out *bytes.Buffer, d DealTrace) {
 		phase(out, "funding", fundingLines(d.Funding))
 	}
 	phase(out, "exit", exitLines(d.Exit))
+	if d.Rules != nil {
+		phase(out, "rules", ruleDealLines(*d.Rules))
+	}
 	phase(out, "result", resultLines(d.Result))
 	if len(d.Gaps) > 0 {
 		fmt.Fprintln(out, "Missing:")
@@ -837,6 +888,19 @@ func renderDealReport(out *bytes.Buffer, r DealReport) {
 	}
 	tw.flush()
 	fmt.Fprintln(out, "A number in brackets is how many deals the figure is over.")
+
+	if len(r.Rules) > 0 {
+		fmt.Fprintln(out, "Deals that ran by rules:")
+		for _, d := range r.Rules {
+			fmt.Fprintf(out, "  %s\n", clean(d.DealID))
+			for _, line := range ruleDealLines(d.TraceRules) {
+				fmt.Fprintf(out, "    %s\n", line)
+			}
+			for _, gap := range d.Gaps {
+				fmt.Fprintf(out, "    missing: %s\n", clean(gap))
+			}
+		}
+	}
 
 	if len(r.LeftOut) == 0 {
 		return

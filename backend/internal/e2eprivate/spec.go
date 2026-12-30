@@ -34,6 +34,8 @@ const (
 	// SuiteArmed tests armed entry: a deal that waits, and one that
 	// position-manager opens by itself (issue #216).
 	SuiteArmed = "armed"
+	// SuiteRules tests entry and exit by funding and spread rules (issue #362).
+	SuiteRules = "rules"
 	// SuiteAutoPaths tests the paths that send orders on their own: the
 	// reactor closing the other leg, and the spread monitor.
 	SuiteAutoPaths = "auto_paths"
@@ -46,7 +48,7 @@ const (
 
 // AllSuites is every suite, in the order a default run takes them. Funding is
 // last: it waits for a settlement, which the others do not.
-var AllSuites = []string{SuiteOpenClose, SuiteArmed, SuiteAutoPaths, SuiteNegative, SuiteFunding}
+var AllSuites = []string{SuiteOpenClose, SuiteArmed, SuiteRules, SuiteAutoPaths, SuiteNegative, SuiteFunding}
 
 // Pairs says which pairs of venues the two-venue suites cover.
 type Pairs string
@@ -236,6 +238,9 @@ func (s Spec) Validate() error {
 	return nil
 }
 
+// rulesBudget is what the rules suite adds to a run's deadline.
+const rulesBudget = 6 * time.Minute
+
 // EffectiveDeadline is how long the suites may take. The default allows for the
 // stores to fill, every cycle, and the ledgers to be read, and, when funding is
 // in the run, for the wait for a settlement. Twenty minutes hold the cycles of
@@ -248,6 +253,10 @@ func (s Spec) EffectiveDeadline() time.Duration {
 	d := 20 * time.Minute
 	if extra := len(s.AllPairs()) - 3; extra > 0 && s.Pairs == PairsAll && s.has(SuiteOpenClose) {
 		d += time.Duration(extra) * 2 * time.Minute
+	}
+	if s.has(SuiteRules) {
+		// Its scenarios wait out an expiry and a max hold, one after another.
+		d += rulesBudget
 	}
 	if s.has(SuiteFunding) {
 		wait := t.FundingMax

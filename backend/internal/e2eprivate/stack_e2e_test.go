@@ -69,7 +69,8 @@ func TestStackStartsUnderTheCIProfile(t *testing.T) {
 	}
 
 	g := waitGuard(orderguard.ModeLive)
-	if !g.AutoClose || !g.Rebalance || !g.SpreadMonitor || !g.Reconcile || !g.ArmedEntry {
+	if !g.AutoClose || !g.Rebalance || !g.SpreadMonitor || !g.Reconcile || !g.ArmedEntry || !g.ExitOrder ||
+		!g.MaxLegNotional.Equal(decimal.NewFromInt(15)) {
 		t.Errorf("an automatic path is off: %+v", g)
 	}
 	if !g.MaxOrderNotional.Equal(decimal.NewFromInt(12)) || g.Halted {

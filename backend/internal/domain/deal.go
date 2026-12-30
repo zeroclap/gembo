@@ -225,7 +225,45 @@ const (
 	EventExpired        DealEventKind = "expired"                 // ExpiredEvent
 	EventLiquidation    DealEventKind = "liquidation_detected"    // LiquidationEvent: the venue forced contracts off a leg
 	EventLegLost        DealEventKind = "leg_lost"                // LegLostEvent: the venue holds less of a leg than Gembo records
+	// The events of a work order (issue #362).
+	EventWorkChunk   DealEventKind = "work_chunk"   // WorkChunkEvent: a rule held, and a chunk was sent
+	EventWorkHeld    DealEventKind = "work_held"    // WorkHeldEvent: something keeps the order from sending
+	EventWorkEnded   DealEventKind = "work_ended"   // WorkEndedEvent: the entry, or the whole order, ended
+	EventWorkChanged DealEventKind = "work_changed" // WorkChangedEvent: the operator set, changed or cancelled rules
 )
+
+// WorkChunkEvent is a chunk that was sent because a rule held.
+type WorkChunkEvent struct {
+	Phase WorkPhase `json:"phase"`
+	Chunk int       `json:"chunk"`
+	// Rule is the number of the rule, from 1; 0 for a close of the whole on a
+	// stop-loss or max hold, which Trigger names.
+	Rule    int             `json:"rule"`
+	Trigger string          `json:"trigger"`
+	BaseQty decimal.Decimal `json:"base_qty"`
+}
+
+// WorkHeldEvent is why a work order whose rules hold does not send.
+type WorkHeldEvent struct {
+	Phase  WorkPhase `json:"phase"`
+	Reason string    `json:"reason"`
+	Detail string    `json:"detail"`
+}
+
+// WorkEndedEvent is the end of an entry, or of the whole order.
+type WorkEndedEvent struct {
+	Phase  WorkPhase `json:"phase"`
+	Reason string    `json:"reason"`
+	// Exit says that exit rules go on after the entry ended.
+	Exit bool `json:"exit"`
+}
+
+// WorkChangedEvent is the operator setting, changing or cancelling rules.
+type WorkChangedEvent struct {
+	Action string      `json:"action"` // "set", "changed" or "cancelled"
+	Entry  *EntryTerms `json:"entry,omitempty"`
+	Exit   *ExitTerms  `json:"exit,omitempty"`
+}
 
 // ArmedEvent is the acceptance of a deal that waits: what it waits for, until
 // when, and the offer as the API read it then, or why there was none.
@@ -407,6 +445,7 @@ const (
 	TriggerStopLoss      = "stop_loss"
 	TriggerTimeout       = "timeout"
 	TriggerLegGone       = "leg_gone"
+	TriggerExitRule      = "exit_rule" // observed and threshold are its first condition's
 )
 
 // ExitTrigger is the rule that fired and what it saw: a spread in percent, or

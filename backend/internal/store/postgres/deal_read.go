@@ -191,6 +191,17 @@ func fillRecords(ctx context.Context, q querier, userID string, records []domain
 		return fmt.Errorf("list P&L of deals: %w", err)
 	}
 
+	orders, err := listWorkOrders(ctx, q, `WHERE user_id = $1 AND deal_id = ANY($2::uuid[]) ORDER BY created_at`,
+		userID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range orders {
+		if rec := byID[orders[i].DealID]; rec != nil {
+			rec.WorkOrders = append(rec.WorkOrders, orders[i])
+		}
+	}
+
 	if kinds == nil {
 		return nil
 	}

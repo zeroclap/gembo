@@ -182,7 +182,7 @@ An open may carry `max_impact_pct` (`slippage_pct` is the older name of the same
 
 - The API refuses the create when the largest order it would send is over the limit (`depth_limit`) or cannot be checked (`depth_unavailable`), and makes no position (`POST /v1/deals` keeps a refused deal). The preflight gives the same answer as `can_open`.
 - `position-manager` reads both books again right before each order that opens (the pair of a single open, each portion of a stepped one), before the order guard is asked and before anything is written (`checkMaxImpact`, `internal/service/position-manager/max_impact.go`). A limit that cannot be checked refuses, as a missing cap does. It changes nothing the guard decides.
-- **No close reads a book.** Not an operator's, the reactor's, the spread monitor's, a rollback or reconciliation: none is held back for depth. (The executor takes one request at a time, so a close asked for during an open waits for it, book reads included.) The exit impact kept on a position is what the books showed at the open, for display only. A size increase takes no limit.
+- **No close reads a book**, but one: an exit chunk of a work order whose rule compares the spread (below, "Entry and exit by rules"). Not an operator's, the reactor's, the spread monitor's, a rollback or reconciliation, nor a stop-loss or max hold: none is held back for depth. (The executor takes one request at a time, so a close asked for during an open waits for it, book reads included.) The exit impact kept on a position is what the books showed at the open, for display only. A size increase takes no limit.
 - A new path that opens a position calls the check, and gets `depthChecked: true` in `orderPaths` (`order_guard_test.go`), which runs every path with a thin book.
 - Each open order keeps the quoted price and the predicted average fill of the book read before it; `internal/pkg/pnl` sets them beside the fills.
 
@@ -242,6 +242,19 @@ Every position has a deal (issue #210; design in #205): a thin row made with it,
 - `make bench-gate` (CI) holds the cost of an event on a position write under 1 ms.
 - Deals are read with `ReadDeal`/`ReadDeals` (issues #211, #212): one repeatable-read, read-only transaction, always by user. `internal/pkg/dealtrace` assembles one deal and defines every per-deal figure; `internal/pkg/dealreport` only groups and adds them up, so that `deals show` and `deals report` cannot disagree. A figure the rows do not give is null with its reason, never a zero or an estimate, and the P&L is `position_pnl`'s, not recomputed. A new event kind that a figure reads goes in `dealtrace.EventKinds`, which is all a report reads.
 
+### Execution log
+
+Every decision of an entry or exit order is recorded in the execution log (`internal/pkg/execlog`, issue #362), so that a job can tell what worked without anyone measuring by hand. A later feature that decides to trade logs the same way:
+
+- **One writer.** Records are written by `execlog.Log` alone, from `position-manager`. It goes to the process's log and to a file a day in `trader.execution_log_dir` (`TRADER_EXECUTION_LOG_DIR`, a volume in a release), kept a year. It never fails or holds up a caller.
+- **It explains, it does not record.** Orders, fills and the deal's timeline stay in Postgres as what happened; nothing reads the log to decide anything.
+- **Joinable:** deal, position, work order, chunk, venues, symbol, and an order's client order ID, on every record.
+- **Stable:** field names and `SchemaVersion` are a contract, amounts are decimal strings, an unknown figure is null, times UTC. A field added, removed, renamed or given a new meaning bumps the version (`TestSchemaIsPinned`, `TestEverySampleSetsEveryField`).
+- **Bounded:** on a change, plus one summary a period while an order waits, never one a quote.
+- **Safe:** no key, balance, account, credential or venue error text; a code of ours says why.
+
+In `dry_run` nothing is sent, and the decisions are logged all the same.
+
 ### Armed entry
 
 `POST /v1/deals` with `enter: "when"` arms a deal that `position-manager` opens by itself (issue #216). `internal/service/position-manager/armed.go` says what the evaluator does and does not do, `armed_evaluator.go` what wakes it; `internal/service/api/armed.go` what an arm must state. It evaluates a deal when its pair's offer is written or removed, and still ticks every 2 s (issue #252, task 6 of #240). It is the one automatic path that opens, real money:
@@ -255,6 +268,19 @@ Every position has a deal (issue #210; design in #205): a thin row made with it,
 - The tick stays: it lists the armed deals, rebuilds the watched set and the subscription (before it reads the offers, so that none written between is missed), and does what no message does: ends the expired deal of a pair that writes no offer, evaluates a deal armed since the last tick, asks again of a deal whose hold is over, makes up for a message that was missed, and, after a restart, watches nothing until it has run once. What is watched is a copy of the database's list, so a deal cancelled since may be handed over; the executor's claim is one conditional statement and enters nothing.
 - A new way to evaluate an armed deal goes through `checkDeal` and gets a row in `orderPaths` (`order_guard_test.go`): "armed entry on an offer" is one.
 - A check on an open that the API makes in `createPosition` needs its twin in `whyNotEnter`, or an armed deal will open what an operator could not. The offer bounds are one function for both (`domain.DealBounds.Shortfall`).
+
+### Entry and exit by rules (work orders, issue #362)
+
+A deal can be entered, and exited, by rules on funding and spread, in chunks. A work order (`work_orders`, one active per position) holds its terms and its progress; `internal/service/position-manager/work.go` says what runs it. It opens and closes with nobody asking, real money:
+
+- **Two paths, both off by default, and only the owner turns them on.** An entry chunk is `armed_entry` (`ORDER_GUARD_ARMED_ENTRY`); every order that exits by a rule, a stop-loss or a max hold is `exit_order` (`ORDER_GUARD_EXIT_ORDER`), which only reduces, so that neither the kill switch nor a cap holds it back.
+- **The evaluator only reads; the executor sends.** The evaluator wakes on a tick and on a quote of a watched leg and hands over an order once a rule has held for `confirm_for`. The executor, the one goroutine that sends orders, asks everything again at the size of the chunk, claims the chunk with one conditional write and sends it. A claimed chunk is never sent again: a restart counts what it filled, cuts back unequal legs, and ends an interrupted entry.
+- **A figure is worked out once**, in `internal/pkg/rulefigures`, which the API shows and `position-manager` acts on, so that they cannot differ. A figure that cannot be told never satisfies a condition.
+- **An exit chunk reads the books** when its rule compares the spread, to judge it at the chunk's size: the one close that does (see "Max impact of an open"). A stop-loss, a max hold and an operator's close read none.
+- **Whatever closes the position ends its order**, in the write that closes it (`updateWithEventsSQL`), with the close reason; while it is closing the entry stops and the exit rules stay. A new write that closes a position goes through `UpdatePosition`.
+- A rules deal states no minimum edge. An evaluator that knows only edges must never enter one: `ListArmedDeals` leaves out a deal with a work order.
+- Every decision is in the execution log, and what the rules did is in the deal (`dealtrace`, `deals show`). `e2e-private`'s `rules` suite rebuilds each order from the log alone, so a new way to send or end records it.
+- A new way to send by rules gets a row in `orderPaths` (`order_guard_test.go`) and events in the timeline. A new figure or comparison is added to `domain.Rule`, `rulefigures`, the CLI's parser and both wire types together.
 
 ### Spread monitor
 
@@ -358,6 +384,7 @@ What joins the inbox is pushed to the user's destinations (issue #358; `internal
 
 - Everything it asks of Gembo it asks with the built `gembo` binary (`GemboCLI`, issue #119), from the health check and the sign-in to the market data it selects from: `-api`, `-json`, the exit status as the verdict, secrets on stdin, and a config directory of its own. A new step uses a command too, and adds the command to `cli/` if there is none. The API is called directly only for the one open under the kill switch that `gembo` will not ask for, and by the cleanup, which must not depend on the program under test. The driver is tested with the built binary against the real handlers (`TestGemboCLIDriverOfTheE2E...` in `internal/service/api`).
 - It sends nothing itself that opens exposure: positions are opened through the API and `position-manager`, so every order passes the guard. What it does at a venue itself (reads, the one leg it closes to test the reactor, the cleanup) is reduce-only and goes through `orderguard.NewCloseOnly`, which cannot open or increase exposure whatever it is asked.
+- The `rules` suite (issue #362) enters and exits by rules. No market is made to move: a rule is made to hold or not by its limit, and an order is stopped half way by the leg cap. A change to the work orders is checked against the fake's engine (`rules_world_test.go`), which must behave as `position-manager` does.
 - It ends with every account flat, also after a failed step, the deadline or an interrupt, and says so loudly when it cannot (`private-flatten` is the manual way). An account found open at the start fails the run and is not closed, unless `-close-leftovers` says so.
 - Its checks read the venue with the account's own key, not only Gembo's records or what `gembo` printed. A suite that is named by flag and cannot run fails; one that is not named is skipped, never counted as a pass.
 - The processes under test never see the test accounts' keys: they are stored with `gembo credentials add`, as an operator would.

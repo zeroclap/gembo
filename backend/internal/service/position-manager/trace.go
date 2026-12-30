@@ -35,7 +35,7 @@ func actorFrom(ctx context.Context) domain.Actor {
 		a.Kind = domain.ActorReactor
 	case path == orderguard.PathSpreadMonitor:
 		a.Kind = domain.ActorSpreadMonitor
-	case path == orderguard.PathArmedEntry:
+	case path == orderguard.PathArmedEntry, path == orderguard.PathExitOrder:
 		a.Kind = domain.ActorStrategy
 	}
 	a.Path = string(path)

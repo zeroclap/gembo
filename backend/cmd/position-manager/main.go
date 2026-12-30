@@ -17,6 +17,7 @@ import (
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/execlog"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/pkg/security"
@@ -132,13 +133,25 @@ func main() {
 		"spread_monitor", guardSettings.Automatic.SpreadMonitor,
 		"reconcile", guardSettings.Automatic.Reconcile,
 		"armed_entry", guardSettings.Automatic.ArmedEntry,
+		"exit_order", guardSettings.Automatic.ExitOrder,
 	)
 	if missing := orderguard.MissingCaps(guardSettings.Caps); len(missing) > 0 {
 		log.Warn("order guard: nothing that opens or increases exposure is allowed, caps are not set",
 			"env", cfg.Env, "missing", missing)
 	}
 
+	executions, err := execlog.New(log, execlog.WithDir(cfg.PositionManager.ExecutionLogDir, cfg.PositionManager.ExecutionLogKeep))
+	if err != nil {
+		log.Error("refusing to start", "error", err)
+		os.Exit(1)
+	}
+	defer func() { _ = executions.Close() }()
+	if cfg.PositionManager.ExecutionLogDir == "" {
+		log.Warn("execution log: no directory set, its records are kept only as long as this process's log")
+	}
+
 	t := positionmanager.New(reg, ps, rc, log, cfg.PositionManager,
+		positionmanager.WithExecutionLog(executions),
 		positionmanager.WithMarketStore(marketStore),
 		positionmanager.WithUserStore(ps),
 		positionmanager.WithMarginTransferStore(ps),
@@ -148,6 +161,7 @@ func main() {
 		positionmanager.WithPnLStore(ps),
 		positionmanager.WithLedgerStore(ps),
 		positionmanager.WithArmedDeals(ps),
+		positionmanager.WithWorkOrders(ps),
 		positionmanager.WithRiskWatch(ps),
 		positionmanager.WithEventInterval(cfg.ArbitrageWorker.MinInterval()),
 	)

@@ -85,6 +85,9 @@ func (t *Trader) storeOrder(ctx context.Context, rec *domain.ExchangeOrder) erro
 	}
 	rec.Step = step
 	rec.ClientOrderID = clientorder.ID(rec.PositionID, rec.Leg, rec.Action, step)
+	if tag, ok := workOf(ctx); ok {
+		rec.WorkOrderID, rec.WorkChunk = tag.order.ID, tag.chunk
+	}
 	return t.store.CreateOrder(ctx, rec)
 }
 

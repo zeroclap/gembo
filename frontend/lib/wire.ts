@@ -123,6 +123,9 @@ export type CloseReason =
   | "target_reached"
   | "stop_loss"
   | "timeout"
+  | "exit_rule"
+  | "exit_stop_loss"
+  | "exit_max_hold"
   | "close_failed";
 
 export type SizeType = "price" | "quantity";

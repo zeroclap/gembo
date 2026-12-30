@@ -559,3 +559,121 @@ func TestAFailedDealThatWasNotRefusedKeepsItsNet(t *testing.T) {
 		t.Errorf("result %+v, funding %+v", got.Result, got.Funding)
 	}
 }
+
+// ruled is the funding deal as one that was entered in two chunks and exited in
+// one, by rules.
+func ruled() domain.DealRecord {
+	rec := fundingDeal()
+	first, ended := opened.Add(time.Minute), opened.Add(closedAfter)
+	rule := func(figure domain.Figure, op domain.RuleOp, limit string, allAtOnce bool) []domain.Rule {
+		return []domain.Rule{{AllAtOnce: allAtOnce, Conditions: []domain.Condition{{Figure: figure, Op: op, Limit: dec(limit)}}}}
+	}
+	rec.WorkOrders = []domain.WorkOrder{{
+		ID: "work-1", Phase: domain.WorkExit, State: domain.WorkEnded, EndReason: domain.WorkComplete,
+		EntryEndReason: domain.WorkComplete, Chunks: 3, CreatedAt: opened, EndedAt: &ended,
+		Entry: &domain.EntryTerms{Rules: rule(domain.FigureSpread, domain.OpAbove, "0.1", false)},
+		Exit:  &domain.ExitTerms{Rules: rule(domain.FigureSpread, domain.OpBelow, "0", true)},
+		Progress: domain.WorkProgress{
+			EntryBaseQty: dec("2"), EntryLongValue: dec("200"), EntryShortValue: dec("201"), EntryChunks: 2, EntryRule: 1,
+			ExitBaseQty: dec("2"), ExitLongValue: dec("202"), ExitShortValue: dec("202"), ExitChunks: 1, ExitRule: 1,
+			ExitTrigger: "rule", FirstFillAt: &first,
+		},
+		Baseline: domain.WorkBaseline{
+			EntrySpread: null("0.3"), FundingAPR: null("12"), FundingAPRAtFill: null("11"), FundingAPRAtEnd: null("3"),
+		},
+	}}
+	return rec
+}
+
+// A deal that ran by rules says what they did (issue #362), and why a figure it
+// does not give is not known.
+func TestADealThatRanByRules(t *testing.T) {
+	got := dealtrace.Assemble(ruled())
+	r := got.Rules
+	if r == nil || r.Entry == nil || r.Exit == nil {
+		t.Fatalf("rules %+v", r)
+	}
+	if r.WorkOrderID != "work-1" || r.EndReason != domain.WorkComplete || r.Chunks != 3 ||
+		r.WaitedSecs == nil || *r.WaitedSecs != 60 || r.LastedSecs == nil || *r.LastedSecs != int64(closedAfter/time.Second) {
+		t.Errorf("rules %+v", r)
+	}
+	wantNull(t, "funding received", r.FundingReceived, "2.5")
+	wantNull(t, "funding at arm", r.FundingAPRAtArm, "12")
+	wantNull(t, "funding at first fill", r.FundingAPRAtFirstFill, "11")
+	wantNull(t, "funding at end", r.FundingAPRAtEnd, "3")
+	if r.Entry.Rule != 1 || r.Entry.Chunks != 2 || !r.Entry.BaseQty.Equal(dec("2")) ||
+		!slices.Equal(r.Entry.Rules, []string{"spread > 0.1"}) {
+		t.Errorf("entry %+v", r.Entry)
+	}
+	wantNull(t, "entry spread when armed", r.Entry.SpreadAtArmPct, "0.3")
+	if !r.Entry.SpreadPct.Valid || !r.Entry.SpreadPct.Decimal.IsPositive() {
+		t.Errorf("entry spread %v", r.Entry.SpreadPct)
+	}
+	if r.Exit.Trigger != "rule" || !slices.Equal(r.Exit.Rules, []string{"spread < 0 (all at once)"}) {
+		t.Errorf("exit %+v", r.Exit)
+	}
+	wantNull(t, "exit spread", r.Exit.SpreadPct, "0")
+	wantNull(t, "exit spread when armed", r.Exit.SpreadAtArmPct, "")
+	if !hasGap(got, domain.PhaseRules, "exit spread when armed") {
+		t.Errorf("gaps %+v", got.Gaps)
+	}
+
+	if dealtrace.Assemble(fundingDeal()).Rules != nil {
+		t.Error("a deal without a work order has rules")
+	}
+}
+
+func TestAnOrderThatHasNotFilledSaysSo(t *testing.T) {
+	rec := ruled()
+	o := &rec.WorkOrders[0]
+	o.Phase, o.State, o.EndReason, o.EntryEndReason, o.EndedAt, o.Chunks = domain.WorkEntry, domain.WorkWaiting, "", "", nil, 0
+	o.Progress, o.Baseline, o.Exit = domain.WorkProgress{}, domain.WorkBaseline{}, nil
+	rec.PnL = nil
+
+	got := dealtrace.Assemble(rec)
+
+	r := got.Rules
+	if r == nil || r.Exit != nil || r.Entry == nil || r.WaitedSecs != nil || r.LastedSecs != nil {
+		t.Fatalf("rules %+v", r)
+	}
+	for _, part := range []string{
+		"time taken: the order has not ended", "funding received: no P&L", "funding when armed",
+		"funding at the first fill: no chunk", "funding at the end: the order has not ended",
+		"entry spread: no chunk", "entry spread when armed",
+	} {
+		if !hasGap(got, domain.PhaseRules, part) {
+			t.Errorf("no gap %q in %+v", part, got.Gaps)
+		}
+	}
+}
+
+// Exit rules given after the entry's order had ended: the entry is told from
+// the first order and the exit from the second.
+func TestADealWhoseExitRulesWereGivenLater(t *testing.T) {
+	rec := ruled()
+	entry := rec.WorkOrders[0]
+	entry.Phase, entry.EndReason, entry.Exit, entry.Chunks = domain.WorkEntry, domain.WorkComplete, nil, 2
+	entry.Progress.ExitChunks, entry.Progress.ExitBaseQty = 0, decimal.Zero
+	ended := opened.Add(time.Hour)
+	entry.EndedAt = &ended
+	exit := rec.WorkOrders[0]
+	exit.ID, exit.Entry, exit.Chunks, exit.CreatedAt = "work-2", nil, 1, opened.Add(2*time.Hour)
+	exit.Progress.EntryChunks, exit.Progress.FirstFillAt, exit.Progress.EntryBaseQty = 0, nil, decimal.Zero
+	exit.EntryEndReason = ""
+	exit.Baseline = domain.WorkBaseline{ExitSpread: null("0.1"), FundingAPR: null("4"), FundingAPRAtEnd: null("2")}
+	rec.WorkOrders = []domain.WorkOrder{entry, exit}
+
+	r := dealtrace.Assemble(rec).Rules
+
+	if r == nil || r.Entry == nil || r.Exit == nil {
+		t.Fatalf("rules %+v", r)
+	}
+	if r.WorkOrderID != "work-2" || r.EntryEndReason != domain.WorkComplete || r.Chunks != 3 || r.Entry.Chunks != 2 ||
+		r.Exit.Chunks != 1 || r.WaitedSecs == nil || *r.WaitedSecs != 60 {
+		t.Errorf("rules %+v", r)
+	}
+	wantNull(t, "funding at arm", r.FundingAPRAtArm, "12")
+	wantNull(t, "funding at first fill", r.FundingAPRAtFirstFill, "11")
+	wantNull(t, "funding at end", r.FundingAPRAtEnd, "2")
+	wantNull(t, "exit spread when armed", r.Exit.SpreadAtArmPct, "0.1")
+}

@@ -8,6 +8,10 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
+// PositionChange edits a position that is read under a row lock, and returns
+// the events of the change. ErrNoChange writes nothing.
+type PositionChange func(*domain.Position) ([]domain.DealEvent, error)
+
 // PositionStore defines the storage interface for position management.
 // Implemented by PostgreSQL (durable storage for positions, orders, funding payments).
 //
@@ -26,6 +30,13 @@ type PositionStore interface {
 	// statement, so that either all of them are or none is. A change of status
 	// names the event that explains it.
 	UpdatePosition(ctx context.Context, p *domain.Position, events ...domain.DealEvent) error
+	// ChangePosition reads the user's position under a row lock, writes what
+	// change made of it with its events, as UpdatePosition does, and returns it,
+	// in one transaction, so that nothing written meanwhile is lost (issue
+	// #362): what a process that does not run the position's orders writes by.
+	// It returns nil and no error when there is no such position, and the
+	// position as it was read with ErrNoChange.
+	ChangePosition(ctx context.Context, userID, id string, change PositionChange) (*domain.Position, error)
 	// AppendDealEvents records events that change no position column, such as a
 	// held automatic order. An event names its position by PositionID and UserID.
 	AppendDealEvents(ctx context.Context, events ...domain.DealEvent) error
@@ -48,6 +59,14 @@ type PositionStore interface {
 	// ListUnresolvedOrders returns, for every user, the orders with a client
 	// order ID whose result is not known (issue #67).
 	ListUnresolvedOrders(ctx context.Context) ([]domain.ExchangeOrder, error)
+	// ListUnappliedOrders returns, for every user, the orders whose fill is not
+	// yet on their position (issue #362).
+	ListUnappliedOrders(ctx context.Context) ([]domain.ExchangeOrder, error)
+	// ApplyFills writes a position with those fills and marks the orders
+	// applied, in one transaction: a fill is added once. p may be nil, to mark
+	// orders that leave nothing to add. A position stored as closing stays so:
+	// a close asked for since p was read stands.
+	ApplyFills(ctx context.Context, userID string, p *domain.Position, orderIDs []string, events ...domain.DealEvent) error
 
 	// Funding payments
 	CreateFundingPayment(ctx context.Context, fp *domain.FundingPayment) error

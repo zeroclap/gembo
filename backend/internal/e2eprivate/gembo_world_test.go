@@ -31,7 +31,7 @@ func (w *world) gembo(ctx context.Context, _, args []string, _ string) (GemboRes
 		return gemboSays(2, nil, "gembo: want -api, -json and a command"), nil
 	}
 	name, rest := args[3], args[4:]
-	if (name == "positions" || name == "pnl" || name == "deals" || name == "opportunities") && len(rest) > 0 {
+	if (name == "positions" || name == "pnl" || name == "deals" || name == "opportunities" || name == "rules") && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
 	}
 	w.commands = append(w.commands, name)
@@ -64,10 +64,26 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 	yes := fs.Bool("yes", false, "")
 	minNetAPR := str("min-net-apr")
 	expiresIn := fs.Duration("expires-in", 0, "")
-	if err := fs.Parse(args); err != nil {
-		return gemboSays(2, nil, "gembo: "+err.Error()), nil
+	var rules ruleFlagSet
+	rules.register(fs)
+	// A positional argument may stand among the flags, as gembo takes it.
+	id := ""
+	for rest := args; ; {
+		if err := fs.Parse(rest); err != nil {
+			return gemboSays(2, nil, "gembo: "+err.Error()), nil
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		id, rest = fs.Arg(0), fs.Args()[1:]
 	}
-	id := fs.Arg(0)
+	// order prints the work order a rules command answers with.
+	order := func(w domain.WorkOrder, err error) (GemboResult, error) {
+		if err != nil {
+			return gemboAPIError(err), nil
+		}
+		return gemboSays(0, w, ""), nil
+	}
 
 	request := func() OpenRequest {
 		number := func(s string) decimal.Decimal {
@@ -140,7 +156,38 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 	case "opportunities funding":
 		return gemboSays(0, w.opportunities(), ""), nil
 
+	case "rules show":
+		o := w.order(id)
+		if o == nil {
+			return gemboAPIError(&APIError{Status: 404, Code: "not_found"}), nil
+		}
+		return order(o.WorkOrder, nil)
+
+	case "rules add", "rules change", "rules cancel":
+		if !*yes {
+			return gemboSays(2, nil, "gembo: -json needs -yes"), nil
+		}
+		switch name {
+		case "rules add":
+			return order(w.addRules(id, &rules, *stop, *maxHold))
+		case "rules change":
+			return order(w.changeRules(id, &rules, *stop, *maxHold))
+		}
+		return order(w.cancelRules(id, *rules.side))
+
 	case "deals arm":
+		if len(rules.enter) > 0 {
+			if !*yes || *expiresIn <= 0 || *maxImpact == "" || *minNetAPR != "" {
+				return gemboSays(2, nil, "gembo: deals arm needs -yes, -max-impact and -expires-in, and no -min-net-apr"), nil
+			}
+			req := request()
+			req.StopLoss, req.MaxHold = decimal.Zero, 0
+			d, o := w.armByRules(req, &rules, *stop, *maxHold, *expiresIn)
+			return gemboSays(0, map[string]any{"preflight": preflight, "deal": struct {
+				domain.Deal
+				WorkOrder domain.WorkOrder `json:"work_order"`
+			}{d, o}}, ""), nil
+		}
 		if !*yes || *minNetAPR == "" || *expiresIn <= 0 || *maxImpact == "" {
 			return gemboSays(2, nil, "gembo: deals arm needs -yes, -min-net-apr, -max-impact and -expires-in"), nil
 		}
@@ -154,7 +201,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		return gemboSays(0, domain.Deal{ID: id, State: domain.DealStateCancelled}, ""), nil
 
 	case "deals show":
-		deal, ok := w.deals[id]
+		deal, ok := w.dealTrace(id)
 		if !ok {
 			return gemboAPIError(&APIError{Status: 404, Code: "not_found"}), nil
 		}
@@ -217,7 +264,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		return gemboSays(0, rec, ""), nil
 
 	case "guard":
-		caps := config.OrderCaps{MaxOrderNotional: w.capUSD}
+		caps := config.OrderCaps{MaxOrderNotional: w.capUSD, MaxLegNotional: w.capLeg}
 		if w.f.capOver {
 			caps.MaxOrderNotional = decimal.NewFromInt(100)
 		}
@@ -225,7 +272,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 			"settings": map[string]any{
 				"env": "ci", "mode": w.mode, "caps": caps,
 				"automatic": config.AutomaticPaths{AutoClose: !w.f.autoPathsOff, Rebalance: true, SpreadMonitor: true, Reconcile: true,
-					ArmedEntry: !w.f.armedSwitchedOff},
+					ArmedEntry: !w.f.armedSwitchedOff, ExitOrder: !w.f.exitSwitchedOff},
 			},
 			"kill_switch":                domain.KillSwitch{Halted: w.halted},
 			"position_manager_listening": !w.f.listenNever,

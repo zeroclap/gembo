@@ -106,6 +106,13 @@ type orderPath struct {
 	// is the open the deal asks for, and there is no position until it is sent.
 	// A refusal leaves the deal armed and says why on its timeline.
 	waits bool
+	// arm gives the trader what the path starts from beside its position: the
+	// work order of an entry or exit by rules (issue #362). A refusal of one is
+	// told on the order.
+	arm func(tr *Trader, ps *mockPositionStore, p *domain.Position)
+	// readsBooks is that an exit rule reads both books for the size it would
+	// send (issue #362): at a thin book it does not hold, and nothing is sent.
+	readsBooks bool
 	// silent is that a refusal leaves nothing on the position.
 	silent bool
 	// traced is the events the path leaves on the deal, in order (issue #210).
@@ -313,6 +320,73 @@ var orderPaths = []orderPath{
 		run:    resize(domain.SizeActionReduce),
 	},
 	{
+		name: "rule entry, first chunk", increases: true, waits: true, streamFed: true, depthChecked: true,
+		switches: []orderguard.Path{orderguard.PathArmedEntry},
+		traced: traced{sent: kinds(domain.EventTriggered, domain.EventOpening, domain.EventStep, domain.EventOpened),
+			refused: kinds(domain.EventWorkHeld)},
+		setup: func(venues) *domain.Position {
+			return pendingPosition("rule-first", domain.SizeTypeQuantity, "0.02", "", 0)
+		},
+		arm: armFirstChunk,
+		run: runWorkOrder,
+	},
+	{
+		name: "rule entry, later chunk", increases: true, records: true, streamFed: true, depthChecked: true,
+		switches: []orderguard.Path{orderguard.PathArmedEntry},
+		traced: traced{sent: kinds(domain.EventWorkChunk, domain.EventSizeChanged),
+			refused: kinds(domain.EventWorkHeld)},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		arm:   armLaterChunk,
+		run:   runWorkOrder,
+	},
+	{
+		name: "exit rule, a chunk", records: true, streamFed: true, readsBooks: true,
+		switches: []orderguard.Path{orderguard.PathExitOrder},
+		traced: traced{sent: kinds(domain.EventWorkChunk, domain.EventSizeChanged),
+			refused: kinds(domain.EventWorkHeld)},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		arm:   armExit(func(x *domain.ExitTerms) { x.ChunkSize = dec("0.05") }),
+		run:   runWorkOrder,
+	},
+	{
+		name: "exit rule, all at once", records: true, streamFed: true, readsBooks: true,
+		switches: []orderguard.Path{orderguard.PathExitOrder},
+		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventWorkChunk, domain.EventClosed),
+			refused: kinds(domain.EventWorkHeld)},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		arm:   armExit(nil),
+		run:   runWorkOrder,
+	},
+	{
+		name: "exit stop-loss", records: true, streamFed: true,
+		switches: []orderguard.Path{orderguard.PathExitOrder},
+		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventWorkChunk, domain.EventClosed),
+			refused: kinds(domain.EventWorkHeld)},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		arm: armExit(func(x *domain.ExitTerms) {
+			x.StopLossSpreadPct = dec("1")
+		}),
+		run: func(t *testing.T, tr *Trader, p *domain.Position) {
+			quoteVenues(tr, "49999", "50001", "50799", "50801")
+			runWorkOrder(t, tr, p)
+		},
+	},
+	{
+		// The second chunk was out when the process stopped, and only its long
+		// leg filled.
+		name: "recovery of an unequal chunk", records: true,
+		switches: []orderguard.Path{orderguard.PathReconcile, orderguard.PathArmedEntry},
+		traced: traced{sent: kinds(domain.EventSizeChanged, domain.EventWorkEnded),
+			refused: kinds(domain.EventNotSent, domain.EventWorkEnded)},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		arm:   armInterrupted,
+		run: func(t *testing.T, tr *Trader, _ *domain.Position) {
+			if err := tr.recoverWorkOrders(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		},
+	},
+	{
 		name:   "margin transfer",
 		traced: traced{sent: kinds(domain.EventMarginDone), refused: kinds(domain.EventNotSent, domain.EventMarginFailed)},
 		setup: func(v venues) *domain.Position {
@@ -345,7 +419,10 @@ func preparePath(path orderPath, ps *mockPositionStore, v venues, settings order
 		ps.positions[p.ID] = p
 	}
 	tr, state := guardedTrader(ps, v, settings)
-	if path.waits {
+	switch {
+	case path.arm != nil:
+		path.arm(tr, ps, p)
+	case path.waits:
 		armFor(tr, ps, p)
 	}
 	return tr, state, p
@@ -379,6 +456,9 @@ func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted 
 		out.position = *ps.positions[p.ID]
 	}
 	out.said = out.position.ErrorMessage
+	if out.said == "" && len(ps.works) > 0 {
+		out.said = ps.works[0].HoldDetail
+	}
 	if out.said == "" && path.waits {
 		out.said = lastNotSent(out.events)
 	}
@@ -549,7 +629,10 @@ func TestTheStreamFedPathsAreTheOnesThatAreDecidedFromEvents(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := []string{"armed entry", "armed entry on an offer", "armed stepped entry", "auto-close", "rebalance", "spread monitor", "spread monitor on a quote"}; !slices.Equal(got, want) {
+	want := []string{"armed entry", "armed entry on an offer", "armed stepped entry", "auto-close", "exit rule, a chunk",
+		"exit rule, all at once", "exit stop-loss", "rebalance", "rule entry, first chunk", "rule entry, later chunk",
+		"spread monitor", "spread monitor on a quote"}
+	if !slices.Equal(got, want) {
 		t.Errorf("stream-fed paths %v, want %v", got, want)
 	}
 }
@@ -559,6 +642,7 @@ func TestOperatorPathsNeedNoSwitch(t *testing.T) {
 	settings := openSettings()
 	settings.Automatic.AutoClose, settings.Automatic.Rebalance = false, false
 	settings.Automatic.SpreadMonitor, settings.Automatic.Reconcile = false, false
+	settings.Automatic.ArmedEntry, settings.Automatic.ExitOrder = false, false
 	for _, path := range orderPaths {
 		if len(path.switches) > 0 {
 			continue

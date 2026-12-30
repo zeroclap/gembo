@@ -17,6 +17,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/execlog"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/internal/store"
 )
@@ -47,6 +48,9 @@ type Trader struct {
 	eventEvery time.Duration
 	// armed is the deals that wait to be entered (issue #216). Nil enters none.
 	armed *armedEntries
+	// work is the deals that are entered and exited by rules, in chunks (issue
+	// #362). Nil runs none; a first chunk also needs armed.
+	work *workOrders
 	// quality says which quotes and books may be acted on: the spread monitor's
 	// (issue #60), a stepped open's price range and an open's max impact.
 	quality domain.QualityPolicy
@@ -65,6 +69,8 @@ type Trader struct {
 	ledger store.LedgerStore
 	// risk keeps what the risk watcher told (issue #360). Nil watches nothing.
 	risk store.RiskWatchStore
+	// executions is the execution log (issue #362). Nil records nothing.
+	executions *execlog.Log
 
 	// reactMu is held while the reactor handles an event, and held lists the
 	// positions it leaves alone; see holdPosition.
@@ -125,6 +131,12 @@ func WithQualityPolicy(p domain.QualityPolicy) Option {
 // WithGuard sets the order guard. Without one nothing is sent.
 func WithGuard(g *orderguard.Guard) Option {
 	return func(t *Trader) { t.guard = g }
+}
+
+// WithExecutionLog sets where the decisions of entry and exit orders are
+// recorded (issue #362).
+func WithExecutionLog(l *execlog.Log) Option {
+	return func(t *Trader) { t.executions = l }
 }
 
 // WithPnLStore sets where fills and P&L are kept. Without one neither is
@@ -237,6 +249,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.armed != nil {
 		g.Go(func() error {
 			return t.runArmedEvaluator(ctx)
+		})
+	}
+
+	if t.work != nil {
+		g.Go(func() error {
+			return t.runWorkEvaluator(ctx)
 		})
 	}
 

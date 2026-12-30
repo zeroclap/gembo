@@ -34,6 +34,19 @@ It is checked against both venues' limits now. Required, besides:
   -expires-in or -expires-at        until when it waits; the API allows at most
                                     24h from now
 
+With -enter the deal is entered and exited by rules on funding and spread
+instead, and no edge is waited for:
+
+  -enter "funding_apr > 5 and spread > 1"   enter while a rule holds; repeat
+  -chunk 100                                in chunks of this size
+  -exit "spread < 0"                        exit while a rule holds, in chunks
+  -exit-all "funding_apr < 0"               or all at once when it holds
+  -stop-loss-spread 3 -max-hold 7d -at-max-hold close
+
+A figure is funding_apr, funding_8h, spread or, to enter, net_apr; see "rules
+add -h". Each chunk goes only while a whole rule holds. -max-hold and
+-at-max-hold are required with exit rules.
+
 -min-top-usd also waits until that much can be traded at the quoted prices, and
 -max-offer-age until the older quote behind the opportunity is at most that old;
 quotes older than position-manager's limit (10s unless configured) are never
@@ -56,9 +69,9 @@ type armFlags struct {
 
 // check holds the flags of an arm to what the API requires, and returns the
 // time it expires at when that was given as one.
-func (f *armFlags) check(o *openFlags) (time.Time, error) {
+func (f *armFlags) check(o *openFlags, byRules bool) (time.Time, error) {
 	var at time.Time
-	if least, flagName := o.minimum(); least == nil {
+	if least, flagName := o.minimum(); least == nil && !byRules {
 		return at, usagef("deals arm needs %s: the edge the deal waits for", flagName)
 	}
 	if o.limit() == "" {
@@ -98,6 +111,8 @@ func (a *app) dealsArm(ctx context.Context, args []string) error {
 	fs.DurationVar(&f.expiresIn, "expires-in", 0, "stop waiting after this long, like 4h")
 	fs.StringVar(&f.expiresAt, "expires-at", "", "stop waiting at this time, like 2026-12-01T12:00:00Z")
 	fs.StringVar(&f.minTop, "min-top-usd", "", "wait until at least this much, in USD, can be traded at the quoted prices")
+	var rf ruleFlags
+	rf.register(fs, true)
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -115,10 +130,16 @@ func (a *app) dealsArm(ctx context.Context, args []string) error {
 			return usagef("deals arm takes one REF and flags, not also %q", rest[0])
 		}
 	}
+	// With rules, the stop-loss and the max hold are of the exit rules and not
+	// of the position, and no edge is waited for.
+	terms, err := rf.armTerms(&o, &f)
+	if err != nil {
+		return err
+	}
 	if err := o.check(true); err != nil {
 		return err
 	}
-	expiresAt, err := f.check(&o)
+	expiresAt, err := f.check(&o, terms != nil)
 	if err != nil {
 		return err
 	}
@@ -156,14 +177,21 @@ func (a *app) dealsArm(ctx context.Context, args []string) error {
 		}
 		return expiresAt
 	}
-	guard := a.armGuardSummary(ctx)
-	opp := a.readEdge(ctx, o)
+	guard := a.armGuardSummary(ctx, terms)
+	var opp edge
+	if terms == nil {
+		opp = a.readEdge(ctx, o)
+	}
 	if !a.asJSON {
 		var out bytes.Buffer
 		pre.render(&out)
 		fmt.Fprintf(&out, "  accounts  long %s; short %s\n", longCred, shortCred)
-		opp.render(&out, false)
-		renderConditions(&out, o, f, opp, deadline())
+		if terms == nil {
+			opp.render(&out, false)
+			renderConditions(&out, o, f, opp, deadline())
+		} else {
+			terms.render(&out, o, deadline())
+		}
 		for _, line := range guard {
 			fmt.Fprintf(&out, "  %s\n", line)
 		}
@@ -171,6 +199,9 @@ func (a *app) dealsArm(ctx context.Context, args []string) error {
 	}
 	// result is what -json prints: what was read, and the deal if one was armed.
 	result := func(deal json.RawMessage) error {
+		if terms != nil {
+			return a.emit(map[string]any{"preflight": preRaw, "deal": deal})
+		}
 		return a.emit(map[string]any{"preflight": preRaw, "opportunity": opp.raw(), "deal": deal})
 	}
 	if !pre.CanOpen {
@@ -184,6 +215,9 @@ func (a *app) dealsArm(ctx context.Context, args []string) error {
 	}
 	if !o.yes {
 		question := fmt.Sprintf("Arm this deal on %s? position-manager opens it by itself, with real orders, when the conditions are met.", a.target)
+		if terms != nil {
+			question = fmt.Sprintf("Arm this deal on %s? position-manager enters and exits it by itself, with real orders, as its rules hold.", a.target)
+		}
 		if err := a.confirm(question); err != nil {
 			return err
 		}
@@ -193,6 +227,9 @@ func (a *app) dealsArm(ctx context.Context, args []string) error {
 	req.Enter = EnterWhen
 	req.ExpiresAt = deadline().Format(time.RFC3339)
 	req.MinTopUSD = f.minTop
+	if terms != nil {
+		req.Entry, req.Exit = terms.entry, terms.exit
+	}
 	dealRaw, err := a.call(ctx, http.MethodPost, "/v1/deals", nil, req)
 	if err != nil {
 		return err
@@ -207,6 +244,9 @@ func (a *app) dealsArm(ctx context.Context, args []string) error {
 	until := "-"
 	if d.ExpiresAt != nil {
 		until = ts(*d.ExpiresAt)
+	}
+	if terms != nil {
+		return a.armedByRules(dealRaw, d.ID, until)
 	}
 	a.printf("Armed deal %s on %s; it waits until %s. No order was sent.\nSee it with: %s\nCancel it with: %s\n",
 		clean(d.ID), a.target, until, a.command("deals show "+clean(d.ID)), a.command("deals cancel "+clean(d.ID)))
@@ -238,9 +278,10 @@ func renderConditions(out *bytes.Buffer, o openFlags, f armFlags, opp edge, dead
 	}
 }
 
-// armGuardSummary says what would keep an armed deal from opening now. None of
-// it refuses the arm: the deal waits.
-func (a *app) armGuardSummary(ctx context.Context) []string {
+// armGuardSummary says what would keep an armed deal from opening now, and with
+// exit rules from closing. None of it refuses the arm: the deal waits. terms is
+// nil for a deal that waits for an edge.
+func (a *app) armGuardSummary(ctx context.Context, terms *armTerms) []string {
 	g, _, err := a.readGuard(ctx)
 	if err != nil {
 		return []string{"order guard: could not be read (" + clean(err.Error()) + ")"}
@@ -266,8 +307,16 @@ func (a *app) armGuardSummary(ctx context.Context) []string {
 	case len(g.MissingCaps) > 0:
 		out = append(out, "order guard: caps are not set ("+clean(strings.Join(g.MissingCaps, ", "))+"): the deal waits")
 	}
+	exits := terms != nil && terms.exit != nil
+	if exits && !g.Settings.Automatic[guardPathExitOrder] {
+		out = append(out, exitSwitchedOff)
+	}
 	if len(out) == 0 {
-		out = append(out, "order guard: mode live, kill switch off, armed entry on")
+		on := "armed entry on"
+		if exits {
+			on += ", exit orders on"
+		}
+		out = append(out, "order guard: mode live, kill switch off, "+on)
 	}
 	return out
 }

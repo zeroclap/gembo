@@ -53,6 +53,9 @@ type plan struct {
 	strategy    domain.ArbitrageType
 	long, short string
 	req         OpenRequest
+	// units is how many times the candidate's quantity the position holds, when
+	// it is entered in chunks (issue #362); zero is once.
+	units int
 	// refresh recomputes a request's spread thresholds from the quotes of now;
 	// nil for a position that has none. It is given the request to write to,
 	// because a plan is passed on by value.
@@ -71,6 +74,12 @@ type settleItem struct {
 	// behindBack is that one leg was closed at the venue, not by Gembo.
 	behindBack bool
 }
+
+// times is how many times the candidate's quantity the position holds.
+func (p plan) times() decimal.Decimal { return decimal.NewFromInt(int64(max(p.units, 1))) }
+
+// baseQty is what each leg of the position holds, in base units.
+func (p plan) baseQty() decimal.Decimal { return p.cand.BaseQty.Mul(p.times()) }
 
 func (r *runner) newPlan(pair Pair, strategy domain.ArbitrageType) plan {
 	c := r.chosen[pair]
@@ -318,7 +327,7 @@ func (r *runner) checkLegs(ctx context.Context, p plan, pos domain.Position) err
 			problems = append(problems, fmt.Sprintf("%s: could not list the positions: %v", leg.venue, err))
 			continue
 		}
-		want := p.cand.Contracts[leg.venue]
+		want := p.cand.Contracts[leg.venue].Mul(p.times())
 		found := false
 		for _, h := range held {
 			if h.Symbol != p.req.Symbol {
@@ -343,9 +352,9 @@ func (r *runner) checkLegs(ctx context.Context, p plan, pos domain.Position) err
 		problems = append(problems, fmt.Sprintf("the position has %s long and %s short, want %s and %s",
 			pos.LongExchangeID, pos.ShortExchangeID, p.long, p.short))
 	}
-	if !near(pos.LongFilledBaseQty, p.cand.BaseQty) || !near(pos.ShortFilledBaseQty, p.cand.BaseQty) {
+	if !near(pos.LongFilledBaseQty, p.baseQty()) || !near(pos.ShortFilledBaseQty, p.baseQty()) {
 		problems = append(problems, fmt.Sprintf("filled %s long and %s short, want %s of the base asset on both",
-			pos.LongFilledBaseQty, pos.ShortFilledBaseQty, p.cand.BaseQty))
+			pos.LongFilledBaseQty, pos.ShortFilledBaseQty, p.baseQty()))
 	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
@@ -390,8 +399,8 @@ func (r *runner) checkOrders(ctx context.Context, p plan, id string, closes int,
 			}
 		}
 	}
-	if opens != 2 {
-		problems = append(problems, fmt.Sprintf("%d open orders, want 2", opens))
+	if want := 2 * max(p.units, 1); opens != want {
+		problems = append(problems, fmt.Sprintf("%d open orders, want %d", opens, want))
 	}
 	if closed != closes {
 		problems = append(problems, fmt.Sprintf("%d close orders, want %d", closed, closes))
@@ -950,7 +959,7 @@ func (r *runner) readPnL(ctx context.Context, s *settleState) {
 // checkPnL checks that a position's net P&L is made of what it should be.
 func (r *runner) checkPnL(ctx context.Context, it settleItem, pnl domain.PositionPnL) error {
 	var problems []string
-	qty := it.plan.cand.BaseQty
+	qty := it.plan.baseQty()
 	for _, leg := range []struct {
 		l     domain.LegPnL
 		venue string
@@ -965,7 +974,7 @@ func (r *runner) checkPnL(ctx context.Context, it settleItem, pnl domain.Positio
 		if !l.Fees.IsPositive() {
 			problems = append(problems, fmt.Sprintf("%s leg has no fees: a market order on a venue pays one", l.Leg))
 		}
-		notional := it.plan.cand.Notional[leg.venue]
+		notional := it.plan.cand.Notional[leg.venue].Mul(it.plan.times())
 		if limit := notional.Mul(decimal.RequireFromString(feeSanityPct)).Div(decimal.NewFromInt(100)); l.Fees.GreaterThan(limit) {
 			problems = append(problems, fmt.Sprintf("%s leg fees %s are over %s%% of the order's value", l.Leg, l.Fees, feeSanityPct))
 		}

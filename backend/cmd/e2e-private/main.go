@@ -250,7 +250,7 @@ func run(ctx context.Context, o options, getenv func(string) string, out io.Writ
 
 	env := e2eprivate.Env{
 		Gembo: gembo, API: api, Venues: venues, Market: e2eprivate.NewPublicData(gembo, readers), Stack: stack,
-		Commit: commit, Out: out,
+		Commit: commit, Out: out, ExecutionLog: stack.ExecutionLog,
 		LogTail: func() string { return stack.LogTail(25) },
 	}
 	return e2eprivate.Run(ctx, env, o.spec), nil

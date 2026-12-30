@@ -25,6 +25,7 @@ type mockMarketStore struct {
 	// tests that are not about order limits need none (issue #48).
 	fallback *domain.Market
 	offers   map[string]domain.Arbitrage // keyed by offerKey (armed_test.go)
+	funding  map[string]domain.FundingRate
 }
 
 func newMockMarketStore() *mockMarketStore {
@@ -106,8 +107,25 @@ func (m *mockMarketStore) SetFundingRate(context.Context, domain.FundingRate) er
 func (m *mockMarketStore) SetFundingRates(context.Context, []domain.FundingRate) error {
 	return nil
 }
-func (m *mockMarketStore) GetFundingRate(context.Context, string, string) (*domain.FundingRate, error) {
+func (m *mockMarketStore) GetFundingRate(_ context.Context, exchangeID, symbol string) (*domain.FundingRate, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if f, ok := m.funding[exchangeID+":"+symbol]; ok {
+		return &f, nil
+	}
 	return nil, nil
+}
+
+// setFunding stores a venue's funding rate per 8 hours, fetched just now.
+func (m *mockMarketStore) setFunding(exchangeID, symbol string, rate decimal.Decimal) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.funding == nil {
+		m.funding = map[string]domain.FundingRate{}
+	}
+	m.funding[exchangeID+":"+symbol] = domain.FundingRate{
+		ExchangeID: exchangeID, Symbol: symbol, Rate: rate, IntervalHours: 8, FetchedAt: time.Now(),
+	}
 }
 func (m *mockMarketStore) ListFundingRates(context.Context, string) ([]domain.FundingRate, error) {
 	return nil, nil

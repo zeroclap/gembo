@@ -22,8 +22,10 @@ type Handler struct {
 	store         store.Store
 	positionStore store.PositionStore // nil if PostgreSQL is not configured.
 	dealStore     store.DealStore     // nil if PostgreSQL is not configured.
-	userStore     store.UserStore     // nil if PostgreSQL is not configured.
-	redis         *goredis.Client     // for Pub/Sub signaling to the trader process.
+	// workStore keeps entry and exit orders; nil if PostgreSQL is not configured.
+	workStore store.WorkOrderStore
+	userStore store.UserStore // nil if PostgreSQL is not configured.
+	redis     *goredis.Client // for Pub/Sub signaling to the trader process.
 	// signals publishes the requests that only position-manager may carry out,
 	// and says how many were listening.
 	signals    signaler
@@ -230,6 +232,14 @@ func (h *Handler) routes() []route {
 		auth("GET /v1/deals/report", h.handleDealReport),
 		auth("GET /v1/deals/{id}", h.handleGetDeal),
 		auth("POST /v1/deals/{id}/cancel", h.handleCancelDeal),
+
+		// Entry and exit by rules (issue #362): the running orders, what their
+		// conditions read now, and exit rules for an open position.
+		auth("GET /v1/work-orders", h.handleListWorkOrders),
+		auth("POST /v1/work-orders", h.handleCreateWorkOrder),
+		auth("GET /v1/work-orders/{id}", h.handleGetWorkOrder),
+		auth("PUT /v1/work-orders/{id}", h.handleChangeWorkOrder),
+		auth("DELETE /v1/work-orders/{id}", h.handleCancelWorkOrder),
 
 		// P&L from the venue fills (issue #69).
 		auth("GET /v1/positions/{id}/pnl", h.handleGetPositionPnL),

@@ -66,6 +66,7 @@ type AutomaticPaths struct {
 	SpreadMonitor bool `yaml:"spread_monitor" json:"spread_monitor"` // target, stop-loss and timeout closes
 	Reconcile     bool `yaml:"reconcile" json:"reconcile"`           // orders sent by startup reconciliation
 	ArmedEntry    bool `yaml:"armed_entry" json:"armed_entry"`       // open an armed deal once its conditions are met
+	ExitOrder     bool `yaml:"exit_order" json:"exit_order"`         // close by the exit rules of a work order
 }
 
 // OrderCaps are the limits of one environment, in the quote currency (USDT). A
@@ -240,6 +241,12 @@ type PositionManagerConfig struct {
 	// no isolated margin and is not named refuses the open before any order is
 	// sent.
 	CrossMarginExchanges []string `yaml:"cross_margin_exchanges"`
+	// ExecutionLogDir is where the execution log (issue #362) is kept, a file a
+	// day. Empty: its records go to the process's log only, which rotates.
+	ExecutionLogDir string `yaml:"execution_log_dir"`
+	// ExecutionLogKeep is how long a day's file is kept; 0 is the default, a
+	// year.
+	ExecutionLogKeep time.Duration `yaml:"execution_log_keep"`
 }
 
 // MarginModeFor is the margin mode a position's leg on a venue is opened in.
@@ -554,6 +561,7 @@ func applyEnv(cfg *Config) {
 		"ORDER_GUARD_SPREAD_MONITOR": &cfg.OrderGuard.Automatic.SpreadMonitor,
 		"ORDER_GUARD_RECONCILE":      &cfg.OrderGuard.Automatic.Reconcile,
 		"ORDER_GUARD_ARMED_ENTRY":    &cfg.OrderGuard.Automatic.ArmedEntry,
+		"ORDER_GUARD_EXIT_ORDER":     &cfg.OrderGuard.Automatic.ExitOrder,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v == "true" || v == "1"
@@ -573,6 +581,9 @@ func applyEnv(cfg *Config) {
 		// "none" names no venue: an empty variable keeps the file's list.
 		cfg.PositionManager.CrossMarginExchanges = slices.DeleteFunc(splitCSV(v),
 			func(id string) bool { return id == "none" })
+	}
+	if v := os.Getenv("TRADER_EXECUTION_LOG_DIR"); v != "" {
+		cfg.PositionManager.ExecutionLogDir = v
 	}
 	if v := os.Getenv("TRADER_FUNDING_CHECK_INTERVAL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {

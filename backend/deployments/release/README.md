@@ -92,6 +92,15 @@ not rolled back: the older release finds a newer schema and leaves it alone. Tha
 works because **every migration keeps the release before it working** (AGENTS.md,
 Database migrations).
 
+**Entry and exit by rules (issue #362) stop in a release from before them.** It
+runs no work order: nothing is entered by rules (a deal armed with rules is not
+entered at all), and **exit rules, their stop-loss and their max hold are not
+acted on** while it runs. Before rolling back past them, see what waits with
+`gembo rules list`, and cancel it with `gembo rules cancel`, or watch those
+positions yourself. An order that is left is taken up again when a newer release
+is deployed. One whose position was closed in between sends nothing, but it can
+stay in `gembo rules list`: cancel it.
+
 If a deploy fails after the migration, because a service does not stay up,
 `current` still points at the last release that worked:
 
@@ -111,6 +120,17 @@ the version before the failed one (here 17 failed, so 16):
 
 ```bash
 sudo /opt/gembo/current/compose.sh run --rm --no-deps --entrypoint sh backup -c 'psql "$DATABASE_URL" -c "UPDATE schema_migrations SET version = 16, dirty = false"'
+```
+
+## The execution log
+
+`position-manager` keeps its execution log (issue #362) on the `executions`
+volume of the VM, a file a day for a year: a record of why each chunk of an entry
+or exit order was or was not sent. It is not in the database or in the backups.
+Copy it off before destroying the VM:
+
+```bash
+sudo /opt/gembo/current/compose.sh cp position-manager:/var/lib/gembo/executions ./executions
 ```
 
 ## Backups

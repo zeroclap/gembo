@@ -55,6 +55,10 @@ type enterDealRequest struct {
 	// Of enter "when" only (issue #216); see armDeal.
 	ExpiresAt *string `json:"expires_at"` // RFC 3339; required
 	MinTopUSD *string `json:"min_top_usd"`
+	// Entry and Exit arm the deal with rules that position-manager enters and
+	// exits it by (issue #362); see armWithRules.
+	Entry *entryRequest `json:"entry"`
+	Exit  *exitRequest  `json:"exit"`
 }
 
 // handleEnterDeal enters a deal, at once or once its conditions are met.
@@ -80,8 +84,17 @@ func (h *Handler) handleEnterDeal(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, codeInvalidMinTop, "min_top_usd is of an armed deal, enter \"when\"")
 			return
 		}
+		if req.Entry != nil || req.Exit != nil {
+			writeErr(w, http.StatusBadRequest, codeInvalidRules,
+				"entry and exit rules are of a deal that waits, enter \"when\"; to give a position exit rules, use POST /v1/work-orders")
+			return
+		}
 		h.createPosition(w, r, au, req.createPositionRequest, true)
 	case domain.EnterWhen:
+		if req.Entry != nil || req.Exit != nil {
+			h.armWithRules(w, r, au, req)
+			return
+		}
 		h.armDeal(w, r, au, req)
 	default:
 		writeErr(w, http.StatusBadRequest, codeInvalidEnter,

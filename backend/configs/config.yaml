@@ -137,6 +137,12 @@ trader:
   # "none" empties it.
   cross_margin_exchanges: [whitebit]
   funding_check_interval: 5m
+  # The execution log (issue #362): a record of every decision of an entry or
+  # exit order, a file a day in this directory, kept execution_log_keep (a year
+  # when 0). Empty: the records go to the process's log only, which rotates.
+  # TRADER_EXECUTION_LOG_DIR sets it.
+  execution_log_dir: ""
+  execution_log_keep: 0s
 
 # Order guard — checked by position-manager before every order and margin call
 # (internal/pkg/orderguard).
@@ -149,6 +155,7 @@ order_guard:
     spread_monitor: false # ORDER_GUARD_SPREAD_MONITOR
     reconcile: false      # ORDER_GUARD_RECONCILE
     armed_entry: false    # ORDER_GUARD_ARMED_ENTRY: open armed deals
+    exit_order: false     # ORDER_GUARD_EXIT_ORDER: close by exit rules
   # One profile per GEMBO_ENV, in USDT. A cap that is zero or missing refuses
   # every order that opens or increases exposure; it never means "no limit".
   caps:

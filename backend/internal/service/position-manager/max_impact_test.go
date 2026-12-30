@@ -349,6 +349,12 @@ func TestTheMaxImpactIsCheckedOnTheOpensAndOnNoOtherPath(t *testing.T) {
 				}
 			})
 			reads := b.bybit.readCount() + b.okx.readCount()
+			if path.readsBooks {
+				if len(got.received) != 0 || reads == 0 {
+					t.Errorf("the venues received %v after %d reads", got.received, reads)
+				}
+				return
+			}
 			if path.depthChecked {
 				if len(got.received) != 0 || reads == 0 {
 					t.Errorf("the venues received %v after %d reads", got.received, reads)
@@ -356,6 +362,10 @@ func TestTheMaxImpactIsCheckedOnTheOpensAndOnNoOtherPath(t *testing.T) {
 				if path.waits {
 					if got.deal.State != domain.DealStateArmed || !strings.Contains(got.said, "max impact of 0.5% not met") {
 						t.Errorf("deal %s, it says %q", got.deal.State, got.said)
+					}
+				} else if path.arm != nil {
+					if !strings.Contains(got.said, "max impact of 0.5% not met") {
+						t.Errorf("the order says %q", got.said)
 					}
 				} else if got.position.StopReason != domain.StopReasonDepth {
 					t.Errorf("stop reason %q, message %q", got.position.StopReason, got.position.ErrorMessage)
@@ -380,7 +390,8 @@ func TestTheDepthCheckedPathsAreTheOpens(t *testing.T) {
 			got = append(got, path.name)
 		}
 	}
-	if strings.Join(got, ", ") != "open, stepped open, armed entry, armed stepped entry, armed entry on an offer" {
+	if strings.Join(got, ", ") != "open, stepped open, armed entry, armed stepped entry, armed entry on an offer, "+
+		"rule entry, first chunk, rule entry, later chunk" {
 		t.Errorf("depth-checked paths %v", got)
 	}
 }
