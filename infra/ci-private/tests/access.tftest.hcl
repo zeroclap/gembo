@@ -241,7 +241,7 @@ run "job_logs_go_to_their_own_bucket_alone" {
 }
 
 # The job runs e2e-private as well as private-smoke (issue #74): its suites alone
-# take up to 38 minutes, its cleanup 3 and its start about 4, and it runs Redis,
+# take up to 45 minutes by default, its cleanup 3 and its start about 4, and it runs Redis,
 # Postgres and six processes. A task that Cloud Run kills cannot flatten its
 # accounts, so the limit must clear the longest run, and ci-private.yml's
 # timeout-minutes (90) must clear the limit.
@@ -250,7 +250,7 @@ run "job_has_room_and_time_for_the_longest_private_e2e" {
 
   assert {
     condition     = google_cloud_run_v2_job.ci_private.template[0].template[0].timeout == "3600s"
-    error_message = "The default limit must be an hour: the longest e2e-private run needs about 45 minutes."
+    error_message = "The default limit must be an hour: the default e2e-private run needs about 52 minutes."
   }
 
   assert {

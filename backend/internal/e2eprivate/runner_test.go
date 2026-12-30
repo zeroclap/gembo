@@ -65,7 +65,7 @@ func runIn(w *world, spec Spec) Report {
 
 func TestRunPassesWhenEverythingWorks(t *testing.T) {
 	w := newWorld()
-	rep := runIn(w, specOf(SuiteOpenClose, SuiteArmed, SuiteAutoPaths, SuiteNegative))
+	rep := runIn(w, specOf(SuiteOpenClose, SuiteArmed, SuiteRules, SuiteAutoPaths, SuiteNegative))
 
 	if !rep.Passed() {
 		t.Fatalf("a working system did not pass:\n%s", summary(rep))
@@ -90,7 +90,8 @@ func TestRunPassesWhenEverythingWorks(t *testing.T) {
 	if w.mode != orderguard.ModeLive {
 		t.Errorf("the stack was left in mode %q", w.mode)
 	}
-	if want := []orderguard.Mode{orderguard.ModeDryRun, orderguard.ModeLive}; !slices.Equal(w.restarts, want) {
+	// The rules suite restarts it live, under an order stopped half way.
+	if want := []orderguard.Mode{orderguard.ModeLive, orderguard.ModeDryRun, orderguard.ModeLive}; !slices.Equal(w.restarts, want) {
 		t.Errorf("position-manager restarts %v, want %v", w.restarts, want)
 	}
 	for _, req := range w.creates {
@@ -425,6 +426,29 @@ func TestFaultsFailTheRightStepAndTheCleanupFlattens(t *testing.T) {
 		{"armed entry switched off", func(w *world) { w.f.armedSwitchedOff = true }, []string{SuiteArmed}, []string{"order guard live"}},
 		{"gembo failing to arm", gemboFails("deals arm"), []string{SuiteArmed}, []string{"waits while the edge is not met"}},
 		{"gembo failing to list the opportunities", gemboFails("opportunities funding"), []string{SuiteArmed}, []string{"the pair is listed"}},
+
+		// Entry and exit by rules (issue #362).
+		{"exit rules switched off", func(w *world) { w.f.exitSwitchedOff = true }, []string{SuiteRules}, []string{"order guard live"}},
+		{"a rule that does not hold sending", func(w *world) { w.f.rulesEnterAnyway = true }, []string{SuiteRules}, []string{"waits while the rule does not hold"}},
+		{"an order that never enters", func(w *world) { w.f.rulesNeverEnter = true }, []string{SuiteRules}, []string{"enters once the changed rule holds"}},
+		{"an exit rule that never fires", func(w *world) { w.f.rulesNeverExit = true }, []string{SuiteRules}, []string{"exits by the rule that holds"}},
+		{"an exit counted for another rule", func(w *world) { w.f.wrongExitRule = true }, []string{SuiteRules}, []string{"exits by the rule that holds"}},
+		{"a cap that does not hold a chunk", func(w *world) { w.f.legCapIgnored = true }, []string{SuiteRules}, []string{"the cap holds the third"}},
+		{"a restart that sends again", func(w *world) { w.f.restartResends = true }, []string{SuiteRules}, []string{"a restart sends nothing again"}},
+		{"a cancel that changes nothing", func(w *world) { w.f.ruleCancelKeeps = true }, []string{SuiteRules}, []string{"cancelling the entry"}},
+		{"an order that does not expire", func(w *world) { w.f.expiryIgnored = true }, []string{SuiteRules}, []string{"expires with what entered"}},
+		{"an expiry told as a failure", func(w *world) { w.f.wrongEndReason = domain.WorkExpired }, []string{SuiteRules}, []string{"expires with what entered"}},
+		{"a stop-loss that is not acted on", func(w *world) { w.f.stopLossIgnored = true }, []string{SuiteRules}, []string{"closes on the stop-loss"}},
+		{"a max hold that is not acted on", func(w *world) { w.f.maxHoldIgnored = true }, []string{SuiteRules}, []string{"closes on the max hold"}},
+		{"an entry order the log does not finish", func(w *world) { w.f.logDropsOrder = "open long" }, []string{SuiteRules}, []string{"entry rebuilt from the log"}},
+		{"an exit order the log does not finish", func(w *world) { w.f.logDropsOrder = "close short" }, []string{SuiteRules}, []string{"exit rebuilt from the log"}},
+		{"an end the log does not have", func(w *world) { w.f.logNoEnd = true }, []string{SuiteRules}, []string{"rebuilt from the log"}},
+		{"a deal that says nothing of its rules", func(w *world) { w.f.traceLosesRules = true }, []string{SuiteRules}, []string{"deal recorded"}},
+		{"gembo failing to arm rules", gemboFails("deals arm"), []string{SuiteRules}, []string{"waits while the rule does not hold"}},
+		{"gembo failing to change rules", gemboFails("rules change"), []string{SuiteRules}, []string{"enters once the changed rule holds"}},
+		{"gembo failing to add rules", gemboFails("rules add"), []string{SuiteRules}, []string{"exits by the rule that holds"}},
+		{"gembo failing to cancel rules", gemboFails("rules cancel"), []string{SuiteRules}, []string{"cancelling the entry"}},
+		{"gembo failing to show rules", gemboFails("rules show"), []string{SuiteRules}, []string{"waits while the rule does not hold"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -488,6 +512,53 @@ func TestTheCleanupCancelsADealLeftArmed(t *testing.T) {
 		if state := w.deals[id].Deal.State; state == domain.DealStateArmed {
 			t.Errorf("deal %s is still armed after the run", id)
 		}
+	}
+}
+
+// Whatever a scenario leaves, no order is left waiting and no account holds
+// anything: the next scenario starts from nothing, and so does the next run.
+func TestTheRulesSuiteLeavesNoOrderWaiting(t *testing.T) {
+	for name, f := range map[string]func(*world){
+		"nothing broken":      func(*world) {},
+		"never enters":        func(w *world) { w.f.rulesNeverEnter = true },
+		"never exits":         func(w *world) { w.f.rulesNeverExit = true },
+		"gembo cannot cancel": func(w *world) { w.f.rulesNeverExit, w.f.gemboFails = true, "rules cancel" },
+		"cannot be armed":     func(w *world) { w.f.gemboExitsOne = "deals arm" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			f(w)
+			rep := runIn(w, specOf(SuiteRules))
+			for _, o := range w.work {
+				if o.State != domain.WorkEnded {
+					t.Errorf("order %s is still %s after the run:\n%s", o.ID, o.State, summary(rep))
+				}
+			}
+			if !w.allFlat() || !rep.Flat() {
+				t.Errorf("an account is not flat:\n%s", summary(rep))
+			}
+		})
+	}
+}
+
+// A market whose orders are too big for two of them to fit under the leg cap
+// cannot be stopped half way, and those scenarios say they were skipped.
+func TestTheRulesSuiteSkipsWhatTheCapCannotHold(t *testing.T) {
+	w := newWorld()
+	w.capLeg = decimal.NewFromInt(15)
+	rep := runIn(w, specOf(SuiteRules))
+	if !rep.Passed() {
+		t.Fatalf("did not pass:\n%s", summary(rep))
+	}
+	skipped := 0
+	for _, s := range steps(rep, "rules", "half way") {
+		if s.Status != StatusSkip {
+			t.Errorf("%s was run", label(s))
+		}
+		skipped++
+	}
+	if skipped != 3 {
+		t.Errorf("%d half way scenarios skipped, want 3:\n%s", skipped, summary(rep))
 	}
 }
 

@@ -61,11 +61,12 @@ variable "job_timeout_seconds" {
     a run that places orders must stop and flatten well inside it, and a killed
     e2e-private cannot clean up: it leaves its accounts as they are.
 
-    The default is an hour: the longest e2e-private run (every suite named by
-    flag, on four venues) allows its suites 44 minutes, its cleanup 3 and the
-    start about 4. That leaves a margin of nine minutes. With five venues the
-    suites are allowed 52, so set the ceiling, 4200; with six they are allowed up
-    to 62, which leaves no margin there, so name at most five in such a run. The ceiling keeps it inside
+    The default is an hour: the default e2e-private run (every suite, on four
+    venues) allows its suites 45 minutes, its cleanup 3 and the start about 4.
+    That leaves a margin of eight minutes. With every suite named by flag the
+    suites are allowed 50, and with five venues 58: set the ceiling, 4200, for
+    either. With six they are allowed up to 68, which the ceiling does not hold,
+    so name at most five in such a run. The ceiling keeps it inside
     ci-private.yml's timeout-minutes (90) less 20 minutes for the build and the
     push: when the workflow gives up first, the concurrency group lets the next
     run start while this execution still holds the accounts.

@@ -105,7 +105,7 @@ func TestAWorkOrderEntersWithItsDeal(t *testing.T) {
 	if got.State != domain.WorkSending || got.Chunks != 1 || got.PositionID != next.ID {
 		t.Errorf("after the claim %+v", got)
 	}
-	if rec, err := ps.ReadDeal(ctx, p.UserID, d.ID); err != nil || rec.WorkOrder == nil || rec.WorkOrder.ID != w.ID {
+	if rec, err := ps.ReadDeal(ctx, p.UserID, d.ID); err != nil || len(rec.WorkOrders) != 1 || rec.WorkOrders[0].ID != w.ID {
 		t.Errorf("the deal's record has no order: %v", err)
 	}
 }

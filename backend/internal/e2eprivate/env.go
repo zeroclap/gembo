@@ -11,6 +11,7 @@ import (
 	"github.com/zeroclap/gembo/internal/accountflat"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/execlog"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -44,10 +45,22 @@ type GuardView struct {
 	Mode      orderguard.Mode
 	// Automatic says which automatic paths are on.
 	AutoClose, Rebalance, SpreadMonitor, Reconcile bool
-	ArmedEntry                                     bool
-	MaxOrderNotional                               decimal.Decimal
+	ArmedEntry, ExitOrder                          bool
+	MaxOrderNotional, MaxLegNotional               decimal.Decimal
 	Halted                                         bool
 	Listening                                      bool
+}
+
+// RulesRequest is a deal to arm with entry rules, or the exit rules to put on a
+// position (issue #362). Quantity is the whole size and StopLoss and MaxHold are
+// of the exit rules. A zero chunk is all at once.
+type RulesRequest struct {
+	OpenRequest
+	Enter, Exit, ExitAll []string
+	Chunk, ExitChunk     decimal.Decimal
+	ConfirmFor           time.Duration
+	ExpiresIn            time.Duration
+	AtMaxHold            domain.MaxHoldAction
 }
 
 // APIError is an answer of the API that is not a success.
@@ -91,6 +104,18 @@ type Gembo interface {
 	Arm(ctx context.Context, req ArmRequest) (domain.Deal, error)
 	// CancelDeal is `gembo deals cancel`.
 	CancelDeal(ctx context.Context, id string) error
+	// ArmRules is `gembo deals arm -enter`: a deal that position-manager enters
+	// and exits by rules (issue #362), and its work order.
+	ArmRules(ctx context.Context, req RulesRequest) (domain.Deal, domain.WorkOrder, error)
+	// Rules is `gembo rules show`.
+	Rules(ctx context.Context, orderID string) (domain.WorkOrder, error)
+	// AddRules is `gembo rules add`: exit rules on an open position.
+	AddRules(ctx context.Context, positionID string, req RulesRequest) (domain.WorkOrder, error)
+	// ChangeRules is `gembo rules change`: what req states replaces what the
+	// order has.
+	ChangeRules(ctx context.Context, orderID string, req RulesRequest) (domain.WorkOrder, error)
+	// CancelRules is `gembo rules cancel`; side is entry, exit or all.
+	CancelRules(ctx context.Context, orderID, side string) (domain.WorkOrder, error)
 	// OfferSent is the version of the offer that gembo showed and sent when it
 	// opened this position, empty when there was none to show.
 	OfferSent(positionID string) string
@@ -129,6 +154,8 @@ type API interface {
 	Halt(ctx context.Context, reason string) error
 	// CancelDeal cancels a deal that has not entered.
 	CancelDeal(ctx context.Context, id string) error
+	// CancelRules ends a work order.
+	CancelRules(ctx context.Context, orderID string) error
 }
 
 // Venues is what the run reads and does at the venues themselves, with the keys of
@@ -193,6 +220,9 @@ type Env struct {
 	Market MarketData
 	Stack  Restarter
 	Clock  Clock // nil is the real clock
+	// ExecutionLog reads the records position-manager wrote of its entries and
+	// exits by rules (issue #362).
+	ExecutionLog func() ([]execlog.Record, error)
 	// Commit identifies the build in the report.
 	Commit string
 	// Out gets a line as each step ends; nil discards.

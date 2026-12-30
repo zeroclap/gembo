@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/e2epublic"
@@ -435,6 +437,111 @@ func (g *GemboCLI) CancelDeal(ctx context.Context, id string) error {
 	return nil
 }
 
+// ruleArgs are the flags that state rules and their terms. Only what is stated
+// is passed, so that a change keeps the rest.
+func ruleArgs(req RulesRequest) []string {
+	var args []string
+	for _, rule := range req.Enter {
+		args = append(args, "-enter="+rule)
+	}
+	for _, rule := range req.Exit {
+		args = append(args, "-exit="+rule)
+	}
+	for _, rule := range req.ExitAll {
+		args = append(args, "-exit-all="+rule)
+	}
+	if !req.Chunk.IsZero() {
+		args = append(args, "-chunk="+req.Chunk.String())
+	}
+	if !req.ExitChunk.IsZero() {
+		args = append(args, "-exit-chunk="+req.ExitChunk.String())
+	}
+	if req.ConfirmFor > 0 {
+		args = append(args, "-confirm-for="+req.ConfirmFor.String())
+	}
+	if !req.StopLoss.IsZero() {
+		args = append(args, "-stop-loss-spread="+req.StopLoss.String())
+	}
+	if req.MaxHold > 0 {
+		args = append(args, "-max-hold="+req.MaxHold.Truncate(time.Second).String())
+	}
+	if req.AtMaxHold != "" {
+		args = append(args, "-at-max-hold="+string(req.AtMaxHold))
+	}
+	return args
+}
+
+// ArmRules is `gembo deals arm` with entry rules. A deal that gembo printed is
+// returned also with an error, so that the run knows of it.
+func (g *GemboCLI) ArmRules(ctx context.Context, req RulesRequest) (domain.Deal, domain.WorkOrder, error) {
+	open := req.OpenRequest
+	open.StopLoss, open.MaxHold = decimal.Zero, 0 // they are of the exit rules
+	args := append(sizeArgs(open), "-yes", "-expires-in="+req.ExpiresIn.String())
+	inv, err := g.run(ctx, gemboCommandTimeout, "", "deals arm", append(args, ruleArgs(req)...)...)
+	if err != nil {
+		return domain.Deal{}, domain.WorkOrder{}, err
+	}
+	var out struct {
+		Preflight *preflightReply `json:"preflight"`
+		Deal      *struct {
+			domain.Deal
+			WorkOrder *domain.WorkOrder `json:"work_order"`
+		} `json:"deal"`
+	}
+	readErr := inv.read(&out)
+	var (
+		d domain.Deal
+		w domain.WorkOrder
+	)
+	if out.Deal != nil {
+		d = out.Deal.Deal
+		if out.Deal.WorkOrder != nil {
+			w = *out.Deal.WorkOrder
+		}
+	}
+	switch {
+	case inv.Code != 0:
+		return d, w, inv.failure()
+	case readErr != nil:
+		return d, w, readErr
+	case d.ID == "" || d.State != domain.DealStateArmed || w.ID == "":
+		return d, w, fmt.Errorf("gembo deals arm exited 0 and printed deal %q as %q with work order %q", d.ID, d.State, w.ID)
+	}
+	return d, w, nil
+}
+
+// workOrder runs a command that prints a work order.
+func (g *GemboCLI) workOrder(ctx context.Context, name string, args ...string) (domain.WorkOrder, error) {
+	var w domain.WorkOrder
+	if err := g.do(ctx, &w, name, args...); err != nil {
+		return domain.WorkOrder{}, err
+	}
+	if w.ID == "" {
+		return w, fmt.Errorf("gembo %s exited 0 and printed no work order", name)
+	}
+	return w, nil
+}
+
+// Rules is `gembo rules show`.
+func (g *GemboCLI) Rules(ctx context.Context, orderID string) (domain.WorkOrder, error) {
+	return g.workOrder(ctx, "rules show", orderID)
+}
+
+// AddRules is `gembo rules add`.
+func (g *GemboCLI) AddRules(ctx context.Context, positionID string, req RulesRequest) (domain.WorkOrder, error) {
+	return g.workOrder(ctx, "rules add", append([]string{"-yes", positionID}, ruleArgs(req)...)...)
+}
+
+// ChangeRules is `gembo rules change`.
+func (g *GemboCLI) ChangeRules(ctx context.Context, orderID string, req RulesRequest) (domain.WorkOrder, error) {
+	return g.workOrder(ctx, "rules change", append([]string{"-yes", orderID}, ruleArgs(req)...)...)
+}
+
+// CancelRules is `gembo rules cancel`.
+func (g *GemboCLI) CancelRules(ctx context.Context, orderID, side string) (domain.WorkOrder, error) {
+	return g.workOrder(ctx, "rules cancel", "-yes", "-side", side, orderID)
+}
+
 // List is `gembo positions list`: every position, or those with these statuses.
 func (g *GemboCLI) List(ctx context.Context, statuses ...domain.PositionStatus) ([]domain.Position, error) {
 	var args []string
@@ -571,8 +678,8 @@ func (g *GemboCLI) Guard(ctx context.Context) (GuardView, error) {
 		v.Mode = s.Settings.Mode
 		v.AutoClose, v.Rebalance = s.Settings.Automatic.AutoClose, s.Settings.Automatic.Rebalance
 		v.SpreadMonitor, v.Reconcile = s.Settings.Automatic.SpreadMonitor, s.Settings.Automatic.Reconcile
-		v.ArmedEntry = s.Settings.Automatic.ArmedEntry
-		v.MaxOrderNotional = s.Settings.Caps.MaxOrderNotional
+		v.ArmedEntry, v.ExitOrder = s.Settings.Automatic.ArmedEntry, s.Settings.Automatic.ExitOrder
+		v.MaxOrderNotional, v.MaxLegNotional = s.Settings.Caps.MaxOrderNotional, s.Settings.Caps.MaxLegNotional
 	}
 	return v, nil
 }

@@ -198,7 +198,7 @@ func fillRecords(ctx context.Context, q querier, userID string, records []domain
 	}
 	for i := range orders {
 		if rec := byID[orders[i].DealID]; rec != nil {
-			rec.WorkOrder = &orders[i] // the latest
+			rec.WorkOrders = append(rec.WorkOrders, orders[i])
 		}
 	}
 

@@ -628,29 +628,49 @@ func (b *builder) result() {
 	b.out.Result = out
 }
 
-// rules says what the deal's work order did, and why each figure it does not
-// give is not known.
+// rules says what the deal's work orders did, and why each figure they do not
+// give is not known. There is usually one. A deal given exit rules after its
+// order had ended has two: the entry is told from the first that had one, the
+// exit from the latest, and how it ended from the last.
 func (b *builder) rules() {
-	o := b.rec.WorkOrder
-	if o == nil {
+	orders := b.rec.WorkOrders
+	if len(orders) == 0 {
 		return
 	}
+	first, last := orders[0], orders[len(orders)-1]
+	var entry, exit *domain.WorkOrder
+	chunks := 0
+	for i := range orders {
+		o := &orders[i]
+		chunks += o.Chunks
+		if entry == nil && (o.Entry != nil || o.Progress.EntryChunks > 0) {
+			entry = o
+		}
+		if o.Exit != nil || o.Progress.ExitChunks > 0 {
+			exit = o
+		}
+	}
+	// The order the deal was entered by, or else the first of them.
+	begun := entry
+	if begun == nil {
+		begun = &first
+	}
 	out := &domain.TraceRules{
-		WorkOrderID: o.ID, Phase: o.Phase, State: o.State,
-		EndReason: o.EndReason, EntryEndReason: o.EntryEndReason, Chunks: o.Chunks,
-		FundingAPRAtArm: o.Baseline.FundingAPR, FundingAPRAtFirstFill: o.Baseline.FundingAPRAtFill,
-		FundingAPRAtEnd: o.Baseline.FundingAPRAtEnd,
+		WorkOrderID: last.ID, Phase: last.Phase, State: last.State,
+		EndReason: last.EndReason, EntryEndReason: begun.EntryEndReason, Chunks: chunks,
+		FundingAPRAtArm: first.Baseline.FundingAPR, FundingAPRAtFirstFill: begun.Baseline.FundingAPRAtFill,
+		FundingAPRAtEnd: last.Baseline.FundingAPRAtEnd,
 	}
 	b.out.Rules = out
-	ended := o.State == domain.WorkEnded
+	ended := last.State == domain.WorkEnded
 	since := func(at *time.Time) *int64 {
 		if at == nil {
 			return nil
 		}
-		secs := max(int64(at.Sub(o.CreatedAt)/time.Second), 0)
+		secs := max(int64(at.Sub(first.CreatedAt)/time.Second), 0)
 		return &secs
 	}
-	out.WaitedSecs, out.LastedSecs = since(o.Progress.FirstFillAt), since(o.EndedAt)
+	out.WaitedSecs, out.LastedSecs = since(begun.Progress.FirstFillAt), since(last.EndedAt)
 	if !ended {
 		b.gap(domain.PhaseRules, "time taken: the order has not ended")
 	}
@@ -665,7 +685,7 @@ func (b *builder) rules() {
 	}
 	if !out.FundingAPRAtFirstFill.Valid {
 		why := "it could not be read then"
-		if o.Progress.FirstFillAt == nil {
+		if begun.Progress.FirstFillAt == nil {
 			why = "no chunk of this order has entered"
 		}
 		b.gap(domain.PhaseRules, "funding at the first fill: %s", why)
@@ -678,22 +698,23 @@ func (b *builder) rules() {
 		b.gap(domain.PhaseRules, "funding at the end: %s", why)
 	}
 
-	p := o.Progress
-	if o.Entry != nil || p.EntryChunks > 0 {
+	if entry != nil {
 		var stated []domain.Rule
-		if o.Entry != nil {
-			stated = o.Entry.Rules
+		if entry.Entry != nil {
+			stated = entry.Entry.Rules
 		}
+		p := entry.Progress
 		out.Entry = b.side("entry", stated, p.EntryRule, p.EntryChunks, p.EntryBaseQty,
-			p.EntrySpread(), o.Baseline.EntrySpread)
+			p.EntrySpread(), entry.Baseline.EntrySpread)
 	}
-	if o.Exit != nil || p.ExitChunks > 0 {
+	if exit != nil {
 		var stated []domain.Rule
-		if o.Exit != nil {
-			stated = o.Exit.Rules
+		if exit.Exit != nil {
+			stated = exit.Exit.Rules
 		}
+		p := exit.Progress
 		out.Exit = b.side("exit", stated, p.ExitRule, p.ExitChunks, p.ExitBaseQty,
-			p.ExitSpread(), o.Baseline.ExitSpread)
+			p.ExitSpread(), exit.Baseline.ExitSpread)
 		out.Exit.Trigger = p.ExitTrigger
 	}
 }

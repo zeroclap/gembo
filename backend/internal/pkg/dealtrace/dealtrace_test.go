@@ -568,7 +568,7 @@ func ruled() domain.DealRecord {
 	rule := func(figure domain.Figure, op domain.RuleOp, limit string, allAtOnce bool) []domain.Rule {
 		return []domain.Rule{{AllAtOnce: allAtOnce, Conditions: []domain.Condition{{Figure: figure, Op: op, Limit: dec(limit)}}}}
 	}
-	rec.WorkOrder = &domain.WorkOrder{
+	rec.WorkOrders = []domain.WorkOrder{{
 		ID: "work-1", Phase: domain.WorkExit, State: domain.WorkEnded, EndReason: domain.WorkComplete,
 		EntryEndReason: domain.WorkComplete, Chunks: 3, CreatedAt: opened, EndedAt: &ended,
 		Entry: &domain.EntryTerms{Rules: rule(domain.FigureSpread, domain.OpAbove, "0.1", false)},
@@ -581,7 +581,7 @@ func ruled() domain.DealRecord {
 		Baseline: domain.WorkBaseline{
 			EntrySpread: null("0.3"), FundingAPR: null("12"), FundingAPRAtFill: null("11"), FundingAPRAtEnd: null("3"),
 		},
-	}
+	}}
 	return rec
 }
 
@@ -625,7 +625,7 @@ func TestADealThatRanByRules(t *testing.T) {
 
 func TestAnOrderThatHasNotFilledSaysSo(t *testing.T) {
 	rec := ruled()
-	o := rec.WorkOrder
+	o := &rec.WorkOrders[0]
 	o.Phase, o.State, o.EndReason, o.EntryEndReason, o.EndedAt, o.Chunks = domain.WorkEntry, domain.WorkWaiting, "", "", nil, 0
 	o.Progress, o.Baseline, o.Exit = domain.WorkProgress{}, domain.WorkBaseline{}, nil
 	rec.PnL = nil
@@ -645,4 +645,35 @@ func TestAnOrderThatHasNotFilledSaysSo(t *testing.T) {
 			t.Errorf("no gap %q in %+v", part, got.Gaps)
 		}
 	}
+}
+
+// Exit rules given after the entry's order had ended: the entry is told from
+// the first order and the exit from the second.
+func TestADealWhoseExitRulesWereGivenLater(t *testing.T) {
+	rec := ruled()
+	entry := rec.WorkOrders[0]
+	entry.Phase, entry.EndReason, entry.Exit, entry.Chunks = domain.WorkEntry, domain.WorkComplete, nil, 2
+	entry.Progress.ExitChunks, entry.Progress.ExitBaseQty = 0, decimal.Zero
+	ended := opened.Add(time.Hour)
+	entry.EndedAt = &ended
+	exit := rec.WorkOrders[0]
+	exit.ID, exit.Entry, exit.Chunks, exit.CreatedAt = "work-2", nil, 1, opened.Add(2*time.Hour)
+	exit.Progress.EntryChunks, exit.Progress.FirstFillAt, exit.Progress.EntryBaseQty = 0, nil, decimal.Zero
+	exit.EntryEndReason = ""
+	exit.Baseline = domain.WorkBaseline{ExitSpread: null("0.1"), FundingAPR: null("4"), FundingAPRAtEnd: null("2")}
+	rec.WorkOrders = []domain.WorkOrder{entry, exit}
+
+	r := dealtrace.Assemble(rec).Rules
+
+	if r == nil || r.Entry == nil || r.Exit == nil {
+		t.Fatalf("rules %+v", r)
+	}
+	if r.WorkOrderID != "work-2" || r.EntryEndReason != domain.WorkComplete || r.Chunks != 3 || r.Entry.Chunks != 2 ||
+		r.Exit.Chunks != 1 || r.WaitedSecs == nil || *r.WaitedSecs != 60 {
+		t.Errorf("rules %+v", r)
+	}
+	wantNull(t, "funding at arm", r.FundingAPRAtArm, "12")
+	wantNull(t, "funding at first fill", r.FundingAPRAtFirstFill, "11")
+	wantNull(t, "funding at end", r.FundingAPRAtEnd, "2")
+	wantNull(t, "exit spread when armed", r.Exit.SpreadAtArmPct, "0.1")
 }

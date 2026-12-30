@@ -46,10 +46,22 @@ func TestChildEnvHoldsOnlyWhatItIsGiven(t *testing.T) {
 func TestChildEnvTurnsEveryAutomaticPathOnWithAMode(t *testing.T) {
 	env := childEnv(testEnv(), 1, orderguard.ModeDryRun)
 	for _, want := range []string{"ORDER_GUARD_MODE=dry_run", "ORDER_GUARD_AUTO_CLOSE=true", "ORDER_GUARD_REBALANCE=true",
-		"ORDER_GUARD_SPREAD_MONITOR=true", "ORDER_GUARD_RECONCILE=true", "ORDER_GUARD_ARMED_ENTRY=true"} {
+		"ORDER_GUARD_SPREAD_MONITOR=true", "ORDER_GUARD_RECONCILE=true", "ORDER_GUARD_ARMED_ENTRY=true",
+		"ORDER_GUARD_EXIT_ORDER=true"} {
 		if !hasEntry(env, want) {
 			t.Errorf("missing %s", want)
 		}
+	}
+}
+
+// The execution log goes to the run's own directory, never where the service
+// would put it by itself, so that the run reads what it caused and nothing else.
+func TestChildEnvNamesTheRunsExecutionLog(t *testing.T) {
+	e := testEnv("TRADER_EXECUTION_LOG_DIR=/var/log/gembo")
+	e.executionLogDir = "/tmp/run/execution-log"
+	env := childEnv(e, 1, "")
+	if !hasEntry(env, "TRADER_EXECUTION_LOG_DIR=/tmp/run/execution-log") || hasEntry(env, "TRADER_EXECUTION_LOG_DIR=/var/log/gembo") {
+		t.Errorf("environment:\n%s", strings.Join(env, "\n"))
 	}
 }
 

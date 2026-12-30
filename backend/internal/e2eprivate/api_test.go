@@ -170,6 +170,12 @@ func TestHaltCloseAndActiveRoutes(t *testing.T) {
 	if !slices.Contains(f.requests, "POST /v1/deals/d1/cancel") {
 		t.Errorf("no cancel was asked: %v", f.requests)
 	}
+	if err := c.CancelRules(ctx, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	if q := f.query["DELETE /v1/work-orders/w1"]; q != "side=all" {
+		t.Errorf("cancelling rules asked %q, want side=all", q)
+	}
 	f.status["POST /v1/positions/p1/close"] = 202
 	if err := c.Close(ctx, "p1"); err != nil {
 		t.Fatal(err)

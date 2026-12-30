@@ -336,10 +336,10 @@ func TestRefusedDealsAreInNoFigure(t *testing.T) {
 // not known (issue #362).
 func TestDealsThatRanByRulesAreListed(t *testing.T) {
 	rec := held("by-rules")
-	rec.WorkOrder = &domain.WorkOrder{
+	rec.WorkOrders = []domain.WorkOrder{{
 		ID: "work-1", Phase: domain.WorkEntry, State: domain.WorkWaiting,
 		Entry: &domain.EntryTerms{},
-	}
+	}}
 
 	got := build(domain.DealsByStrategy, rec, held("plain"))
 
