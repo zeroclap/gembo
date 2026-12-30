@@ -98,6 +98,7 @@ func Assemble(rec domain.DealRecord) domain.DealTrace {
 	b.entry()
 	b.held()
 	b.exit()
+	b.rules()
 	b.result()
 	b.funding()
 	for _, o := range rec.Orders {
@@ -625,6 +626,98 @@ func (b *builder) result() {
 		out.EdgeCaptured = decimal.NewNullDecimal(out.Net.Decimal.Div(expected))
 	}
 	b.out.Result = out
+}
+
+// rules says what the deal's work order did, and why each figure it does not
+// give is not known.
+func (b *builder) rules() {
+	o := b.rec.WorkOrder
+	if o == nil {
+		return
+	}
+	out := &domain.TraceRules{
+		WorkOrderID: o.ID, Phase: o.Phase, State: o.State,
+		EndReason: o.EndReason, EntryEndReason: o.EntryEndReason, Chunks: o.Chunks,
+		FundingAPRAtArm: o.Baseline.FundingAPR, FundingAPRAtFirstFill: o.Baseline.FundingAPRAtFill,
+		FundingAPRAtEnd: o.Baseline.FundingAPRAtEnd,
+	}
+	b.out.Rules = out
+	ended := o.State == domain.WorkEnded
+	since := func(at *time.Time) *int64 {
+		if at == nil {
+			return nil
+		}
+		secs := max(int64(at.Sub(o.CreatedAt)/time.Second), 0)
+		return &secs
+	}
+	out.WaitedSecs, out.LastedSecs = since(o.Progress.FirstFillAt), since(o.EndedAt)
+	if !ended {
+		b.gap(domain.PhaseRules, "time taken: the order has not ended")
+	}
+
+	if r := b.rec.PnL; r != nil && !Refused(b.rec.Deal) {
+		out.FundingReceived = decimal.NewNullDecimal(r.Funding)
+	} else {
+		b.gap(domain.PhaseRules, "funding received: no P&L is stored")
+	}
+	if !out.FundingAPRAtArm.Valid {
+		b.gap(domain.PhaseRules, "funding when armed: it could not be read then")
+	}
+	if !out.FundingAPRAtFirstFill.Valid {
+		why := "it could not be read then"
+		if o.Progress.FirstFillAt == nil {
+			why = "no chunk of this order has entered"
+		}
+		b.gap(domain.PhaseRules, "funding at the first fill: %s", why)
+	}
+	if !out.FundingAPRAtEnd.Valid {
+		why := "it was not read when the order ended"
+		if !ended {
+			why = "the order has not ended"
+		}
+		b.gap(domain.PhaseRules, "funding at the end: %s", why)
+	}
+
+	p := o.Progress
+	if o.Entry != nil || p.EntryChunks > 0 {
+		var stated []domain.Rule
+		if o.Entry != nil {
+			stated = o.Entry.Rules
+		}
+		out.Entry = b.side("entry", stated, p.EntryRule, p.EntryChunks, p.EntryBaseQty,
+			p.EntrySpread(), o.Baseline.EntrySpread)
+	}
+	if o.Exit != nil || p.ExitChunks > 0 {
+		var stated []domain.Rule
+		if o.Exit != nil {
+			stated = o.Exit.Rules
+		}
+		out.Exit = b.side("exit", stated, p.ExitRule, p.ExitChunks, p.ExitBaseQty,
+			p.ExitSpread(), o.Baseline.ExitSpread)
+		out.Exit.Trigger = p.ExitTrigger
+	}
+}
+
+// side is one side of a work order's rules.
+func (b *builder) side(name string, rules []domain.Rule, rule, chunks int, baseQty decimal.Decimal,
+	filled, atArm decimal.NullDecimal) *domain.TraceRuleSide {
+	out := &domain.TraceRuleSide{
+		Rules: make([]string, len(rules)), Rule: rule, Chunks: chunks, BaseQty: baseQty,
+		SpreadPct: filled, SpreadAtArmPct: atArm,
+	}
+	for i, r := range rules {
+		out.Rules[i] = r.String()
+		if r.AllAtOnce {
+			out.Rules[i] += " (all at once)"
+		}
+	}
+	if !filled.Valid {
+		b.gap(domain.PhaseRules, "%s spread: no chunk of the %s has filled", name, name)
+	}
+	if !atArm.Valid {
+		b.gap(domain.PhaseRules, "%s spread when armed: the books were not read then", name)
+	}
+	return out
 }
 
 func (b *builder) funding() {

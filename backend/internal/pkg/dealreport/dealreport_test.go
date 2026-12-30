@@ -331,3 +331,20 @@ func TestRefusedDealsAreInNoFigure(t *testing.T) {
 		}
 	}
 }
+
+// Each deal that ran by rules is listed with what they did, and why a figure is
+// not known (issue #362).
+func TestDealsThatRanByRulesAreListed(t *testing.T) {
+	rec := held("by-rules")
+	rec.WorkOrder = &domain.WorkOrder{
+		ID: "work-1", Phase: domain.WorkEntry, State: domain.WorkWaiting,
+		Entry: &domain.EntryTerms{},
+	}
+
+	got := build(domain.DealsByStrategy, rec, held("plain"))
+
+	if len(got.Rules) != 1 || got.Rules[0].DealID != "by-rules" || got.Rules[0].WorkOrderID != "work-1" ||
+		len(got.Rules[0].Gaps) == 0 {
+		t.Fatalf("rules %+v", got.Rules)
+	}
+}

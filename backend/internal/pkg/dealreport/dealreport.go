@@ -101,7 +101,7 @@ type deal struct {
 func Build(records []domain.DealRecord, o Options) domain.DealReport {
 	out := domain.DealReport{
 		From: o.From, To: o.To, By: o.By, Strategy: o.Strategy,
-		Groups: []domain.DealReportGroup{}, LeftOut: []domain.DealLeftOut{},
+		Groups: []domain.DealReportGroup{}, LeftOut: []domain.DealLeftOut{}, Rules: []domain.DealReportRules{},
 	}
 	total := newGroup("total", "")
 	groups := map[string]*group{}
@@ -123,6 +123,17 @@ func Build(records []domain.DealRecord, o Options) domain.DealReport {
 				groups[key] = g
 			}
 			g.add(d)
+		}
+		if r := d.trace.Rules; r != nil {
+			row := domain.DealReportRules{
+				DealID: rec.Deal.ID, PositionID: rec.Deal.PositionID, TraceRules: *r, Gaps: []string{},
+			}
+			for _, gap := range d.trace.Gaps {
+				if gap.Phase == domain.PhaseRules {
+					row.Gaps = append(row.Gaps, gap.Reason)
+				}
+			}
+			out.Rules = append(out.Rules, row)
 		}
 		if why := d.trace.Result.NoEdge; why != nil {
 			out.LeftOut = append(out.LeftOut, domain.DealLeftOut{

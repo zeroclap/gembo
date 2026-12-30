@@ -338,6 +338,7 @@ type DealTrace struct {
 	Funding *TraceFunding `json:"funding"` // null for a spread deal
 	Exit    TraceExit     `json:"exit"`
 	Result  TraceResult   `json:"result"`
+	Rules   *TraceRules   `json:"rules"` // null for a deal with no work order
 	Orders  []TraceOrder  `json:"orders"`
 	Gaps    []TraceGap    `json:"gaps"`
 }
@@ -537,6 +538,45 @@ type DealReport struct {
 	Total    DealReportGroup   `json:"total"`
 	Groups   []DealReportGroup `json:"groups"`
 	LeftOut  []DealLeftOut     `json:"left_out"`
+	Rules    []DealReportRules `json:"rules"`
+}
+
+// TraceRules is how a deal that ran by rules (issue #362) was entered and
+// exited.
+type TraceRules struct {
+	WorkOrderID           string              `json:"work_order_id"`
+	Phase                 string              `json:"phase"`
+	State                 string              `json:"state"`
+	EndReason             string              `json:"end_reason,omitempty"`
+	EntryEndReason        string              `json:"entry_end_reason,omitempty"`
+	Chunks                int                 `json:"chunks"`
+	WaitedSecs            *int64              `json:"waited_secs"`
+	LastedSecs            *int64              `json:"lasted_secs"`
+	FundingReceived       decimal.NullDecimal `json:"funding_received"`
+	FundingAPRAtArm       decimal.NullDecimal `json:"funding_apr_at_arm"`
+	FundingAPRAtFirstFill decimal.NullDecimal `json:"funding_apr_at_first_fill"`
+	FundingAPRAtEnd       decimal.NullDecimal `json:"funding_apr_at_end"`
+	Entry                 *TraceRuleSide      `json:"entry"`
+	Exit                  *TraceRuleSide      `json:"exit"`
+}
+
+// TraceRuleSide is the entry or the exit of a deal that ran by rules.
+type TraceRuleSide struct {
+	Rules          []string            `json:"rules"`
+	Rule           int                 `json:"rule"`
+	Trigger        string              `json:"trigger,omitempty"`
+	Chunks         int                 `json:"chunks"`
+	BaseQty        decimal.Decimal     `json:"base_qty"`
+	SpreadPct      decimal.NullDecimal `json:"spread_pct"`
+	SpreadAtArmPct decimal.NullDecimal `json:"spread_at_arm_pct"`
+}
+
+// DealReportRules is one deal that ran by rules, in a report.
+type DealReportRules struct {
+	DealID     string `json:"deal_id"`
+	PositionID string `json:"position_id,omitempty"`
+	TraceRules
+	Gaps []string `json:"gaps"`
 }
 
 // DealReportGroup is the figures of the deals with one value of the dimension.

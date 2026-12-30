@@ -140,6 +140,9 @@ var wireTypes = map[string]reflect.Type{
 	"WorkOrderView":    reflect.TypeFor[workOrderView](),
 	"WorkWarnings":     reflect.TypeFor[workOrderReply](),
 	"ArmedRules":       reflect.TypeFor[armedRulesView](),
+	"TraceRules":       reflect.TypeFor[domain.TraceRules](),
+	"TraceRuleSide":    reflect.TypeFor[domain.TraceRuleSide](),
+	"DealReportRules":  reflect.TypeFor[domain.DealReportRules](),
 	// Liquidation warnings (issue #360).
 	"LiquidationLevels":        reflect.TypeFor[domain.LiquidationLevels](),
 	"LiquidationLevelSettings": reflect.TypeFor[domain.LiquidationLevelSettings](),

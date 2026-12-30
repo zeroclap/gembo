@@ -253,3 +253,38 @@ func TestDealsFlagsAreCheckedBeforeAnythingIsSent(t *testing.T) {
 		t.Errorf("requests = %+v, want none", got)
 	}
 }
+
+// A deal that ran by rules says which rule fired, what was got against what
+// there was when armed, and how it ended, in show and in the report.
+func TestDealsShowAndReportSayWhatTheRulesDid(t *testing.T) {
+	waited, lasted := int64(120), int64(7200)
+	rules := TraceRules{
+		WorkOrderID: "work-1", Phase: workPhaseExit, State: workEnded, EndReason: "complete", EntryEndReason: "expired",
+		Chunks: 3, WaitedSecs: &waited, LastedSecs: &lasted,
+		FundingReceived: nullOf("1.25"), FundingAPRAtArm: nullOf("12"), FundingAPRAtEnd: nullOf("-1"),
+		Entry: &TraceRuleSide{Rules: []string{"spread > 0.1", "funding_apr > 5"}, Rule: 2, Chunks: 2, BaseQty: decimalOf("0.5"), SpreadPct: nullOf("0.2"), SpreadAtArmPct: nullOf("0.3")},
+		Exit:  &TraceRuleSide{Rules: []string{"spread < 0"}, Trigger: "stop_loss", Chunks: 1, BaseQty: decimalOf("0.5")},
+	}
+	f := dealAPI(t)
+	f.onData("GET /v1/deals/deal-r", http.StatusOK, DealTrace{
+		Deal: Deal{ID: "deal-r", State: "closed"}, Rules: &rules,
+	})
+	f.onData("GET /v1/deals/report", http.StatusOK, DealReport{
+		By: "strategy", Total: DealReportGroup{Key: "total", Deals: 1},
+		Rules: []DealReportRules{{DealID: "deal-r", TraceRules: rules, Gaps: []string{"funding at the first fill: it could not be read then"}}},
+	})
+	want := []string{
+		"work order work-1: ended complete · 3 chunk(s) in all · first fill after 2m · lasted 2h 0m",
+		"entry: rule 2 fired (funding_apr > 5) · 2 chunk(s), 0.5 base · spread got 0.2%, when armed 0.3% · ended expired",
+		"exit: ended by the stop-loss · 1 chunk(s), 0.5 base · spread got —, when armed —",
+		"funding APR: when armed 12%, at the first fill —, at the end -1% · funding received 1.25",
+	}
+
+	r := f.run("", "deals", "show", "deal-r")
+	wantCode(t, r, 0)
+	mustContain(t, "show", r.stdout, want...)
+
+	r = f.run("", "deals", "report")
+	wantCode(t, r, 0)
+	mustContain(t, "report", r.stdout, append(want, "Deals that ran by rules:", "missing: funding at the first fill")...)
+}

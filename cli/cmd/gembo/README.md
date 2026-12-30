@@ -348,6 +348,13 @@ two venues with its whole result, so the groups do not add up to the total.
 `-json` prints everything; for `show`, every payload and both offers in full,
 where the table cuts a long one.
 
+A deal that ran by rules ([Entry and exit by rules](#entry-and-exit-by-rules))
+also says, in `show` and in `report`, which rule fired on each side, the spread
+it got against the spread when armed, the funding APR when armed, at the first
+fill and at the end, the funding received, how long it waited and lasted, its
+chunks and how it ended. A figure that is not known is shown as `—` and named
+with why.
+
 ### Armed entry
 
 ```
