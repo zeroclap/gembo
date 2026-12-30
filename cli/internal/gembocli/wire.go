@@ -142,7 +142,10 @@ type FundingHistoryStatus struct {
 type DealState string
 
 // dealArmed is the state of a deal that waits for its conditions.
-const dealArmed DealState = "armed"
+const (
+	dealProposed DealState = "proposed"
+	dealArmed    DealState = "armed"
+)
 
 // guardPathArmedEntry is the name of armed entry among the automatic paths of
 // the order guard.

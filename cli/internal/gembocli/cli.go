@@ -94,7 +94,7 @@ Commands:
   guard                 the order guard: mode, kill switch, caps and what is in use (-watch)
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch
-  flatten               ask for every open position to be closed (-wait to see it done)
+  flatten               cancel waiting deals and ask for every open position to be closed (-wait to see it done)
   health                whether the API answers; needs no sign-in
   flush                 delete the market data the API keeps in Redis
 

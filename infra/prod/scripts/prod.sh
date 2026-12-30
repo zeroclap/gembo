@@ -66,13 +66,15 @@ up() {
 down() {
 	[ "$(vm_status)" = RUNNING ] || die "the VM is not running"
 	cat <<TEXT
-Production must hold no position when the VM stops (decision 5 of #158).
-Open the tunnel in another terminal (make tunnel), sign in, and run:
+Production must hold no position when the VM stops (decision 5 of #158), and
+no deal may be waiting to enter. Open the tunnel in another terminal (make
+tunnel), sign in, and run both ("gembo flatten" cancels and closes them):
 
   gembo -api http://localhost:$port positions list -status pending,opening,open,partially_open,closing
+  gembo -api http://localhost:$port deals list -state proposed,armed
 
 TEXT
-	printf "Does it show nothing? Type yes to take a backup and stop the VM: "
+	printf "Do both show nothing? Type yes to take a backup and stop the VM: "
 	read -r answer
 	[ "$answer" = yes ] || die "not stopping"
 

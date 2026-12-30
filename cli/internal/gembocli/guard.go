@@ -258,13 +258,19 @@ const (
 	flattenStaleClosing  = "stale_closing"
 	flattenNotClosable   = "not_closable"
 	flattenFailed        = "failed"
+	// Of a deal that had not entered: it was cancelled, or could not be.
+	flattenCancelled    = "cancelled"
+	flattenNotCancelled = "not_cancelled"
 	// With -wait, in place of close_requested and already_closing.
 	flattenClosed    = "closed"
 	flattenNotClosed = "not_closed"
 )
 
+// flattenResult is one position, or one waiting deal (DealID, with the state it
+// was in).
 type flattenResult struct {
-	PositionID string         `json:"position_id"`
+	PositionID string         `json:"position_id,omitempty"`
+	DealID     string         `json:"deal_id,omitempty"`
 	Symbol     string         `json:"symbol"`
 	Status     PositionStatus `json:"status"` // before the request
 	Result     string         `json:"result"`
@@ -275,7 +281,7 @@ type flattenResult struct {
 func (a *app) flatten(ctx context.Context, args []string) error {
 	var yes bool
 	var staleAfter, wait time.Duration
-	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m] [-wait 5m]", "Ask position-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1. With -wait it then waits for\nthe closes, and exits 1 for any that is not done in that time.\nflatten does not halt: run halt first to stop new opens.\n")
+	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m] [-wait 5m]", "Cancel every deal that is still waiting to enter, naming it, then ask\nposition-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1. With -wait it then waits for\nthe closes, and exits 1 for any that is not done in that time.\nflatten does not halt: run halt first to stop new opens.\n")
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	fs.DurationVar(&staleAfter, "stale-after", staleAfterDefault, "how long a position may be closing before it is reported as stuck")
 	fs.DurationVar(&wait, "wait", 0, "then wait up to this long, like 5m, for the closes to finish; 0 does not wait")
@@ -297,43 +303,51 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		return err
 	}
 
-	names := make([]string, len(activeStatuses))
-	for i, s := range activeStatuses {
-		names[i] = string(s)
+	// Deals that are waiting to enter are cancelled before the positions are
+	// listed, so that none enters while the positions are being closed. A
+	// failure to read them does not keep a position from being closed.
+	waiting, dealsErr := a.waitingDeals(ctx)
+	if dealsErr != nil {
+		a.eprintf("gembo: waiting deals could not be listed: %v\n", dealsErr)
 	}
-	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/positions", url.Values{"status": {strings.Join(names, ",")}}, nil)
+	active, now, err := a.activePositions(ctx)
 	if err != nil {
-		return fmt.Errorf("list positions: %w", err)
+		return err
 	}
-	var active []Position
-	if err := json.Unmarshal(raw, &active); err != nil {
-		return fmt.Errorf("read positions: %w", err)
-	}
-	if len(active) == 0 {
+	if len(active) == 0 && len(waiting) == 0 {
 		if a.asJSON {
+			if dealsErr != nil {
+				return a.emit([]flattenResult{{Result: flattenFailed, Error: "waiting deals could not be listed: " + dealsErr.Error()}})
+			}
 			return a.emit([]flattenResult{})
 		}
-		a.println("No open positions: nothing to flatten.")
+		a.println("No open positions, no waiting deals: nothing to flatten.")
+		if dealsErr != nil {
+			return errReported
+		}
 		return nil
 	}
 
-	closable, closing := 0, 0
-	for _, p := range active {
-		switch p.Status {
-		case PositionStatusOpen, PositionStatusPartiallyOpen:
-			closable++
-		case PositionStatusClosing:
-			closing++
-		}
-	}
+	closable, closing := closeCounts(active)
 	if !a.asJSON {
 		var out bytes.Buffer
-		tw := newTable(&out)
-		tw.row("ID\tSTATUS\tSYMBOL\tLONG\tSHORT")
-		for _, p := range active {
-			tw.row("%s\t%s\t%s\t%s\t%s", clean(p.ID), p.Status, clean(p.Symbol), clean(p.LongExchangeID), clean(p.ShortExchangeID))
+		if len(waiting) > 0 {
+			fmt.Fprintln(&out, "Waiting to enter:")
+			tw := newTable(&out)
+			tw.row("DEAL\tSTATE\tSYMBOL\tLONG\tSHORT")
+			for _, d := range waiting {
+				tw.row("%s\t%s\t%s\t%s\t%s", clean(d.ID), clean(string(d.State)), clean(d.Symbol), clean(d.LongExchangeID), clean(d.ShortExchangeID))
+			}
+			tw.flush()
 		}
-		tw.flush()
+		if len(active) > 0 {
+			tw := newTable(&out)
+			tw.row("ID\tSTATUS\tSYMBOL\tLONG\tSHORT")
+			for _, p := range active {
+				tw.row("%s\t%s\t%s\t%s\t%s", clean(p.ID), p.Status, clean(p.Symbol), clean(p.LongExchangeID), clean(p.ShortExchangeID))
+			}
+			tw.flush()
+		}
 		a.write(out.Bytes())
 	}
 	// Said before the question, so that the answer is given knowing it.
@@ -343,13 +357,42 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 			a.eprintf("gembo: %s: no position will be closed\n", held)
 		}
 	}
-	if closable > 0 && !yes {
-		if err := a.confirm(fmt.Sprintf("Ask position-manager to close %d position(s) on %s?", closable, a.target)); err != nil {
+	if (closable > 0 || len(waiting) > 0) && !yes {
+		var asks []string
+		if len(waiting) > 0 {
+			asks = append(asks, fmt.Sprintf("cancel %d waiting deal(s)", len(waiting)))
+		}
+		if closable > 0 {
+			asks = append(asks, fmt.Sprintf("ask position-manager to close %d position(s)", closable))
+		}
+		question := strings.Join(asks, " and ")
+		question = strings.ToUpper(question[:1]) + question[1:]
+		if err := a.confirm(fmt.Sprintf("%s on %s?", question, a.target)); err != nil {
 			return err
 		}
 	}
 
-	results := make([]flattenResult, 0, len(active))
+	results := make([]flattenResult, 0, len(waiting)+len(active))
+	if dealsErr != nil {
+		results = append(results, flattenResult{Result: flattenFailed, Error: "waiting deals could not be listed: " + dealsErr.Error()})
+	}
+	for _, d := range waiting {
+		r := flattenResult{DealID: d.ID, Symbol: d.Symbol, Status: PositionStatus(d.State), Result: flattenCancelled}
+		if err := a.cancelDeal(ctx, d.ID); err != nil {
+			r.Result, r.Error = flattenNotCancelled, err.Error()
+		}
+		results = append(results, r)
+	}
+	if len(waiting) > 0 {
+		// One may have entered before it was cancelled: it is a position now.
+		if active, now, err = a.activePositions(ctx); err != nil {
+			return err
+		}
+		if _, closing := closeCounts(active); held == "" && closing+len(active) > 0 {
+			held = a.closeHeldBack(ctx)
+		}
+	}
+
 	for _, p := range active {
 		r := flattenResult{PositionID: p.ID, Symbol: p.Symbol, Status: p.Status}
 		switch p.Status {
@@ -397,7 +440,11 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		}
 	} else {
 		for _, r := range results {
-			line := fmt.Sprintf("%s %s: %s", clean(r.PositionID), clean(r.Symbol), strings.ReplaceAll(r.Result, "_", " "))
+			subject := r.PositionID
+			if r.DealID != "" {
+				subject = "deal " + r.DealID
+			}
+			line := strings.TrimSpace(fmt.Sprintf("%s %s", clean(subject), clean(r.Symbol))) + ": " + strings.ReplaceAll(r.Result, "_", " ")
 			if r.Result == flattenAlreadyClosed && r.ClosingFor != nil {
 				line += fmt.Sprintf(" for %s", time.Duration(*r.ClosingFor)*time.Second)
 			}
@@ -410,7 +457,11 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		if waits {
 			next = ""
 		}
-		a.printf("%d position(s): %d needing attention.%s\n", len(results), problems, next)
+		what := "position(s)"
+		if len(waiting) > 0 {
+			what = "waiting deal(s) and position(s)"
+		}
+		a.printf("%d %s: %d needing attention.%s\n", len(results), what, problems, next)
 		if stuck > 0 {
 			a.println("A closing position takes no second close. " + stuckAdvice)
 		}
@@ -419,6 +470,55 @@ func (a *app) flatten(ctx context.Context, args []string) error {
 		return errReported
 	}
 	return nil
+}
+
+// waitingDeals is the signed-in user's deals that have not entered.
+func (a *app) waitingDeals(ctx context.Context) ([]DealSummary, error) {
+	raw, err := a.call(ctx, http.MethodGet, "/v1/deals", url.Values{"state": {string(dealProposed) + "," + string(dealArmed)}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var deals []DealSummary
+	if err := json.Unmarshal(raw, &deals); err != nil {
+		return nil, fmt.Errorf("read deals: %w", err)
+	}
+	return deals, nil
+}
+
+func (a *app) cancelDeal(ctx context.Context, id string) error {
+	_, err := a.call(ctx, http.MethodPost, "/v1/deals/"+url.PathEscape(id)+"/cancel", nil, nil)
+	return err
+}
+
+// activePositions is the positions that are not finished, and the API's time.
+func (a *app) activePositions(ctx context.Context) ([]Position, time.Time, error) {
+	names := make([]string, len(activeStatuses))
+	for i, s := range activeStatuses {
+		names[i] = string(s)
+	}
+	raw, now, err := a.callAt(ctx, http.MethodGet, "/v1/positions", url.Values{"status": {strings.Join(names, ",")}}, nil)
+	if err != nil {
+		return nil, now, fmt.Errorf("list positions: %w", err)
+	}
+	var positions []Position
+	if err := json.Unmarshal(raw, &positions); err != nil {
+		return nil, now, fmt.Errorf("read positions: %w", err)
+	}
+	return positions, now, nil
+}
+
+// closeCounts is how many of the positions can be asked to close, and how many
+// already are closing.
+func closeCounts(positions []Position) (closable, closing int) {
+	for _, p := range positions {
+		switch p.Status {
+		case PositionStatusOpen, PositionStatusPartiallyOpen:
+			closable++
+		case PositionStatusClosing:
+			closing++
+		}
+	}
+	return closable, closing
 }
 
 // awaitCloses waits for the closes that are under way and writes on each result

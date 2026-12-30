@@ -227,7 +227,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `guard [-watch]` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, kill switch, automatic paths, each cap with what is in use. |
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
-| `flatten [-stale-after 5m] [-wait 5m]` | Asks for every open or partially open position to be closed. |
+| `flatten [-stale-after 5m] [-wait 5m]` | Cancels every deal that waits to enter, naming it, then asks for every open or partially open position to be closed. |
 | `notifications list [-unread] [-severity S] [-limit N] [-before NUMBER] [-watch]` | The inbox, newest first (`GET /v1/notifications`): what happened to your positions, what is unread, and a warning, with exit 1, when the notifier has not been seen. |
 | `notifications show ID` | One notification (`GET /v1/notifications/{id}`): its text, the position and deal it is about, the figures, the venue's or Gembo's error behind it, which never leaves the inbox, and how its delivery to each channel went. |
 | `notifications read ID...\|-all` | Marks notifications read (`POST /v1/notifications/read`). Marks none when one ID is not yours. |
@@ -1090,8 +1090,10 @@ or `dry_run` both commands still ask (`dry_run` records the orders), say that
 nothing will be sent, and exit 1. When the mode cannot be told they warn and
 carry on.
 
-`flatten` lists what it will close, asks, then requests each close and goes on
-if one fails. A position that is still `pending` or `opening` cannot be closed
+`flatten` lists what it will cancel and close, asks, cancels the waiting deals
+first, so that none enters while the positions are closing, then lists the
+positions again and requests each close, going on if one fails. A deal it could
+not cancel is reported, and `flatten` exits 1: it may have entered. A position that is still `pending` or `opening` cannot be closed
 yet: it is reported, and `flatten` exits 1 so that a script does not take
 "requested" for "flat". `flatten` does not halt. Run `halt` first to stop new
 opens.

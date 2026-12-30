@@ -140,7 +140,7 @@ Terraform creates the environment once, and a stop and a start change nothing in
 | Command | What it does | Who |
 |---|---|---|
 | `make up` | Starts the VM, opens a tunnel, waits until the API answers its health check (up to 15 minutes), and prints how long it took | owner |
-| `make down` | Asks you to confirm that no position is open, takes a backup on the VM, and stops it. If the backup fails or does not say `uploaded`, the VM stays up | owner |
+| `make down` | Asks you to confirm that no position is open and no deal waits to enter, takes a backup on the VM, and stops it. If the backup fails or does not say `uploaded`, the VM stays up | owner |
 | `make status` | Whether the VM runs, the release on it, and each service | owner |
 | `make tunnel` | Opens the tunnel to the API on `localhost:18081` (`GEMBO_PROD_PORT`; never 8080, so that production is not at the address of a local API) | any operator |
 | `make reconfigure` | Runs the startup script again: after adding the value of a secret, or changing one | owner |
@@ -160,13 +160,19 @@ gembo -api prod health
 ### Before `make down`
 
 Positions are not allowed while production is down (decision 5 in #158), and
-nothing enforces it but you. `make down` prints the command and waits for `yes`:
+nothing may be left waiting to act when it comes back. Nothing enforces it but
+you. `make down` prints the commands and waits for `yes`:
 
 ```bash
 gembo -api prod positions list -status pending,opening,open,partially_open,closing
 ```
 
-It must show nothing. With a position open, leave everything running; only the
+```bash
+gembo -api prod deals list -state proposed,armed
+```
+
+Both must show nothing; `gembo -api prod flatten` cancels the waiting deals and
+closes the positions. With a position open, leave everything running; only the
 arbitrage worker may be stopped.
 
 ### Stopping single services

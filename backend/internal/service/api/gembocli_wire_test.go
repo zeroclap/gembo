@@ -169,6 +169,7 @@ var wireConstants = map[string]string{
 	"StopReasonNone":              string(domain.StopReasonNone),
 	"EnterWhen":                   domain.EnterWhen,
 	"dealArmed":                   string(domain.DealStateArmed),
+	"dealProposed":                string(domain.DealStateProposed),
 	"guardPathArmedEntry":         string(orderguard.PathArmedEntry),
 	"ArbitrageTypeFunding":        string(domain.ArbitrageTypeFunding),
 	"ArbitrageTypeSpread":         string(domain.ArbitrageTypeSpread),
