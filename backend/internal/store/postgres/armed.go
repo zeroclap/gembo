@@ -22,6 +22,11 @@ import (
 // the user already has most armed deals whose time has not run out. The count and the insert are under an
 // advisory lock of the user, so that two arms at once cannot pass it.
 func (s *Store) CreateArmedDeal(ctx context.Context, d *domain.Deal, armed domain.DealEvent, most int) (bool, error) {
+	return s.createArmedDeal(ctx, d, nil, armed, most)
+}
+
+// createArmedDeal is CreateArmedDeal, with the deal's work order when it has one.
+func (s *Store) createArmedDeal(ctx context.Context, d *domain.Deal, w *domain.WorkOrder, armed domain.DealEvent, most int) (bool, error) {
 	fail := func(err error) (bool, error) { return false, fmt.Errorf("postgres create armed deal: %w", err) }
 	cols, err := encodeDeal(d)
 	if err != nil {
@@ -64,6 +69,12 @@ func (s *Store) CreateArmedDeal(ctx context.Context, d *domain.Deal, armed domai
 		d.ID, d.UserID, armed.At, armed.Kind, string(actor), armed.V, payloadOf(armed)); err != nil {
 		return fail(fmt.Errorf("insert the deal event: %w", err))
 	}
+	if w != nil {
+		w.DealID, w.UserID = d.ID, d.UserID
+		if err := insertWorkOrder(ctx, tx, w); err != nil {
+			return fail(err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fail(err)
 	}
@@ -74,7 +85,8 @@ func (s *Store) CreateArmedDeal(ctx context.Context, d *domain.Deal, armed domai
 // ListArmedDeals returns every user's armed deals, the one that expires first
 // first, so that position-manager can evaluate them.
 func (s *Store) ListArmedDeals(ctx context.Context) ([]domain.Deal, error) {
-	rows, err := s.pool.Query(ctx, dealSelect+` WHERE d.state = 'armed' ORDER BY d.expires_at, d.id`)
+	rows, err := s.pool.Query(ctx, dealSelect+` WHERE d.state = 'armed'
+		AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.deal_id = d.id) ORDER BY d.expires_at, d.id`)
 	if err != nil {
 		return nil, fmt.Errorf("postgres list armed deals: %w", err)
 	}
@@ -107,6 +119,10 @@ func (s *Store) ExpireDeal(ctx context.Context, userID, id string, expired domai
 			UPDATE deals SET state = $3, ended_at = $4::timestamptz, end_reason = $3
 			WHERE id = $1 AND user_id = $2 AND state = $5 AND expires_at <= $4::timestamptz
 			RETURNING id, user_id
+		), w AS (
+			UPDATE work_orders SET state = 'ended', end_reason = 'expired', entry_end_reason = 'expired',
+				ended_at = $4::timestamptz, updated_at = NOW()
+			WHERE deal_id = (SELECT id FROM d) AND state <> 'ended'
 		)
 		INSERT INTO deal_events (deal_id, user_id, at, kind, actor, v, payload)
 		SELECT d.id, d.user_id, $4::timestamptz, $6::text, $7::jsonb, $8::smallint, $9::jsonb FROM d`,
@@ -124,6 +140,14 @@ func (s *Store) ExpireDeal(ctx context.Context, userID, id string, expired domai
 // when the deal is no longer armed or its time has run out at triggered.At, so
 // that a deal enters at most once. It sets p's id and times.
 func (s *Store) EnterArmedDeal(ctx context.Context, d *domain.Deal, p *domain.Position, triggered domain.DealEvent) (bool, error) {
+	return s.enterArmedDeal(ctx, d, p, "", triggered)
+}
+
+// enterArmedDeal is EnterArmedDeal. With a work order, it also claims the first
+// chunk of that order, and reports false when the order is no longer waiting to
+// enter.
+func (s *Store) enterArmedDeal(ctx context.Context, d *domain.Deal, p *domain.Position, workOrderID string,
+	triggered domain.DealEvent) (bool, error) {
 	fail := func(err error) (bool, error) { return false, fmt.Errorf("postgres enter armed deal: %w", err) }
 	offer, err := json.Marshal(d.OfferAtCreate)
 	if err != nil {
@@ -156,6 +180,18 @@ func (s *Store) EnterArmedDeal(ctx context.Context, d *domain.Deal, p *domain.Po
 	p.DealID = d.ID
 	if err := insertPosition(ctx, tx, p); err != nil {
 		return fail(err)
+	}
+	if workOrderID != "" {
+		tag, err := tx.Exec(ctx, `
+			UPDATE work_orders SET state = 'sending', chunks = chunks + 1, position_id = $3,
+				hold_reason = '', hold_detail = '', updated_at = NOW()
+			WHERE id = $1 AND deal_id = $2 AND state = 'waiting' AND phase = 'entry'`, workOrderID, d.ID, p.ID)
+		if err != nil {
+			return fail(fmt.Errorf("claim the work order: %w", err))
+		}
+		if tag.RowsAffected() != 1 {
+			return false, nil
+		}
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO deal_events (deal_id, user_id, position_id, at, kind, actor, v, payload)

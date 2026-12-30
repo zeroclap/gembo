@@ -279,6 +279,7 @@ func TestTheDealBackfill(t *testing.T) {
 		exec(string(sql))
 	}
 	// The schema as it was before 019: the column of the offer, and no deals.
+	migrate("035_work_orders.down.sql") // it refers to deals
 	migrate("020_drop_position_snapshot.down.sql")
 	migrate("019_create_deals.down.sql")
 	exec(`UPDATE positions SET snapshot = '{}' WHERE id = $1`, p.ID)
@@ -314,6 +315,7 @@ func TestTheDealBackfill(t *testing.T) {
 	migrate("019_create_deals.up.sql")
 	// The reads of today need the columns that later migrations add.
 	migrate("023_add_armed_entry.up.sql")
+	migrate("035_work_orders.up.sql")
 
 	var deals, events, derived int
 	if err := conn.QueryRow(ctx, `SELECT (SELECT count(*) FROM deals), (SELECT count(*) FROM deal_events),

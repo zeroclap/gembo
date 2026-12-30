@@ -108,6 +108,10 @@ func (s *Store) CancelDeal(ctx context.Context, userID, id string, cancelled dom
 			UPDATE deals SET state = $3, ended_at = $4::timestamptz, end_reason = $3
 			WHERE id = $1 AND user_id = $2 AND state IN ($5, $6)
 			RETURNING id, user_id
+		), w AS (
+			UPDATE work_orders SET state = 'ended', end_reason = 'cancelled', entry_end_reason = 'cancelled',
+				ended_at = $4::timestamptz, updated_at = NOW()
+			WHERE deal_id = (SELECT id FROM d) AND state <> 'ended'
 		)
 		INSERT INTO deal_events (deal_id, user_id, at, kind, actor, v, payload)
 		SELECT d.id, d.user_id, $4::timestamptz, $7::text, $8::jsonb, $9::smallint, $10::jsonb FROM d`,

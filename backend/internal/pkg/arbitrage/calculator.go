@@ -222,12 +222,9 @@ func (c *Calculator) computePair(
 	// APR = net_rate_8h * 3 payments/day * 365 days * 100 for percentage.
 	apr := netRate8h.Mul(dec3).Mul(dec365).Mul(dec100)
 
-	// Open spread = (short_bid - long_ask) / midpoint * 100.
-	midpoint := shortTicker.Bid.Add(longTicker.Ask).Div(dec2)
-	var openSpread decimal.Decimal
-	if !midpoint.IsZero() {
-		openSpread = shortTicker.Bid.Sub(longTicker.Ask).Div(midpoint).Mul(dec100)
-	}
+	// Open spread = (short_bid - long_ask) / midpoint * 100, the formula a
+	// rule's spread has too (issue #362).
+	openSpread := domain.SpreadInOf(longTicker.Ask, shortTicker.Bid).Decimal
 
 	// What closing now would cost, at the same two quotes (issue #236): the exit
 	// spread, and the loss of opening and closing at once to the books' widths.
@@ -242,7 +239,7 @@ func (c *Calculator) computePair(
 	}
 
 	openFeesPct := longFees.Taker.Add(shortFees.Taker).Mul(dec100)
-	closeFeesPct := longFees.Taker.Add(shortFees.Taker).Mul(dec100)
+	closeFeesPct := openFeesPct
 	roundTripFeesPct := openFeesPct.Add(closeFeesPct)
 
 	// NetAPRAfterFees: subtract annualized cost of one round-trip per year.

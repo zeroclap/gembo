@@ -239,6 +239,9 @@ const updatePositionSQL = `
 // check stopped the open before any order. A failure after an order was sent
 // records no not_sent, and one that had to undo a leg has a rollback. A later
 // write of the failed position keeps the reason.
+// workEndReason is why a work order ends with its position.
+const workEndReason = `COALESCE(NULLIF((SELECT close_reason FROM u), ''), $55::text)`
+
 const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, deal_id, user_id, close_reason
 ), d AS (
 	UPDATE deals SET
@@ -252,6 +255,19 @@ const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, 
 				THEN '` + domain.DealEndRefused + `' END)
 		END
 	WHERE id = (SELECT deal_id FROM u)
+), w AS (
+	-- Whatever closes the position ends its work order (issue #362). While it
+	-- is closing the entry stops, and the exit rules stay: a close that does not
+	-- complete puts the position back.
+	UPDATE work_orders SET
+		phase = CASE WHEN $55 = 'exiting' AND exit_terms IS NOT NULL THEN 'exit' ELSE phase END,
+		state = CASE WHEN $55 = 'exiting' AND exit_terms IS NOT NULL THEN 'waiting' ELSE 'ended' END,
+		entry_end_reason = CASE WHEN phase = 'entry' THEN ` + workEndReason + ` ELSE entry_end_reason END,
+		end_reason = CASE WHEN $55 = 'exiting' AND exit_terms IS NOT NULL THEN end_reason ELSE ` + workEndReason + ` END,
+		ended_at = CASE WHEN $55 = 'exiting' AND exit_terms IS NOT NULL THEN NULL ELSE NOW() END,
+		hold_reason = '', hold_detail = '', updated_at = NOW()
+	WHERE position_id = (SELECT id FROM u) AND state <> 'ended'
+		AND ($55 IN ('closed', 'failed') OR ($55 = 'exiting' AND phase = 'entry'))
 )
 INSERT INTO deal_events (deal_id, user_id, position_id, at, kind, actor, v, payload)
 SELECT u.deal_id, u.user_id, u.id, (a.e->>'at')::timestamptz, a.e->>'kind', a.e->'actor', (a.e->>'v')::smallint,
@@ -360,6 +376,11 @@ func (s *Store) DeletePosition(ctx context.Context, userID, id string, events ..
 		UPDATE deals SET state = 'cancelled', ended_at = NOW(), end_reason = 'cancelled'
 		WHERE id = (SELECT deal_id FROM positions WHERE user_id = $1 AND id = $2)`, userID, id); err != nil {
 		return fmt.Errorf("postgres delete position cancel deal: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE work_orders SET state = 'ended', end_reason = 'cancelled', ended_at = NOW(), updated_at = NOW()
+		WHERE user_id = $1 AND position_id = $2 AND state <> 'ended'`, userID, id); err != nil {
+		return fmt.Errorf("postgres delete position end work order: %w", err)
 	}
 	if len(events) > 0 {
 		if err := appendDealEvents(ctx, tx, events); err != nil {

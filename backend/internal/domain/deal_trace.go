@@ -20,6 +20,9 @@ type DealRecord struct {
 	Orders   []ExchangeOrder
 	// PnL is the stored P&L of the position, nil when none is stored.
 	PnL *PositionPnL
+	// WorkOrder is the deal's work order, the last one, nil when it never had
+	// one (issue #362).
+	WorkOrder *WorkOrder
 }
 
 // DealFilter selects deals to read. A zero field does not filter.
