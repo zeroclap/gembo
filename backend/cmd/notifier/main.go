@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -28,7 +29,7 @@ func main() {
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		os.Stderr.WriteString("load config: " + err.Error() + "\n")
+		fmt.Fprintln(os.Stderr, "load config:", err)
 		os.Exit(1)
 	}
 
