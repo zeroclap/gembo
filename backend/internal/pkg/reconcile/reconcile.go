@@ -16,7 +16,8 @@
 // Client order IDs (issue #67) would make the first two exact for an order sent
 // by Gembo; until orders carry them, the venue's own IDs are used.
 //
-// A row that matches no position is unowned: a transfer, a bonus, the fee of an
+// A row that matches no position but is a deposit, withdrawal or transfer that the
+// venue lists is moved (movements.go). Any other is unowned: a bonus, the fee of an
 // order Gembo did not send. It is reported, never dropped, because the account's
 // balance moved by it.
 //
@@ -442,6 +443,9 @@ type AccountInput struct {
 	// first snapshot and up to the second count.
 	Unowned  []domain.LedgerEntry
 	Coverage []domain.LedgerCoverage
+	// Movements are the deposits, withdrawals and transfers of the account that the
+	// venue lists. An unowned row that is one of them counts as moved instead.
+	Movements []domain.Movement
 }
 
 // Account compares how the balance of an account moved between two snapshots
@@ -451,7 +455,7 @@ type AccountInput struct {
 func Account(in AccountInput) domain.AccountReconciliation {
 	out := domain.AccountReconciliation{
 		CredentialID: in.CredentialID, ExchangeID: in.ExchangeID, Currency: in.Currency,
-		From: in.From, To: in.To, UnownedEntries: []domain.LedgerEntry{},
+		From: in.From, To: in.To, UnownedEntries: []domain.LedgerEntry{}, MovedEntries: []domain.MovedEntry{},
 		Status: domain.ReconcileIncomplete,
 	}
 	if in.From == nil || in.To == nil {
@@ -476,19 +480,33 @@ func Account(in AccountInput) domain.AccountReconciliation {
 		}
 	}
 	foreign := 0
-	for _, e := range in.Unowned {
+	counts := func(e domain.LedgerEntry) bool {
 		if !e.At.After(from) || e.At.After(to) {
-			continue
+			return false
 		}
 		if e.Currency != in.Currency {
 			foreign++
-			continue
+			return false
 		}
-		out.Unowned = out.Unowned.Add(e.Change)
-		out.UnownedEntries = append(out.UnownedEntries, e)
+		return true
 	}
-	out.Unexplained = out.EquityChange.Sub(out.PositionNet).Sub(out.Unowned)
-	out.Tolerance = Tolerance(out.EquityChange, out.PositionNet.Abs().Add(out.Unowned.Abs()))
+	moved, unowned := splitMoved(in.Unowned, in.Movements)
+	for _, e := range moved {
+		if counts(e.LedgerEntry) {
+			out.Moved = out.Moved.Add(e.Change)
+			out.MovedEntries = append(out.MovedEntries, e)
+		}
+	}
+	for _, e := range unowned {
+		if counts(e) {
+			out.Unowned = out.Unowned.Add(e.Change)
+			out.UnownedEntries = append(out.UnownedEntries, e)
+		}
+	}
+	// The verdict is the same whether a row is moved or unowned: which it is only
+	// says what is known of it.
+	out.Unexplained = out.EquityChange.Sub(out.PositionNet).Sub(out.Moved).Sub(out.Unowned)
+	out.Tolerance = Tolerance(out.EquityChange, out.PositionNet.Abs().Add(out.Moved.Add(out.Unowned).Abs()))
 
 	var issues []string
 	if in.From.Currency != in.Currency || in.To.Currency != in.Currency {
@@ -505,7 +523,7 @@ func Account(in AccountInput) domain.AccountReconciliation {
 		issues = append(issues, fmt.Sprintf("the ledger was read from %s to %s only, and the snapshots are %s apart", clock(c.From), clock(c.To), clock(to)))
 	}
 	if foreign > 0 {
-		issues = append(issues, fmt.Sprintf("%d unowned row(s) are in another currency than %s, and are left out", foreign, in.Currency))
+		issues = append(issues, fmt.Sprintf("%d row(s) of no position are in another currency than %s, and are left out", foreign, in.Currency))
 	}
 	out.Issues = issues
 	out.Judged = len(issues) == 0
@@ -557,6 +575,8 @@ type PeriodInput struct {
 	Entries   []domain.LedgerEntry
 	Snapshots []domain.EquitySnapshot // taken within the period
 	Coverage  []domain.LedgerCoverage
+	// Movements are those of the account behind each credential, by its id.
+	Movements map[string][]domain.Movement
 }
 
 type accountKey struct{ credential, currency string }
@@ -642,7 +662,7 @@ func Period(in PeriodInput, now time.Time) domain.LedgerReconciliation {
 		}
 		ai := AccountInput{
 			CredentialID: key.credential, ExchangeID: exchanges[key], Currency: key.currency,
-			Inputs: in.Inputs, Coverage: in.Coverage,
+			Inputs: in.Inputs, Coverage: in.Coverage, Movements: in.Movements[key.credential],
 		}
 		if len(pick) >= 2 {
 			first, last := pick[0], pick[len(pick)-1]

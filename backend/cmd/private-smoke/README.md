@@ -1,8 +1,8 @@
 # private-smoke
 
 The read-only check of the CI test accounts (issue #72): it reads each venue's
-balance, one position and the trade list (issue #69), and prints only `ok` or
-`fail`.
+balance, one position and the trade list (issue #69), and what Gembo shows of the
+account (issue #374), and prints only `ok` or `fail`.
 
 It uses the same adapter constructor and reads as Gembo's services. It cannot
 place, change or cancel anything.
@@ -55,6 +55,14 @@ binance credentials fail
 | `<venue> position` | The same, for the position read of `-symbol`. No open position is a normal answer. |
 | `<venue> trades` | The same, for the account's trades of `-symbol` over the last 24 hours. No trade is a normal answer. |
 | `<venue> ledger` | The same, for the venue's own ledger of the account (Bybit's transaction log, Binance's income history, OKX's bills) over the last 24 hours, which the P&L reconciliation reads (issue #70). An empty ledger is a normal answer. It says only that the request and the reply were understood, not that the rows were read right: that is compared against the test accounts' real positions. |
+| `<venue> key` | The venue did not say whose the key is and what it may do (issue #374). This and the lines below are not made for WhiteBIT, whose account Gembo does not read yet. |
+| `<venue> wallets` | One of the account's wallets could not be read. |
+| `<venue> networks` | Bybit, Binance and OKX only. The venue's networks could not be read, or one in Gembo's table (`internal/pkg/networks`) is not there under that name with that token contract, so its route is closed. |
+| `<venue> addresses` | The same venues. The deposit addresses could not be read. None is created. |
+| `<venue> movements_<kind>` | The deposits, withdrawals or transfers of the last 14 days could not be read. |
+
+What a venue does not serve to the key, such as a sub-account's withdrawals on
+Bybit, is `ok`: it is the answer Gembo shows.
 
 The egress check keeps asking until it sees the expected address, because a
 job behind a VPC network can start before it can reach anything. No key is used

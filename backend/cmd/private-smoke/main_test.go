@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 	case "main":
 		main()
 	case "noisy":
-		os.Exit(realMain(os.Args[1:], os.Getenv, noisyOpen))
+		os.Exit(realMain(os.Args[1:], os.Getenv, noisyOpen, nil))
 	}
 	os.Exit(m.Run())
 }
@@ -189,6 +189,51 @@ func TestRunPasses(t *testing.T) {
 	if want := "okx balance ok\nokx position ok\nokx trades ok\nokx ledger ok\n"; out.String() != want {
 		t.Errorf("output %q, want %q", out.String(), want)
 	}
+}
+
+// The account's checks print a verdict too, and are left out where the venue is
+// not covered.
+func TestRunChecksTheAccount(t *testing.T) {
+	open := func(domain.ExchangeCredential) (reader, error) { return fakeReader{}, nil }
+	o := testOptions("bybit", "whitebit")
+	var keys []string
+	o.accounts = func(key domain.CredentialKey) (base.AccountReader, error) {
+		keys = append(keys, key.APIKey)
+		return nil, errors.New(accountData)
+	}
+	var out strings.Builder
+	if run(context.Background(), o, lookup(allKeys()), open, &out) {
+		t.Error("run passed")
+	}
+	for _, line := range []string{"bybit key fail\n", "bybit wallets fail\n", "bybit networks fail\n", "bybit movements_withdrawal fail\n"} {
+		if !strings.Contains(out.String(), line) {
+			t.Errorf("no %q in\n%s", line, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "whitebit key") || strings.Contains(out.String(), accountData) || len(keys) == 0 || keys[0] != "bybit-key" {
+		t.Errorf("keys %v, output:\n%s", keys, out.String())
+	}
+	// What the venue does not serve to the key is an answer.
+	o.accounts = func(domain.CredentialKey) (base.AccountReader, error) { return unserved{}, nil }
+	out.Reset()
+	env := map[string]string{"CI_HYPERLIQUID_API_KEY": "address", "CI_HYPERLIQUID_API_SECRET": "wallet"}
+	if o.exchanges = []string{"hyperliquid"}; !run(context.Background(), o, lookup(env), open, &out) {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+// unserved is an account whose movements the venue does not list.
+type unserved struct{ base.AccountReader }
+
+func (unserved) InspectKey(context.Context) (domain.KeyInfo, error) {
+	return domain.KeyInfo{AccountUID: "1"}, nil
+}
+func (unserved) Wallets(context.Context) []domain.Wallet {
+	now := time.Now()
+	return []domain.Wallet{{Name: "trading", ReadAt: &now}}
+}
+func (unserved) Movements(context.Context, base.MovementQuery) ([]domain.Movement, error) {
+	return nil, base.Unavailable{Reason: "not listed"}
 }
 
 func TestRunGivesEachVenueItsOwnKey(t *testing.T) {
@@ -466,7 +511,7 @@ func TestAVenueTheJobDoesNotHaveStopsTheRun(t *testing.T) {
 		t.Error("an account was opened")
 		return nil, errors.New("no")
 	}
-	code := realMain([]string{"-exchanges=bybit,okx"}, lookup(map[string]string{ciaccounts.OnlyEnv: "aster"}), open)
+	code := realMain([]string{"-exchanges=bybit,okx"}, lookup(map[string]string{ciaccounts.OnlyEnv: "aster"}), open, nil)
 	if code != 2 {
 		t.Errorf("exit %d, want 2", code)
 	}

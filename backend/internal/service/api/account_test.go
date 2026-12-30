@@ -149,6 +149,12 @@ func (m *mockUserStore) UpdateExchangeCredential(_ context.Context, c *domain.Ex
 	items[idx].Passphrase = c.Passphrase
 	items[idx].IsDefault = c.IsDefault
 	items[idx].UpdatedAt = time.Now().UTC()
+	if c.VenueAccountID != "" {
+		items[idx].VenueAccountID = c.VenueAccountID
+	}
+	if c.Check != nil {
+		items[idx].Check = c.Check
+	}
 	m.credsByUser[c.UserID] = items
 	return true, nil
 }
@@ -443,8 +449,7 @@ func TestUpdateExchangeCredential(t *testing.T) {
 		{"new exchange with nothing", "okx", `"exchange_id":"bybit"`, 400, unchanged},
 		{"new exchange with the masked key", "okx", `"exchange_id":"bybit","api_key":"` + mask + `","api_secret":"next-secret"`, 400, unchanged},
 		{"new exchange without a secret", "okx", `"exchange_id":"bybit","api_key":"next-key"`, 400, unchanged},
-		{"new exchange with new values", "okx", `"exchange_id":"bybit","api_key":"next-key","api_secret":"next-secret"`, 200,
-			values{"bybit", "next-key", "next-secret", ""}},
+		{"new exchange with new values", "okx", `"exchange_id":"bybit","api_key":"next-key","api_secret":"next-secret"`, 400, unchanged},
 		{"to okx without a passphrase", "bybit", `"exchange_id":"okx","api_key":"next-key","api_secret":"next-secret"`, 400,
 			values{"bybit", oldKey, oldSecret, ""}},
 	}

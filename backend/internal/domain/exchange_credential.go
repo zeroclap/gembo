@@ -18,6 +18,12 @@ type ExchangeCredential struct {
 	IsDefault  bool      `json:"is_default"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+
+	// VenueAccountID is the account the key belongs to, empty until the venue has
+	// named it, and Check the last check of the key, nil before the first (issue
+	// #374). The API serves its own view of both.
+	VenueAccountID string    `json:"-"`
+	Check          *KeyCheck `json:"-"`
 }
 
 // CredentialKey is what a venue client is built from. A client built from

@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/zeroclap/gembo/internal/config"
+	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
 	"github.com/zeroclap/gembo/internal/pkg/security"
@@ -134,6 +135,15 @@ func main() {
 		handlerOpts = append(handlerOpts, serviceapi.WithRuleWarningStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithPnLStore(ps), serviceapi.WithLedgerStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithUserStore(ps))
+		handlerOpts = append(handlerOpts, serviceapi.WithVenueAccounts(ps, st),
+			serviceapi.WithKeyInspector(func(ctx context.Context, key domain.CredentialKey) (domain.KeyInfo, error) {
+				// The reader can send nothing: no order, transfer or withdrawal.
+				r, err := exchanges.NewAccountReader(log, key)
+				if err != nil {
+					return domain.KeyInfo{}, err
+				}
+				return r.InspectKey(ctx)
+			}))
 	}
 
 	handlerOpts = append(handlerOpts, serviceapi.WithQualityPolicy(cfg.QuoteQuality.ToDomain()))

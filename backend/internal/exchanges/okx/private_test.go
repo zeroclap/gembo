@@ -210,12 +210,20 @@ func TestPrivateFetchLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	q := v.Only(route).Query
-	for key, want := range map[string]string{
-		"instType": "SWAP", "limit": "100", "begin": strconv.FormatInt(since.UnixMilli(), 10),
+	sent := v.Sent(route)
+	if len(sent) != 2 {
+		t.Fatalf("sent %d requests, want one for the swaps and one for the transfers", len(sent))
+	}
+	begin := strconv.FormatInt(since.UnixMilli(), 10)
+	for i, want := range []map[string]string{
+		{"instType": "SWAP", "type": "", "limit": "100", "begin": begin},
+		// A transfer is of no instrument, so it is asked for by its type (issue #374).
+		{"instType": "", "type": "1", "limit": "100", "begin": begin},
 	} {
-		if got := q.Get(key); got != want {
-			t.Errorf("%s = %q, want %q", key, got, want)
+		for key, value := range want {
+			if got := sent[i].Query.Get(key); got != value {
+				t.Errorf("request %d: %s = %q, want %q", i, key, got, value)
+			}
 		}
 	}
 	if page.Full || len(page.Entries) != 5 {
@@ -280,6 +288,22 @@ func TestPrivateFetchLedgerSaysWhenThePageIsFull(t *testing.T) {
 	}
 	if !page.Full {
 		t.Fatalf("a page of %d rows was not called full", len(page.Entries))
+	}
+}
+
+// A read whose transfers failed is not a whole one: the span would count as read
+// and the transfer be a change that nothing explains.
+func TestPrivateFetchLedgerNeedsItsTransfers(t *testing.T) {
+	const route = "GET www.okx.com/api/v5/account/bills"
+	c, v := privateClient(t)
+	v.Handle(route, func(r privatetest.Request) (int, string) {
+		if r.Query.Get("type") == transferBill {
+			return 200, `{"code":"50011","msg":"Too Many Requests","data":[]}`
+		}
+		return 200, `{"code":"0","msg":"","data":[]}`
+	})
+	if _, err := c.FetchLedger(context.Background(), base.LedgerQuery{}); err == nil {
+		t.Fatal("a ledger without its transfers was taken as whole")
 	}
 }
 

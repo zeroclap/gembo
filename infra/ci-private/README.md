@@ -5,7 +5,7 @@ venues from one fixed address. It runs one of five images, chosen by the run:
 
 | Image | What it does |
 |---|---|
-| `private-smoke` (the default) | the read-only check: balance, position, trades and ledger of each venue. [README](../../backend/cmd/private-smoke/README.md) |
+| `private-smoke` (the default) | the read-only check: balance, position, trades and ledger of each venue, and the account's key, wallets, networks and movements. [README](../../backend/cmd/private-smoke/README.md) |
 | `e2e-private` | **real orders** on the test accounts, always ending flat (issue #74). [README](../../backend/cmd/e2e-private/README.md) |
 | `private-flatten` | closes whatever the test accounts hold: the emergency command. [README](../../backend/cmd/private-flatten/README.md) |
 | `private-reconnect-check` | cuts the connections of each account's position stream and checks that it comes back, under the race detector; no orders (issue #68). [README](../../backend/cmd/private-reconnect-check/README.md) |

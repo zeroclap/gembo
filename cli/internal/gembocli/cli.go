@@ -31,6 +31,19 @@ Commands:
   credentials add       store an exchange API key (-exchange, -title; secrets asked for, never a flag)
   credentials update ID change a stored account's title, default flag or key (-title, -default, -new-key)
   credentials remove ID forget a stored account and its key
+  credentials check [ID]
+                        whose account a key is of and what it may do, or of every key
+  accounts list         the accounts at the venues, their keys, and what can be done with each
+  accounts set ID       name an account, or say what its venue does not (-label, -kind, -master)
+  accounts keys add     store a key that can only read (-exchange, -title, -master-of)
+  accounts keys remove KEY_ID
+                        forget a read-only key
+  wallets               what every wallet of every account holds, per coin
+  wallets history       deposits, withdrawals and transfers, and which periods were read (-account, -kind, -coin)
+  wallets networks [COIN]
+                        the routes of USDT and USDC between venues: open or why not, fee, minimum
+  wallets addresses [COIN]
+                        each account's deposit addresses, by verified network
   balances              what each account holds, and how old each reading is (-exchange, -all, -watch)
   exchanges             the exchanges the API serves market data for
   markets EXCHANGE      its contracts, or one: contract size, order limits, trading status
@@ -389,6 +402,10 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.opportunities(ctx, rest)
 	case "credentials":
 		return a.credentials(ctx, rest)
+	case "accounts":
+		return a.accounts(ctx, rest)
+	case "wallets":
+		return a.wallets(ctx, rest)
 	case "balances":
 		return a.balances(ctx, rest)
 	case "positions":

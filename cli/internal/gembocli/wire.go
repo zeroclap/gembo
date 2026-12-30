@@ -1010,12 +1010,20 @@ type AccountReconciliation struct {
 	To             *EquitySnapshot `json:"to,omitempty"`
 	EquityChange   decimal.Decimal `json:"equity_change"`
 	PositionNet    decimal.Decimal `json:"position_net"`
+	Moved          decimal.Decimal `json:"moved"`
 	Unowned        decimal.Decimal `json:"unowned"`
 	Unexplained    decimal.Decimal `json:"unexplained"`
 	Tolerance      decimal.Decimal `json:"tolerance"`
 	Status         ReconcileStatus `json:"status"`
 	Issues         []string        `json:"issues,omitempty"`
 	UnownedEntries []LedgerEntry   `json:"unowned_entries"`
+	MovedEntries   []MovedEntry    `json:"moved_entries"`
+}
+
+// MovedEntry is a ledger row that is a deposit, withdrawal or transfer.
+type MovedEntry struct {
+	LedgerEntry
+	Kind string `json:"kind"`
 }
 
 // LedgerReconciliation is the whole report for a period: every credential that
@@ -1041,6 +1049,220 @@ type Credential struct {
 	APIKey     string    `json:"api_key"`
 	IsDefault  bool      `json:"is_default"`
 	CreatedAt  time.Time `json:"created_at"`
+
+	VenueAccountID string    `json:"venue_account_id"`
+	Check          *KeyCheck `json:"check"`
+}
+
+// How a check of a key ended, and who said a fact of an account.
+const (
+	KeyCheckOK        = "ok"
+	KeyCheckNotStated = "not_stated"
+	FactStated        = "stated"
+)
+
+// KeyCheck is what a venue last said of a key. A permission it does not state is
+// null.
+type KeyCheck struct {
+	Status       string     `json:"status"`
+	Reason       string     `json:"reason,omitempty"`
+	Read         *bool      `json:"read"`
+	Trade        *bool      `json:"trade"`
+	MoveWallets  *bool      `json:"move_wallets"`
+	MoveAccounts *bool      `json:"move_accounts"`
+	Withdraw     *bool      `json:"withdraw"`
+	IPRestricted *bool      `json:"ip_restricted"`
+	ExpiresAt    *time.Time `json:"expires_at"`
+	Warnings     []string   `json:"warnings"`
+}
+
+// VenueAccount is an account at a venue, from GET /v1/account/venue-accounts.
+type VenueAccount struct {
+	ID           string              `json:"id"`
+	ExchangeID   string              `json:"exchange_id"`
+	VenueUID     string              `json:"venue_uid"` // masked
+	Label        string              `json:"label"`
+	Kind         string              `json:"kind"`
+	KindSource   string              `json:"kind_source"`
+	ParentUID    string              `json:"parent_uid"`
+	ParentSource string              `json:"parent_source"`
+	Credentials  []AccountCredential `json:"credentials"`
+	ReadKeys     []VenueKey          `json:"read_keys"`
+	Capabilities []Capability        `json:"capabilities"`
+}
+
+// AccountCredential is a trading credential of an account.
+type AccountCredential struct {
+	ID    string    `json:"id"`
+	Title string    `json:"title"`
+	Check *KeyCheck `json:"check"`
+}
+
+// VenueKey is a read-only key of an account.
+type VenueKey struct {
+	ID        string    `json:"id"`
+	AccountID string    `json:"account_id"`
+	Title     string    `json:"title"`
+	APIKey    string    `json:"api_key"` // masked
+	Check     *KeyCheck `json:"check"`
+}
+
+// Capability is one thing that can be done with an account, or why not.
+type Capability struct {
+	Name      string `json:"name"`
+	Available bool   `json:"available"`
+	KeyAllows *bool  `json:"key_allows"`
+	Reason    string `json:"reason,omitempty"`
+	Enable    string `json:"enable,omitempty"`
+}
+
+// Wallets is every wallet of the user, from GET /v1/wallets.
+type Wallets struct {
+	Accounts []AccountWallets `json:"accounts"`
+	Totals   []CoinTotal      `json:"totals"`
+	Complete bool             `json:"complete"`
+	Missing  []string         `json:"missing"`
+}
+
+// AccountWallets is the wallets of one account.
+type AccountWallets struct {
+	ExchangeID string       `json:"exchange_id"`
+	Label      string       `json:"label"`
+	VenueUID   string       `json:"venue_uid"`
+	Wallets    []WalletView `json:"wallets"`
+}
+
+// Wallet is one wallet as it was last read.
+type Wallet struct {
+	Name    string         `json:"name"`
+	Amounts []WalletAmount `json:"amounts"`
+	ReadAt  *time.Time     `json:"read_at"`
+	Problem string         `json:"problem,omitempty"`
+}
+
+// WalletView is a wallet, and whether its amounts can be relied on.
+type WalletView struct {
+	Wallet
+	Known bool `json:"known"`
+}
+
+// WalletAmount is what a wallet holds of a coin.
+type WalletAmount struct {
+	Coin  string              `json:"coin"`
+	Total decimal.Decimal     `json:"total"`
+	Free  decimal.NullDecimal `json:"free"`
+}
+
+// CoinTotal is what the known wallets hold of a coin.
+type CoinTotal struct {
+	Coin  string              `json:"coin"`
+	Total decimal.Decimal     `json:"total"`
+	Free  decimal.NullDecimal `json:"free"`
+}
+
+// Movements is what moved, and what was read, from GET /v1/wallets/movements.
+type Movements struct {
+	Movements []Movement         `json:"movements"`
+	Coverage  []MovementCoverage `json:"coverage"`
+	More      bool               `json:"more"`
+}
+
+// Movement is one deposit, withdrawal or transfer.
+type Movement struct {
+	AccountID  string              `json:"account_id"`
+	Kind       string              `json:"kind"`
+	Coin       string              `json:"coin"`
+	Amount     decimal.Decimal     `json:"amount"`
+	FromWallet string              `json:"from_wallet,omitempty"`
+	ToWallet   string              `json:"to_wallet,omitempty"`
+	Fee        decimal.NullDecimal `json:"fee"`
+	FeeCoin    string              `json:"fee_coin,omitempty"`
+	Chain      string              `json:"chain,omitempty"`
+	TxID       string              `json:"tx_id,omitempty"`
+	Status     string              `json:"status"`
+	At         time.Time           `json:"at"`
+}
+
+// MovementCoverage is which periods were read of one kind of an account's
+// movements.
+type MovementCoverage struct {
+	AccountID string     `json:"account_id"`
+	Kind      string     `json:"kind"`
+	Spans     []TimeSpan `json:"spans"`
+	Problem   string     `json:"problem"`
+}
+
+// TimeSpan is a period.
+type TimeSpan struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+// Networks is how coins can go between venues, from GET /v1/wallets/networks.
+type Networks struct {
+	Routes []Route         `json:"routes"`
+	Venues []VenueNetworks `json:"venues"`
+}
+
+// Route is one way for a coin from a venue to another.
+type Route struct {
+	Coin        string              `json:"coin"`
+	From        string              `json:"from"`
+	To          string              `json:"to"`
+	NetworkName string              `json:"network_name"`
+	Open        bool                `json:"open"`
+	Reasons     []string            `json:"reasons"`
+	Fee         decimal.NullDecimal `json:"fee"`
+	FeeRate     decimal.NullDecimal `json:"fee_rate"`
+	Min         decimal.NullDecimal `json:"min"`
+	NeedsTag    bool                `json:"needs_tag"`
+	Chosen      bool                `json:"chosen"`
+	Note        string              `json:"note,omitempty"`
+}
+
+// VenueNetworks is the networks of one venue.
+type VenueNetworks struct {
+	ExchangeID string         `json:"exchange_id"`
+	ReadAt     *time.Time     `json:"read_at"`
+	Networks   []VenueNetwork `json:"networks"`
+}
+
+// CoinNetwork is a network as a venue states it.
+type CoinNetwork struct {
+	Coin  string `json:"coin"`
+	Chain string `json:"chain"`
+}
+
+// VenueNetwork is a network, and why Gembo does not know it when it does not.
+type VenueNetwork struct {
+	CoinNetwork
+	Unknown string `json:"unknown"`
+}
+
+// AccountAddresses is the deposit addresses of an account, from GET
+// /v1/wallets/addresses.
+type AccountAddresses struct {
+	ExchangeID string        `json:"exchange_id"`
+	Label      string        `json:"label"`
+	VenueUID   string        `json:"venue_uid"`
+	Addresses  []AddressView `json:"addresses"`
+	ReadAt     *time.Time    `json:"read_at"`
+	Problem    string        `json:"problem"`
+}
+
+// DepositAddress is an address as a venue states it.
+type DepositAddress struct {
+	Coin    string `json:"coin"`
+	Chain   string `json:"chain"`
+	Address string `json:"address"`
+	Tag     string `json:"tag,omitempty"`
+}
+
+// AddressView is an address with the network it was found to be on, or why none.
+type AddressView struct {
+	DepositAddress
+	NetworkName string `json:"network_name"`
+	Unknown     string `json:"unknown"`
 }
 
 // Balance is what one credential holds of one currency, as account-data-collector

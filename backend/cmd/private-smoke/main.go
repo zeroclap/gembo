@@ -1,9 +1,10 @@
 // private-smoke reads each venue's balance, one position, the trade list and the
 // ledger with the key CI keeps for it, and prints only ok or fail (issues #72,
-// #70). See README.md.
+// #70), and what Gembo shows of the account: the key, its wallets, networks,
+// addresses and movements (#374). See README.md.
 //
-// It cannot place, change or cancel anything: reader holds the only calls it
-// can make on an adapter.
+// It cannot place, change or cancel anything, nor move money: reader and
+// base.AccountReader hold the only calls it can make on an adapter.
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +25,8 @@ import (
 	"github.com/zeroclap/gembo/internal/egressip"
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/accountcheck"
+	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
 )
 
 const (
@@ -49,6 +53,8 @@ type reader interface {
 
 type opener func(domain.ExchangeCredential) (reader, error)
 
+type accountOpener func(domain.CredentialKey) (base.AccountReader, error)
+
 type options struct {
 	exchanges []string
 	symbol    string
@@ -58,15 +64,16 @@ type options struct {
 	ipWait    time.Duration // how long to wait for expectIP
 	ipAttempt time.Duration // time limit for one request to ipURL
 	ipPause   time.Duration // pause after the first request that fails
+	accounts  accountOpener // nil makes none of the checks of the account
 }
 
 func main() {
-	os.Exit(realMain(os.Args[1:], os.Getenv, openAdapter))
+	os.Exit(realMain(os.Args[1:], os.Getenv, openAdapter, openAccount))
 }
 
 // realMain is main with its dependencies, so that a test can run it as a
 // process.
-func realMain(args []string, getenv func(string) string, open opener) int {
+func realMain(args []string, getenv func(string) string, open opener, accounts accountOpener) int {
 	opts, err := parseFlags(args, os.Stderr)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
@@ -78,6 +85,8 @@ func realMain(args []string, getenv func(string) string, open opener) int {
 		fmt.Fprintf(os.Stderr, "private-smoke: %v\n", err)
 		return 2
 	}
+
+	opts.accounts = accounts
 
 	out := os.Stdout
 	if err := silence(); err != nil {
@@ -158,6 +167,11 @@ func openAdapter(cred domain.ExchangeCredential) (reader, error) {
 	return exchanges.NewPrivateExchangeFromCredential(slog.New(slog.DiscardHandler), cred, nil)
 }
 
+// openAccount builds what reads the account, as account-data-collector does.
+func openAccount(key domain.CredentialKey) (base.AccountReader, error) {
+	return exchanges.NewAccountReader(slog.New(slog.DiscardHandler), key)
+}
+
 // run prints one line per check and reports whether every line said ok. A line
 // never holds anything but the venue, the check and ok or fail.
 func run(ctx context.Context, o options, getenv func(string) string, open opener, out io.Writer) bool {
@@ -215,6 +229,21 @@ func run(ctx context.Context, o options, getenv func(string) string, open opener
 			_, err := r.FetchLedger(ctx, base.LedgerQuery{Since: time.Now().Add(-tradesSince)})
 			return err
 		})
+		if o.accounts == nil || !slices.Contains(venueaccounts.Covered, id) {
+			continue
+		}
+		for _, c := range accountcheck.Checks(id) {
+			report(id+" "+c.Name, succeeds(ctx, o.timeout, func(ctx context.Context) error {
+				r, err := o.accounts(cred.Key())
+				if err != nil {
+					return err
+				}
+				if err := c.Run(ctx, r); !accountcheck.NotServed(err) {
+					return err
+				}
+				return nil
+			}))
+		}
 	}
 	return passed
 }

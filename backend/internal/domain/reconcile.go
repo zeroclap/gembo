@@ -86,10 +86,14 @@ type AccountReconciliation struct {
 	// PositionNet is the net P&L Gembo computed for the legs on this credential,
 	// dated within the period.
 	PositionNet decimal.Decimal `json:"position_net"`
-	// Unowned is what the ledger moved in the period that belongs to no position
-	// of Gembo's: a transfer, the fee of an order Gembo did not send, a bonus.
+	// Moved is what deposits, withdrawals and transfers that the venue lists did to
+	// the balance (issue #374).
+	Moved decimal.Decimal `json:"moved"`
+	// Unowned is what else the ledger moved in the period that belongs to no
+	// position of Gembo's: a transfer the venue's lists do not show, the fee of an
+	// order Gembo did not send, a bonus.
 	Unowned decimal.Decimal `json:"unowned"`
-	// Unexplained is what is left of the equity change after both.
+	// Unexplained is what is left of the equity change after all three.
 	Unexplained decimal.Decimal `json:"unexplained"`
 	Tolerance   decimal.Decimal `json:"tolerance"`
 
@@ -100,6 +104,15 @@ type AccountReconciliation struct {
 
 	// UnownedEntries are the ledger rows behind Unowned.
 	UnownedEntries []LedgerEntry `json:"unowned_entries"`
+	// MovedEntries are the ledger rows behind Moved.
+	MovedEntries []MovedEntry `json:"moved_entries"`
+}
+
+// MovedEntry is a ledger row that is a movement the venue lists.
+type MovedEntry struct {
+	LedgerEntry
+	MovementID string       `json:"movement_id"`
+	Kind       MovementKind `json:"kind"`
 }
 
 // LedgerReconciliation is the whole report for a period: every credential that

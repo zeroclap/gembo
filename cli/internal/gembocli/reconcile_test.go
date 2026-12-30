@@ -167,6 +167,7 @@ func accountData(exchange, credential string, judged bool, status, unexplained s
 			"key": "dep-1", "type": "TRANSFER_IN", "currency": "USDT", "change": "100", "at": "2026-12-08T09:00:00Z",
 			"price_pnl": "0", "funding": "0", "fee": "0",
 		}},
+		"moved": "0", "moved_entries": []any{},
 	}
 	if status != "incomplete" {
 		a["from"] = map[string]any{"taken_at": "2026-12-08T08:00:00Z", "total": "5000"}
@@ -195,7 +196,7 @@ func TestPnLEquityPrintsAccountsAndAsksForTheDays(t *testing.T) {
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout,
 		"Equity against P&L, from 2026-12-08 to 2026-12-08 (UTC days)",
-		"equity change = positions' net P&L + what no position owns + unexplained",
+		"equity change = positions' net P&L + moved in or out + what no position owns + unexplained",
 		"EQUITY CHANGE", "UNEXPLAINED", "bybit", "cred-long", "102.7877", "2.7877", "100", "matches",
 		"from the snapshot of 2026-12-08T08:00:00Z (5000) to the one of 2026-12-08T20:00:00Z (5102.7877)",
 		"Positions closed in the period: 1 match their ledger, 0 differ, 0 cannot be judged",
@@ -227,6 +228,21 @@ func TestPnLEquityListsTheUnownedRowsWhenAsked(t *testing.T) {
 	r := f.run("", "pnl", "equity", "-entries")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "Ledger rows of bybit cred-long that no position owns:", "TRANSFER_IN", "dep-1", "100")
+}
+
+func TestPnLEquityShowsWhatMoved(t *testing.T) {
+	acc := accountData("bybit", "cred-long", true, "matches", "0")
+	row := acc["unowned_entries"].([]any)[0].(map[string]any)
+	row["kind"], row["movement_id"] = "wallet", "m-1"
+	acc["moved"], acc["moved_entries"], acc["unowned"], acc["unowned_entries"] = "100", []any{row}, "0", []any{}
+	data := equityData()
+	data["accounts"] = []any{acc}
+	f := newFakeAPI(t)
+	f.onData("GET /v1/pnl/reconciliation", http.StatusOK, data)
+	r := f.run("", "pnl", "equity", "-entries")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "MOVED", "Deposits, withdrawals and transfers of bybit cred-long:", "wallet", "dep-1")
+	mustNotContain(t, "stdout", r.stdout, "that no position owns:")
 }
 
 func TestPnLEquityNamesWhatDoesNotAgreeAndExitsOne(t *testing.T) {

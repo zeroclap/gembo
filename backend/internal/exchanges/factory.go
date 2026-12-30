@@ -98,7 +98,8 @@ func NewPrivateExchangeFromCredential(logger *slog.Logger, cred domain.ExchangeC
 }
 
 // newPrivateAdapter is the unguarded adapter. Only
-// NewPrivateExchangeFromCredential calls it.
+// NewPrivateExchangeFromCredential, which puts the guard around it, and
+// NewAccountReader, which shows its reads alone, call it.
 func newPrivateAdapter(logger *slog.Logger, cred domain.ExchangeCredential) (base.PrivateExchange, error) {
 	switch cred.ExchangeID {
 	case "aster":

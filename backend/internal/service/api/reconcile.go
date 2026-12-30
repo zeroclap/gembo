@@ -197,9 +197,43 @@ func (h *Handler) handlePnLReconciliation(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	movements, err := h.movementsByCredential(ctx, au.ID, start.Add(-ledgerPad), end.Add(ledgerPad))
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+
 	report := reconcile.Period(reconcile.PeriodInput{
-		From: start, To: end, Inputs: inputs, Entries: rows, Snapshots: snapshots, Coverage: coverage,
+		From: start, To: end, Inputs: inputs, Entries: rows, Snapshots: snapshots, Coverage: coverage, Movements: movements,
 	}, now)
 	report.From, report.To = fromDay, toDay
 	writeOK(w, report)
+}
+
+// movementsByCredential is what the venues list as deposited, withdrawn and
+// transferred, by the credential whose account it is of. Two credentials of one
+// account both get it: each has a ledger of its own.
+func (h *Handler) movementsByCredential(ctx context.Context, userID string, from, to time.Time) (map[string][]domain.Movement, error) {
+	if h.venueAccounts == nil || h.userStore == nil {
+		return nil, nil
+	}
+	creds, err := h.userStore.ListExchangeCredentialsByUserID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list credentials: %w", err)
+	}
+	all, err := h.venueAccounts.ListMovements(ctx, userID, domain.MovementFilter{From: from, To: to})
+	if err != nil {
+		return nil, fmt.Errorf("list movements: %w", err)
+	}
+	byAccount := map[string][]domain.Movement{}
+	for _, m := range all {
+		byAccount[m.AccountID] = append(byAccount[m.AccountID], m)
+	}
+	out := map[string][]domain.Movement{}
+	for _, c := range creds {
+		if c.VenueAccountID != "" {
+			out[c.ID] = byAccount[c.VenueAccountID]
+		}
+	}
+	return out, nil
 }
