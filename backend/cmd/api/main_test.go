@@ -12,11 +12,12 @@ const ready = "api server starting"
 
 // complete is a configuration the api starts with outside dev.
 var complete = map[string]string{
-	"GEMBO_ENV":                         "prod",
-	"AUTH_JWT_SECRET":                   startuptest.JWTSecret,
-	"CREDENTIALS_ENCRYPTION_KEY_BASE64": startuptest.CredentialKey,
-	"SERVER_HOST":                       "127.0.0.1",
-	"SERVER_PORT":                       "0",
+	"GEMBO_ENV":                           "prod",
+	"AUTH_JWT_SECRET":                     startuptest.JWTSecret,
+	"CREDENTIALS_ENCRYPTION_KEY_BASE64":   startuptest.CredentialKey,
+	"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": startuptest.NotificationKey,
+	"SERVER_HOST":                         "127.0.0.1",
+	"SERVER_PORT":                         "0",
 }
 
 func TestRefusesToStart(t *testing.T) {
@@ -33,6 +34,9 @@ func TestRefusesToStart(t *testing.T) {
 		{"short JWT secret", map[string]string{"AUTH_JWT_SECRET": "short"}, "AUTH_JWT_SECRET"},
 		{"no credential key", map[string]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64": ""}, "CREDENTIALS_ENCRYPTION_KEY_BASE64"},
 		{"unusable credential key", map[string]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64": "c2hvcnQ="}, "CREDENTIALS_ENCRYPTION_KEY_BASE64"},
+		{"no notifications key", map[string]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": ""}, "NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
+		{"the notifications key is the credential key", map[string]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": startuptest.CredentialKey}, "NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
+		{"bad allow-list", map[string]string{"NOTIFICATIONS_ALLOWED_NETWORKS": "everything"}, "NOTIFICATIONS_ALLOWED_NETWORKS"},
 		{"wildcard web origin", map[string]string{"GEMBO_WEB_ORIGINS": "https://*.example.com"}, "GEMBO_WEB_ORIGINS"},
 		{"web origin with a path", map[string]string{"GEMBO_WEB_ORIGINS": "https://gembo.example.com/app"}, "GEMBO_WEB_ORIGINS"},
 		{"plain http web origin off this machine", map[string]string{"GEMBO_WEB_ORIGINS": "http://gembo.example.com"}, "GEMBO_WEB_ORIGINS"},

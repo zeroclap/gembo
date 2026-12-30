@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -37,6 +38,9 @@ type Needs struct {
 	JWTSecret     bool // signs and verifies login tokens
 	Database      bool // connects to PostgreSQL when database.url is set
 	CredentialKey bool // reads or writes exchange credentials
+	// NotificationKey is that it reads or writes the addresses of webhooks
+	// (issue #358).
+	NotificationKey bool
 }
 
 // CheckStartup returns why a binary with these needs must not start, naming
@@ -60,6 +64,10 @@ func (c *Config) CheckStartup(needs Needs) error {
 	}
 	if needs.CredentialKey {
 		errs = append(errs, checkCredentialKey(c.Security.CredentialsEncryptionKeyBase64))
+	}
+	if needs.NotificationKey {
+		errs = append(errs, checkNotificationKey(c.Security.NotificationsEncryptionKeyBase64,
+			c.Security.CredentialsEncryptionKeyBase64))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return c.refusal(err)
@@ -127,6 +135,21 @@ func checkDatabaseURL(url string) error {
 	}
 	if parsed.Password == devDatabasePassword {
 		return errors.New("DATABASE_URL has the development password")
+	}
+	return nil
+}
+
+// checkNotificationKey asks for a usable key that is not the one of exchange
+// credentials, which a binary that holds both can tell.
+func checkNotificationKey(key, credentialKey string) error {
+	if key == "" {
+		return errors.New("NOTIFICATIONS_ENCRYPTION_KEY_BASE64 is not set")
+	}
+	if _, err := security.NewCredentialCipherFromBase64(key); err != nil {
+		return fmt.Errorf("NOTIFICATIONS_ENCRYPTION_KEY_BASE64: %w", err)
+	}
+	if strings.TrimSpace(key) == strings.TrimSpace(credentialKey) {
+		return errors.New("NOTIFICATIONS_ENCRYPTION_KEY_BASE64 is the key of the exchange credentials: it must be its own")
 	}
 	return nil
 }

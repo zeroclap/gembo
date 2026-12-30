@@ -101,6 +101,7 @@ cat >"$GEMBO_ENV_FILE" <<ENV
 DATABASE_URL=postgres://gembo:$password@postgres:5432/gembo?sslmode=disable
 AUTH_JWT_SECRET=$(openssl rand -hex 32)
 CREDENTIALS_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
+NOTIFICATIONS_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
 BACKUP_BUCKET=test-backups
 GEMBO_API_PORT=18080
 EXCHANGES=gate

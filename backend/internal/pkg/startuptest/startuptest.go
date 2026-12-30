@@ -5,8 +5,8 @@
 //
 //	func TestMain(m *testing.M) { startuptest.Main(m, main) }
 //
-// Run and Starts then re-execute the test binary as that command, with only
-// the environment given, in an empty directory: no config.yaml, no .env.
+// Fails, Starts and Run then re-execute the test binary as that command, with
+// only the environment given, in an empty directory: no config.yaml, no .env.
 package startuptest
 
 import (
@@ -21,6 +21,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,6 +37,8 @@ import (
 const (
 	JWTSecret     = "startup-test-jwt-secret-0123456789abcdef"
 	CredentialKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" // 32 bytes
+	// NotificationKey is the key of webhooks, its own.
+	NotificationKey = "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=" // 32 bytes
 	// UnreachableDatabase answers nothing. A command that connects to it has
 	// passed the checks that come before connecting.
 	UnreachableDatabase = "postgres://gembo:not-the-dev-password@127.0.0.1:1/gembo?connect_timeout=2"
@@ -48,7 +52,7 @@ const (
 	timeout     = time.Minute
 )
 
-// Main runs main when this process was started by Run or Starts, and the
+// Main runs main when this process was started by Fails, Starts or Run, and the
 // package's tests otherwise.
 func Main(m *testing.M, main func()) {
 	if os.Getenv(runMainEnv) == "1" {
@@ -132,6 +136,89 @@ func Starts(t *testing.T, env map[string]string, ready string) {
 		}
 	}
 	t.Fatalf("ended without logging %q:\n%s", ready, out.String())
+}
+
+// Running is a command that Run started.
+type Running struct {
+	cmd    *exec.Cmd
+	done   chan struct{}
+	err    error // how it exited, once done is closed
+	output *output
+}
+
+// output collects what a command writes.
+type output struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (o *output) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.Write(p)
+}
+
+func (o *output) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.text.String()
+}
+
+// Run starts the command and returns once it logs ready. It runs until Stop or
+// Kill, or until the test ends.
+func Run(t *testing.T, env map[string]string, ready string) *Running {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &Running{cmd: command(t, ctx, env), done: make(chan struct{}), output: &output{}}
+	r.cmd.Stdout, r.cmd.Stderr = r.output, r.output
+	if err := r.cmd.Start(); err != nil {
+		cancel()
+		t.Fatalf("start: %v", err)
+	}
+	go func() {
+		r.err = r.cmd.Wait()
+		close(r.done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-r.done
+	})
+	deadline := time.After(timeout)
+	for !strings.Contains(r.Output(), ready) {
+		select {
+		case <-r.done:
+			t.Fatalf("ended without logging %q: %v\n%s", ready, r.err, r.Output())
+		case <-deadline:
+			t.Fatalf("did not log %q in %s:\n%s", ready, timeout, r.Output())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return r
+}
+
+// Output is what the command has written so far.
+func (r *Running) Output() string { return r.output.String() }
+
+// Kill ends the command at once, as a crash would.
+func (r *Running) Kill() {
+	_ = r.cmd.Process.Kill()
+	<-r.done
+}
+
+// Stop asks the command to stop, and requires that it does, cleanly.
+func (r *Running) Stop(t *testing.T) {
+	t.Helper()
+	if err := r.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatalf("signal: %v", err)
+	}
+	select {
+	case <-r.done:
+	case <-time.After(timeout):
+		t.Fatalf("still running %s after it was asked to stop:\n%s", timeout, r.Output())
+	}
+	if r.err != nil {
+		t.Errorf("exited with %v:\n%s", r.err, r.Output())
+	}
 }
 
 func command(t *testing.T, ctx context.Context, env map[string]string) *exec.Cmd {

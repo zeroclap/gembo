@@ -36,7 +36,7 @@ gembo/
 | `e2e-browser` | Serves the real API handlers over replayed market data, with one in-memory user, for the browser tests of `frontend/`; sends no order | none |
 | `account-data-collector` | Positions, balances, funding payments | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
-| `notifier` | Fills each user's inbox of notifications from the database; calls no venue and sends nothing out | DB |
+| `notifier` | Fills each user's inbox of notifications from the database and pushes them to their webhooks; calls no venue | DB |
 | `create-user` | Creates an API user in Postgres | DB |
 | `delete-user` | Deletes an API user with its credentials and positions; refuses while one is not closed; shows what would go unless `-yes` | DB |
 | `ccxt-raw-positions` | Prints raw authenticated positions | exchange keys |
@@ -81,6 +81,7 @@ Bybit and Binance block US IP addresses.
 |---|---|
 | `api` | `AUTH_JWT_SECRET` is unset, under 32 bytes, or the default this repository once shipped |
 | `api`, `account-data-collector`, `position-manager` | `CREDENTIALS_ENCRYPTION_KEY_BASE64` is unset or unusable, `DATABASE_URL` has the development password, or a stored exchange credential is not encrypted |
+| `api`, `notifier` | `NOTIFICATIONS_ENCRYPTION_KEY_BASE64` is unset, unusable or the same as `CREDENTIALS_ENCRYPTION_KEY_BASE64` |
 | `notifier` | `DATABASE_URL` has the development password, or a stored exchange credential is not encrypted |
 | all six service binaries | `GEMBO_ENV` is any other value |
 

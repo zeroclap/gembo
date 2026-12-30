@@ -89,7 +89,8 @@ render_env() {
 	for pair in \
 		"DATABASE_URL gembo-secret-database-url" \
 		"AUTH_JWT_SECRET gembo-secret-auth-jwt-secret" \
-		"CREDENTIALS_ENCRYPTION_KEY_BASE64 gembo-secret-credentials-encryption-key"; do
+		"CREDENTIALS_ENCRYPTION_KEY_BASE64 gembo-secret-credentials-encryption-key" \
+		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64 gembo-secret-notifications-encryption-key"; do
 		read -r var attribute <<<"$pair"
 		name=$(attr "$attribute")
 		if [ -z "$name" ]; then

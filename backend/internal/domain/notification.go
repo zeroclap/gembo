@@ -54,6 +54,8 @@ const (
 	TopicPositionClosed      NotificationTopic = "position.closed"
 	TopicDealTriggered       NotificationTopic = "deal.triggered"
 	TopicDealExpired         NotificationTopic = "deal.expired"
+	TopicChannelDisabled     NotificationTopic = "channel.disabled"
+	TopicChannelTest         NotificationTopic = "channel.test"
 )
 
 // Notification is one thing one user should know. Title and Body are written
@@ -88,6 +90,9 @@ type Notification struct {
 	OccurredAt time.Time  `json:"occurred_at"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ReadAt     *time.Time `json:"read_at"`
+	// Deliveries is where the notification was pushed, served with one
+	// notification and not with a list.
+	Deliveries []Delivery `json:"deliveries,omitempty"`
 }
 
 // NotifiableEvent is a deal event that notifier has not read yet, with what a
@@ -107,10 +112,12 @@ type EventNotification struct {
 }
 
 // NotifierStatus is the last heartbeat of notifier: when, and how many deal
-// events it had not read by then. The zero value is that it never ran.
+// events it had not read and deliveries it had not sent by then. The zero value
+// is that it never ran.
 type NotifierStatus struct {
-	SeenAt  time.Time `json:"seen_at"`
-	Backlog int       `json:"backlog"`
+	SeenAt          time.Time `json:"seen_at"`
+	Backlog         int       `json:"backlog"`
+	DeliveryBacklog int       `json:"delivery_backlog"`
 }
 
 // LegLostEvent is a leg that the venue holds less of than Gembo did, without

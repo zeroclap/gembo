@@ -38,7 +38,14 @@ func main() {
 
 	log := logger.New(cfg.Log)
 
-	if err := cfg.CheckStartup(config.Needs{JWTSecret: true, Database: true, CredentialKey: true}); err != nil {
+	needs := config.Needs{JWTSecret: true, Database: true, CredentialKey: true, NotificationKey: true}
+	if err := cfg.CheckStartup(needs); err != nil {
+		log.Error("refusing to start", "error", err)
+		os.Exit(1)
+	}
+	// What the webhooks that users add may reach (issue #358).
+	webhookPolicy, err := cfg.WebhookPolicy()
+	if err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}
@@ -79,6 +86,16 @@ func main() {
 	// until this is set (issue #112).
 	handlerOpts = append(handlerOpts, serviceapi.WithTokenDenylist(st))
 	handlerOpts = append(handlerOpts, serviceapi.WithFundingHistoryStatus(st), serviceapi.WithFundingHistory(st))
+	if key := cfg.Security.NotificationsEncryptionKeyBase64; key != "" {
+		box, err := security.NewCredentialCipherFromBase64(key)
+		if err != nil {
+			log.Error("notifications encryption init", "error", err)
+			os.Exit(1)
+		}
+		handlerOpts = append(handlerOpts, serviceapi.WithChannels(box, webhookPolicy))
+	} else {
+		log.Info("no notifications key: webhooks cannot be added (set NOTIFICATIONS_ENCRYPTION_KEY_BASE64)")
+	}
 
 	if cfg.Database.URL != "" {
 		ctx := context.Background()

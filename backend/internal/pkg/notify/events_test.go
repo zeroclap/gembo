@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,9 +115,13 @@ func TestEachEventMakesItsNotification(t *testing.T) {
 			}
 		})
 	}
-	// Every topic is either made from an event here or raised by the guard.
+	// Every topic is either made from an event here or raised by what it is about:
+	// the guard, and the channels (channel.go).
+	raised := []domain.NotificationTopic{
+		domain.TopicGuardHalted, domain.TopicGuardResumed, domain.TopicChannelDisabled, domain.TopicChannelTest,
+	}
 	for _, topic := range Topics() {
-		if !made[topic] && topic != domain.TopicGuardHalted && topic != domain.TopicGuardResumed {
+		if !made[topic] && !slices.Contains(raised, topic) {
 			t.Errorf("no event makes %s", topic)
 		}
 	}

@@ -142,7 +142,8 @@ func notificationQuery(values url.Values) (store.NotificationQuery, error) {
 	return q, nil
 }
 
-// handleGetNotification returns one notification of the user's.
+// handleGetNotification returns one notification of the user's, with where it
+// was pushed.
 func (h *Handler) handleGetNotification(w http.ResponseWriter, r *http.Request) {
 	au, ok := h.requireNotificationStore(w, r)
 	if !ok {
@@ -155,6 +156,9 @@ func (h *Handler) handleGetNotification(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	n, err := h.notifications.GetNotification(r.Context(), au.ID, id)
+	if err == nil && n != nil {
+		n.Deliveries, err = h.notifications.ListDeliveries(r.Context(), au.ID, n.ID)
+	}
 	switch {
 	case err != nil:
 		slog.Error("get notification", "error", err)

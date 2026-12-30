@@ -8,9 +8,10 @@
 locals {
   # The environment variable the services read, and the secret that holds it.
   secrets = {
-    DATABASE_URL                      = "gembo-database-url"
-    AUTH_JWT_SECRET                   = "gembo-auth-jwt-secret"
-    CREDENTIALS_ENCRYPTION_KEY_BASE64 = "gembo-credentials-encryption-key"
+    DATABASE_URL                        = "gembo-database-url"
+    AUTH_JWT_SECRET                     = "gembo-auth-jwt-secret"
+    CREDENTIALS_ENCRYPTION_KEY_BASE64   = "gembo-credentials-encryption-key"
+    NOTIFICATIONS_ENCRYPTION_KEY_BASE64 = "gembo-notifications-encryption-key"
   }
 }
 

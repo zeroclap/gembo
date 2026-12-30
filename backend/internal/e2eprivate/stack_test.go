@@ -13,6 +13,7 @@ func testEnv(parent ...string) stackEnv {
 	return stackEnv{
 		parent: parent, exchanges: []string{"bybit", "okx"}, configPath: "/c.yaml", redisAddr: "127.0.0.1:1",
 		databaseURL: "postgres://x@127.0.0.1:2/e2e", apiHost: "127.0.0.1", apiPort: 3, jwtSecret: "jwt", credentialKey: "key",
+		notificationKey: "notify-key",
 	}
 }
 
@@ -28,7 +29,7 @@ func TestChildEnvHoldsOnlyWhatItIsGiven(t *testing.T) {
 		t.Errorf("the parent's environment reached a process:\n%s", joined)
 	}
 	for _, want := range []string{"GEMBO_ENV=ci", "EXCHANGES=bybit,okx", "DATABASE_URL=postgres://x@127.0.0.1:2/e2e",
-		"AUTH_JWT_SECRET=jwt", "PATH=/usr/bin", "PPROF_ADDR=127.0.0.1:9000", "SERVER_PORT=3"} {
+		"AUTH_JWT_SECRET=jwt", "NOTIFICATIONS_ENCRYPTION_KEY_BASE64=notify-key", "PATH=/usr/bin", "PPROF_ADDR=127.0.0.1:9000", "SERVER_PORT=3"} {
 		if !hasEntry(env, want) {
 			t.Errorf("missing %s in\n%s", want, joined)
 		}

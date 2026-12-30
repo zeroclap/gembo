@@ -104,6 +104,9 @@ type stackEnv struct {
 	apiPort       int
 	jwtSecret     string
 	credentialKey string
+	// notificationKey is the key of webhooks, which the API starts only with
+	// (issue #358).
+	notificationKey string
 }
 
 // childEnv builds a process's environment from scratch: the passthrough variables
@@ -123,6 +126,7 @@ func childEnv(e stackEnv, pprofPort int, mode orderguard.Mode) []string {
 		"PPROF_ADDR="+net.JoinHostPort(e.apiHost, strconv.Itoa(pprofPort)),
 		"AUTH_JWT_SECRET="+e.jwtSecret,
 		"CREDENTIALS_ENCRYPTION_KEY_BASE64="+e.credentialKey,
+		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64="+e.notificationKey,
 		"LOG_LEVEL=info",
 		"LOG_FORMAT=json",
 	)
@@ -227,6 +231,10 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if err != nil {
 		return fail(err)
 	}
+	notificationKey, err := randomBase64(32)
+	if err != nil {
+		return fail(err)
+	}
 	if s.Password, err = randomHex(16); err != nil {
 		return fail(err)
 	}
@@ -256,7 +264,7 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	s.env = stackEnv{
 		parent: cfg.ParentEnv, exchanges: cfg.Exchanges, configPath: configPath,
 		redisAddr: redisAddr, databaseURL: s.dbURL, apiHost: "127.0.0.1", apiPort: apiPort,
-		jwtSecret: secret, credentialKey: key,
+		jwtSecret: secret, credentialKey: key, notificationKey: notificationKey,
 	}
 	if err := s.seedOperator(ctx); err != nil {
 		return fail(err)

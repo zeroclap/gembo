@@ -15,7 +15,7 @@ internet: an operator reaches the API through an IAP tunnel and `gembo`.
 |---|---|
 | [`backups.tf`](backups.tf) | the backup bucket, and `gembo-vm`, the service account the VM runs as (#76) |
 | [`network.tf`](network.tf) | a network and subnet; the reserved public address the venues' allowlists hold; the API's internal address; firewall rules that admit only IAP's range, on ports 8080 and 22; the APIs; removes `roles/editor` from the default compute account |
-| [`secrets.tf`](secrets.tf) | three Secret Manager secrets without a value, readable by `gembo-vm` |
+| [`secrets.tf`](secrets.tf) | four Secret Manager secrets without a value, readable by `gembo-vm` |
 | [`vm.tf`](vm.tf) | the VM: Debian 12, `e2-medium`, 30 GB, europe-west1, not Spot, shielded, OS Login, no SSH keys |
 | [`access.tf`](access.tf) | the operators' tunnel to the API, and a read-only role to find the VM |
 | [`scripts/startup.sh`](scripts/startup.sh) | what the VM does on every boot: installs Docker, writes its env file from the secrets, deploys the first release, waits for the API |
@@ -69,7 +69,7 @@ is not ready yet, run the plan and the apply again.
 2. **Create the database** in Neon, in an EU region, and copy its **direct**
    connection string (not the pooled one; Postgres 17 or older).
 
-3. **Add the three values.** The VM has booted without them and says so
+3. **Add the four values.** The VM has booted without them and says so
    (`make startup-log`). The commands take the value from a pipe, so it is not in
    your shell history. The project is `$GEMBO_PROD_PROJECT`:
 
@@ -86,13 +86,18 @@ is not ready yet, run the plan and the apply again.
    ```
 
    ```bash
+   openssl rand -base64 32 | tr -d '\n' | gcloud secrets versions add gembo-notifications-encryption-key --project "$GEMBO_PROD_PROJECT" --data-file=-
+   ```
+
+   ```bash
    read -rs -p "Neon direct URL: " url; echo; printf %s "$url" | gcloud secrets versions add gembo-database-url --project "$GEMBO_PROD_PROJECT" --data-file=-; unset url
    ```
 
    **Keep the encryption key in your password manager** (read it back once with
    `gcloud secrets versions access latest --secret gembo-credentials-encryption-key`).
    The exchange keys and every backup are encrypted with it; without it they
-   cannot be read, and Gembo has no other copy.
+   cannot be read, and Gembo has no other copy. The notifications key encrypts
+   the addresses of users' webhooks: without it they are added again.
 
 4. **Start the stack.** The VM runs its startup script again:
 
@@ -225,7 +230,7 @@ the others are list prices as I recall them and were not looked up for this.
 | VM `e2-medium`, europe-west1 | about $27 a month | 0 |
 | 30 GB `pd-balanced` disk | about $3 | about $3 |
 | the public address | $0.005 an hour in use, about $4 | $0.01 an hour reserved and unused, about $7 |
-| Secret Manager (3 secrets), the bucket, IAP | cents | cents |
+| Secret Manager (4 secrets), the bucket, IAP | cents | cents |
 | Network traffic out | small: orders and API calls; market data comes in, which is free | none |
 | **Total** | **about $34 a month** | **about $11 a month** |
 

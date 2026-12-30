@@ -46,6 +46,8 @@ var topics = map[domain.NotificationTopic]domain.Severity{
 	domain.TopicPositionClosed:      domain.SeverityInfo,
 	domain.TopicDealTriggered:       domain.SeverityInfo,
 	domain.TopicDealExpired:         domain.SeverityInfo,
+	domain.TopicChannelDisabled:     domain.SeverityWarning,
+	domain.TopicChannelTest:         domain.SeverityInfo,
 }
 
 // Topics is every topic there is, in order of name.
@@ -56,6 +58,17 @@ func Topics() []domain.NotificationTopic {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// CheckTopicPattern refuses a pattern of a destination's topics that could never
+// match: it is a topic, a prefix of topics ending in ".*", or "*".
+func CheckTopicPattern(pattern string) error {
+	for t := range topics {
+		if domain.TopicMatches(pattern, t) {
+			return nil
+		}
+	}
+	return fmt.Errorf("no topic matches %q", pattern)
 }
 
 // Prepare makes n what may be stored: it gives it its topic's severity when it
