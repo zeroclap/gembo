@@ -563,6 +563,13 @@ func (t *Trader) closeAndPoll(
 	return filled, err
 }
 
+// How often and how many times a sent order is polled: 30 seconds in all.
+// Variables so that a test of an order that never ends does not wait for it.
+var (
+	pollInterval = 500 * time.Millisecond
+	maxPolls     = 60
+)
+
 // pollOrder polls an exchange order until it reaches a terminal state.
 func (t *Trader) pollOrder(
 	ctx context.Context,
@@ -584,11 +591,6 @@ func (t *Trader) pollOrder(
 	t.saveOrder(ctx, orderRec)
 
 	// Poll order status until terminal.
-	const (
-		pollInterval = 500 * time.Millisecond
-		maxPolls     = 60 // 30 seconds max
-	)
-
 	for i := range maxPolls {
 		select {
 		case <-ctx.Done():

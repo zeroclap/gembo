@@ -294,10 +294,17 @@ func (m *mockPositionStore) ListUnappliedOrders(_ context.Context) ([]domain.Exc
 	return out, nil
 }
 
-// ApplyFills does both writes or neither, as the store's transaction does.
+// ApplyFills does both writes or neither, as the store's transaction does, and
+// keeps a position that is closing so.
 func (m *mockPositionStore) ApplyFills(ctx context.Context, _ string, p *domain.Position, orderIDs []string,
 	events ...domain.DealEvent) error {
 	if p != nil {
+		m.mu.Lock()
+		if m.written[p.ID] == domain.PositionStatusClosing &&
+			(p.Status == domain.PositionStatusOpen || p.Status == domain.PositionStatusPartiallyOpen) {
+			p.Status = domain.PositionStatusClosing
+		}
+		m.mu.Unlock()
 		if err := m.UpdatePosition(ctx, p, events...); err != nil {
 			return err
 		}
@@ -1318,28 +1325,38 @@ func TestRebalanceOtherLeg_ReducesLong(t *testing.T) {
 	}
 }
 
-func TestRebalanceOtherLeg_DeltaCappedAtOtherQty(t *testing.T) {
-	ps := newMockPositionStore()
-	p := newOpenPosition()
-	p.LongFilledQty = dec("1.0")
-	p.ShortFilledQty = dec("0.3") // short is smaller than the delta would be
-	ps.positions[p.ID] = p
-
-	okxMock := &mockTradingExchange{id: "okx"}
-	tr := newTestTrader(ps, &mockTradingExchange{id: "bybit"}, okxMock)
-
-	// Long was reduced from 1.0 to 0.2. Delta = 0.8, but short only has 0.3.
-	tr.rebalanceOtherLeg(context.Background(), p, "long", dec("0.2"))
-
-	okxMock.mu.Lock()
-	defer okxMock.mu.Unlock()
-	if len(okxMock.createdOrders) != 1 {
-		t.Fatalf("expected 1 order, got %d", len(okxMock.createdOrders))
+// The other leg is never taken below what the changed leg still holds, also
+// when it was the smaller one before.
+func TestRebalanceOtherLeg_StopsAtWhatTheChangedLegHolds(t *testing.T) {
+	tests := []struct {
+		name, short string
+		want        []float64
+		left        string
+	}{
+		// Long was reduced from 1.0 to 0.2, so 0.8 went, of which the short is
+		// only 0.1 larger than what is left.
+		{"the other leg is a little larger", "0.3", []float64{0.1}, "0.2"},
+		{"the other leg is already smaller", "0.1", nil, "0.1"},
 	}
-	// Should cap at 0.3 (the short's filled qty).
-	expectedAmount := 0.3
-	if okxMock.createdOrders[0].amount != expectedAmount {
-		t.Errorf("expected amount %f (capped), got %f", expectedAmount, okxMock.createdOrders[0].amount)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ps := newMockPositionStore()
+			p := newOpenPosition()
+			p.LongFilledQty = dec("1.0")
+			p.ShortFilledQty = dec(tt.short)
+			ps.positions[p.ID] = p
+
+			okxMock := &mockTradingExchange{id: "okx"}
+			tr := newTestTrader(ps, &mockTradingExchange{id: "bybit"}, okxMock)
+
+			tr.rebalanceOtherLeg(context.Background(), p, "long", dec("0.2"))
+
+			wantAmounts(t, "okx", okxMock.orderAmounts(), tt.want...)
+			got := ps.positions[p.ID]
+			if !got.LongFilledQty.Equal(dec("0.2")) || !got.ShortFilledQty.Equal(dec(tt.left)) {
+				t.Errorf("legs %s and %s, want 0.2 and %s", got.LongFilledQty, got.ShortFilledQty, tt.left)
+			}
+		})
 	}
 }
 

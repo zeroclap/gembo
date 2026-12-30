@@ -17,6 +17,9 @@ const (
 	unequalNote     = "; the legs are unequal, check them"
 )
 
+// rebalanceNote begins every message of a rebalance that did not go through.
+const rebalanceNote = "rebalance of the "
+
 // applyFoundFills adds to each open position the fills that no write of it has
 // had (issue #362): a size change that the process stopped in the middle of. It
 // runs after resolveOrders, which says what became of each order, and before the
@@ -74,32 +77,8 @@ func (t *Trader) applyToPosition(ctx context.Context, userID, positionID string,
 		return t.store.ApplyFills(ctx, userID, nil, ids)
 	}
 
-	// How much each leg moved, in base units.
-	var longNet, shortNet decimal.Decimal
-	for i := range found {
-		o := &found[i]
-		increase := o.Action == "open"
-		base := contractsToBaseQty(o.FilledQty, legContractSize(p, o.Leg))
-		if !increase {
-			t.recordRealized(ctx, p, o.Leg, legEntryPrice(p, o.Leg), o)
-			base = base.Neg()
-		}
-		if o.Leg == "long" {
-			longNet = longNet.Add(base)
-		} else {
-			shortNet = shortNet.Add(base)
-		}
-		applyFill(p, legFill{leg: o.Leg, increase: increase, order: o})
-	}
-
-	// A change that both legs made in full is the change that was asked for.
+	longNet, shortNet := t.addFills(ctx, p, found)
 	equal := legBaseQty(p, "long").Equal(legBaseQty(p, "short"))
-	if longNet.Equal(shortNet) && !longNet.IsZero() {
-		p.RequestedBaseQty = decimal.Max(decimal.Zero, p.RequestedBaseQty.Add(longNet))
-		if p.SizeType == domain.SizeTypeQuantity {
-			p.RequestedSize = decimal.Max(decimal.Zero, p.RequestedSize.Add(longNet))
-		}
-	}
 	p.ErrorMessage = interruptedNote
 	if !equal {
 		p.ErrorMessage += unequalNote
@@ -108,23 +87,137 @@ func (t *Trader) applyToPosition(ctx context.Context, userID, positionID string,
 		p.Status = heldStatus(p)
 	}
 
-	net := decimal.Max(longNet.Abs(), shortNet.Abs())
-	action := domain.SizeActionIncrease
-	if longNet.Add(shortNet).IsNegative() {
-		action = domain.SizeActionReduce
-	}
-	kind, cause := domain.EventSizeChanged, ""
+	kind, change := domain.EventSizeChanged, sizeMoved(longNet, shortNet)
 	if !equal {
-		kind, cause = domain.EventSizeFailed, interruptedNote+unequalNote
+		kind, change.Error = domain.EventSizeFailed, interruptedNote+unequalNote
 	}
-	if err := t.store.ApplyFills(ctx, userID, p, ids,
-		t.event(ctx, p, kind, domain.SizeEvent{Action: action, BaseQty: net, Error: cause})); err != nil {
+	if err := t.store.ApplyFills(ctx, userID, p, ids, t.event(ctx, p, kind, change)); err != nil {
 		return err
 	}
 	t.logger.Warn("reconcile: added fills of an interrupted size change", "position_id", p.ID,
 		"long_base_qty", legBaseQty(p, "long"), "short_base_qty", legBaseQty(p, "short"))
 	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
 	return nil
+}
+
+// settleOrders adds to an open position the fills of its orders that no write of
+// it has had, before anything is sized from its record (issue #368): a reduction
+// that a restart or a failed call left out of it would otherwise be made again.
+// An order still without a result is asked for, once. It returns false when what
+// an order did is not known or could not be written, and then nothing may be
+// sent for the position. The caller holds reactMu.
+func (t *Trader) settleOrders(ctx context.Context, p *domain.Position) bool {
+	logger := t.logger.With("position_id", p.ID)
+	orders, err := t.store.ListOrdersByPosition(ctx, p.UserID, p.ID)
+	if err != nil {
+		logger.Error("reactor: list the position's orders", "error", err)
+		return false
+	}
+	var ids []string
+	var found []domain.ExchangeOrder
+	for i := range orders {
+		o := &orders[i]
+		if !o.Unapplied {
+			continue
+		}
+		if unresolved(o.Status) {
+			t.resolveOrder(ctx, o, askOnce)
+		}
+		if unresolved(o.Status) {
+			note := fmt.Sprintf("%sother leg is held: the result of order %s on %s is unknown: check the venue",
+				rebalanceNote, o.ClientOrderID, o.ExchangeID)
+			if p.ErrorMessage != note {
+				logger.Warn("reactor: an order's result is unknown, nothing is sent", "client_order_id", o.ClientOrderID)
+				p.ErrorMessage = note
+				t.noteOnPosition(ctx, p)
+			}
+			return false
+		}
+		ids = append(ids, o.ID)
+		if o.FilledQty.IsPositive() {
+			found = append(found, *o)
+		}
+	}
+	if len(ids) == 0 {
+		return true
+	}
+
+	var changed *domain.Position
+	var events []domain.DealEvent
+	if len(found) > 0 {
+		longNet, shortNet := t.addFills(ctx, p, found)
+		clearRebalanceNote(p)
+		p.Status = heldStatus(p)
+		changed = p
+		events = []domain.DealEvent{t.event(ctx, p, domain.EventSizeChanged, sizeMoved(longNet, shortNet))}
+	}
+	if err := t.store.ApplyFills(ctx, p.UserID, changed, ids, events...); err != nil {
+		logger.Error("reactor: add found fills", "error", err)
+		return false
+	}
+	if changed != nil {
+		logger.Warn("reactor: added fills that the position did not have",
+			"long_base_qty", legBaseQty(p, "long"), "short_base_qty", legBaseQty(p, "short"))
+		t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
+	}
+	return true
+}
+
+// addFills adds what these orders filled to p, counting what a close realized,
+// and returns by how much each leg moved, in base units.
+func (t *Trader) addFills(ctx context.Context, p *domain.Position, orders []domain.ExchangeOrder) (
+	longNet, shortNet decimal.Decimal) {
+	fills := make([]legFill, len(orders))
+	for i := range orders {
+		o := &orders[i]
+		fills[i] = legFill{leg: o.Leg, increase: o.Action == "open", order: o}
+	}
+	longNet, shortNet = movedBy(p, fills)
+	for _, f := range fills {
+		if !f.increase {
+			t.recordRealized(ctx, p, f.leg, legEntryPrice(p, f.leg), f.order)
+		}
+		applyFill(p, f)
+	}
+	followRequested(p, longNet, shortNet)
+	return longNet, shortNet
+}
+
+// movedBy is by how much these fills move each leg of p, in base units.
+func movedBy(p *domain.Position, fills []legFill) (long, short decimal.Decimal) {
+	for _, f := range fills {
+		base := contractsToBaseQty(f.order.FilledQty, legContractSize(p, f.leg))
+		if !f.increase {
+			base = base.Neg()
+		}
+		if f.leg == "long" {
+			long = long.Add(base)
+		} else {
+			short = short.Add(base)
+		}
+	}
+	return long, short
+}
+
+// followRequested moves what was asked for with a change that both legs made
+// alike: that is the change that was made.
+func followRequested(p *domain.Position, longNet, shortNet decimal.Decimal) {
+	if !longNet.Equal(shortNet) || longNet.IsZero() {
+		return
+	}
+	p.RequestedBaseQty = decimal.Max(decimal.Zero, p.RequestedBaseQty.Add(longNet))
+	if p.SizeType == domain.SizeTypeQuantity {
+		p.RequestedSize = decimal.Max(decimal.Zero, p.RequestedSize.Add(longNet))
+	}
+}
+
+// sizeMoved is the size event of legs that moved by these amounts.
+func sizeMoved(longNet, shortNet decimal.Decimal) domain.SizeEvent {
+	action := domain.SizeActionIncrease
+	if longNet.Add(shortNet).IsNegative() {
+		action = domain.SizeActionReduce
+	}
+	return domain.SizeEvent{Action: action, BaseQty: decimal.Max(longNet.Abs(), shortNet.Abs())}
 }
 
 // holdsContracts says whether a position of this status records contracts.
