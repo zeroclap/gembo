@@ -1541,6 +1541,14 @@ type LiquidationLevelSettings struct {
 	Default bool `json:"default"`
 }
 
+// RuleWarningDistances are how near its limit a figure of an entry or exit rule
+// must be for the operator to be told that the rule is close. A null one warns of
+// nothing. GET and PUT /v1/rule-warnings serve and take them.
+type RuleWarningDistances struct {
+	FundingAPRPct decimal.NullDecimal `json:"funding_apr_pct"`
+	SpreadPct     decimal.NullDecimal `json:"spread_pct"`
+}
+
 // NotificationsRead is what POST /v1/notifications/read answers.
 type NotificationsRead struct {
 	Marked int `json:"marked"`

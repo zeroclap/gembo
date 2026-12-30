@@ -380,7 +380,7 @@ func (e *workEvaluator) limits(ctx context.Context, w *workWatch, p *domain.Posi
 			if row.Phase == domain.WorkEntry {
 				row.EntryEndReason = domain.WorkKeptAtMaxHold
 			}
-			row.Progress.ExitTrigger = "max_hold"
+			row.Progress.ExitTrigger = triggerMaxHold
 			endOrder(row, domain.WorkKeptAtMaxHold)
 			return domain.WorkKeptAtMaxHold, true
 		})

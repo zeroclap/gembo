@@ -61,6 +61,11 @@ const (
 	TopicPositionLiquidationClear NotificationTopic = "position.liquidation_clear"
 	TopicPositionRiskUnknown      NotificationTopic = "position.risk_unknown"
 	TopicPositionRiskKnown        NotificationTopic = "position.risk_known"
+	// What is said of an entry or exit by rules (issue #371).
+	TopicDealEntryEnded NotificationTopic = "deal.entry_ended"
+	TopicDealExitEnded  NotificationTopic = "deal.exit_ended"
+	TopicDealRuleClose  NotificationTopic = "deal.rule_close"
+	TopicDealStuck      NotificationTopic = "deal.stuck"
 )
 
 // Notification is one thing one user should know. Title and Body are written
@@ -107,6 +112,8 @@ type NotifiableEvent struct {
 	Symbol          string
 	LongExchangeID  string
 	ShortExchangeID string
+	// HasRules is that the deal has a work order.
+	HasRules bool
 }
 
 // EventNotification is a notification and the deal events it was made of, which

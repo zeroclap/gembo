@@ -696,7 +696,7 @@ func (t *Trader) closePosition(ctx context.Context, p *domain.Position, reason d
 		p.TotalFundingPnL = fundingPnL
 	}
 
-	if err := t.store.UpdatePosition(ctx, p, append(events, t.closedEvent(ctx, p))...); err != nil {
+	if err := t.store.UpdatePosition(ctx, p, append(events, t.closedEvent(ctx, p, nil))...); err != nil {
 		logger.Error("reactor: update position to closed", "error", err)
 		return
 	}

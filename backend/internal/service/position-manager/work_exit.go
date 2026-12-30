@@ -217,7 +217,7 @@ func ruleTrigger(rule domain.Rule, f domain.Figures) domain.ExitTrigger {
 func (t *Trader) sendExitChunk(ctx context.Context, o *domain.WorkOrder, p *domain.Position, rule int, base decimal.Decimal,
 	decided execlog.Chunk) {
 	if !t.feedReady(ctx, p, orderguard.PathExitOrder) {
-		t.work.wait(o.ID, t.work.holdBackoff)
+		t.holdWork(ctx, o, "feed_stale", feedStaleDetail, t.work.holdBackoff)
 		return
 	}
 	legs, err := t.chunkLegs(ctx, p, "close", base)
@@ -366,7 +366,7 @@ func (t *Trader) markExiting(ctx context.Context, o *domain.WorkOrder, reason do
 		return nil
 	}
 	if !t.feedReady(ctx, p, orderguard.PathExitOrder) {
-		t.work.wait(o.ID, t.work.holdBackoff)
+		t.holdWork(ctx, o, "feed_stale", feedStaleDetail, t.work.holdBackoff)
 		return nil
 	}
 	// Asked before the position is marked closing, so that a refusal leaves it
@@ -471,4 +471,20 @@ func (t *Trader) settleClose(ctx context.Context, o *domain.WorkOrder, positionI
 	case row != nil && row.State == domain.WorkEnded:
 		t.logEnd(ctx, row)
 	}
+}
+
+// exitSummary is what an exit by rules had filled when its own close, of these
+// legs, ends the position, and nil for a close that is no work order's.
+func (t *Trader) exitSummary(ctx context.Context, long, short *closeLeg) *domain.WorkSummary {
+	tag, ok := workOf(ctx)
+	if !ok || tag.exit == nil {
+		return nil
+	}
+	row := tag.order
+	countExit(&row, decimal.Min(long.record.FilledBaseQty, short.record.FilledBaseQty),
+		long.record.AveragePrice, short.record.AveragePrice)
+	s := domain.SummarizeWork(&row, domain.WorkExit)
+	// The orders are filled: this read holds none of them back.
+	s.FundingAPRPct = t.fundingAPRNow(ctx, &row)
+	return s
 }

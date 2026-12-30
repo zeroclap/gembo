@@ -464,7 +464,7 @@ func (t *Trader) executeClose(ctx context.Context, userID, positionID string) er
 		p.TotalFundingPnL = fundingPnL
 	}
 
-	if err := t.store.UpdatePosition(ctx, p, t.closedEvent(ctx, p)); err != nil {
+	if err := t.store.UpdatePosition(ctx, p, t.closedEvent(ctx, p, t.exitSummary(ctx, long, short))); err != nil {
 		return fmt.Errorf("update position to closed: %w", err)
 	}
 
@@ -643,10 +643,11 @@ func buildLegError(longErr, shortErr error) error {
 	}
 }
 
-// closedEvent is the end of a position that was just closed.
-func (t *Trader) closedEvent(ctx context.Context, p *domain.Position) domain.DealEvent {
+// closedEvent is the end of a position that was just closed. work is what a
+// work order's exit had filled, when its own close ended the position.
+func (t *Trader) closedEvent(ctx context.Context, p *domain.Position, work *domain.WorkSummary) domain.DealEvent {
 	return t.event(ctx, p, domain.EventClosed, domain.ClosedEvent{
-		CloseReason: p.CloseReason, TotalFundingPnL: p.TotalFundingPnL,
+		CloseReason: p.CloseReason, TotalFundingPnL: p.TotalFundingPnL, Work: work,
 	})
 }
 

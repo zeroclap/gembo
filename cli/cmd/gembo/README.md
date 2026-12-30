@@ -242,6 +242,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `notifications channels test [-wait D] ID` | Sends one channel a test and waits to say whether the receiver took it (`POST /v1/notification-destinations/{id}/test`). |
 | `notifications channels remove [-yes] ID` | Asks, then removes a channel (`DELETE /v1/notification-destinations/{id}`). |
 | `notifications liquidation-warnings [-warn PCT] [-urgent PCT]` | Shows the distances to liquidation at which a leg is told about (`GET /v1/liquidation-warnings`); with `-warn` or `-urgent`, sets them (`PUT /v1/liquidation-warnings`) ([Liquidation warnings](#liquidation-warnings)). |
+| `notifications rule-warnings [-funding PCT\|off] [-spread PCT\|off]` | Shows how near its limit an entry or exit rule must be to be told as close (`GET /v1/rule-warnings`); with `-funding` or `-spread`, sets the distances (`PUT /v1/rule-warnings`) ([Messages of an entry or exit by rules](#messages-of-an-entry-or-exit-by-rules)). |
 | `health` | Whether the API answers (`GET /v1/health`), and how much funding history is stored for each venue. Needs no sign-in. Exits 1 when the API does not answer, whatever else it says ([Health and flush](#health-and-flush)). |
 | `flush [-yes]` | Asks, then deletes the market data the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
 
@@ -744,8 +745,9 @@ The inbox holds what happened to your positions: a liquidation, a leg that is
 close to one ([warnings](#liquidation-warnings)), contracts that
 are gone and Gembo did not close, a close or an open that failed, an order in
 doubt, a margin transfer, a spread stop or target, an armed deal that expired,
-a halt or resume of the order guard, and each position opened or closed (issue
-#356). The `notifier` service fills it from what `position-manager` records.
+a halt or resume of the order guard, each position opened or closed (issue
+#356), and what an [entry or exit by rules](#messages-of-an-entry-or-exit-by-rules)
+does. The `notifier` service fills it from what `position-manager` records.
 To be told without looking, add a [channel](#channels).
 
 - `list` shows the newest 20 (`-limit`, at most 500); `-before NUMBER` reads the
@@ -1170,6 +1172,45 @@ Exit rules cannot be added to a position with a spread target, stop-loss or max
 hold of its own, or while its max hold has passed or its stop-loss is already
 reached; a position with a running order takes no `positions increase` or
 `reduce`.
+
+### Messages of an entry or exit by rules
+
+```
+gembo notifications rule-warnings
+gembo notifications rule-warnings -funding 5 -spread 0.05
+gembo notifications rule-warnings -funding off
+```
+
+What the rules of a deal do is put in your [inbox](#notifications), from where it
+goes to your [channels](#channels), so that nobody has to watch `rules show`
+(issue #371).
+
+| Topic | Severity | When |
+|---|---|---|
+| `deal.triggered` | info | The first entry rule held, and the first chunk is being sent. |
+| `deal.entry_ended` | info or warning | The entry is complete, or ended another way: cancelled, expired, at its longest hold, or stopped by a chunk that went wrong (warning). It says what was entered, at which spread and funding, and which rule sent the last chunk. |
+| `position.closed` | info or warning | The position closed. When the exit's own close did it, it says what the exit closed, at which spread and funding, and what sent it. |
+| `deal.exit_ended` | info or warning | The exit ended and left the position: cancelled, at its longest hold with `keep`, or stopped by a chunk that went wrong (warning). |
+| `deal.rule_close` | info | A rule of the side that is waiting is within your distance of holding. |
+| `deal.stuck` | warning, or critical | Something other than the market holds the order: a switch or a cap of the guard, a credential, a venue's limits, a failed close or a position feed that is not current. Also a stop-loss (critical) or max hold that was reached and has not closed the position, and rules that cannot be judged because a figure is unknown. |
+
+- **Close is off until you set a distance.** `-funding` is in points of APR, for
+  `funding_apr`, `net_apr` and, scaled to a year, `funding_8h`; `-spread` is in
+  points of the spread's percentage, at the best prices. A rule is close when
+  each of its conditions holds or is within the distance of its limit, and at
+  least one does not hold yet.
+- **Once for each approach.** A rule that stays close, or holds, is not told
+  about again, also after a restart. It is news again once the rule has been more
+  than one and a half times the distance away for 5 minutes, or was changed.
+- **Stuck is told after a minute**, and once for each reason and chunk: a hold
+  that clears by itself is not news. The same hold is news again after being gone
+  for 30 minutes. A thin book, a price outside the range and an exit rule that
+  holds an entry back are the market's, and are not told.
+- A figure unknown for 2 minutes is told: the order waits for it, and when it is
+  the spread, a stop-loss is not being checked either.
+- Nothing is told while `position-manager` is down, and nothing waits for a
+  message: the orders are sent whether or not you are told.
+- In `dry_run` a rule that holds is told as stuck, since nothing is sent.
 
 ### What a dry run shows
 

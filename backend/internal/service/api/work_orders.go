@@ -929,7 +929,8 @@ func (h *Handler) handleCancelWorkOrder(w http.ResponseWriter, r *http.Request) 
 			}
 			ended := func(reason string) {
 				events = append(events, of(domain.EventWorkEnded, domain.WorkEndedEvent{
-					Phase: phase, Reason: reason, Exit: row.State != domain.WorkEnded}))
+					Phase: phase, Reason: reason, Exit: row.State != domain.WorkEnded,
+					Summary: domain.SummarizeWork(row, phase)}))
 			}
 			row.HoldReason, row.HoldDetail = "", ""
 			switch {

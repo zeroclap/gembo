@@ -90,6 +90,8 @@ Commands:
                         remove one
   notifications liquidation-warnings
                         when a leg near liquidation is told about (-warn, -urgent)
+  notifications rule-warnings
+                        how near an entry or exit rule must be to be told as close (-funding, -spread)
   auth login            sign in to the API and keep the session (-email, -password-stdin)
   auth status           who is signed in to the API, and until when
   auth logout           end the stored token at the API, and forget it (-all, -everywhere)

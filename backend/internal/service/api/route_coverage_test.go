@@ -94,6 +94,9 @@ var coveredRoutes = map[string]string{
 	"GET /v1/liquidation-warnings": "notifications liquidation-warnings",
 	"PUT /v1/liquidation-warnings": "notifications liquidation-warnings -warn PCT -urgent PCT",
 
+	"GET /v1/rule-warnings": "notifications rule-warnings",
+	"PUT /v1/rule-warnings": "notifications rule-warnings -funding PCT -spread PCT",
+
 	"GET /v1/health":   "health",
 	"DELETE /v1/flush": "flush",
 }
@@ -249,6 +252,10 @@ var browserPendingRoutes = map[string]int{
 	// The levels of liquidation warnings (#360), with the notifications.
 	"GET /v1/liquidation-warnings": 355,
 	"PUT /v1/liquidation-warnings": 355,
+
+	// The distances at which a rule is close (#371), with the notifications.
+	"GET /v1/rule-warnings": 355,
+	"PUT /v1/rule-warnings": 355,
 }
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not

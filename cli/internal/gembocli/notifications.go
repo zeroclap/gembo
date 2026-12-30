@@ -2,8 +2,9 @@ package gembocli
 
 // The inbox (issue #356): what happened to the operator's positions, which the
 // notifier service stores for each user. These commands read it, mark it read
-// and keep where it is pushed (channels.go) and when a leg near liquidation is
-// told about (liquidation_warnings.go); nothing here sends anything itself.
+// and keep where it is pushed (channels.go), when a leg near liquidation is told
+// about (liquidation_warnings.go) and when a rule that is close is
+// (rule_warnings.go); nothing here sends anything itself.
 
 import (
 	"bytes"
@@ -23,12 +24,13 @@ const notificationsUsage = `Usage:
   gembo notifications read ID...
   gembo notifications read -all
   gembo notifications channels list|add webhook|update|test|remove
-  gembo notifications liquidation-warnings [-warn PCT] [-urgent PCT]`
+  gembo notifications liquidation-warnings [-warn PCT] [-urgent PCT]
+  gembo notifications rule-warnings [-funding PCT|off] [-spread PCT|off]`
 
 const notificationListDescription = `
 Lists the inbox, the newest first: liquidations, legs near liquidation, legs lost,
-closes and opens that failed, margin transfers, halts, and positions opened and
-closed. -severity warning
+closes and opens that failed, margin transfers, halts, positions opened and
+closed, and entries and exits by rules: ended, close or held. -severity warning
 leaves out info, and -severity critical shows only what is urgent. NUMBER of the
 last row is what -before takes for the older ones.
 
@@ -70,6 +72,8 @@ func (a *app) notifications(ctx context.Context, args []string) error {
 		return a.channels(ctx, args[1:])
 	case "liquidation-warnings":
 		return a.liquidationWarnings(ctx, args[1:])
+	case "rule-warnings":
+		return a.ruleWarnings(ctx, args[1:])
 	}
 	return usagef("unknown notifications subcommand %q\n\n%s", args[0], notificationsUsage)
 }

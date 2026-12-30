@@ -82,6 +82,10 @@ func TestEachEventMakesItsNotification(t *testing.T) {
 			domain.TopicDealTriggered, domain.SeverityInfo, "", "Armed deal triggered: BTC/USDT:USDT"},
 		{domain.EventExpired, domain.ExpiredEvent{},
 			domain.TopicDealExpired, domain.SeverityInfo, "", "Armed deal expired: BTC/USDT:USDT"},
+		{domain.EventWorkEnded, domain.WorkEndedEvent{Phase: domain.WorkEntry, Reason: domain.WorkComplete, Exit: true},
+			domain.TopicDealEntryEnded, domain.SeverityInfo, "", "Entry complete: BTC/USDT:USDT"},
+		{domain.EventWorkEnded, domain.WorkEndedEvent{Phase: domain.WorkExit, Reason: domain.WorkLegFailed},
+			domain.TopicDealExitEnded, domain.SeverityWarning, "", "Exit ended: BTC/USDT:USDT"},
 	}
 	made := map[domain.NotificationTopic]bool{}
 	for _, tt := range tests {
@@ -121,6 +125,8 @@ func TestEachEventMakesItsNotification(t *testing.T) {
 		domain.TopicGuardHalted, domain.TopicGuardResumed, domain.TopicChannelDisabled, domain.TopicChannelTest,
 		domain.TopicPositionLiquidationNear, domain.TopicPositionLiquidationClear,
 		domain.TopicPositionRiskUnknown, domain.TopicPositionRiskKnown,
+		// And the rule watcher (work.go).
+		domain.TopicDealRuleClose, domain.TopicDealStuck,
 	}
 	for _, topic := range Topics() {
 		if !made[topic] && !slices.Contains(raised, topic) {

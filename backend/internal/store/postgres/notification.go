@@ -365,7 +365,8 @@ func unreadEvents(ctx context.Context, q querier, limit int) ([]domain.Notifiabl
 		SELECT e.id, e.deal_id, e.user_id, COALESCE(e.position_id::text, ''), e.at, e.kind, e.actor, e.v, e.payload, e.derived,
 			COALESCE(p.symbol, d.request->>'symbol', ''),
 			COALESCE(p.long_exchange_id, d.request->>'long_exchange_id', ''),
-			COALESCE(p.short_exchange_id, d.request->>'short_exchange_id', '')
+			COALESCE(p.short_exchange_id, d.request->>'short_exchange_id', ''),
+			EXISTS (SELECT 1 FROM work_orders w WHERE w.deal_id = e.deal_id)
 		FROM deal_events e
 		JOIN deals d ON d.id = e.deal_id
 		LEFT JOIN positions p ON p.id = e.position_id
@@ -383,7 +384,7 @@ func unreadEvents(ctx context.Context, q querier, limit int) ([]domain.Notifiabl
 			actor, payload []byte
 		)
 		if err := rows.Scan(&e.ID, &e.DealID, &e.UserID, &e.PositionID, &e.At, &e.Kind, &actor, &e.V, &payload, &e.Derived,
-			&e.Symbol, &e.LongExchangeID, &e.ShortExchangeID); err != nil {
+			&e.Symbol, &e.LongExchangeID, &e.ShortExchangeID, &e.HasRules); err != nil {
 			return nil, fmt.Errorf("scan deal event: %w", err)
 		}
 		if err := json.Unmarshal(actor, &e.Actor); err != nil {

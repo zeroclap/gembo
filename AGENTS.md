@@ -282,6 +282,17 @@ A deal can be entered, and exited, by rules on funding and spread, in chunks. A 
 - Every decision is in the execution log, and what the rules did is in the deal (`dealtrace`, `deals show`). `e2e-private`'s `rules` suite rebuilds each order from the log alone, so a new way to send or end records it.
 - A new way to send by rules gets a row in `orderPaths` (`order_guard_test.go`) and events in the timeline. A new figure or comparison is added to `domain.Rule`, `rulefigures`, the CLI's parser and both wire types together.
 
+### Messages of an entry or exit by rules (issue #371)
+
+What a work order does is told in the user's inbox, in two ways. It only tells: no order waits for a message, is held by one or fails because of one, and neither the evaluator nor the executor reads what was told.
+
+- **What happened** is made by `notifier` from the deal events (`notify.FromEvents`), like the rest of the inbox. `work_ended` carries `domain.WorkSummary` (what filled, at which spread and funding, which rule sent it), and so does the `closed` event when an exit's own close ended the position. Whatever ends a work order or closes a position for one puts the summary there. A cancel before anything was sent is told of a deal with rules alone (`NotifiableEvent.HasRules`).
+- **What has not happened** is told by `position-manager`'s rule watcher (`work_watcher.go`), every 5 s: a rule is close, a hold has lasted, a stop-loss or max hold has not closed, the rules cannot be judged. `internal/pkg/rulewatch` decides what is news and has the rules; `internal/pkg/notify/work.go` says it. The watcher holds no exchange client, guard or executor, and must not get one.
+- A message is stored with what is remembered of the order (`work_order_watch`) in one transaction (`SaveWorkWatch`), so that a restart repeats nothing. Its dedupe key counts the tellings, and a count is never reset: the inbox drops a key it has.
+- A hold is what `holdWork` last recorded in memory, seen again each time the executor finds it, and is told while a rule still holds. A new way to keep an order from sending calls `holdWork` with a reason code, and a reason that will not pass with the market goes in `rulewatch.Stuck` with its words in `notify`. A reason's detail can hold a figure of the account: it goes in a message's `detail` alone.
+- **Close warnings are off until a user sets a distance** (`rule_warning_distances`, `GET`/`PUT /v1/rule-warnings`, `gembo notifications rule-warnings`). A rule is judged on the figures at the best prices, not the books: a warning reads none.
+- `e2e-private` runs no `notifier` and checks no message.
+
 ### Spread monitor
 
 `position-manager`'s spread monitor closes a spread position on its target, stop-loss or max hold (`internal/service/position-manager/spread_monitor.go` says what wakes it). It evaluates a position when a leg gets a quote, and still polls every 2 s (issue #251, task 5 of #240). It is an automatic path that closes, real money:

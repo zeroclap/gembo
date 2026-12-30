@@ -890,6 +890,19 @@ func TestGemboCLIKeepsTheChannels(t *testing.T) {
 	}
 }
 
+func TestGemboCLISetsItsRuleWarnings(t *testing.T) {
+	cli := gembo(t, newRuleWarningsHandler(&fakeDistances{byUser: map[string]domain.RuleWarningDistances{}}))
+
+	cli("notifications", "rule-warnings").want(t, 0, "none, so you are not told")
+	cli("notifications", "rule-warnings", "-funding", "5", "-spread", "0.05").want(t, 0,
+		"funding within 5 points of APR", "spread within 0.05 points")
+	// One distance named leaves the other as it is.
+	cli("notifications", "rule-warnings", "-funding", "8").want(t, 0, "funding within 8 points", "spread within 0.05 points")
+	cli("notifications", "rule-warnings", "-spread", "off").want(t, 0, "funding within 8 points")
+	cli("notifications", "rule-warnings", "-funding", "-1").want(t, 1, "invalid_distances", "over 0")
+	cli("-json", "notifications", "rule-warnings").want(t, 0, `"funding_apr_pct"`, `"spread_pct"`)
+}
+
 func TestGemboCLISetsItsLiquidationWarnings(t *testing.T) {
 	cli := gembo(t, newLevelsHandler(&fakeLevels{byUser: map[string]domain.LiquidationLevels{}}))
 

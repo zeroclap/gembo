@@ -204,6 +204,9 @@ var gemboWorkflows = []browserWorkflow{
 	{name: "notifications liquidation-warnings", kind: commandWorkflow, task: 355,
 		routes: []string{"GET /v1/liquidation-warnings", "PUT /v1/liquidation-warnings"},
 		what:   "see and set the distances to liquidation at which a leg is told about"},
+	{name: "notifications rule-warnings", kind: commandWorkflow, task: 355,
+		routes: []string{"GET /v1/rule-warnings", "PUT /v1/rule-warnings"},
+		what:   "see and set how near its limit an entry or exit rule must be to be told as close"},
 
 	// ---- Deals and results
 	{name: "deals list", kind: commandWorkflow, task: 283, routes: []string{"GET /v1/deals"},
