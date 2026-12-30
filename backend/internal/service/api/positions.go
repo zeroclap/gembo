@@ -14,6 +14,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/dealevent"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
+	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -505,34 +506,33 @@ func (h *Handler) handleClosePosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p, err := h.positionStore.GetPosition(r.Context(), au.ID, id)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	if p == nil {
-		writeErr(w, http.StatusNotFound, "not_found", "position not found")
-		return
-	}
-
-	// Only open or partially_open positions can be closed.
-	if p.Status != domain.PositionStatusOpen && p.Status != domain.PositionStatusPartiallyOpen {
-		writeErr(w, http.StatusConflict, "invalid_status",
-			"position must be 'open' or 'partially_open' to close, current: "+string(p.Status))
-		return
-	}
-
 	// Marked before position-manager is asked: it closes only a position that is
 	// closing, and may read it at once. From here a caller that goes away no
 	// longer stops anything, so that none is left closing without being asked.
+	// The row is locked while it is marked, since position-manager may be
+	// writing what a chunk of an entry or exit order filled (issue #362).
 	ctx := context.WithoutCancel(r.Context())
-	before := p.Status
-	p.Status = domain.PositionStatusClosing
+	var before domain.PositionStatus
 	actor := operatorActor(r, au)
-	requested := dealevent.New(p, domain.EventCloseRequested, actor,
-		domain.CloseRequestedEvent{Reason: domain.CloseReasonNormal})
-	if err := h.positionStore.UpdatePosition(ctx, p, requested); err != nil {
+	p, err := h.positionStore.ChangePosition(ctx, au.ID, id, func(row *domain.Position) ([]domain.DealEvent, error) {
+		// Only open or partially_open positions can be closed.
+		if row.Status != domain.PositionStatusOpen && row.Status != domain.PositionStatusPartiallyOpen {
+			return nil, store.ErrNoChange
+		}
+		before, row.Status = row.Status, domain.PositionStatusClosing
+		return []domain.DealEvent{dealevent.New(row, domain.EventCloseRequested, actor,
+			domain.CloseRequestedEvent{Reason: domain.CloseReasonNormal})}, nil
+	})
+	switch {
+	case errors.Is(err, store.ErrNoChange):
+		writeErr(w, http.StatusConflict, "invalid_status",
+			"position must be 'open' or 'partially_open' to close, current: "+string(p.Status))
+		return
+	case err != nil:
 		writeErr(w, http.StatusInternalServerError, "update_failed", err.Error())
+		return
+	case p == nil:
+		writeErr(w, http.StatusNotFound, "not_found", "position not found")
 		return
 	}
 
@@ -553,13 +553,18 @@ func (h *Handler) handleClosePosition(w http.ResponseWriter, r *http.Request) {
 // unknown.
 func (h *Handler) withdrawClose(ctx context.Context, userID, id string, before domain.PositionStatus,
 	actor domain.Actor, cause error) string {
-	// Read again: a position-manager that is starting up retries closing
-	// positions before it listens. One it has moved on is left alone.
-	p, err := h.positionStore.GetPosition(ctx, userID, id)
-	if err == nil && p != nil && p.Status == domain.PositionStatusClosing {
+	// Read again under a lock: a position-manager that is starting up retries
+	// closing positions before it listens. One it has moved on is left alone.
+	_, err := h.positionStore.ChangePosition(ctx, userID, id, func(p *domain.Position) ([]domain.DealEvent, error) {
+		if p.Status != domain.PositionStatusClosing {
+			return nil, store.ErrNoChange
+		}
 		p.Status = before
-		err = h.positionStore.UpdatePosition(ctx, p, dealevent.New(p, domain.EventCloseNotSent, actor,
-			domain.ErrorEvent{Error: cause.Error()}))
+		return []domain.DealEvent{dealevent.New(p, domain.EventCloseNotSent, actor,
+			domain.ErrorEvent{Error: cause.Error()})}, nil
+	})
+	if errors.Is(err, store.ErrNoChange) {
+		err = nil
 	}
 	if err != nil {
 		slog.Error("put back a position after a failed close request", "position_id", id, "error", err)
@@ -705,6 +710,10 @@ func (h *Handler) handleAdjustPositionSize(w http.ResponseWriter, r *http.Reques
 	if p.Status != domain.PositionStatusOpen && p.Status != domain.PositionStatusPartiallyOpen {
 		writeErr(w, http.StatusConflict, "invalid_status",
 			"position must be 'open' or 'partially_open' to adjust size, current: "+string(p.Status))
+		return
+	}
+	// A work order counts what it filled, so a size is not changed under it.
+	if h.refuseSizeChange(w, r, au.ID, p.ID) {
 		return
 	}
 

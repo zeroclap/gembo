@@ -246,6 +246,9 @@ func (s *Store) ApplyWorkFills(ctx context.Context, userID string, p *domain.Pos
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if p != nil {
+		if err := keepClosing(ctx, tx, userID, p); err != nil {
+			return fail(err)
+		}
 		if err := writePosition(ctx, tx, p, events); err != nil {
 			return fail(err)
 		}

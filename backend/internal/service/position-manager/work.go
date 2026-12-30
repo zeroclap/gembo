@@ -41,6 +41,7 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/dealevent"
 	"github.com/zeroclap/gembo/internal/pkg/execlog"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/internal/pkg/rulefigures"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -227,127 +228,12 @@ func termsOf(o *domain.WorkOrder) (rules []domain.Rule, confirm time.Duration, o
 	return rules, time.Duration(ms) * time.Millisecond, true
 }
 
-// legQuote is what was read of one leg of a pair.
-type legQuote struct {
-	venue string
-	// ticker is nil when it cannot be decided on, and quoteWhy says why.
-	ticker   *domain.Ticker
-	quoteWhy string
-	// funding is nil when there is no rate that can be used, and fundingWhy says
-	// why.
-	funding    *domain.FundingRate
-	fundingWhy string
-	market     *domain.Market
-}
-
 // pairReading is both legs, as read for one judgement.
-type pairReading struct{ long, short legQuote }
+type pairReading = rulefigures.Pair
 
-// readPair reads what rules are judged on: each leg's ticker, funding rate and
-// market.
+// readPair reads what rules are judged on.
 func (t *Trader) readPair(ctx context.Context, symbol, longID, shortID string) pairReading {
-	read := func(venue string) legQuote {
-		l := legQuote{venue: venue}
-		if t.marketStore == nil {
-			l.quoteWhy, l.fundingWhy = "no_market_data", "no_market_data"
-			return l
-		}
-		now := t.work.now()
-		switch ticker, err := t.marketStore.GetTicker(ctx, venue, symbol); {
-		case err != nil:
-			l.quoteWhy = "quote_unread"
-		case ticker == nil:
-			l.quoteWhy = "no_quote"
-		case ticker.CheckUsable(now, t.quality) != nil:
-			l.quoteWhy = "quote_unusable"
-		default:
-			l.ticker = ticker
-		}
-		switch rate, err := t.marketStore.GetFundingRate(ctx, venue, symbol); {
-		case err != nil:
-			l.fundingWhy = "funding_unread"
-		case rate == nil:
-			l.fundingWhy = "no_funding_rate"
-		case rate.IsStale(now, t.quality):
-			l.fundingWhy = "funding_stale"
-		case rate.IntervalHours <= 0:
-			l.fundingWhy = "funding_interval_unknown"
-		default:
-			l.funding = rate
-		}
-		if m, err := t.marketStore.GetMarket(ctx, venue, symbol); err == nil {
-			l.market = m
-		}
-		return l
-	}
-	return pairReading{long: read(longID), short: read(shortID)}
-}
-
-// topPrices are the best prices a chunk of this side would trade at: the long
-// leg's and the short leg's. Going in the long leg buys at its ask and the short
-// leg sells at its bid; coming out, the other way round.
-func (r pairReading) topPrices(side string) (long, short decimal.Decimal, why string) {
-	for _, l := range []legQuote{r.long, r.short} {
-		if l.ticker == nil {
-			return decimal.Zero, decimal.Zero, l.quoteWhy
-		}
-	}
-	if side == execlog.SideExit {
-		return r.long.ticker.Bid, r.short.ticker.Ask, ""
-	}
-	return r.long.ticker.Ask, r.short.ticker.Bid, ""
-}
-
-// spreadOf is the spread of a side at these prices.
-func spreadOf(side string, long, short decimal.Decimal) decimal.NullDecimal {
-	if side == execlog.SideExit {
-		return domain.ExitSpreadOf(long, short)
-	}
-	return domain.SpreadInOf(long, short)
-}
-
-// fundingAPR is what the direction held earns a year, and why not when it cannot
-// be told.
-func (r pairReading) fundingAPR() (per8h, apr decimal.Decimal, why string) {
-	for _, l := range []legQuote{r.long, r.short} {
-		if l.funding == nil {
-			return decimal.Zero, decimal.Zero, l.fundingWhy
-		}
-	}
-	per8h, ok := domain.Funding8hPct(*r.long.funding, *r.short.funding)
-	if !ok {
-		return decimal.Zero, decimal.Zero, "funding_interval_unknown"
-	}
-	return per8h, domain.FundingAPRPct(per8h), ""
-}
-
-// figures are what rules compare, at these prices; why says that there are none.
-func (r pairReading) figures(side string, long, short decimal.Decimal, why string) domain.Figures {
-	f := domain.Figures{}
-	switch spread := spreadOf(side, long, short); {
-	case why != "":
-		f[domain.FigureSpread] = domain.Unknown(why)
-	case !spread.Valid:
-		f[domain.FigureSpread] = domain.Unknown("no_price")
-	default:
-		f[domain.FigureSpread] = domain.Known(spread.Decimal)
-	}
-
-	per8h, apr, fundingWhy := r.fundingAPR()
-	if fundingWhy != "" {
-		for _, figure := range []domain.Figure{domain.FigureFundingAPR, domain.FigureFunding8h, domain.FigureNetAPR} {
-			f[figure] = domain.Unknown(fundingWhy)
-		}
-		return f
-	}
-	f[domain.FigureFundingAPR], f[domain.FigureFunding8h] = domain.Known(apr), domain.Known(per8h)
-	f[domain.FigureNetAPR] = domain.Unknown("fees_unknown")
-	if r.long.market != nil && r.short.market != nil {
-		if fees, ok := domain.RoundTripFeesPct(*r.long.market, *r.short.market); ok {
-			f[domain.FigureNetAPR] = domain.Known(apr.Sub(fees))
-		}
-	}
-	return f
+	return rulefigures.Read(ctx, t.marketStore, t.quality, t.work.now(), symbol, longID, shortID)
 }
 
 // judgeRules is every condition of every rule as f has it.
@@ -526,14 +412,48 @@ func (t *Trader) settle(ctx context.Context, apply func(row *domain.WorkOrder) (
 }
 
 // settled notes the end of an order that a write of what a chunk made ended.
-func (t *Trader) settled(id string, row *domain.WorkOrder, err error) {
+func (t *Trader) settled(ctx context.Context, id string, row *domain.WorkOrder, err error) {
 	switch {
 	case err != nil:
 		t.logger.Error("work order: record what a chunk made, left for the next start", "work_order_id", id, "error", err)
 	case row != nil && row.State == domain.WorkEnded:
 		t.logger.Info("work order ended", "work_order_id", row.ID, "deal_id", row.DealID, "reason", row.EndReason)
-		t.logEnd(row)
+		t.logEnd(ctx, row)
 	}
+}
+
+// fundingAPRNow is the funding of the order's pair as it reads, null when it
+// cannot be read: it is recorded to judge an order by, and decides nothing.
+func (t *Trader) fundingAPRNow(ctx context.Context, o *domain.WorkOrder) decimal.NullDecimal {
+	reading := t.readPair(context.WithoutCancel(ctx), o.Symbol, o.LongExchangeID, o.ShortExchangeID)
+	if _, apr, why := reading.FundingAPR(); why == "" {
+		return decimal.NewNullDecimal(apr)
+	}
+	return decimal.NullDecimal{}
+}
+
+// noteEndFunding records on an order that has ended what its pair's funding was
+// then, and returns the order as it is.
+func (t *Trader) noteEndFunding(ctx context.Context, o *domain.WorkOrder) *domain.WorkOrder {
+	if o.Baseline.FundingAPRAtEnd.Valid {
+		return o
+	}
+	apr := t.fundingAPRNow(ctx, o)
+	if !apr.Valid {
+		return o
+	}
+	row, err := t.changeWork(ctx, o.ID, func(row *domain.WorkOrder) ([]domain.DealEvent, error) {
+		if row.State != domain.WorkEnded || row.Baseline.FundingAPRAtEnd.Valid {
+			return nil, store.ErrNoChange
+		}
+		row.Baseline.FundingAPRAtEnd = apr
+		return nil, nil
+	})
+	if err != nil || row == nil {
+		t.logger.Warn("work order: record the funding at its end", "work_order_id", o.ID, "error", err)
+		return o
+	}
+	return row
 }
 
 // finishEntry ends the entry of an order that is waiting in it, outside of a
@@ -564,5 +484,5 @@ func (t *Trader) finishWork(ctx context.Context, id string, end func(*domain.Wor
 		t.logger.Warn("work order: end it", "work_order_id", id, "error", err)
 		return
 	}
-	t.settled(id, row, nil)
+	t.settled(ctx, id, row, nil)
 }

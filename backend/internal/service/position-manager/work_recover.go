@@ -120,7 +120,7 @@ func (t *Trader) recoverWorkOrder(ctx context.Context, o *domain.WorkOrder) {
 		endEntry(row, reason, held && equalLegs, now)
 		return reason
 	}))
-	t.settled(o.ID, row, err)
+	t.settled(ctx, o.ID, row, err)
 	logger.Info("reconcile: work order settled", "matched_base_qty", matched, "note", note)
 }
 

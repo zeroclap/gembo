@@ -147,9 +147,130 @@ const (
 	dealArmed    DealState = "armed"
 )
 
-// guardPathArmedEntry is the name of armed entry among the automatic paths of
-// the order guard.
-const guardPathArmedEntry = "armed_entry"
+// guardPathArmedEntry and guardPathExitOrder are the names of armed entry and of
+// exit orders among the automatic paths of the order guard.
+const (
+	guardPathArmedEntry = "armed_entry"
+	guardPathExitOrder  = "exit_order"
+)
+
+// The phases of a work order, and the state of one that has ended.
+const (
+	workPhaseEntry = "entry"
+	workPhaseExit  = "exit"
+	workEnded      = "ended"
+)
+
+// Condition is one comparison of a rule (issue #362).
+type Condition struct {
+	Figure string          `json:"figure"`
+	Op     string          `json:"op"`
+	Limit  decimal.Decimal `json:"limit"`
+}
+
+// Rule is conditions that must all hold; of several rules any one is enough.
+type Rule struct {
+	Conditions []Condition `json:"conditions"`
+	AllAtOnce  bool        `json:"all_at_once,omitempty"`
+}
+
+// EntryTerms are how a work order enters.
+type EntryTerms struct {
+	Rules        []Rule          `json:"rules"`
+	ChunkSize    decimal.Decimal `json:"chunk_size"`
+	ConfirmForMs int64           `json:"confirm_for_ms"`
+	MaxImpactPct decimal.Decimal `json:"max_impact_pct"`
+	ExpiresAt    time.Time       `json:"expires_at"`
+}
+
+// ExitTerms are how a work order exits.
+type ExitTerms struct {
+	Rules             []Rule          `json:"rules"`
+	ChunkSize         decimal.Decimal `json:"chunk_size"`
+	SizeType          string          `json:"size_type"`
+	ConfirmForMs      int64           `json:"confirm_for_ms"`
+	StopLossSpreadPct decimal.Decimal `json:"stop_loss_spread_pct"`
+	MaxHoldMs         int64           `json:"max_hold_ms"`
+	AtMaxHold         string          `json:"at_max_hold"`
+}
+
+// WorkProgress is what a work order's chunks filled.
+type WorkProgress struct {
+	EntryDone   decimal.Decimal `json:"entry_done"`
+	EntryChunks int             `json:"entry_chunks"`
+	ExitBaseQty decimal.Decimal `json:"exit_base_qty"`
+	ExitChunks  int             `json:"exit_chunks"`
+	ExitTrigger string          `json:"exit_trigger,omitempty"`
+}
+
+// WorkOrder is the entry and exit of one deal by rules.
+type WorkOrder struct {
+	ID              string       `json:"id"`
+	DealID          string       `json:"deal_id"`
+	PositionID      string       `json:"position_id,omitempty"`
+	Symbol          string       `json:"symbol"`
+	LongExchangeID  string       `json:"long_exchange_id"`
+	ShortExchangeID string       `json:"short_exchange_id"`
+	Phase           string       `json:"phase"`
+	State           string       `json:"state"`
+	Entry           *EntryTerms  `json:"entry"`
+	Exit            *ExitTerms   `json:"exit"`
+	Progress        WorkProgress `json:"progress"`
+	HoldReason      string       `json:"hold_reason,omitempty"`
+	HoldDetail      string       `json:"hold_detail,omitempty"`
+	EntryEndReason  string       `json:"entry_end_reason,omitempty"`
+	EndReason       string       `json:"end_reason,omitempty"`
+	CreatedAt       time.Time    `json:"created_at"`
+	EndedAt         *time.Time   `json:"ended_at"`
+}
+
+// WorkConditionNow is one condition with what its figure reads now.
+type WorkConditionNow struct {
+	Figure  string              `json:"figure"`
+	Op      string              `json:"op"`
+	Limit   decimal.Decimal     `json:"limit"`
+	Value   decimal.NullDecimal `json:"value"`
+	Unknown string              `json:"unknown,omitempty"`
+	Met     bool                `json:"met"`
+}
+
+// WorkRuleNow is one rule of the phase a work order is in, as it reads now.
+type WorkRuleNow struct {
+	Rule       int                `json:"rule"`
+	Met        bool               `json:"met"`
+	AllAtOnce  bool               `json:"all_at_once"`
+	Conditions []WorkConditionNow `json:"conditions"`
+}
+
+// WorkNow is what a running order's rules read now.
+type WorkNow struct {
+	ReadAt           time.Time         `json:"read_at"`
+	Rules            []WorkRuleNow     `json:"rules"`
+	StopLoss         *WorkConditionNow `json:"stop_loss"`
+	EntryExpiresInMs *int64            `json:"entry_expires_in_ms"`
+	MaxHoldInMs      *int64            `json:"max_hold_in_ms"`
+}
+
+// WorkOrderView is a work order as GET /v1/work-orders serves it.
+type WorkOrderView struct {
+	WorkOrder
+	SizeType      string              `json:"size_type"`
+	RequestedSize decimal.Decimal     `json:"requested_size"`
+	EntrySpread   decimal.NullDecimal `json:"entry_spread"`
+	ExitSpread    decimal.NullDecimal `json:"exit_spread"`
+	Now           *WorkNow            `json:"now"`
+}
+
+// WorkWarnings is what the reply to a change of a work order warns of.
+type WorkWarnings struct {
+	Warnings []string `json:"warnings"`
+}
+
+// ArmedRules is what the reply to arming a deal with rules has beside the deal.
+type ArmedRules struct {
+	WorkOrder WorkOrderView `json:"work_order"`
+	Warnings  []string      `json:"warnings"`
+}
 
 // OfferSchema says how a stored offer is to be read; 0 is one from before offers
 // were typed.

@@ -170,3 +170,47 @@ func TestGemboCLIArmsADeal(t *testing.T) {
 	cli("deals", "cancel", "-yes", d.ID).want(t, 0, "Cancelled deal "+d.ID)
 	wantKinds(t, ps, domain.EventArmed, domain.EventCancelled)
 }
+
+// Entry and exit by rules (issue #362), from the built CLI to the real
+// handlers: armed with rules, listed, shown, changed and cancelled; and exit
+// rules given to an open position.
+func TestGemboCLIKeepsRules(t *testing.T) {
+	f := newWorkFixture(t)
+	f.h.guardStore = &fakeGuardStore{}
+	cli := gembo(t, f.h)
+	args := append(append([]string{"deals", "arm", "-yes"}, openHalfBTC[3:]...),
+		"-max-impact", "0.5", "-expires-in", "2h",
+		"-enter", "funding_apr > 5 and spread > 0", "-chunk", "0.1",
+		"-exit", "spread < 0", "-exit-all", "funding_apr < -50",
+		"-stop-loss-spread", "5", "-max-hold", "2d", "-at-max-hold", "close")
+	cli(args...).want(t, 0, "Armed deal ", "with work order ", "No order was sent.",
+		"entry rule 1 does not hold", "funding_apr > 5: now 43.8, met", "spread > 0: now -", "entry expires in ")
+	// Rules that could both hold are refused, as the API says it.
+	cli(append(args, "-enter", "spread > -1")...).want(t, 1, "invalid_rules", "can both hold")
+
+	r := cli("-json", "rules", "list")
+	r.want(t, 0)
+	orders := oneJSON[[]workOrderView](t, r)
+	if len(orders) != 1 || orders[0].Entry == nil || orders[0].Exit == nil || len(orders[0].Exit.Rules) != 2 {
+		t.Fatalf("orders %s", r.stdout)
+	}
+	id := orders[0].ID
+	cli("rules", "list").want(t, 0, id, "waiting", "0 of 0.5")
+	cli("rules", "show", id).want(t, 0, "work order "+id, "enter     funding_apr > 5 and spread > 0",
+		"in chunks of 0.1", "funding_apr < -50  (all at once)", "stop-loss exit spread 5% closes all")
+	cli("rules", "change", id, "-yes", "-exit", "spread < -1", "-max-hold", "3d").want(t, 0,
+		"Changed the work order", "exit      spread < -1", "max hold  72h0m0s")
+	cli("rules", "cancel", id, "-yes", "-side", "exit").want(t, 0, "Cancelled", "exit      no rules")
+	cli("rules", "cancel", id, "-yes").want(t, 0, "Cancelled", "ended: cancelled")
+	cli("rules", "list").want(t, 0, "no work orders")
+
+	f = newWorkFixture(t)
+	f.h.guardStore = &fakeGuardStore{}
+	f.openWorkPosition(nil)
+	cli = gembo(t, f.h)
+	cli("rules", "add", workPositionID, "-yes", "-exit", "funding_apr < 0", "-chunk", "0.1",
+		"-max-hold", "1d", "-at-max-hold", "keep").want(t, 0, "Added exit rules", "exit      funding_apr < 0",
+		"then ends the exit rules and keeps the position")
+	cli("rules", "add", workPositionID, "-yes", "-exit", "spread < 0", "-max-hold", "1d",
+		"-at-max-hold", "keep").want(t, 1, codeWorkOrderExists)
+}

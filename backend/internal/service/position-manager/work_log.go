@@ -5,12 +5,14 @@ package positionmanager
 // never one for each quote.
 
 import (
+	"context"
 	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/execlog"
+	"github.com/zeroclap/gembo/internal/pkg/rulefigures"
 )
 
 // flipSpacing is the least time between two records of one condition's changes;
@@ -33,7 +35,7 @@ func (t *Trader) logHold(o *domain.WorkOrder, held bool, reason, detail string, 
 }
 
 // logEnd records an order that ended, once for this process.
-func (t *Trader) logEnd(o *domain.WorkOrder) {
+func (t *Trader) logEnd(ctx context.Context, o *domain.WorkOrder) {
 	w := t.work
 	w.mu.Lock()
 	logged := w.ended[o.ID]
@@ -42,6 +44,7 @@ func (t *Trader) logEnd(o *domain.WorkOrder) {
 	if logged {
 		return
 	}
+	o = t.noteEndFunding(ctx, o)
 	p := o.Progress
 	side, rule, filled, spread := execlog.SideEntry, p.EntryRule, p.EntryBaseQty, p.EntrySpread()
 	spreadAtArm := o.Baseline.EntrySpread
@@ -104,16 +107,16 @@ func (t *Trader) writeChunk(o *domain.WorkOrder, chunk int, decided execlog.Chun
 
 // logLeg is a leg as a chunk's record has it: its quote and funding, and the
 // prices of the chunk in the book that was read.
-func logLeg(l legQuote, bookIn, bookOut decimal.NullDecimal, bookAt *time.Time) execlog.Leg {
+func logLeg(l rulefigures.Leg, bookIn, bookOut decimal.NullDecimal, bookAt *time.Time) execlog.Leg {
 	out := execlog.Leg{BookIn: bookIn, BookOut: bookOut, BookAt: bookAt}
-	if k := l.ticker; k != nil {
+	if k := l.Ticker; k != nil {
 		out.Bid, out.Ask = decimal.NewNullDecimal(k.Bid), decimal.NewNullDecimal(k.Ask)
 		if !k.SourceTime.IsZero() {
 			at := k.SourceTime.UTC()
 			out.QuoteAt = &at
 		}
 	}
-	if f := l.funding; f != nil {
+	if f := l.Funding; f != nil {
 		out.FundingRate = decimal.NewNullDecimal(f.Rate)
 		out.FundingIntervalHours = f.IntervalHours
 		if !f.FetchedAt.IsZero() {

@@ -11,6 +11,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store"
 )
 
 // positionColumns is the shared SELECT column list for positions.
@@ -320,6 +321,59 @@ func (s *Store) UpdatePosition(ctx context.Context, p *domain.Position, events .
 	return writePosition(ctx, s.pool, p, events)
 }
 
+// ChangePosition writes what change made of a position that it reads under a
+// row lock (issue #362).
+func (s *Store) ChangePosition(ctx context.Context, userID, id string, change store.PositionChange) (*domain.Position, error) {
+	fail := func(err error) (*domain.Position, error) { return nil, fmt.Errorf("postgres change position: %w", err) }
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	p, err := scanPosition(tx.QueryRow(ctx,
+		`SELECT `+positionColumns+` FROM positions WHERE user_id = $1 AND id = $2 FOR UPDATE`, userID, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return fail(err)
+	}
+	events, err := change(p)
+	if errors.Is(err, store.ErrNoChange) {
+		return p, err
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if err := writePosition(ctx, tx, p, events); err != nil {
+		return fail(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fail(err)
+	}
+	return p, nil
+}
+
+// keepClosing locks the row of p and keeps it closing when it is stored so and p
+// holds it as held: a close was asked for since p was read, and it stands.
+func keepClosing(ctx context.Context, tx pgx.Tx, userID string, p *domain.Position) error {
+	var status domain.PositionStatus
+	var reason domain.CloseReason
+	err := tx.QueryRow(ctx, `SELECT status, COALESCE(close_reason, '') FROM positions
+		WHERE user_id = $1 AND id = $2 FOR UPDATE`, userID, p.ID).Scan(&status, &reason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lock the position: %w", err)
+	}
+	if status == domain.PositionStatusClosing &&
+		(p.Status == domain.PositionStatusOpen || p.Status == domain.PositionStatusPartiallyOpen) {
+		p.Status, p.CloseReason = status, reason
+	}
+	return nil
+}
+
 // ApplyFills writes a position with the fills it did not have yet and marks
 // their orders applied, in one transaction, so that a fill is added to a
 // position once (issue #362). With p nil it only marks the orders.
@@ -331,6 +385,9 @@ func (s *Store) ApplyFills(ctx context.Context, userID string, p *domain.Positio
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if p != nil {
+		if err := keepClosing(ctx, tx, userID, p); err != nil {
+			return fmt.Errorf("postgres apply fills: %w", err)
+		}
 		if err := writePosition(ctx, tx, p, events); err != nil {
 			return err
 		}

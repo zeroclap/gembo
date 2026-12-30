@@ -72,7 +72,7 @@ func (t *Trader) expireEntry(ctx context.Context, o *domain.WorkOrder) {
 	case done:
 		t.logger.Info("work order expired", "work_order_id", o.ID, "deal_id", o.DealID)
 		if row, err := t.work.store.GetWorkOrder(ctx, o.UserID, o.ID); err == nil && row != nil {
-			t.logEnd(row)
+			t.logEnd(ctx, row)
 		}
 	}
 }
@@ -140,7 +140,7 @@ func (t *Trader) firstChunk(ctx context.Context, o *domain.WorkOrder, confirmed 
 		t.skipEntry(ctx, o, reading, "depth", "the order has no max impact")
 		return
 	}
-	figures := reading.figures(execlog.SideEntry, books.longPredicted, books.shortPredicted, "")
+	figures := reading.Figures(domain.WorkEntry, books.longPredicted, books.shortPredicted, "")
 	rule := firstHeld(o.Entry.Rules, confirmed, figures)
 	decided := entryDecision(o, reading, figures, books, plan[0])
 	if rule < 0 {
@@ -196,16 +196,16 @@ func entryDecision(o *domain.WorkOrder, r pairReading, f domain.Figures, books *
 	if books != nil {
 		longIn, shortIn = decimal.NewNullDecimal(books.longPredicted), decimal.NewNullDecimal(books.shortPredicted)
 	}
-	d.Long = logLeg(r.long, longIn, decimal.NullDecimal{}, nil)
-	d.Short = logLeg(r.short, shortIn, decimal.NullDecimal{}, nil)
+	d.Long = logLeg(r.Long, longIn, decimal.NullDecimal{}, nil)
+	d.Short = logLeg(r.Short, shortIn, decimal.NullDecimal{}, nil)
 	return d
 }
 
 // skipEntry holds an entry whose checks refused it, and records the decision
 // with the figures at the best prices: no book was read for it.
 func (t *Trader) skipEntry(ctx context.Context, o *domain.WorkOrder, r pairReading, reason, detail string) {
-	long, short, why := r.topPrices(execlog.SideEntry)
-	t.skipChunk(o, reason, entryDecision(o, r, r.figures(execlog.SideEntry, long, short, why), nil, decimal.Zero))
+	long, short, why := r.Prices(domain.WorkEntry)
+	t.skipChunk(o, reason, entryDecision(o, r, r.Figures(domain.WorkEntry, long, short, why), nil, decimal.Zero))
 	t.holdWork(ctx, o, reason, detail, t.work.holdBackoff)
 }
 
@@ -226,14 +226,17 @@ func (t *Trader) settleFirstChunk(ctx context.Context, o *domain.WorkOrder, posi
 		// Failed or closed, which ended the order with it.
 		if row, err := t.work.store.GetWorkOrder(ctx, o.UserID, o.ID); err == nil && row != nil &&
 			row.State == domain.WorkEnded {
-			t.logEnd(row)
+			t.logEnd(ctx, row)
 		}
 		return
 	}
-	now := t.work.now().UTC()
+	now, funding := t.work.now().UTC(), t.fundingAPRNow(ctx, o)
 	row, err := t.changeWork(ctx, o.ID, t.settle(ctx, func(row *domain.WorkOrder) string {
 		phase := row.Phase
 		countEntry(row, p, rule, size, legBaseQty(p, "long"), legBaseQty(p, "short"), p.LongEntryPrice, p.ShortEntryPrice, now)
+		if row.Progress.EntryChunks == 1 {
+			row.Baseline.FundingAPRAtFill = funding
+		}
 		// A close that was asked for meanwhile has already moved or ended it.
 		if phase != domain.WorkEntry || row.State != domain.WorkSending {
 			return ""
@@ -255,7 +258,7 @@ func (t *Trader) settleFirstChunk(ctx context.Context, o *domain.WorkOrder, posi
 		endEntry(row, domain.WorkComplete, true, now)
 		return domain.WorkComplete
 	}))
-	t.settled(o.ID, row, err)
+	t.settled(ctx, o.ID, row, err)
 }
 
 // countEntry adds what a chunk opened to the progress of a row. size is what the
@@ -355,7 +358,7 @@ func (t *Trader) entryChunk(ctx context.Context, o *domain.WorkOrder, confirmed 
 		t.skipEntry(ctx, o, reading, "depth", err.Error())
 		return
 	}
-	figures := reading.figures(execlog.SideEntry, books.longPredicted, books.shortPredicted, "")
+	figures := reading.Figures(domain.WorkEntry, books.longPredicted, books.shortPredicted, "")
 	rule := firstHeld(o.Entry.Rules, confirmed, figures)
 	decided := entryDecision(o, reading, figures, books, base)
 	if rule < 0 {

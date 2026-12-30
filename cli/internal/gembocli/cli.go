@@ -58,10 +58,17 @@ Commands:
                         ask for isolated margin to be added to a leg (-wait)
   positions delete ID   remove a pending position, one that never opened; sends no order
   deals enter [REF]     open now, as a deal: the same command as positions open
+  deals arm [REF]       a deal that waits: for an edge, or with -enter and -exit rules on funding and
+                        spread, entered and exited in chunks
   deals cancel ID       cancel a deal that has not entered (proposed or armed); sends no order
   deals list            deals, newest first: the offer's edge, net, expected and captured (-state, -strategy, -from, -to)
   deals show ID         one deal by phase, from the offer accepted to the result (ID of the deal or position; -orders)
   deals report          expected against realized over many deals (-by strategy|venue|..., -from, -to)
+  rules list            entry and exit orders that run by rules (-all)
+  rules show ID         one of them: filled, each condition against its limit, what holds it (-watch)
+  rules add POSITION_ID give an open position exit rules
+  rules change ID       replace rules or their terms
+  rules cancel ID       cancel the entry, the exit rules or both; sends no order (-side)
   pnl show ID           one position's net P&L: price, funding and fees, per leg (-fills)
   pnl summary           net P&L by UTC day, venue and strategy (-from, -to); -by close-reason adds hold time, -by venue entry slippage
   pnl recompute         compute the stored P&L again from the stored fills; asks no venue
@@ -386,6 +393,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.positions(ctx, rest)
 	case "deals":
 		return a.deals(ctx, rest)
+	case "rules":
+		return a.rules(ctx, rest)
 	case "notifications":
 		return a.notifications(ctx, rest)
 	case "pnl":

@@ -17,6 +17,7 @@ package positionmanager
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -24,7 +25,6 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/zeroclap/gembo/internal/domain"
-	"github.com/zeroclap/gembo/internal/pkg/execlog"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -59,11 +59,21 @@ type workWatch struct {
 	channels []string
 	quoted   bool
 	last     time.Time
-	// since is when each rule was first seen to hold, the phase it is of.
-	since      map[int]time.Time
-	sincePhase domain.WorkPhase
-	track      ruleTracker
-	warned     time.Time // that its stop-loss cannot be judged
+	// since is when each rule was first seen to hold; terms identifies the
+	// rules it, and track, are of.
+	since  map[int]time.Time
+	terms  string
+	track  ruleTracker
+	warned time.Time // that its stop-loss cannot be judged
+}
+
+// termsKey identifies the rules that are being confirmed and followed.
+func termsKey(phase domain.WorkPhase, rules []domain.Rule) string {
+	key := string(phase)
+	for _, r := range rules {
+		key += fmt.Sprintf("|%s %t", r, r.AllAtOnce)
+	}
+	return key
 }
 
 func newWorkEvaluator(t *Trader) *workEvaluator {
@@ -189,7 +199,7 @@ func (e *workEvaluator) ended(ctx context.Context, o domain.WorkOrder) {
 	if err != nil || row == nil || row.State != domain.WorkEnded {
 		return
 	}
-	e.trader.logEnd(row)
+	e.trader.logEnd(ctx, row)
 }
 
 // reconcile makes the subscription hold the legs of the watched orders.
@@ -291,13 +301,14 @@ func (e *workEvaluator) evaluate(ctx context.Context, w *workWatch) {
 	}
 
 	side := sideOf(o.Phase)
-	long, short, why := reading.topPrices(side)
-	figures := reading.figures(side, long, short, why)
+	long, short, why := reading.Prices(o.Phase)
+	figures := reading.Figures(o.Phase, long, short, why)
+	// Rules that were changed are confirmed and followed from the start.
+	if key := termsKey(o.Phase, rules); w.terms != key || w.since == nil {
+		w.since, w.terms, w.track = make(map[int]time.Time), key, ruleTracker{}
+	}
 	t.follow(&o, &w.track, rules, judgeRules(rules, figures))
 
-	if w.sincePhase != o.Phase || w.since == nil {
-		w.since, w.sincePhase = make(map[int]time.Time), o.Phase
-	}
 	var confirmed []int
 	for i, r := range rules {
 		if !mayHold(side, r, figures) {
@@ -324,8 +335,8 @@ func (e *workEvaluator) evaluate(ctx context.Context, w *workWatch) {
 
 // exitRuleHolds reports whether any exit rule holds at the best prices.
 func exitRuleHolds(rules []domain.Rule, reading pairReading) bool {
-	long, short, why := reading.topPrices(execlog.SideExit)
-	return domain.FirstMet(rules, reading.figures(execlog.SideExit, long, short, why)) >= 0
+	long, short, why := reading.Prices(domain.WorkExit)
+	return domain.FirstMet(rules, reading.Figures(domain.WorkExit, long, short, why)) >= 0
 }
 
 // limits acts on the stop-loss and the max hold of an order whose position is
@@ -335,7 +346,7 @@ func (e *workEvaluator) limits(ctx context.Context, w *workWatch, p *domain.Posi
 	t, o := e.trader, w.order
 	now := t.work.now()
 	if stop := o.Exit.StopLossSpreadPct; !stop.IsZero() {
-		long, short, why := reading.topPrices(execlog.SideExit)
+		long, short, why := reading.Prices(domain.WorkExit)
 		spread := domain.ExitSpreadOf(long, short)
 		switch {
 		case why != "" || !spread.Valid:

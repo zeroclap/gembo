@@ -403,7 +403,7 @@ func (t *Trader) settleChunk(ctx context.Context, o *domain.WorkOrder, p *domain
 			}
 			return ""
 		}), events...)
-	t.settled(o.ID, row, err)
+	t.settled(ctx, o.ID, row, err)
 	if t.redis != nil {
 		t.redis.Publish(ctx, rediskey.UserPositionUpdates(held.UserID), held.ID)
 	}

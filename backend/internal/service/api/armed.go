@@ -44,6 +44,31 @@ const (
 	codeTooManyArmed     = "too_many_armed_deals"
 )
 
+// parseExpiry is the time an armed deal stops waiting. It answers the request
+// itself when there is none that is taken.
+func parseExpiry(w http.ResponseWriter, at *string) (time.Time, bool) {
+	bad := func(message string) (time.Time, bool) {
+		writeErr(w, http.StatusBadRequest, codeInvalidExpiresAt, message)
+		return time.Time{}, false
+	}
+	if at == nil {
+		return bad("expires_at is required: a deal does not wait forever")
+	}
+	expires, err := time.Parse(time.RFC3339Nano, *at)
+	if err != nil {
+		return bad("expires_at must be a time, like 2026-12-01T12:00:00Z")
+	}
+	expires = expires.UTC().Truncate(time.Microsecond) // as the database keeps it
+	now := time.Now()
+	switch {
+	case !expires.After(now):
+		return bad("expires_at is not in the future")
+	case expires.After(now.Add(maxArmedFor)):
+		return bad("expires_at is more than " + maxArmedFor.String() + " from now")
+	}
+	return expires, true
+}
+
 // armDeal stores an armed deal and replies with it.
 func (h *Handler) armDeal(w http.ResponseWriter, r *http.Request, au authUser, req enterDealRequest) {
 	bad := func(code, message string) { writeErr(w, http.StatusBadRequest, code, message) }
@@ -57,23 +82,8 @@ func (h *Handler) armDeal(w http.ResponseWriter, r *http.Request, au authUser, r
 		bad(codeInvalidOffer, "an armed deal takes no offer: it acts on the one position-manager reads when its conditions are met")
 		return
 	}
-	if req.ExpiresAt == nil {
-		bad(codeInvalidExpiresAt, "expires_at is required: a deal does not wait forever")
-		return
-	}
-	expires, err := time.Parse(time.RFC3339Nano, *req.ExpiresAt)
-	if err != nil {
-		bad(codeInvalidExpiresAt, "expires_at must be a time, like 2026-12-01T12:00:00Z")
-		return
-	}
-	expires = expires.UTC().Truncate(time.Microsecond) // as the database keeps it
-	now := time.Now()
-	switch {
-	case !expires.After(now):
-		bad(codeInvalidExpiresAt, "expires_at is not in the future")
-		return
-	case expires.After(now.Add(maxArmedFor)):
-		bad(codeInvalidExpiresAt, "expires_at is more than "+maxArmedFor.String()+" from now")
+	expires, ok := parseExpiry(w, req.ExpiresAt)
+	if !ok {
 		return
 	}
 	var minTop *decimal.Decimal

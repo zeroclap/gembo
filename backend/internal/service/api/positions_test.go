@@ -269,6 +269,23 @@ func (m *mockPositionStore) ListPositions(_ context.Context, f domain.PositionFi
 	return out, nil
 }
 
+func (m *mockPositionStore) ChangePosition(ctx context.Context, userID, id string, change store.PositionChange) (*domain.Position, error) {
+	p, err := m.GetPosition(ctx, userID, id)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	row := *p
+	events, err := change(&row)
+	if err != nil {
+		return p, err
+	}
+	*p = row // the tests hold the stored value
+	if err := m.UpdatePosition(ctx, p, events...); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
 func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position, events ...domain.DealEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -60,6 +60,12 @@ var coveredRoutes = map[string]string{
 	"GET /v1/deals/{id}":         "deals show ID|POSITION_ID",
 	"POST /v1/deals/{id}/cancel": "deals cancel ID",
 
+	"GET /v1/work-orders":         "rules list",
+	"POST /v1/work-orders":        "rules add POSITION_ID",
+	"GET /v1/work-orders/{id}":    "rules show ID",
+	"PUT /v1/work-orders/{id}":    "rules change ID",
+	"DELETE /v1/work-orders/{id}": "rules cancel ID",
+
 	"GET /v1/positions/{id}/pnl":            "pnl show ID",
 	"GET /v1/positions/{id}/reconciliation": "pnl reconcile ID",
 	"GET /v1/pnl/summary":                   "pnl summary",
@@ -231,6 +237,14 @@ var browserPendingRoutes = map[string]int{
 	"PUT /v1/notification-destinations/{id}":       355,
 	"DELETE /v1/notification-destinations/{id}":    355,
 	"POST /v1/notification-destinations/{id}/test": 355,
+
+	// Entry and exit by rules (#362): no task of #270 has its screens yet, so they
+	// are under the epic that restores the browser.
+	"GET /v1/work-orders":         270,
+	"POST /v1/work-orders":        270,
+	"GET /v1/work-orders/{id}":    270,
+	"PUT /v1/work-orders/{id}":    270,
+	"DELETE /v1/work-orders/{id}": 270,
 
 	// The levels of liquidation warnings (#360), with the notifications.
 	"GET /v1/liquidation-warnings": 355,

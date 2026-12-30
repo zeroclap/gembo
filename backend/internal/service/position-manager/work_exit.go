@@ -78,8 +78,8 @@ func exitDecision(o *domain.WorkOrder, r pairReading, f domain.Figures, long, sh
 	}
 	return execlog.Chunk{
 		BaseQty: base, Conditions: judgeRules(o.Exit.Rules, f),
-		Long:  logLeg(r.long, decimal.NullDecimal{}, longOut, nil),
-		Short: logLeg(r.short, decimal.NullDecimal{}, shortOut, nil),
+		Long:  logLeg(r.Long, decimal.NullDecimal{}, longOut, nil),
+		Short: logLeg(r.Short, decimal.NullDecimal{}, shortOut, nil),
 	}
 }
 
@@ -177,7 +177,7 @@ func (t *Trader) exitChunk(ctx context.Context, o *domain.WorkOrder, confirmed [
 			qty = decimal.Max(long, short)
 		}
 
-		longPrice, shortPrice, why := reading.topPrices(execlog.SideExit)
+		longPrice, shortPrice, why := reading.Prices(domain.WorkExit)
 		booked := comparesSpread(rule)
 		if booked {
 			if !books.read && !t.work.bookDue(o.LongExchangeID, o.ShortExchangeID) {
@@ -187,7 +187,7 @@ func (t *Trader) exitChunk(ctx context.Context, o *domain.WorkOrder, confirmed [
 			t.readExitBooks(ctx, p, &books)
 			longPrice, shortPrice, why = books.exitPrices(qty)
 		}
-		figures := reading.figures(execlog.SideExit, longPrice, shortPrice, why)
+		figures := reading.Figures(domain.WorkExit, longPrice, shortPrice, why)
 		last = exitDecision(o, reading, figures, longPrice, shortPrice, base, booked)
 		if !rule.Met(figures) {
 			continue
@@ -286,7 +286,7 @@ func (t *Trader) exitAll(ctx context.Context, o *domain.WorkOrder, reason domain
 	var seen domain.ExitTrigger
 	switch reason {
 	case domain.CloseReasonExitStopLoss:
-		long, short, why := t.readPair(ctx, o.Symbol, o.LongExchangeID, o.ShortExchangeID).topPrices(execlog.SideExit)
+		long, short, why := t.readPair(ctx, o.Symbol, o.LongExchangeID, o.ShortExchangeID).Prices(domain.WorkExit)
 		spread := domain.ExitSpreadOf(long, short)
 		// It was asked for on a quote; it goes on the quote there is now.
 		if why != "" || !spread.Valid || spread.Decimal.LessThan(o.Exit.StopLossSpreadPct) {
@@ -469,6 +469,6 @@ func (t *Trader) settleClose(ctx context.Context, o *domain.WorkOrder, positionI
 	case err != nil:
 		t.logger.Error("work order: record a close", "work_order_id", o.ID, "error", err)
 	case row != nil && row.State == domain.WorkEnded:
-		t.logEnd(row)
+		t.logEnd(ctx, row)
 	}
 }

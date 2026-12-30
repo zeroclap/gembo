@@ -214,7 +214,12 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `positions add-margin ID -leg long\|short AMOUNT\|-to-distance PCT [-wait 5m] [-after-unknown TRANSFER]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in the coin the leg settles in (USDT; USDC on Hyperliquid), to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
 | `deals enter [REF]` | The same command as `positions open`, under the name of the deal it makes: same flags, checks, question and result ([Open](#open)). |
-| `deals arm [REF]` | Asks, then stores a deal that `position-manager` opens **by itself, with real orders**, once its conditions are met and before it expires (`POST /v1/deals` with `"enter": "when"`). Sends no order ([Armed entry](#armed-entry)). |
+| `deals arm [REF]` | Asks, then stores a deal that `position-manager` opens **by itself, with real orders**, once its conditions are met and before it expires (`POST /v1/deals` with `"enter": "when"`). With `-enter` it is entered, and exited, by rules on funding and spread in chunks. Sends no order ([Armed entry](#armed-entry), [Entry and exit by rules](#entry-and-exit-by-rules)). |
+| `rules list [-all]` | The entry and exit orders that run by rules, and with `-all` the ended ones (`GET /v1/work-orders`) ([Entry and exit by rules](#entry-and-exit-by-rules)). |
+| `rules show [-watch] ID` | One of them (`GET /v1/work-orders/{id}`): its rules, what it has filled, what each condition reads now against its limit, what holds it and how long it has left. |
+| `rules add POSITION_ID -exit RULE -max-hold D -at-max-hold close\|keep` | Asks, then gives an open position rules that `position-manager` closes it by, **with real orders** (`POST /v1/work-orders`). |
+| `rules change ID [flags]` | Asks, then replaces a running order's rules or their terms (`PUT /v1/work-orders/{id}`). Sends no order. |
+| `rules cancel [-yes] [-side entry\|exit\|all] ID` | Asks, then cancels a work order, or its entry or exit rules (`DELETE /v1/work-orders/{id}`). Sends no order. |
 | `deals cancel [-yes] ID` | Asks, then cancels a deal that has not entered, a `proposed` or `armed` one (`POST /v1/deals/{id}/cancel`). Sends no order. A deal that has a position is ended through the position, and the API refuses it here. |
 | `deals list [-state S] [-strategy S] [-from DAY] [-to DAY]` | Lists deals, newest first (`GET /v1/deals`): the edge the offer showed, the stored net P&L, the net that offer promised for what was filled, the share of it captured, and why there is none ([Deals](#deals)). |
 | `deals show ID [-orders]` | One deal by phase (`GET /v1/deals/{id}`): offer, entry, held, funding, exit and result, what is missing, the orders by client order ID and each event with who did it; `ID` is a deal or a position ID. `-orders` also reads the position's orders and venue fills. |
@@ -1070,6 +1075,94 @@ refused: leave the flag out for no limit.
   beside what filled. A book is a snapshot: a market order still pays what is in
   the book when it arrives.
 - It does not apply to `positions increase`.
+
+### Entry and exit by rules
+
+One command arms a whole trade: enter when the funding difference and the spread
+are over their limits, in chunks, and exit when either falls, in chunks, with a
+stop-loss and a longest hold (issue #362).
+
+```
+gembo deals arm -symbol BTC/USDT:USDT -long bybit -short okx -size 500 -size-type price \
+  -max-impact 0.2 -expires-in 4h \
+  -enter "funding_apr > 5 and spread > 1" -chunk 100 \
+  -exit "funding_apr < 0" -exit "spread < 0" \
+  -stop-loss-spread 3 -max-hold 7d -at-max-hold close
+gembo rules list
+gembo rules show ID -watch
+gembo rules change ID -exit "spread < -0.5"
+gembo rules cancel ID -side entry
+gembo rules add POSITION_ID -exit "spread < 0" -chunk 0.01 -max-hold 2d -at-max-hold keep
+```
+
+`position-manager` sends **real orders, with nobody asking**. Both directions are
+automatic paths of the order guard, and **off unless the operator of
+`position-manager` switches them on**: an entry is `armed_entry`
+(`ORDER_GUARD_ARMED_ENTRY=true`), and exit rules, their stop-loss and their max
+hold are `exit_order` (`ORDER_GUARD_EXIT_ORDER=true`). `guard` shows both, and
+`deals arm` and `rules add` say when one is off.
+
+**Rules.** A rule is conditions joined by `and`, all of which must hold. Several
+rules of one side (`-enter` or `-exit` repeated) are alternatives: any one is
+enough. A condition is a figure, `>`, `>=`, `<` or `<=`, and a number in percent.
+
+| Figure | |
+|---|---|
+| `funding_apr` | The short leg's funding rate less the long leg's, a year. Positive is paid to the position. |
+| `funding_8h` | The same, per 8 hours. |
+| `spread` | Going in, how far the short venue's bid is above the long venue's ask (the entry spread of an opportunity). Coming out, how far it costs to buy the short back above what the long sells for. Exit spread `0` closes at no cost; negative is a gain. So `-exit "spread < 0"` waits for that. |
+| `net_apr` | `funding_apr` less the round-trip fees. Entry rules only. |
+
+A figure that is unknown, or read from a quote or a funding rate that is too old,
+never satisfies a condition. An exit rule that looks at funding alone closes
+whatever the spread costs, and arming says so.
+
+**Chunks.** `-chunk` is the size of each chunk, in the unit of `-size`
+(`-exit-chunk` for the exit's, `0` all at once), and each chunk is one order on
+each leg. A chunk is sent only when a whole rule has held for `-confirm-for` (5 s
+unless stated), judged again at the books' prices for that size, and, going in,
+within `-max-impact`. Between chunks the position is an ordinary hedged one. The
+exit's `-exit-all RULE` closes all that is left in one order per leg when it
+holds.
+
+**What the entry does not wait for.** While a rule of the exit holds, nothing more
+is entered. Exit rules send nothing until the entry has ended, but the stop-loss
+and the max hold apply from the first chunk.
+
+**Stop-loss and max hold.** `-stop-loss-spread` closes all when the exit spread
+reaches it, and `-max-hold` after that long from the first fill (from the
+position's opening for rules added to one). Neither waits to be confirmed, and
+neither reads a book. `-at-max-hold close` closes all; `keep` ends the exit
+rules and leaves the position, which you then close. Both are required with exit
+rules.
+
+**How it ends.** `rules show` says. An entry ends when the whole size is in, at
+its expiry (what has filled stays open and hedged, and its exit rules apply),
+when you cancel it, or when a chunk goes wrong: one leg filled and not the other
+(`leg_failed`: the positions are cut back to equal legs), a result that cannot be
+told (`unknown_order`), or `position-manager` stopped in the middle of a chunk
+(`interrupted`). A chunk that was claimed is never sent again. An exit ends
+when the position is closed, when a remainder is too small for the venues, or
+when a chunk's result is unknown. After an end that leaves something open, close
+or look after it yourself.
+
+**Holds.** When a rule holds and something else keeps the chunk from being sent
+(the guard, a venue limit, thin books, a feed that is not current), the order
+waits and says why (`held:`), and tries again. The kill switch, the mode and the
+caps hold an entry and never an exit; the `exit_order` switch holds an exit.
+
+**Changing and cancelling.** `rules change` replaces rules or terms and keeps what
+you do not state; changed rules are confirmed from the start. `rules cancel`
+sends no order: `-side entry` stops entering and leaves what is held to its exit
+rules, `-side exit` removes exit rules, stop-loss and max hold, and `all` (the
+default) both. While a chunk is being sent a cancel waits for it (up to 30 s).
+`flatten` and `deals cancel` cancel a deal that has not entered. An operator's
+`positions close` always goes ahead and ends the order.
+
+Exit rules cannot be added to a position with a spread target, stop-loss or max
+hold of its own, or while its max hold has passed or its stop-loss is already
+reached; a position with a running order takes no `positions increase` or
+`reduce`.
 
 ### What a dry run shows
 

@@ -273,3 +273,51 @@ func TestAChunksFillsAreCountedWithItsPosition(t *testing.T) {
 		t.Errorf("no order: %v %v", got, err)
 	}
 }
+
+// A close that is asked for while a chunk's fill is being written stands, and
+// the fill is not lost (issue #362).
+func TestAFillKeepsACloseAskedForMeanwhile(t *testing.T) {
+	ps, p := ordersFixture(t)
+	ctx := context.Background()
+	d, w := armedWithRules(t, ps, p, false)
+	next, _ := enterWith(t, ps, p, d, w)
+	next.Status = domain.PositionStatusOpen
+	if err := ps.UpdatePosition(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+
+	read, err := ps.GetPosition(ctx, p.UserID, next.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, err := ps.ChangePosition(ctx, p.UserID, next.ID, func(row *domain.Position) ([]domain.DealEvent, error) {
+		row.Status = domain.PositionStatusClosing
+		return []domain.DealEvent{dealEventFor(row, domain.EventCloseRequested)}, nil
+	})
+	if err != nil || asked == nil || asked.Status != domain.PositionStatusClosing {
+		t.Fatalf("mark closing: %v, %v", asked, err)
+	}
+	read.LongFilledQty = decimal.NewFromInt(3)
+	if err := ps.ApplyFills(ctx, p.UserID, read, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ps.GetPosition(ctx, p.UserID, next.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != domain.PositionStatusClosing || !got.LongFilledQty.Equal(decimal.NewFromInt(3)) {
+		t.Errorf("status %s, long filled %s; want closing and 3", got.Status, got.LongFilledQty)
+	}
+
+	// ErrNoChange writes nothing and returns the position as it is.
+	row, err := ps.ChangePosition(ctx, p.UserID, next.ID, func(*domain.Position) ([]domain.DealEvent, error) {
+		return nil, store.ErrNoChange
+	})
+	if !errors.Is(err, store.ErrNoChange) || row == nil || row.Status != domain.PositionStatusClosing {
+		t.Errorf("no change: %v, %v", row, err)
+	}
+	if row, err := ps.ChangePosition(ctx, p.UserID, "00000000-0000-0000-0000-000000000000",
+		func(*domain.Position) ([]domain.DealEvent, error) { return nil, nil }); row != nil || err != nil {
+		t.Errorf("no such position: %v, %v", row, err)
+	}
+}

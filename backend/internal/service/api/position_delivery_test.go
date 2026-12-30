@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -45,6 +46,13 @@ func (s *breakableStore) UpdatePosition(ctx context.Context, p *domain.Position,
 		return errors.New("database down")
 	}
 	return s.mockPositionStore.UpdatePosition(ctx, p, events...)
+}
+
+func (s *breakableStore) ChangePosition(ctx context.Context, userID, id string, change store.PositionChange) (*domain.Position, error) {
+	if s.broken {
+		return nil, errors.New("database down")
+	}
+	return s.mockPositionStore.ChangePosition(ctx, userID, id, change)
 }
 
 func (s *breakableStore) DeletePosition(ctx context.Context, userID, id string, events ...domain.DealEvent) error {

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 )
@@ -312,10 +314,52 @@ func TestARuleIsConfirmedBeforeAChunk(t *testing.T) {
 	w.held("0.004")
 }
 
+// Rules that are changed while one is being confirmed are confirmed from the
+// start: how long the old one held counts for nothing.
+func TestChangedRulesAreConfirmedAgain(t *testing.T) {
+	w := newWorkTest(t, func(e *domain.EntryTerms, _ *domain.ExitTerms) { e.ConfirmForMs = 5000 })
+	w.clock = time.Now()
+	w.tr.work.now = func() time.Time { return w.clock }
+	after := func(d time.Duration) {
+		w.clock = w.clock.Add(d)
+		w.wide()
+		w.tick()
+	}
+	after(0)
+	after(4 * time.Second)
+	w.work.Entry.Rules = []domain.Rule{rule(domain.FigureSpread, domain.OpAbove, "0.05")}
+	after(2 * time.Second) // 6 s after the first rule held, 0 s after the new one
+	after(4 * time.Second)
+	if got := w.v.received(); len(got) != 0 {
+		t.Fatalf("sent before the changed rule held for 5 s: %v", got)
+	}
+	after(time.Second)
+	w.held("0.004")
+}
+
 // funding stores each venue's rate per 8 hours.
 func (w *workTest) funding(long, short string) {
 	w.ms.setFunding("bybit", limitsSymbol, dec(long))
 	w.ms.setFunding("okx", limitsSymbol, dec(short))
+}
+
+// The funding of the pair is recorded as it was at the first fill and at the
+// end, to judge afterwards whether waiting paid.
+func TestTheFundingAtFirstFillAndAtTheEndIsRecorded(t *testing.T) {
+	w := newWorkTest(t)
+	w.funding("0.0001", "0.0005")
+	w.tick()
+	w.held("0.004")
+	w.funding("0.0001", "0.0002")
+	w.entered()
+	w.orderIs(domain.WorkEntry, domain.WorkEnded, domain.WorkComplete)
+	for name, got := range map[string]decimal.NullDecimal{
+		"43.8": w.work.Baseline.FundingAPRAtFill, "10.95": w.work.Baseline.FundingAPRAtEnd,
+	} {
+		if !got.Valid || !got.Decimal.Equal(dec(name)) {
+			t.Errorf("funding = %v, want %s", got, name)
+		}
+	}
 }
 
 // A rule of two conditions needs both, and an exit on funding alone takes

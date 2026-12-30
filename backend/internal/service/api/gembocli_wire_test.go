@@ -127,6 +127,19 @@ var wireTypes = map[string]reflect.Type{
 	"Notification":      reflect.TypeFor[domain.Notification](),
 	"NotificationList":  reflect.TypeFor[notificationList](),
 	"NotificationsRead": reflect.TypeFor[notificationsRead](),
+	// Entry and exit by rules (issue #362).
+	"Condition":        reflect.TypeFor[domain.Condition](),
+	"Rule":             reflect.TypeFor[domain.Rule](),
+	"EntryTerms":       reflect.TypeFor[domain.EntryTerms](),
+	"ExitTerms":        reflect.TypeFor[domain.ExitTerms](),
+	"WorkProgress":     reflect.TypeFor[domain.WorkProgress](),
+	"WorkOrder":        reflect.TypeFor[domain.WorkOrder](),
+	"WorkConditionNow": reflect.TypeFor[workConditionNow](),
+	"WorkRuleNow":      reflect.TypeFor[workRuleNow](),
+	"WorkNow":          reflect.TypeFor[workNow](),
+	"WorkOrderView":    reflect.TypeFor[workOrderView](),
+	"WorkWarnings":     reflect.TypeFor[workOrderReply](),
+	"ArmedRules":       reflect.TypeFor[armedRulesView](),
 	// Liquidation warnings (issue #360).
 	"LiquidationLevels":        reflect.TypeFor[domain.LiquidationLevels](),
 	"LiquidationLevelSettings": reflect.TypeFor[domain.LiquidationLevelSettings](),
@@ -171,6 +184,10 @@ var wireConstants = map[string]string{
 	"dealArmed":                   string(domain.DealStateArmed),
 	"dealProposed":                string(domain.DealStateProposed),
 	"guardPathArmedEntry":         string(orderguard.PathArmedEntry),
+	"guardPathExitOrder":          string(orderguard.PathExitOrder),
+	"workPhaseEntry":              string(domain.WorkEntry),
+	"workPhaseExit":               string(domain.WorkExit),
+	"workEnded":                   string(domain.WorkEnded),
 	"ArbitrageTypeFunding":        string(domain.ArbitrageTypeFunding),
 	"ArbitrageTypeSpread":         string(domain.ArbitrageTypeSpread),
 	"ReconcileMatches":            string(domain.ReconcileMatches),
@@ -237,6 +254,13 @@ func sameType(wire string, domainType reflect.Type) bool {
 	// A list of a type that has a wire struct of its own, such as a view of this
 	// package, which the CLI names differently.
 	if elem, ok := strings.CutPrefix(wire, "[]"); ok && domainType.Kind() == reflect.Slice && wireTypes[elem] == domainType.Elem() {
+		return true
+	}
+	// The same view alone, or by pointer.
+	if name, ok := strings.CutPrefix(wire, "*"); ok && domainType.Kind() == reflect.Pointer && wireTypes[name] == domainType.Elem() {
+		return true
+	}
+	if wireTypes[wire] == domainType {
 		return true
 	}
 	if wire == strings.ReplaceAll(domainType.String(), "domain.", "") {
