@@ -100,9 +100,11 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 	sizeEvent := func(kind domain.DealEventKind, cause string) domain.DealEvent {
 		return t.event(ctx, p, kind, domain.SizeEvent{Action: sig.Action, BaseQty: sig.DeltaBaseQty, Error: cause})
 	}
+	// Nothing was sent: only what is said of it is written, so that a close asked
+	// for meanwhile stands (issue #370).
 	fail := func(err error) error {
 		p.ErrorMessage = what + domain.ChangeFailedNote + err.Error()
-		t.persistAndPublish(ctx, p, sizeEvent(domain.EventSizeFailed, err.Error()))
+		t.noteOnPosition(ctx, p, sizeEvent(domain.EventSizeFailed, err.Error()))
 		return err
 	}
 	if !sig.DeltaBaseQty.IsPositive() {
@@ -155,8 +157,11 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 		return fmt.Errorf("%s not sent: %w", what, err)
 	}
 
-	for _, l := range legs {
+	for i, l := range legs {
 		if err := t.storeOrder(ctx, &l.record); err != nil {
+			for _, stored := range legs[:i] {
+				t.markOrder(ctx, &stored.record, orderFailed)
+			}
 			return fail(fmt.Errorf("create %s order record: %w", l.name, err))
 		}
 	}
@@ -176,13 +181,20 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 	}
 	_ = g.Wait()
 
+	// What an order filled goes on the position, whether or not its leg went
+	// through (issue #369).
 	var fills []legFill
 	for _, l := range legs {
-		if l.err == nil {
-			fills = append(fills, legFill{leg: l.name, increase: increase, order: l.filled, record: &l.record})
-			if !increase {
-				t.recordRealized(ctx, p, l.name, legEntryPrice(p, l.name), l.filled)
-			}
+		filled := l.filled
+		if l.err != nil {
+			filled = partFilled(&l.record)
+		}
+		if filled == nil {
+			continue
+		}
+		fills = append(fills, legFill{leg: l.name, increase: increase, order: filled, record: &l.record})
+		if !increase {
+			t.recordRealized(ctx, p, l.name, legEntryPrice(p, l.name), filled)
 		}
 	}
 
@@ -202,14 +214,38 @@ func (t *Trader) executeResize(ctx context.Context, userID string, sig domain.Po
 
 	problems, undone, putBack := t.undoResize(ctx, p, increase, legs)
 	fills = append(fills, undone...)
-	p.ErrorMessage = what + domain.ChangeFailedNote + strings.Join(problems, "; ")
-	events := append(t.unknownOrders(ctx, p, sentOrder{&legs[0].record, legs[0].err}, sentOrder{&legs[1].record, legs[1].err}),
-		sizeEvent(domain.EventSizeFailed, strings.Join(problems, "; ")))
+	longNet, shortNet := movedBy(p, fills)
+	moved := !longNet.IsZero() || !shortNet.IsZero()
+	followRequested(p, longNet, shortNet)
+	said := strings.Join(problems, "; ")
+	p.ErrorMessage = what + domain.ChangeFailedNote + said
+	if moved && !strings.Contains(said, "the legs are unequal") &&
+		!legBaseQty(p, "long").Add(longNet).Equal(legBaseQty(p, "short").Add(shortNet)) {
+		p.ErrorMessage += unequalNote
+	}
+	events := t.unknownOrders(ctx, p, sentOrder{&legs[0].record, legs[0].err}, sentOrder{&legs[1].record, legs[1].err})
+	// The size did change, which the figures of the deal read.
+	if moved {
+		changed := sizeMoved(longNet, shortNet)
+		changed.Action = sig.Action
+		events = append(events, t.event(ctx, p, domain.EventSizeChanged, changed))
+	}
+	events = append(events, sizeEvent(domain.EventSizeFailed, said))
 	records := append([]*domain.ExchangeOrder{&legs[0].record, &legs[1].record}, putBack...)
 	if err := t.persistFills(ctx, userID, p, fills, records, events...); err != nil {
 		return err
 	}
 	return errors.New(p.ErrorMessage)
+}
+
+// partFilled is the record of an order that ended without filling in full and
+// filled something: the venue said how much. It is nil for one that filled
+// nothing, and for one whose result is not known, of which nothing is counted.
+func partFilled(rec *domain.ExchangeOrder) *domain.ExchangeOrder {
+	if unresolved(rec.Status) || !rec.FilledQty.IsPositive() {
+		return nil
+	}
+	return rec
 }
 
 // increaseRequest asks for these legs to be added to.
@@ -239,8 +275,12 @@ func (t *Trader) undoResize(ctx context.Context, p *domain.Position, increase bo
 			continue
 		}
 		problems = append(problems, fmt.Sprintf("%s leg: %v", l.name, l.err))
-		if isUnknown(l.err) || l.record.ExchangeOrderID != "" {
+		switch {
+		case isUnknown(l.err) || (l.record.ExchangeOrderID != "" && unresolved(l.record.Status)):
 			problems = append(problems, fmt.Sprintf("the %s order may exist and its result is unknown: check the venue", l.name))
+		case partFilled(&l.record) != nil:
+			problems = append(problems, fmt.Sprintf("%s of the %s order filled and is on the position",
+				contractsToBaseQty(l.record.FilledQty, l.record.ContractSize), l.name))
 		}
 	}
 	for i, l := range legs {
@@ -274,9 +314,12 @@ func (t *Trader) undoResize(ctx context.Context, p *domain.Position, increase bo
 		}
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("the legs are unequal, the %s leg was not put back: %v", l.name, err))
-			continue
+			if filled = partFilled(&record); filled == nil {
+				continue
+			}
+		} else {
+			problems = append(problems, fmt.Sprintf("the %s leg was put back", l.name))
 		}
-		problems = append(problems, fmt.Sprintf("the %s leg was put back", l.name))
 		fills = append(fills, legFill{leg: l.name, increase: !increase, order: filled, record: &record})
 		if increase {
 			t.recordRealized(ctx, p, l.name, l.filled.AveragePrice, filled)
@@ -327,10 +370,17 @@ func (t *Trader) persistFills(ctx context.Context, userID string, changed *domai
 	}
 	// A store may hand back the very value that was changed.
 	requestedBase, requested, note := changed.RequestedBaseQty, changed.RequestedSize, changed.ErrorMessage
+	long, short := legBaseQty(p, "long"), legBaseQty(p, "short")
 	for _, f := range fills {
 		applyFill(p, f)
 	}
 	p.RequestedBaseQty, p.RequestedSize, p.ErrorMessage = requestedBase, requested, note
+	// A change that failed may have left a leg holding less than was asked for.
+	moved := !legBaseQty(p, "long").Equal(long) || !legBaseQty(p, "short").Equal(short)
+	if note != "" && moved &&
+		(p.Status == domain.PositionStatusOpen || p.Status == domain.PositionStatusPartiallyOpen) {
+		p.Status = heldStatus(p)
+	}
 	if err := t.store.ApplyFills(ctx, userID, p, appliedOrders(fills, records), events...); err != nil {
 		t.logger.Error("update position", "position_id", p.ID, "error", err)
 	}

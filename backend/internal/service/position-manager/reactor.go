@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -507,6 +508,7 @@ func (t *Trader) autoCloseRemainingLeg(ctx context.Context, p *domain.Position, 
 }
 
 // rebalanceOtherLeg reduces the other leg to match a partial close on one leg.
+// The caller holds reactMu.
 func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, changedLeg string, remainingContracts decimal.Decimal) {
 	ctx = orderguard.WithPath(ctx, orderguard.PathRebalance)
 	logger := t.logger.With(
@@ -515,81 +517,73 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 		slog.String("changed_leg", changedLeg),
 	)
 
-	// Determine how much to reduce the other leg.
-	var (
-		otherSide      domain.OrderSide // Buy to reduce short, Sell to reduce long
-		otherFilledQty decimal.Decimal
-	)
-
+	var otherSide domain.OrderSide // Buy to reduce short, Sell to reduce long
 	switch changedLeg {
 	case "long":
-		// Long was partially reduced. Reduce short to match.
 		otherSide = domain.OrderSideBuy
-		otherFilledQty = p.ShortFilledQty
 	case "short":
-		// Short was partially reduced. Reduce long to match.
 		otherSide = domain.OrderSideSell
-		otherFilledQty = p.LongFilledQty
 	default:
 		logger.Error("reactor: unknown changed leg")
 		return
 	}
+	reduced := otherLeg(changedLeg)
 
-	// Calculate base-quantity reduction amount.
-	var originalQty decimal.Decimal
-	switch changedLeg {
-	case "long":
-		originalQty = p.LongFilledQty
-	case "short":
-		originalQty = p.ShortFilledQty
-	}
-
-	// The other leg holds nothing: there is nothing to send, only to record.
-	if otherFilledQty.IsZero() {
-		base := contractsToBaseQty(remainingContracts, legContractSize(p, changedLeg))
-		if changedLeg == "long" {
-			p.LongFilledQty, p.LongFilledBaseQty = remainingContracts, base
-		} else {
-			p.ShortFilledQty, p.ShortFilledBaseQty = remainingContracts, base
-		}
-		p.Status = domain.PositionStatusPartiallyOpen
-		t.persistAndPublish(ctx, p, t.event(ctx, p, domain.EventRebalanced,
-			domain.RebalancedEvent{Leg: otherLeg(changedLeg)}))
+	// An earlier reduction that the position does not show yet is added to it
+	// first, so that it is not made again (issue #368).
+	if !t.settleOrders(ctx, p) {
 		return
-	}
-
-	exch, err := t.tradingExchangeForLeg(ctx, p, otherLeg(changedLeg))
-	if err != nil {
-		logger.Error("reactor: get other exchange for rebalance", "error", err)
-		return
-	}
-
-	otherContractSize := legContractSize(p, otherLeg(changedLeg))
-	otherCurrentBaseQty := legBaseQty(p, otherLeg(changedLeg))
-	otherFilledBaseQty := contractsToBaseQty(otherFilledQty, otherContractSize)
-	if otherCurrentBaseQty.IsZero() {
-		otherCurrentBaseQty = otherFilledBaseQty
 	}
 
 	changedContractSize := legContractSize(p, changedLeg)
 	remainingBaseQty := contractsToBaseQty(remainingContracts, changedContractSize)
-	originalBaseQty := contractsToBaseQty(originalQty, changedContractSize)
-	baseDelta := originalBaseQty.Sub(remainingBaseQty)
+	originalQty := legContracts(p, changedLeg)
+	baseDelta := contractsToBaseQty(originalQty, changedContractSize).Sub(remainingBaseQty)
 	if baseDelta.LessThanOrEqual(decimal.Zero) {
 		logger.Debug("reactor: no reduction needed, base delta <= 0")
 		return
 	}
 
-	if baseDelta.GreaterThan(otherFilledBaseQty) {
-		baseDelta = otherFilledBaseQty
+	// The other leg is never taken below what the changed leg still holds: past
+	// that, a reduction would leave the legs unequal the other way.
+	otherContractSize := legContractSize(p, reduced)
+	otherCurrentBaseQty := legBaseQty(p, reduced)
+	baseDelta = decimal.Min(baseDelta, otherCurrentBaseQty.Sub(remainingBaseQty))
+	otherDeltaContracts := baseQtyToContracts(baseDelta, otherContractSize)
+
+	// The position as it is once the changed leg holds what the venue reports.
+	recordChanged := func() {
+		if changedLeg == "long" {
+			p.LongFilledQty, p.LongFilledBaseQty = remainingContracts, remainingBaseQty
+		} else {
+			p.ShortFilledQty, p.ShortFilledBaseQty = remainingContracts, remainingBaseQty
+		}
+		p.Status = domain.PositionStatusPartiallyOpen
 	}
 
-	otherDeltaContracts := baseQtyToContracts(baseDelta, otherContractSize)
+	// The other leg already holds no more than that, within the tolerance of
+	// detectAction: there is nothing to send, only to record.
+	if baseDelta.LessThanOrEqual(otherCurrentBaseQty.Mul(decimal.NewFromFloat(0.01))) {
+		recordChanged()
+		clearRebalanceNote(p)
+		if err := t.store.ApplyFills(ctx, p.UserID, p, nil,
+			t.event(ctx, p, domain.EventRebalanced, domain.RebalancedEvent{Leg: reduced})); err != nil {
+			logger.Error("reactor: update position", "error", err)
+			return
+		}
+		t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
+		return
+	}
+
+	exch, err := t.tradingExchangeForLeg(ctx, p, reduced)
+	if err != nil {
+		logger.Error("reactor: get other exchange for rebalance", "error", err)
+		return
+	}
 
 	// Refused, the recorded quantities stay as they are.
 	if err := t.guard.AllowReduce(ctx); err != nil {
-		reduced := otherLeg(changedLeg)
-		t.recordRefusal(ctx, p, fmt.Sprintf("rebalance of the %s leg by %s contracts", reduced, otherDeltaContracts), err, nil,
+		t.recordRefusal(ctx, p, fmt.Sprintf("%s%s leg by %s contracts", rebalanceNote, reduced, otherDeltaContracts), err, nil,
 			orderIntent(p, reduced, "close", otherDeltaContracts))
 		return
 	}
@@ -602,17 +596,27 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 		"delta_base_qty", baseDelta,
 	)
 
-	rec := orderIntent(p, otherLeg(changedLeg), "close", otherDeltaContracts)
+	// Unapplied until the position is written with it, so that a process that
+	// stops in between finds it (issue #368).
+	rec := orderIntent(p, reduced, "close", otherDeltaContracts)
 	rec.RequestedBaseQty = baseDelta
+	rec.Unapplied = true
 	order, err := t.sendRecorded(ctx, exch, &rec, true)
 	if err != nil {
 		// The order may exist and the venue could not be asked: the recorded
-		// quantities stay as they are, and the next position event looks again.
+		// quantities stay as they are, and the next position event asks again
+		// before anything more is sent.
 		if isUnknown(err) {
 			logger.Error("reactor: rebalance order result unknown", "error", err)
-			p.ErrorMessage = fmt.Sprintf("rebalance of the %s leg: %v", otherLeg(changedLeg), err)
-			t.persistAndPublish(ctx, p, t.unknownOrders(ctx, p, sentOrder{&rec, err})...)
+			p.ErrorMessage = fmt.Sprintf("%s%s leg: %v", rebalanceNote, reduced, err)
+			t.noteOnPosition(ctx, p, t.unknownOrders(ctx, p, sentOrder{&rec, err})...)
 			return
+		}
+		// No order exists: there is nothing of it to add.
+		if rec.ID != "" {
+			if aerr := t.store.ApplyFills(ctx, p.UserID, nil, []string{rec.ID}); aerr != nil {
+				logger.Warn("reactor: mark the rebalance order", "error", aerr)
+			}
 		}
 		// If the position is already closed on this exchange, the reduce-only
 		// order is correctly rejected. Log at info and skip.
@@ -627,8 +631,12 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 		return
 	}
 
-	t.recordRealized(ctx, p, otherLeg(changedLeg), legEntryPrice(p, otherLeg(changedLeg)),
-		t.fillOf(ctx, exch, p.Symbol, order))
+	fill := t.fillOf(ctx, exch, p.Symbol, order)
+	if fill != order {
+		adoptOrder(&rec, fill)
+		t.saveOrder(ctx, &rec)
+	}
+	t.recordRealized(ctx, p, reduced, legEntryPrice(p, reduced), fill)
 
 	// Update filled quantities in the position.
 	// The changed leg's qty comes from the event; the other leg is reduced by
@@ -644,25 +652,19 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 	// Using delta is safe even if the order partially fills: the next position
 	// event will report the actual contract count and detectAction will
 	// reconcile accordingly.
-	switch changedLeg {
-	case "long":
-		p.LongFilledQty = remainingContracts
-		p.LongFilledBaseQty = remainingBaseQty
-		p.ShortFilledBaseQty = otherCurrentBaseQty.Sub(baseDelta)
-		p.ShortFilledQty = baseQtyToContracts(p.ShortFilledBaseQty, p.ShortContractSize)
-	case "short":
-		p.ShortFilledQty = remainingContracts
-		p.ShortFilledBaseQty = remainingBaseQty
-		p.LongFilledBaseQty = otherCurrentBaseQty.Sub(baseDelta)
-		p.LongFilledQty = baseQtyToContracts(p.LongFilledBaseQty, p.LongContractSize)
+	recordChanged()
+	left := otherCurrentBaseQty.Sub(baseDelta)
+	if reduced == "long" {
+		p.LongFilledBaseQty, p.LongFilledQty = left, baseQtyToContracts(left, otherContractSize)
+	} else {
+		p.ShortFilledBaseQty, p.ShortFilledQty = left, baseQtyToContracts(left, otherContractSize)
 	}
-
-	p.Status = domain.PositionStatusPartiallyOpen
-	clearGuardNote(p)
+	clearRebalanceNote(p)
 	rebalanced := t.event(ctx, p, domain.EventRebalanced, domain.RebalancedEvent{
-		Leg: otherLeg(changedLeg), BaseQty: baseDelta, Contracts: otherDeltaContracts,
+		Leg: reduced, BaseQty: baseDelta, Contracts: otherDeltaContracts,
 	})
-	if err := t.store.UpdatePosition(ctx, p, rebalanced); err != nil {
+	// ApplyFills keeps a position that was asked to close meanwhile closing.
+	if err := t.store.ApplyFills(ctx, p.UserID, p, []string{rec.ID}, rebalanced); err != nil {
 		logger.Error("reactor: update position after rebalance", "error", err)
 		return
 	}
@@ -675,6 +677,18 @@ func (t *Trader) rebalanceOtherLeg(ctx context.Context, p *domain.Position, chan
 	)
 
 	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
+}
+
+// clearRebalanceNote drops from p's message what reducing the legs to match has
+// made untrue.
+func clearRebalanceNote(p *domain.Position) {
+	clearGuardNote(p)
+	if strings.HasPrefix(p.ErrorMessage, rebalanceNote) {
+		p.ErrorMessage = ""
+	}
+	if legBaseQty(p, "long").Equal(legBaseQty(p, "short")) {
+		p.ErrorMessage = strings.TrimSuffix(p.ErrorMessage, unequalNote)
+	}
 }
 
 // closePosition marks a position as closed with the given reason and persists

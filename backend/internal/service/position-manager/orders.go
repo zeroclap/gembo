@@ -49,6 +49,10 @@ const (
 	orderFailed  = "failed"
 )
 
+// askOnce is one lookup, at once: for an order that is asked for again on every
+// event of its position.
+var askOnce = []time.Duration{0}
+
 // lookupDelays are the waits before each lookup of an order whose call failed,
 // and so the number of tries: about fifteen seconds in all. The first is at
 // once, since a dropped connection usually leaves the order accepted. A variable
@@ -163,7 +167,7 @@ func (t *Trader) sendOrder(
 	// The venue may have the order.
 	logger.Warn("order call failed: looking for the order by its client order ID", "error", err)
 	t.markOrder(ctx, rec, orderUnknown)
-	found, lookupErr := t.lookUpOrder(ctx, exch, rec, symbol)
+	found, lookupErr := t.lookUpOrder(ctx, exch, rec, symbol, lookupDelays)
 	switch {
 	case found != nil:
 		logger.Warn("the venue has the order, though the call failed", "exchange_order_id", found.ExchangeOrderID)
@@ -181,7 +185,7 @@ func (t *Trader) sendOrder(
 		}
 		// Whatever the venue said, the first call may have got through after all:
 		// a duplicate is refused as one, and some venues check the position first.
-		if found, _ := t.lookUpOrder(ctx, exch, rec, symbol); found != nil {
+		if found, _ := t.lookUpOrder(ctx, exch, rec, symbol, lookupDelays); found != nil {
 			logger.Warn("the venue has the order", "exchange_order_id", found.ExchangeOrderID)
 			return found, nil
 		}
@@ -197,11 +201,12 @@ func (t *Trader) sendOrder(
 }
 
 // lookUpOrder asks the venue for the order that rec records, by its client order
-// ID, at the pace of lookupDelays. It returns the order, or an error that wraps
+// ID, once after each of waits. It returns the order, or an error that wraps
 // base.ErrOrderNotFound only if the last answer was that the venue has none.
-func (t *Trader) lookUpOrder(ctx context.Context, exch base.PrivateExchange, rec *domain.ExchangeOrder, symbol string) (*domain.ExchangeOrder, error) {
+func (t *Trader) lookUpOrder(ctx context.Context, exch base.PrivateExchange, rec *domain.ExchangeOrder, symbol string,
+	waits []time.Duration) (*domain.ExchangeOrder, error) {
 	var last error
-	for _, wait := range lookupDelays {
+	for _, wait := range waits {
 		if wait > 0 {
 			select {
 			case <-ctx.Done():
@@ -235,6 +240,12 @@ func (t *Trader) sendRecorded(ctx context.Context, exch base.PrivateExchange, re
 		return nil, err
 	}
 	adoptOrder(rec, order)
+	// A reply that does not say how the order ended, as some venues' do, leaves
+	// the record open, so that the venue is asked again if nothing else writes
+	// what the order filled (issue #368).
+	if rec.Status == "" || (rec.Status == "closed" && !rec.FilledQty.IsPositive()) {
+		rec.Status = "submitted"
+	}
 	if err := t.store.UpdateOrder(ctx, rec); err != nil {
 		t.logger.Warn("update order record", "order_id", rec.ID, "error", err)
 	}
@@ -284,12 +295,15 @@ func (t *Trader) resolveOrders(ctx context.Context) error {
 	}
 	t.logger.Info("reconcile: resolving orders whose result was left open", "count", len(orders))
 	for i := range orders {
-		t.resolveOrder(ctx, &orders[i])
+		t.resolveOrder(ctx, &orders[i], lookupDelays)
 	}
 	return nil
 }
 
-func (t *Trader) resolveOrder(ctx context.Context, rec *domain.ExchangeOrder) {
+// resolveOrder asks the venue what became of the order rec records, after each
+// of waits, and writes the answer on rec and its row. rec is left as it was
+// when the venue cannot be asked.
+func (t *Trader) resolveOrder(ctx context.Context, rec *domain.ExchangeOrder, waits []time.Duration) {
 	logger := t.logger.With("order_id", rec.ID, "position_id", rec.PositionID, "exchange", rec.ExchangeID,
 		"leg", rec.Leg, "action", rec.Action, "client_order_id", rec.ClientOrderID, "was", rec.Status)
 	p, err := t.store.GetPosition(ctx, rec.UserID, rec.PositionID)
@@ -302,7 +316,7 @@ func (t *Trader) resolveOrder(ctx context.Context, rec *domain.ExchangeOrder) {
 		logger.Warn("reconcile: no exchange for an unresolved order", "error", err)
 		return
 	}
-	found, err := t.lookUpOrder(ctx, exch, rec, rec.Symbol)
+	found, err := t.lookUpOrder(ctx, exch, rec, rec.Symbol, waits)
 	switch {
 	case found != nil:
 		if rec.ContractSize.IsZero() {
@@ -313,7 +327,10 @@ func (t *Trader) resolveOrder(ctx context.Context, rec *domain.ExchangeOrder) {
 		if uerr := t.store.UpdateOrder(ctx, rec); uerr != nil {
 			logger.Error("reconcile: update order record", "error", uerr)
 		}
-		t.recordResolved(ctx, p, rec.ClientOrderID, rec.Status)
+		// One that still rests is not resolved, and may be asked for again.
+		if !unresolved(rec.Status) {
+			t.recordResolved(ctx, p, rec.ClientOrderID, rec.Status)
+		}
 	case errors.Is(err, base.ErrOrderNotFound):
 		logger.Warn("reconcile: the venue has no such order: it never reached it")
 		t.markOrder(ctx, rec, orderFailed)

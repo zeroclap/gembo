@@ -131,21 +131,48 @@ func (t *Trader) refuseOpen(ctx context.Context, p *domain.Position, refusal err
 // recordRefusal notes on a position that something was not sent, and in dry_run
 // records the orders that would have been. It does nothing, and returns false,
 // when the position already says so: an automatic path asks again on every
-// event. The write that notes it records a not_sent event, then events.
+// event. The write that notes it records a not_sent event, then events, and
+// changes nothing else of the position.
 func (t *Trader) recordRefusal(ctx context.Context, p *domain.Position, what string, refusal error,
 	events []domain.DealEvent, wouldSend ...domain.ExchangeOrder) bool {
+	events, news := t.noteRefusal(ctx, p, what, refusal, events, wouldSend...)
+	if news {
+		t.noteOnPosition(ctx, p, events...)
+	}
+	return news
+}
+
+// noteRefusal puts the refusal on p and returns the events that the caller's
+// write of it records. It returns false, and leaves p, when p already says so.
+func (t *Trader) noteRefusal(ctx context.Context, p *domain.Position, what string, refusal error,
+	events []domain.DealEvent, wouldSend ...domain.ExchangeOrder) ([]domain.DealEvent, bool) {
 	note := what + domain.ChangeNotSentNote + refusal.Error()
 	if p.ErrorMessage == note {
-		return false
+		return nil, false
 	}
 	t.logger.Warn("order guard: not sent", "position_id", p.ID, "what", what, "error", refusal)
 	p.ErrorMessage = note
 	if orderguard.IsDryRun(refusal) {
 		t.recordDryRun(ctx, wouldSend)
 	}
-	events = append([]domain.DealEvent{t.notSent(ctx, p, what, domain.RuleOrderGuard, refusal)}, events...)
-	t.persistAndPublish(ctx, p, events...)
-	return true
+	return append([]domain.DealEvent{t.notSent(ctx, p, what, domain.RuleOrderGuard, refusal)}, events...), true
+}
+
+// noteOnPosition writes p's message, and nothing else of p, onto the position as
+// it is now, with the events of it. For what moved no contracts: p may have been
+// read before a close was asked for, and writing it whole would put the position
+// back to open and drop the close (issue #370).
+func (t *Trader) noteOnPosition(ctx context.Context, p *domain.Position, events ...domain.DealEvent) {
+	note := p.ErrorMessage
+	_, err := t.store.ChangePosition(context.WithoutCancel(ctx), p.UserID, p.ID,
+		func(row *domain.Position) ([]domain.DealEvent, error) {
+			row.ErrorMessage = note
+			return events, nil
+		})
+	if err != nil {
+		t.logger.Error("update position", "position_id", p.ID, "error", err)
+	}
+	t.redis.Publish(ctx, rediskey.UserPositionUpdates(p.UserID), p.ID)
 }
 
 func (t *Trader) persistAndPublish(ctx context.Context, p *domain.Position, events ...domain.DealEvent) {
@@ -181,9 +208,12 @@ func (t *Trader) refuseClose(ctx context.Context, p *domain.Position, refusal er
 		p.CloseReason = ""
 	}
 	notSent := t.event(ctx, p, domain.EventCloseNotSent, domain.ErrorEvent{Error: refusal.Error()})
-	if !t.recordRefusal(ctx, p, "close", refusal, []domain.DealEvent{notSent}, closeIntents(p)...) {
-		t.persistAndPublish(ctx, p, notSent)
+	// The whole position is written: it goes back from closing.
+	events, news := t.noteRefusal(ctx, p, "close", refusal, []domain.DealEvent{notSent}, closeIntents(p)...)
+	if !news {
+		events = []domain.DealEvent{notSent}
 	}
+	t.persistAndPublish(ctx, p, events...)
 	return fmt.Errorf("close not sent: %w", refusal)
 }
 

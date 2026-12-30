@@ -30,6 +30,12 @@ const (
 	loses
 	// refuses answers that it will not place the order.
 	refuses
+	// partFills places the order, which is cancelled after the venue's part of
+	// it filled.
+	partFills
+	// rests places the order, of which the venue's part has filled and the rest
+	// stays open.
+	rests
 )
 
 var errTimeout = errors.New("i/o timeout")
@@ -55,6 +61,8 @@ type fakeVenue struct {
 
 	// script says how the n-th order call (from 1) goes; nil takes every call.
 	script func(n int, c venueCall) callResult
+	// part is how much of an order that partFills or rests fills, in contracts.
+	part float64
 	// hideLookups makes the first n lookups answer "no such order" even when the
 	// venue has it: a venue that lags behind its own accepted order.
 	hideLookups int
@@ -101,6 +109,11 @@ func (f *fakeVenue) order(side domain.OrderSide, amount float64, clientID string
 		AveragePrice:    dec("50000"),
 		Cost:            dec(fmt.Sprint(amount * 50000)),
 		FeeCost:         dec("0.5"),
+	}
+	if how == partFills || how == rests {
+		o.Status = map[callResult]string{partFills: "canceled", rests: "open"}[how]
+		o.FilledQty = dec(fmt.Sprint(f.part))
+		o.Cost = dec(fmt.Sprint(f.part * 50000))
 	}
 	f.held[clientID] = o
 	f.byID[o.ExchangeOrderID] = o
