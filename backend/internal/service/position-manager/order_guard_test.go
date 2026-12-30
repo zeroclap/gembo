@@ -78,8 +78,9 @@ func eventOn(exchangeID, contracts string) *domain.ExchangePositionEvent {
 
 // traced is the events a path leaves: when what it does goes through, and when
 // the guard refuses it (mode off, dry_run, the kill switch, its switch). A stale
-// feed holds a streamFed path with one feed_held for each leg.
-type traced struct{ sent, refused []domain.DealEventKind }
+// feed holds a streamFed path with one feed_held for each leg. noticed are
+// written first whatever is then done: what the path saw.
+type traced struct{ sent, refused, noticed []domain.DealEventKind }
 
 func kinds(k ...domain.DealEventKind) []domain.DealEventKind { return k }
 
@@ -176,16 +177,18 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "auto-close", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathAutoClose},
-		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent)},
-		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent),
+			noticed: kinds(domain.EventLegLost)},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
 			_ = tr.handlePositionEvent(context.Background(), eventOn("bybit", "0"))
 		},
 	},
 	{
 		name: "rebalance", streamFed: true, records: true, switches: []orderguard.Path{orderguard.PathRebalance},
-		traced: traced{sent: kinds(domain.EventRebalanced), refused: kinds(domain.EventNotSent)},
-		setup:  func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
+		traced: traced{sent: kinds(domain.EventRebalanced), refused: kinds(domain.EventNotSent),
+			noticed: kinds(domain.EventLegLost)},
+		setup: func(venues) *domain.Position { return heldPosition(domain.PositionStatusOpen) },
 		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
 			_ = tr.handlePositionEvent(context.Background(), eventOn("bybit", "0.05"))
 		},
@@ -253,7 +256,8 @@ var orderPaths = []orderPath{
 	},
 	{
 		name: "reconcile auto-close", records: true,
-		traced:   traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent)},
+		traced: traced{sent: kinds(domain.EventCloseRequested, domain.EventClosed), refused: kinds(domain.EventNotSent),
+			noticed: kinds(domain.EventLegLost)},
 		switches: []orderguard.Path{orderguard.PathReconcile, orderguard.PathAutoClose},
 		setup: func(v venues) *domain.Position {
 			v.bybit.fetchedPosition, v.okx.fetchedPosition = venueHolds("0"), venueHolds("0.1")

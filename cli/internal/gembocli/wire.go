@@ -1271,3 +1271,46 @@ type SpreadSimulationResult struct {
 	NetPnlPct          decimal.NullDecimal `json:"net_pnl_pct"`
 	BreakevenSpreadPct decimal.NullDecimal `json:"breakeven_spread_pct"`
 }
+
+// Severity is how urgent a notification is.
+type Severity string
+
+const (
+	SeverityCritical Severity = "critical"
+	SeverityWarning  Severity = "warning"
+	SeverityInfo     Severity = "info"
+)
+
+// NotificationTopic names what kind of thing a notification tells of.
+type NotificationTopic string
+
+// Notification is one notification of the inbox, from GET /v1/notifications.
+type Notification struct {
+	ID         string            `json:"id"`
+	Number     int64             `json:"number"`
+	Topic      NotificationTopic `json:"topic"`
+	Severity   Severity          `json:"severity"`
+	Title      string            `json:"title"`
+	Body       string            `json:"body"`
+	Detail     string            `json:"detail,omitempty"`
+	DealID     string            `json:"deal_id,omitempty"`
+	PositionID string            `json:"position_id,omitempty"`
+	Venue      string            `json:"venue,omitempty"`
+	Symbol     string            `json:"symbol,omitempty"`
+	Data       json.RawMessage   `json:"data,omitempty"`
+	OccurredAt time.Time         `json:"occurred_at"`
+	ReadAt     *time.Time        `json:"read_at"`
+}
+
+// NotificationList is a page of the inbox. NotifierSeenAt is nil until notifier
+// has run.
+type NotificationList struct {
+	Notifications  []Notification `json:"notifications"`
+	Unread         int            `json:"unread"`
+	NotifierSeenAt *time.Time     `json:"notifier_seen_at"`
+}
+
+// NotificationsRead is what POST /v1/notifications/read answers.
+type NotificationsRead struct {
+	Marked int `json:"marked"`
+}

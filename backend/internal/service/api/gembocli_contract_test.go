@@ -828,3 +828,21 @@ func storedToken(t *testing.T, dir string) string {
 	}
 	return ""
 }
+
+// The inbox commands against the real handlers and routes (issue #356).
+func TestGemboCLIReadsTheInbox(t *testing.T) {
+	f := newFakeInbox()
+	f.seen, f.next = time.Now(), 7
+	cli := gembo(t, newInboxHandler(f))
+
+	cli("notifications", "list").want(t, 0, "mine", "info", mineID, "1 unread.", "notifications list -before 7")
+	cli("notifications", "list", "-unread", "-severity", "warning", "-limit", "5", "-before", "9").want(t, 0, "mine")
+	if q := f.query; !q.Unread || q.Severity != domain.SeverityWarning || q.Limit != 5 || q.Before != 9 {
+		t.Errorf("query %+v", q)
+	}
+	cli("notifications", "show", mineID).want(t, 0, "mine", mineID)
+	cli("notifications", "show", theirsID).want(t, 1, "not_found")
+	cli("notifications", "read", mineID).want(t, 0, "Marked 1 read.")
+	cli("notifications", "read", "-all").want(t, 0, "Marked 1 read.")
+	cli("notifications", "read", theirsID).want(t, 1, "nothing was marked")
+}

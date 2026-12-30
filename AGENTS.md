@@ -4,11 +4,11 @@
 
 Gembo is a cryptocurrency exchange monitoring platform. Monorepo with three components:
 
-- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), `migrate` (applies the database migrations once per release, then exits; issue #76), plus the operator tools that need its internals: `exchange-probe`, `e2e-public`, `e2e-browser`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `private-integration`, `liquidation-probe`, `create-user`, `delete-user`, and `ccxt-raw-positions`.
+- **Backend** (`backend/`): Go 1.26, pure `net/http`. Ingests real-time market data from crypto exchanges via CCXT, normalizes into domain models, stores in Redis, serves via REST/WebSocket. Binaries (`backend/cmd/`): `market-data-collector` (public market data), `account-data-collector` (authenticated account data), `api` (HTTP server), `arbitrage-worker` (background jobs), `position-manager` (position management), `notifier` (fills each user's inbox of notifications, issue #356), `migrate` (applies the database migrations once per release, then exits; issue #76), plus the operator tools that need its internals: `exchange-probe`, `e2e-public`, `e2e-browser`, `e2e-private`, `reconnect-check`, `private-reconnect-check`, `private-smoke`, `private-flatten`, `private-integration`, `liquidation-probe`, `create-user`, `delete-user`, and `ccxt-raw-positions`.
 - **CLI** (`cli/`): Go module `github.com/zeroclap/gembo/cli`, the `gembo` operator command line (`cli/cmd/gembo`, logic in `cli/internal/gembocli`). A client of the API that links none of the backend's code (issue #114); it is also where the terminal app of #101 would go once that is unfrozen.
 - **Frontend** (`frontend/`): TypeScript, Next.js 16 (App Router), React 19, Tailwind v4, shadcn/ui v4. The operator's private browser workspace, restored under epic #270 to cover every operator workflow (see constraint 4 and `frontend/README.md`). A client of the API, as `gembo` is.
 
-Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only; with none stored it waits for the first) and watches positions via WebSocket. Neither it nor `position-manager` needs a restart when a credential changes (issue #148): the collector reads the table every few seconds, and `position-manager` reads a credential each time it takes a client for it. Do not cache a client past a change of its key.
+Architecture: collectors, API, worker, and position manager are separate processes communicating through Redis (and Postgres for account data, the API, and the position manager). The notifier needs Postgres alone. The two collectors can run independently — `market-data-collector` requires no API keys and fetches markets, tickers, and funding rates; `account-data-collector` requires exchange credentials (read from the `exchange_credentials` table, DB-only; with none stored it waits for the first) and watches positions via WebSocket. Neither it nor `position-manager` needs a restart when a credential changes (issue #148): the collector reads the table every few seconds, and `position-manager` reads a credential each time it takes a client for it. Do not cache a client past a change of its key.
 
 > **Status: this repo is pre-production and under active reconciliation; see the open epics in [GitHub issues](https://github.com/zeroclap/gembo/issues).** Nothing here authorizes execution, production deployment, or private-account access beyond what the owner has approved issue by issue.
 
@@ -30,12 +30,13 @@ Changes of direction need the owner's approval in an issue.
 
 | Command | Purpose |
 |---|---|
-| `make build` | Build the 5 service binaries (`market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager`) |
+| `make build` | Build the 6 service binaries (`market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager`, `notifier`) |
 | `make market-data-collector` | Build the public market data collector only |
 | `make account-data-collector` | Build the account data collector only |
 | `make api` | Build API only |
 | `make arbitrage-worker` | Build arbitrage worker only |
 | `make position-manager` | Build position manager only |
+| `make notifier` | Build the notifier only |
 | `make migrate` | Build the migration command only |
 | `make test` | Run all Go tests (`go test ./...`) |
 | `make bench-gate` | What a deal event adds to a position write (issue #210): fails when p50 or p95 of `UpdatePosition` with one event is over plain by more than 1 ms in three rounds. Needs `GEMBO_TEST_DATABASE_URL`; CI runs it without `-race` |
@@ -58,6 +59,7 @@ Changes of direction need the owner's approval in an issue.
 | `make run-api` | Build + run API server |
 | `make run-arbitrage-worker` | Build + run arbitrage worker |
 | `make run-position-manager` | Build + run position manager |
+| `make run-notifier` | Build + run the notifier |
 | `make docker-build` | Build a Docker image per service binary from `deployments/Dockerfile` |
 | `make docker-build-e2e-public` | Build the `e2e-public` image (e2e command + collector + API + `arbitrage-worker` + `redis-server`) used only by the live e2e job on the non-US egress runner (`.github/workflows/e2e-live.yml`, issue #7) |
 | `make docker-build-private-smoke` | Build the `private-smoke` image: the read-only balance, position and trade list check of the CI test accounts (issue #72). See `backend/cmd/private-smoke/README.md` |
@@ -108,7 +110,7 @@ CI's `Frontend (lint, typecheck)` job runs `npm ci`, lint, typecheck and `npm ru
 
 ### Project layout
 
-- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, `migrate/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-browser/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `private-integration/`, `liquidation-probe/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
+- `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, `notifier/`, `migrate/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-browser/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `private-integration/`, `liquidation-probe/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
 - `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`, `pkg/pairbooks/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo` (the backend's, whatever its directory). The CLI's is `github.com/zeroclap/gembo/cli`, a module of its own in `cli/`: `cmd/gembo/` and `internal/gembocli/`, with its own `go.mod`.
@@ -320,6 +322,18 @@ Adding margin to a leg is a tracked action, sent only by `position-manager` (`in
 - The API refuses a negative amount and a leg on cross margin.
 - The amount for a distance, and what an amount is expected to do, are `marginrisk.Needed` and `After`, served by `GET .../margin/preview`. The API does that arithmetic; a client shows it and sends the amount it was given.
 - How far a leg is from liquidation is `marginrisk.Judge`, served by the position list and show routes (`long_risk`, `short_risk`), never stored and never worked out by a client. A leg it cannot judge has no distance and says why: never show or treat one as safe. It informs the operator; nothing acts on it.
+
+### Notifications (issue #356)
+
+Each user's inbox is the `notifications` table: what happened to them, kept in Postgres (design in #350). `internal/pkg/notify` says what a message holds. `notifier` reads the deal events every second, stores what they make, numbers every notification and removes those a year old; one pass is one transaction, so it can be killed at any moment. Delivery to destinations is stage 2 of #354 and is not built.
+
+- A title, a body and the data may be shown or sent anywhere: venues, symbols, ids and the figures the message is about. Never a key, an account's name or id, an email, a balance or a venue's error text. Such a text goes in `detail`, redacted, which never leaves the inbox.
+- What happens to a position is told from its deal events, in `notify.FromEvents`: no order path raises a notification, and none waits for one or fails because of one. A new event kind that a user should hear of gets its case there and a row in `events_test.go`.
+- A leg that a venue holds less of than Gembo records is written as `leg_lost` by the position reactor (`legLost`, `reactor.go`), with the write it makes of the position anyway, once for what is left. It only records: nothing is sent or held back because of it. An order whose result is unknown can be what took the contracts, so its text says nothing of who did.
+- Anything else is raised with `notify.Raise`, or, when the change it reports is a write of the Postgres store, in that transaction, after `notify.Prepare` and in a savepoint that cannot fail the write (`SetKillSwitch`, which announces a halt and a resume to every user, is the example).
+- A dedupe key is unique per user: raising twice stores one, and a repeating check puts in the key what makes it news again.
+- Only a numbered notification is listed. One pass at a time numbers them, so a reader that asks for what is after the last number it saw misses none.
+- `deal_events.notified_at` says what was read, not an id cursor: an event can commit after one with a higher id.
 
 ### Private e2e
 

@@ -63,14 +63,14 @@ login='echo login >>"$WORK/calls"'
 
 run 0 "$login"
 status=$?
-check "a release is built and pushed" '[ "$status" = 0 ] && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 8 ]'
-check "every push is preceded by a sign-in" '[ "$(count login)" = 8 ] && awk "/^docker push/ && prev != \"login\" {bad = 1} {prev = \$0} END {exit bad}" "$work/calls"'
-check "the digests of all seven services are printed" '[ "$(grep -c "@sha256:" "$work/out")" = 7 ]'
+check "a release is built and pushed" '[ "$status" = 0 ] && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 9 ]'
+check "every push is preceded by a sign-in" '[ "$(count login)" = 9 ] && awk "/^docker push/ && prev != \"login\" {bad = 1} {prev = \$0} END {exit bad}" "$work/calls"'
+check "the digests of all eight services are printed" '[ "$(grep -c "@sha256:" "$work/out")" = 8 ]'
 
 run 2 "$login"
 status=$?
-check "a push that fails twice is tried again and the release goes on" '[ "$status" = 0 ] && grep -q "attempt 2 of 3" "$work/out" && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 10 ]'
-check "each attempt signs in again" '[ "$(count login)" = 10 ]'
+check "a push that fails twice is tried again and the release goes on" '[ "$status" = 0 ] && grep -q "attempt 2 of 3" "$work/out" && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 11 ]'
+check "each attempt signs in again" '[ "$(count login)" = 11 ]'
 
 run always "$login"
 status=$?

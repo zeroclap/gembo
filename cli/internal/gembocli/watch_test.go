@@ -224,6 +224,11 @@ func watchedCommands() []watchedCommand {
 			text: [2]string{"first note", "second note"}, data: [2]string{"first note", "second note"},
 		},
 		{
+			command: []string{"notifications", "list"}, route: "GET /v1/notifications",
+			first: inboxOf(time.Second, "first title"), second: inboxOf(time.Second, "second title"),
+			text: [2]string{"first title", "second title"}, data: [2]string{"first title", "second title"},
+		},
+		{
 			command: []string{"guard"}, route: "GET /v1/order-guard",
 			first: guardData("live", false), second: guardData("live", true),
 			text: [2]string{"kill switch   off", "kill switch   ON"}, data: [2]string{`"halted":false`, `"halted":true`},

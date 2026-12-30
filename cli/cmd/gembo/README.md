@@ -228,6 +228,9 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
 | `flatten [-stale-after 5m] [-wait 5m]` | Asks for every open or partially open position to be closed. |
+| `notifications list [-unread] [-severity S] [-limit N] [-before NUMBER] [-watch]` | The inbox, newest first (`GET /v1/notifications`): what happened to your positions, what is unread, and a warning, with exit 1, when the notifier has not been seen. |
+| `notifications show ID` | One notification (`GET /v1/notifications/{id}`): its text, the position and deal it is about, the figures, and the venue's or Gembo's error behind it, which never leaves the inbox. |
+| `notifications read ID...\|-all` | Marks notifications read (`POST /v1/notifications/read`). Marks none when one ID is not yours. |
 | `health` | Whether the API answers (`GET /v1/health`), and how much funding history is stored for each venue. Needs no sign-in. Exits 1 when the API does not answer, whatever else it says ([Health and flush](#health-and-flush)). |
 | `flush [-yes]` | Asks, then deletes the market data the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
 
@@ -684,13 +687,14 @@ gembo positions list -status open,closing -watch
 gembo positions show -watch POSITION_ID
 gembo guard -watch
 gembo balances -watch
+gembo notifications list -watch
 gembo opportunities funding -short -watch
 gembo tickers -watch -interval 5s bybit BTC/USDT:USDT
 ```
 
 The commands that show live data take `-watch`: `positions list`, `positions
-show`, `guard`, `balances`, `opportunities funding`, `opportunities spread`,
-`tickers` and `funding-rates` (issue #122). They read again every `-interval`
+show`, `guard`, `balances`, `notifications list`, `opportunities funding`,
+`opportunities spread`, `tickers` and `funding-rates` (issue #122). They read again every `-interval`
 (default `2s`) until Ctrl-C, which exits 0. A watch only reads.
 
 - On a terminal the screen is redrawn, headed by the API and the time of the last
@@ -708,6 +712,32 @@ show`, `guard`, `balances`, `opportunities funding`, `opportunities spread`,
   keep `opportunities` to one screen.
 - Everything is read by polling, `opportunities` too: the API's WebSocket
   (`/v1/arbitrage/ws`) is not used.
+
+### Notifications
+
+```
+gembo notifications list -unread -severity warning
+gembo notifications list -watch
+gembo notifications show NOTIFICATION_ID
+gembo notifications read -all
+```
+
+The inbox holds what happened to your positions: a liquidation, contracts that
+are gone and Gembo did not close, a close or an open that failed, an order in
+doubt, a margin transfer, a spread stop or target, an armed deal that expired,
+a halt or resume of the order guard, and each position opened or closed (issue
+#356). The `notifier` service fills it from what `position-manager` records;
+nothing is pushed anywhere yet, so look or watch.
+
+- `list` shows the newest 20 (`-limit`, at most 500); `-before NUMBER` reads the
+  older ones, as the last line of a full page says.
+- A list exits 1 and says why when `notifier` has not been seen for a minute:
+  what happened since then is not in the inbox yet.
+- A title and a body hold no account, balance or error text. `show` has the
+  error of the venue or of Gembo, when there is one.
+- `read -all` marks everything unread, including what arrived since you last
+  listed.
+- A notification is kept for a year.
 
 ### Opportunities
 

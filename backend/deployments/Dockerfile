@@ -53,6 +53,11 @@ FROM deps AS build-position-manager
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/position-manager ./cmd/position-manager
 
+# notifier (issue #356) fills each user's inbox from the database.
+FROM deps AS build-notifier
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/notifier ./cmd/notifier
+
 # migrate (issue #76) applies the database migrations once per release.
 FROM deps AS build-migrate
 COPY . .
@@ -155,6 +160,11 @@ FROM gcr.io/distroless/static-debian12 AS position-manager
 COPY --from=build-position-manager /out/position-manager /position-manager
 COPY configs/config.yaml /configs/config.yaml
 ENTRYPOINT ["/position-manager"]
+
+FROM gcr.io/distroless/static-debian12 AS notifier
+COPY --from=build-notifier /out/notifier /notifier
+COPY configs/config.yaml /configs/config.yaml
+ENTRYPOINT ["/notifier"]
 
 FROM gcr.io/distroless/static-debian12 AS migrate
 COPY --from=build-migrate /out/migrate /migrate

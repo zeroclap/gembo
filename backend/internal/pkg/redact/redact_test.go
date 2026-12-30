@@ -1,11 +1,11 @@
-package ccxtutil
+package redact
 
 import (
 	"strings"
 	"testing"
 )
 
-func TestRedactURLsKeepsTheHostAndDropsTheRest(t *testing.T) {
+func TestURLsKeepsTheHostAndDropsTheRest(t *testing.T) {
 	tests := []struct {
 		name, in, want string
 	}{
@@ -28,18 +28,39 @@ func TestRedactURLsKeepsTheHostAndDropsTheRest(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := RedactURLs(tt.in); got != tt.want {
+			if got := URLs(tt.in); got != tt.want {
 				t.Errorf("got  %q\nwant %q", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestRedactURLsLeavesNoQueryBehind(t *testing.T) {
-	got := RedactURLs("failed on https://api.example.com/v5/position/list?apiKey=SECRET&sign=abc")
+func TestURLsLeavesNoQueryBehind(t *testing.T) {
+	got := URLs("failed on https://api.example.com/v5/position/list?apiKey=SECRET&sign=abc")
 	for _, secret := range []string{"SECRET", "sign=", "apiKey"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("%q still contains %q", got, secret)
+		}
+	}
+}
+
+func TestTextCutsOnACharacterAndDropsNULs(t *testing.T) {
+	tests := []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"short", 10, "short"},
+		{"a\x00b", 10, "ab"},
+		{"abcdefghij", 8, "abcde..."},
+		{"ééééé", 8, "éé..."},
+		{"abcdef", 2, ".."},
+		{"abcdef", 0, ""},
+		{"see https://a.example/ws/key", 40, "see https://a.example/<redacted>"},
+	}
+	for _, tt := range tests {
+		if got := Text(tt.in, tt.n); got != tt.want {
+			t.Errorf("Text(%q, %d) = %q, want %q", tt.in, tt.n, got, tt.want)
 		}
 	}
 }

@@ -1,5 +1,5 @@
-.PHONY: bench-gate build market-data-collector account-data-collector api arbitrage-worker position-manager migrate release-test \
-        run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager \
+.PHONY: bench-gate build market-data-collector account-data-collector api arbitrage-worker position-manager notifier migrate release-test \
+        run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager run-notifier \
         tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-opportunities e2e-public-build e2e-browser e2e-browser-build clean \
         reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
@@ -19,7 +19,7 @@ COMMIT     := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
 # ---- local build -------------------------------------------------------
 
-build: market-data-collector account-data-collector api arbitrage-worker position-manager
+build: market-data-collector account-data-collector api arbitrage-worker position-manager notifier
 
 market-data-collector:
 	@mkdir -p $(BIN_DIR)
@@ -41,6 +41,10 @@ position-manager:
 	@mkdir -p $(BIN_DIR)
 	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/position-manager ./cmd/position-manager
 
+notifier:
+	@mkdir -p $(BIN_DIR)
+	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/notifier ./cmd/notifier
+
 # Applies the database migrations and exits. A release runs it before its
 # services start (issue #76).
 migrate:
@@ -61,6 +65,9 @@ run-arbitrage-worker: arbitrage-worker
 
 run-position-manager: position-manager
 	./$(BIN_DIR)/position-manager
+
+run-notifier: notifier
+	./$(BIN_DIR)/notifier
 
 # ---- quality -----------------------------------------------------------
 
@@ -268,6 +275,7 @@ docker-build:
 	docker build -f deployments/Dockerfile --target api                    -t gembo-api:latest .
 	docker build -f deployments/Dockerfile --target arbitrage-worker       -t gembo-arbitrage-worker:latest .
 	docker build -f deployments/Dockerfile --target position-manager       -t gembo-position-manager:latest .
+	docker build -f deployments/Dockerfile --target notifier               -t gembo-notifier:latest .
 
 # Used only by the live e2e job on the non-US egress runner (issue #7,
 # .github/workflows/e2e-live.yml). Not part of docker-build/docker-up.
