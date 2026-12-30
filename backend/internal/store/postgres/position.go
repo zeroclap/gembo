@@ -301,6 +301,37 @@ func updatePositionArgs(p *domain.Position) []any {
 // UpdatePosition updates a position's mutable fields, and records events of its
 // deal in the same statement. Without events the statement is the update alone.
 func (s *Store) UpdatePosition(ctx context.Context, p *domain.Position, events ...domain.DealEvent) error {
+	return writePosition(ctx, s.pool, p, events)
+}
+
+// ApplyFills writes a position with the fills it did not have yet and marks
+// their orders applied, in one transaction, so that a fill is added to a
+// position once (issue #362). With p nil it only marks the orders.
+func (s *Store) ApplyFills(ctx context.Context, userID string, p *domain.Position, orderIDs []string,
+	events ...domain.DealEvent) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres apply fills: begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if p != nil {
+		if err := writePosition(ctx, tx, p, events); err != nil {
+			return err
+		}
+	}
+	if len(orderIDs) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE orders SET unapplied = FALSE, updated_at = NOW()
+			WHERE user_id = $1 AND id = ANY($2::uuid[])`, userID, orderIDs); err != nil {
+			return fmt.Errorf("postgres apply fills: mark orders: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("postgres apply fills: commit: %w", err)
+	}
+	return nil
+}
+
+func writePosition(ctx context.Context, db execer, p *domain.Position, events []domain.DealEvent) error {
 	sql, args := updatePositionSQL, updatePositionArgs(p)
 	if len(events) > 0 {
 		encoded, err := encodeEvents(events)
@@ -309,7 +340,7 @@ func (s *Store) UpdatePosition(ctx context.Context, p *domain.Position, events .
 		}
 		sql, args = updateWithEventsSQL, append(args, string(domain.DealStateOf(p.Status)), encoded)
 	}
-	if _, err := s.pool.Exec(ctx, sql, args...); err != nil {
+	if _, err := db.Exec(ctx, sql, args...); err != nil {
 		return fmt.Errorf("postgres update position: %w", err)
 	}
 	return nil

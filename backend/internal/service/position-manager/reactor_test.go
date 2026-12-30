@@ -242,7 +242,9 @@ func (m *mockPositionStore) UpdateOrder(_ context.Context, o *domain.ExchangeOrd
 	defer m.mu.Unlock()
 	for i := range m.orders {
 		if m.orders[i].ID == o.ID {
+			unapplied := m.orders[i].Unapplied
 			m.orders[i] = *o
+			m.orders[i].Unapplied = unapplied
 		}
 	}
 	return nil
@@ -258,6 +260,36 @@ func (m *mockPositionStore) ListOrdersByPosition(_ context.Context, userID, posi
 		}
 	}
 	return out, nil
+}
+
+func (m *mockPositionStore) ListUnappliedOrders(_ context.Context) ([]domain.ExchangeOrder, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ExchangeOrder
+	for _, o := range m.orders {
+		if o.Unapplied {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// ApplyFills does both writes or neither, as the store's transaction does.
+func (m *mockPositionStore) ApplyFills(ctx context.Context, _ string, p *domain.Position, orderIDs []string,
+	events ...domain.DealEvent) error {
+	if p != nil {
+		if err := m.UpdatePosition(ctx, p, events...); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.orders {
+		if slices.Contains(orderIDs, m.orders[i].ID) {
+			m.orders[i].Unapplied = false
+		}
+	}
+	return nil
 }
 
 func (m *mockPositionStore) ListUnresolvedOrders(_ context.Context) ([]domain.ExchangeOrder, error) {

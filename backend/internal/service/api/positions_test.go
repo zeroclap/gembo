@@ -314,6 +314,15 @@ func (m *mockPositionStore) ListUnresolvedOrders(_ context.Context) ([]domain.Ex
 	return nil, nil
 }
 
+// The API sends no order, so it has no fill to apply.
+func (m *mockPositionStore) ListUnappliedOrders(context.Context) ([]domain.ExchangeOrder, error) {
+	return nil, nil
+}
+
+func (m *mockPositionStore) ApplyFills(context.Context, string, *domain.Position, []string, ...domain.DealEvent) error {
+	return errors.New("the API applies no fill")
+}
+
 func (m *mockPositionStore) ListOrdersByPosition(_ context.Context, userID, positionID string) ([]domain.ExchangeOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

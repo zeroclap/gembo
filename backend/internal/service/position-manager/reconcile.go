@@ -38,6 +38,11 @@ func (t *Trader) reconcileOnStartup(ctx context.Context) error {
 	if err := t.resolveOrders(ctx); err != nil {
 		t.logger.Error("reconcile: resolve open orders failed, continuing", "error", err)
 	}
+	// Then the fills they found that no write of a position has had, so that the
+	// records say what the venues hold before the two are compared (issue #362).
+	if err := t.applyFoundFills(ctx); err != nil {
+		t.logger.Error("reconcile: apply found fills failed, continuing", "error", err)
+	}
 
 	if err := t.reconcileOpenPositions(ctx); err != nil {
 		return fmt.Errorf("reconcile open positions: %w", err)

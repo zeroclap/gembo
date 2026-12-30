@@ -304,8 +304,12 @@ type ExchangeOrder struct {
 	// "failed" (the venue does not have it) or "dry_run" (never sent).
 	Status      string          `json:"status"`
 	RawResponse json.RawMessage `json:"raw_response,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	// Unapplied says that the order changes the size of an open position and
+	// the position does not hold its fill yet (issue #362). Set when the order
+	// is stored; cleared only by store.PositionStore.ApplyFills.
+	Unapplied bool      `json:"-"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // FundingPayment represents a single funding fee payment received or paid

@@ -47,3 +47,70 @@ func TestAPositionKeepsWhenALegLastGrew(t *testing.T) {
 		t.Fatalf("the long leg grew: last fill %v, was %v", third, second)
 	}
 }
+
+func TestFillsAreAppliedToAPositionOnce(t *testing.T) {
+	ps, p := ordersFixture(t)
+	ctx := context.Background()
+	order := domain.ExchangeOrder{
+		UserID: p.UserID, PositionID: p.ID, ExchangeID: "bybit", Symbol: p.Symbol, Side: domain.OrderSideBuy,
+		Leg: "long", Action: "open", Status: "closed", Unapplied: true,
+	}
+	if err := ps.CreateOrder(ctx, &order); err != nil {
+		t.Fatal(err)
+	}
+	left := func() int {
+		t.Helper()
+		orders, err := ps.ListUnappliedOrders(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(orders)
+	}
+	if n := left(); n != 1 {
+		t.Fatalf("%d unapplied orders, want 1", n)
+	}
+	// Updating the order's record leaves the flag.
+	order.FilledQty = decimal.RequireFromString("0.1")
+	if err := ps.UpdateOrder(ctx, &order); err != nil {
+		t.Fatal(err)
+	}
+	if n := left(); n != 1 {
+		t.Fatalf("%d unapplied orders after an update, want 1", n)
+	}
+
+	// Another user's orders are not touched.
+	if err := ps.ApplyFills(ctx, "00000000-0000-0000-0000-000000000000", nil, []string{order.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if n := left(); n != 1 {
+		t.Fatalf("%d unapplied orders after another user's apply, want 1", n)
+	}
+
+	p.Status, p.LongFilledQty = domain.PositionStatusOpen, order.FilledQty
+	if err := ps.ApplyFills(ctx, p.UserID, p, []string{order.ID}, dealEventFor(p, domain.EventOpened)); err != nil {
+		t.Fatal(err)
+	}
+	if got := positionNow(t, ps, p); !got.LongFilledQty.Equal(order.FilledQty) || got.LastFillAt == nil {
+		t.Errorf("position = %s filled at %v", got.LongFilledQty, got.LastFillAt)
+	}
+	if n := left(); n != 0 {
+		t.Errorf("%d unapplied orders, want none", n)
+	}
+
+	// A write that fails applies nothing.
+	bad := domain.ExchangeOrder{
+		UserID: p.UserID, PositionID: p.ID, ExchangeID: "bybit", Symbol: p.Symbol, Side: domain.OrderSideBuy,
+		Leg: "long", Action: "open", Status: "closed", Unapplied: true,
+	}
+	if err := ps.CreateOrder(ctx, &bad); err != nil {
+		t.Fatal(err)
+	}
+	broken := *p
+	broken.ErrorMessage = "a NUL byte \x00, which Postgres takes in no text"
+	if err := ps.ApplyFills(ctx, p.UserID, &broken, []string{bad.ID}); err == nil {
+		t.Fatal("a position that cannot be written was written")
+	}
+	if n := left(); n != 1 {
+		t.Errorf("%d unapplied orders after a failed write, want 1", n)
+	}
+}

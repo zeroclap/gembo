@@ -48,6 +48,13 @@ type PositionStore interface {
 	// ListUnresolvedOrders returns, for every user, the orders with a client
 	// order ID whose result is not known (issue #67).
 	ListUnresolvedOrders(ctx context.Context) ([]domain.ExchangeOrder, error)
+	// ListUnappliedOrders returns, for every user, the orders whose fill is not
+	// yet on their position (issue #362).
+	ListUnappliedOrders(ctx context.Context) ([]domain.ExchangeOrder, error)
+	// ApplyFills writes a position with those fills and marks the orders
+	// applied, in one transaction: a fill is added once. p may be nil, to mark
+	// orders that leave nothing to add.
+	ApplyFills(ctx context.Context, userID string, p *domain.Position, orderIDs []string, events ...domain.DealEvent) error
 
 	// Funding payments
 	CreateFundingPayment(ctx context.Context, fp *domain.FundingPayment) error
