@@ -2,6 +2,7 @@ package accountdatacollector
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -352,7 +353,10 @@ func TestAStuckWalletReadHoldsNothingUp(t *testing.T) {
 	waitFor(t, "heartbeats of the position feed", func() bool { return beats() >= n+5 })
 	cancel()
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("run: %v", err)
+		}
 	case <-time.After(waitMax):
 		t.Fatal("Run waited for the wallet read")
 	}

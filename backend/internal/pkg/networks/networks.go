@@ -219,7 +219,7 @@ func route(f, t side, venues map[string]domain.VenueNetworks, now time.Time) Rou
 // choose marks the cheapest open route. One whose fee is not a fixed, known
 // amount is not compared, so it is never the one chosen.
 func choose(pair []Route) {
-	known := func(r Route) bool { return r.Fee.Valid && !(r.FeeRate.Valid && r.FeeRate.Decimal.IsPositive()) }
+	known := func(r Route) bool { return r.Fee.Valid && (!r.FeeRate.Valid || !r.FeeRate.Decimal.IsPositive()) }
 	slices.SortStableFunc(pair, func(a, b Route) int {
 		rank := func(r Route) int {
 			switch {
