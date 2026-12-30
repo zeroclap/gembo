@@ -317,7 +317,7 @@ func (t *Trader) checkEntry(ctx context.Context, d *domain.Deal) (*armedEntry, b
 		t.armed.wait(d.ID)
 		return nil, false
 	}
-	if signature, rule, why := t.whyNotEnter(ctx, p); why != nil {
+	if signature, rule, _, _, why := t.whyNotEnter(ctx, p); why != nil {
 		t.holdDeal(ctx, d, signature, rule, why)
 		return nil, false
 	}
@@ -352,28 +352,31 @@ func (t *Trader) offerOf(ctx context.Context, p *domain.Position) (*domain.Arbit
 // whyNotEnter is why an open of p would not be sent now, apart from its offer and
 // its feed; why is nil when it would. signature tells one reason from another,
 // so that each is said once. It sizes p's orders and writes p's contract sizes.
-func (t *Trader) whyNotEnter(ctx context.Context, p *domain.Position) (signature string, rule domain.NotSentRule, why error) {
+// When nothing refuses, plan is the orders and books what the books said of the
+// first of them, nil without a max impact.
+func (t *Trader) whyNotEnter(ctx context.Context, p *domain.Position) (signature string, rule domain.NotSentRule,
+	plan []decimal.Decimal, books *openBooks, why error) {
 	// The client each leg's order would go through, as the open gets it: it
 	// reads the credential and asks the venue nothing.
 	for _, leg := range []string{"long", "short"} {
 		if _, err := t.tradingExchangeForLeg(ctx, p, leg); err != nil {
-			return "credential/" + leg, domain.RuleCredential, fmt.Errorf("the %s leg cannot be traded: %w", leg, err)
+			return "credential/" + leg, domain.RuleCredential, nil, nil, fmt.Errorf("the %s leg cannot be traded: %w", leg, err)
 		}
 	}
 
 	if p.HasSpreadThresholds() {
 		if signature, err := t.spreadThresholdsMet(ctx, p); err != nil {
-			return signature, domain.RuleSpreadThreshold, err
+			return signature, domain.RuleSpreadThreshold, nil, nil, err
 		}
 	}
 
 	plan, err := t.plannedOrders(ctx, p)
 	if err != nil {
-		return "order_limits", domain.RuleOrderLimits, err
+		return "order_limits", domain.RuleOrderLimits, nil, nil, err
 	}
 	if isStepped(p) {
 		if ok, reason := t.checkPriceRange(ctx, p); !ok {
-			return "price", domain.RulePriceExceeded, errors.New(reason)
+			return "price", domain.RulePriceExceeded, nil, nil, errors.New(reason)
 		}
 	}
 
@@ -383,14 +386,15 @@ func (t *Trader) whyNotEnter(ctx context.Context, p *domain.Position) (signature
 		if refusal, ok := orderguard.AsRefusal(err); ok {
 			signature += "/" + string(refusal.Rule)
 		}
-		return signature, domain.RuleOrderGuard, err
+		return signature, domain.RuleOrderGuard, nil, nil, err
 	}
 
 	// Last, as it asks both venues.
-	if _, err := t.checkMaxImpact(ctx, p, plan[0], decimal.Zero, decimal.Zero); err != nil {
-		return "depth", domain.RuleDepth, err
+	books, err = t.checkMaxImpact(ctx, p, plan[0], decimal.Zero, decimal.Zero)
+	if err != nil {
+		return "depth", domain.RuleDepth, nil, nil, err
 	}
-	return "", "", nil
+	return "", "", plan, books, nil
 }
 
 // spreadThresholdsMet is an error when the target or the stop-loss of p is

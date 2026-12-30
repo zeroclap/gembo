@@ -56,6 +56,11 @@ func (t *Trader) reconcileOnStartup(ctx context.Context) error {
 		return fmt.Errorf("recover stuck closing: %w", err)
 	}
 
+	// Last, as the positions it counts on are now what the venues hold.
+	if err := t.recoverWorkOrders(ctx); err != nil {
+		t.logger.Error("reconcile: work orders failed, continuing", "error", err)
+	}
+
 	t.logger.Info("reconcile: position reconciliation complete")
 	return nil
 }

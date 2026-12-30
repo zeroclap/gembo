@@ -66,6 +66,7 @@ type AutomaticPaths struct {
 	SpreadMonitor bool `yaml:"spread_monitor" json:"spread_monitor"` // target, stop-loss and timeout closes
 	Reconcile     bool `yaml:"reconcile" json:"reconcile"`           // orders sent by startup reconciliation
 	ArmedEntry    bool `yaml:"armed_entry" json:"armed_entry"`       // open an armed deal once its conditions are met
+	ExitOrder     bool `yaml:"exit_order" json:"exit_order"`         // close by the exit rules of a work order
 }
 
 // OrderCaps are the limits of one environment, in the quote currency (USDT). A
@@ -560,6 +561,7 @@ func applyEnv(cfg *Config) {
 		"ORDER_GUARD_SPREAD_MONITOR": &cfg.OrderGuard.Automatic.SpreadMonitor,
 		"ORDER_GUARD_RECONCILE":      &cfg.OrderGuard.Automatic.Reconcile,
 		"ORDER_GUARD_ARMED_ENTRY":    &cfg.OrderGuard.Automatic.ArmedEntry,
+		"ORDER_GUARD_EXIT_ORDER":     &cfg.OrderGuard.Automatic.ExitOrder,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v == "true" || v == "1"

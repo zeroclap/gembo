@@ -29,6 +29,8 @@ func switchOff(s *orderguard.Settings, p orderguard.Path) {
 		s.Automatic.Reconcile = false
 	case orderguard.PathArmedEntry:
 		s.Automatic.ArmedEntry = false
+	case orderguard.PathExitOrder:
+		s.Automatic.ExitOrder = false
 	}
 }
 

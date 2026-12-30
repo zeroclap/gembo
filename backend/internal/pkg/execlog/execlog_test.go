@@ -148,7 +148,7 @@ func TestLogKeepsADayPerFileAndRemovesOldOnes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Errorf("an old file is still there: %v", err)
 	}

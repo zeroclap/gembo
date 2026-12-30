@@ -20,7 +20,9 @@ import (
 const workOrderColumns = `
 	id, user_id, deal_id, COALESCE(position_id::text, ''), phase, state, entry_terms, exit_terms,
 	chunks, progress, baseline, hold_reason, hold_detail, entry_end_reason, end_reason,
-	created_by, created_at, updated_at, ended_at`
+	created_by, created_at, updated_at, ended_at,
+	(SELECT strategy FROM deals WHERE deals.id = work_orders.deal_id),
+	(SELECT request FROM deals WHERE deals.id = work_orders.deal_id)`
 
 func scanWorkOrder(row pgx.Row) (domain.WorkOrder, error) {
 	var (
@@ -29,9 +31,14 @@ func scanWorkOrder(row pgx.Row) (domain.WorkOrder, error) {
 	)
 	if err := row.Scan(&w.ID, &w.UserID, &w.DealID, &w.PositionID, &w.Phase, &w.State, &entry, &exit,
 		&w.Chunks, &progress, &baseline, &w.HoldReason, &w.HoldDetail, &w.EntryEndReason, &w.EndReason,
-		&actorRaw, &w.CreatedAt, &w.UpdatedAt, &w.EndedAt); err != nil {
+		&actorRaw, &w.CreatedAt, &w.UpdatedAt, &w.EndedAt, &w.Strategy, &w.Request); err != nil {
 		return w, err
 	}
+	var pair domain.DealRequest
+	if err := json.Unmarshal(w.Request, &pair); err != nil {
+		return w, fmt.Errorf("decode the request of work order %s: %w", w.ID, err)
+	}
+	w.Symbol, w.LongExchangeID, w.ShortExchangeID = pair.Symbol, pair.LongExchangeID, pair.ShortExchangeID
 	for _, field := range []struct {
 		name string
 		raw  []byte

@@ -40,7 +40,7 @@ func readFile(path string) ([]Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read execution log: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var out []Record
 	lines := bufio.NewScanner(f)
 	lines.Buffer(make([]byte, 64<<10), 4<<20)

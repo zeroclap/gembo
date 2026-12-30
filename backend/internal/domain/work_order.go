@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -15,17 +16,24 @@ type WorkOrder struct {
 	UserID string `json:"user_id"`
 	DealID string `json:"deal_id"`
 	// PositionID is empty until the first chunk made the position.
-	PositionID string      `json:"position_id,omitempty"`
-	Phase      WorkPhase   `json:"phase"`
-	State      WorkState   `json:"state"`
-	Entry      *EntryTerms `json:"entry"`
-	Exit       *ExitTerms  `json:"exit"`
+	PositionID string `json:"position_id,omitempty"`
+	// The pair and the strategy are the deal's request's, and Request the whole
+	// of it; the store fills them in when it reads an order.
+	Symbol          string          `json:"symbol"`
+	LongExchangeID  string          `json:"long_exchange_id"`
+	ShortExchangeID string          `json:"short_exchange_id"`
+	Strategy        ArbitrageType   `json:"strategy"`
+	Request         json.RawMessage `json:"-"`
+	Phase           WorkPhase       `json:"phase"`
+	State           WorkState       `json:"state"`
+	Entry           *EntryTerms     `json:"entry"`
+	Exit            *ExitTerms      `json:"exit"`
 	// Chunks counts the chunks claimed, of both phases.
 	Chunks   int          `json:"chunks"`
 	Progress WorkProgress `json:"progress"`
 	Baseline WorkBaseline `json:"baseline"`
-	// HoldReason is what keeps the order from sending though a rule holds, ""
-	// when it only waits for its rules.
+	// HoldReason is what last kept the order from sending though a rule held; a
+	// chunk that is sent clears it. It is "" when nothing has.
 	HoldReason string `json:"hold_reason,omitempty"`
 	HoldDetail string `json:"hold_detail,omitempty"`
 	// EntryEndReason is how the entry ended, once it has; EndReason how the

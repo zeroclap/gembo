@@ -40,6 +40,8 @@ type mockPositionStore struct {
 	held map[string][2]decimal.Decimal
 	// deals are the armed deals, and those that were (armed_test.go).
 	deals []*domain.Deal
+	// works are the work orders (work_store_test.go).
+	works []*domain.WorkOrder
 }
 
 func newMockPositionStore() *mockPositionStore {
@@ -155,6 +157,7 @@ func (m *mockPositionStore) UpdatePosition(_ context.Context, p *domain.Position
 	m.written[p.ID] = p.Status
 	m.stampFill(p)
 	m.positions[p.ID] = p
+	m.followWork(p)
 	m.record(events)
 	return nil
 }

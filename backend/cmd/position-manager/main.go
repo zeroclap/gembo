@@ -133,6 +133,7 @@ func main() {
 		"spread_monitor", guardSettings.Automatic.SpreadMonitor,
 		"reconcile", guardSettings.Automatic.Reconcile,
 		"armed_entry", guardSettings.Automatic.ArmedEntry,
+		"exit_order", guardSettings.Automatic.ExitOrder,
 	)
 	if missing := orderguard.MissingCaps(guardSettings.Caps); len(missing) > 0 {
 		log.Warn("order guard: nothing that opens or increases exposure is allowed, caps are not set",
@@ -144,7 +145,7 @@ func main() {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}
-	defer executions.Close()
+	defer func() { _ = executions.Close() }()
 	if cfg.PositionManager.ExecutionLogDir == "" {
 		log.Warn("execution log: no directory set, its records are kept only as long as this process's log")
 	}
@@ -160,6 +161,7 @@ func main() {
 		positionmanager.WithPnLStore(ps),
 		positionmanager.WithLedgerStore(ps),
 		positionmanager.WithArmedDeals(ps),
+		positionmanager.WithWorkOrders(ps),
 		positionmanager.WithRiskWatch(ps),
 		positionmanager.WithEventInterval(cfg.ArbitrageWorker.MinInterval()),
 	)

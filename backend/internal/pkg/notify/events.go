@@ -205,7 +205,7 @@ func fromEvent(e domain.NotifiableEvent) (domain.Notification, int, bool) {
 		}{p.CloseReason})
 		n.Title = "Position closed: " + e.Symbol
 		n.Body = fmt.Sprintf("%s was closed: %s.", pair, closedBecause(p.CloseReason))
-		if p.CloseReason == domain.CloseReasonStopLoss {
+		if p.CloseReason == domain.CloseReasonStopLoss || p.CloseReason == domain.CloseReasonExitStopLoss {
 			n.Severity = domain.SeverityWarning
 			n.Title = "Stop-loss: " + e.Symbol
 		}
@@ -272,6 +272,12 @@ func closedBecause(reason domain.CloseReason) string {
 		return "its spread reached the stop-loss"
 	case domain.CloseReasonTimeout:
 		return "it was held for its longest time"
+	case domain.CloseReasonExitRule:
+		return "an exit rule was met"
+	case domain.CloseReasonExitStopLoss:
+		return "its spread reached the stop-loss of its exit"
+	case domain.CloseReasonExitMaxHold:
+		return "it was held for the longest time its exit allows"
 	case "":
 		return "no reason was recorded"
 	}

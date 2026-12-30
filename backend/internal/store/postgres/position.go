@@ -329,7 +329,7 @@ func (s *Store) ApplyFills(ctx context.Context, userID string, p *domain.Positio
 	if err != nil {
 		return fmt.Errorf("postgres apply fills: begin: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if p != nil {
 		if err := writePosition(ctx, tx, p, events); err != nil {
 			return err

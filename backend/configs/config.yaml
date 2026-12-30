@@ -155,6 +155,7 @@ order_guard:
     spread_monitor: false # ORDER_GUARD_SPREAD_MONITOR
     reconcile: false      # ORDER_GUARD_RECONCILE
     armed_entry: false    # ORDER_GUARD_ARMED_ENTRY: open armed deals
+    exit_order: false     # ORDER_GUARD_EXIT_ORDER: close by exit rules
   # One profile per GEMBO_ENV, in USDT. A cap that is zero or missing refuses
   # every order that opens or increases exposure; it never means "no limit".
   caps:

@@ -54,6 +54,9 @@ const (
 	CloseReasonTargetReached CloseReason = "target_reached" // spread converged to target (spread arb)
 	CloseReasonStopLoss      CloseReason = "stop_loss"      // spread widened beyond stop-loss (spread arb)
 	CloseReasonTimeout       CloseReason = "timeout"        // max hold duration exceeded (spread arb)
+	CloseReasonExitRule      CloseReason = "exit_rule"      // an exit rule of a work order (issue #362)
+	CloseReasonExitStopLoss  CloseReason = "exit_stop_loss" // the stop-loss of a work order's exit
+	CloseReasonExitMaxHold   CloseReason = "exit_max_hold"  // the max hold of a work order's exit
 	CloseReasonFailed        CloseReason = "close_failed"   // not closed: a close or a rollback did not complete, the position is still held
 )
 

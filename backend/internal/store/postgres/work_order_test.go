@@ -88,7 +88,8 @@ func TestAWorkOrderEntersWithItsDeal(t *testing.T) {
 
 	got := orderByID(t, ps, p.UserID, w.ID)
 	if got.DealID != d.ID || got.State != domain.WorkWaiting || got.Phase != domain.WorkEntry || got.PositionID != "" ||
-		got.Entry == nil || got.Exit == nil || got.Entry.Rules[0].String() != "spread > 1" {
+		got.Entry == nil || got.Exit == nil || got.Entry.Rules[0].String() != "spread > 1" ||
+		got.Symbol != p.Symbol || got.Strategy != p.ArbitrageType {
 		t.Fatalf("read back %+v", got)
 	}
 	// The armed evaluator is not given a deal with rules.

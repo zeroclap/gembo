@@ -48,6 +48,9 @@ type Trader struct {
 	eventEvery time.Duration
 	// armed is the deals that wait to be entered (issue #216). Nil enters none.
 	armed *armedEntries
+	// work is the deals that are entered and exited by rules, in chunks (issue
+	// #362). Nil runs none; a first chunk also needs armed.
+	work *workOrders
 	// quality says which quotes and books may be acted on: the spread monitor's
 	// (issue #60), a stepped open's price range and an open's max impact.
 	quality domain.QualityPolicy
@@ -246,6 +249,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.armed != nil {
 		g.Go(func() error {
 			return t.runArmedEvaluator(ctx)
+		})
+	}
+
+	if t.work != nil {
+		g.Go(func() error {
+			return t.runWorkEvaluator(ctx)
 		})
 	}
 

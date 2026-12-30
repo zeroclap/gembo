@@ -167,6 +167,8 @@ func closePath(reason domain.CloseReason) orderguard.Path {
 	switch reason {
 	case domain.CloseReasonTargetReached, domain.CloseReasonStopLoss, domain.CloseReasonTimeout:
 		return orderguard.PathSpreadMonitor
+	case domain.CloseReasonExitRule, domain.CloseReasonExitStopLoss, domain.CloseReasonExitMaxHold:
+		return orderguard.PathExitOrder
 	}
 	return orderguard.PathOperator
 }

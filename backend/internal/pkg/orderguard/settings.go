@@ -39,6 +39,9 @@ const (
 	PathSpreadMonitor Path = "spread_monitor"
 	PathReconcile     Path = "reconcile"
 	PathArmedEntry    Path = "armed_entry" // position-manager entering an armed deal (issue #216)
+	// PathExitOrder is position-manager closing by the exit rules of a work
+	// order (issue #362). What it sends only reduces.
+	PathExitOrder Path = "exit_order"
 )
 
 type pathsKey struct{}
@@ -127,6 +130,8 @@ func (s Settings) enabled(p Path) bool {
 		return s.Automatic.Reconcile
 	case PathArmedEntry:
 		return s.Automatic.ArmedEntry
+	case PathExitOrder:
+		return s.Automatic.ExitOrder
 	}
 	return false
 }

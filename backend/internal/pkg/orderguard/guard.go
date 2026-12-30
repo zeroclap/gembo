@@ -139,6 +139,14 @@ func (g *Guard) AllowReduce(ctx context.Context) error {
 	return g.sendable(ctx)
 }
 
+// Mode is what the guard does with what it approves, off without a guard.
+func (g *Guard) Mode() Mode {
+	if g == nil {
+		return ModeOff
+	}
+	return g.settings.Mode
+}
+
 // sendable is whether any call at all may leave: the switches, in live mode.
 func (g *Guard) sendable(ctx context.Context) error {
 	if err := g.switches(ctx); err != nil {
