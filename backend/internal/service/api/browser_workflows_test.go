@@ -191,6 +191,9 @@ var gemboWorkflows = []browserWorkflow{
 		what: "send a test and show whether the receiver took it"},
 	{name: "notifications channels remove", kind: commandWorkflow, task: 355, routes: []string{"DELETE /v1/notification-destinations/{id}"},
 		what: "ask, then remove a channel"},
+	{name: "notifications liquidation-warnings", kind: commandWorkflow, task: 355,
+		routes: []string{"GET /v1/liquidation-warnings", "PUT /v1/liquidation-warnings"},
+		what:   "see and set the distances to liquidation at which a leg is told about"},
 
 	// ---- Deals and results
 	{name: "deals list", kind: commandWorkflow, task: 283, routes: []string{"GET /v1/deals"},

@@ -30,6 +30,8 @@ import (
 //   - Armed entry: opens armed deals once their conditions are met: on a poll,
 //     and when the offer of a deal is written or removed (armed.go)
 //   - Fill sync: records venue trades and the P&L of each position (fills.go)
+//   - Risk watcher: tells a user when a leg of theirs is close to liquidation,
+//     and sends nothing (risk_watcher.go)
 type Trader struct {
 	registry      *base.PrivateExchangeRegistry
 	store         store.PositionStore
@@ -61,6 +63,8 @@ type Trader struct {
 	// ledger keeps the venues' ledger rows and equity snapshots (issue #70). Nil
 	// reads neither.
 	ledger store.LedgerStore
+	// risk keeps what the risk watcher told (issue #360). Nil watches nothing.
+	risk store.RiskWatchStore
 
 	// reactMu is held while the reactor handles an event, and held lists the
 	// positions it leaves alone; see holdPosition.
@@ -245,6 +249,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.ledger != nil {
 		g.Go(func() error {
 			return t.runLedgerSync(ctx)
+		})
+	}
+
+	if t.risk != nil && t.marketStore != nil {
+		g.Go(func() error {
+			return newRiskWatcher(t).run(ctx)
 		})
 	}
 

@@ -34,6 +34,9 @@ type Handler struct {
 	ledger      store.LedgerStore // nil if PostgreSQL is not configured.
 	// notifications is each user's inbox; nil if PostgreSQL is not configured.
 	notifications store.NotificationStore
+	// liquidationLevels are the users' levels of liquidation warnings (issue
+	// #360); nil if PostgreSQL is not configured.
+	liquidationLevels store.LiquidationLevelStore
 	// channelBox encrypts the addresses of webhooks, and webhookPolicy says
 	// which may be added (issue #358); without a box no channel is.
 	channelBox    secretBox
@@ -254,6 +257,11 @@ func (h *Handler) routes() []route {
 		auth("PUT /v1/notification-destinations/{id}", h.handleUpdateDestination),
 		auth("DELETE /v1/notification-destinations/{id}", h.handleDeleteDestination),
 		auth("POST /v1/notification-destinations/{id}/test", h.handleTestDestination),
+
+		// The distances to liquidation at which position-manager's risk watcher
+		// tells a user (issue #360).
+		auth("GET /v1/liquidation-warnings", h.handleGetLiquidationWarnings),
+		auth("PUT /v1/liquidation-warnings", h.handleSetLiquidationWarnings),
 
 		// WebSocket: authenticated by requireAuth before the upgrade, with a bearer
 		// token or the browser's session cookie and its origin (issue #275); the

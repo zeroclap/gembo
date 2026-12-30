@@ -2,7 +2,8 @@ package gembocli
 
 // The inbox (issue #356): what happened to the operator's positions, which the
 // notifier service stores for each user. These commands read it, mark it read
-// and keep where it is pushed (channels.go); nothing here sends anything itself.
+// and keep where it is pushed (channels.go) and when a leg near liquidation is
+// told about (liquidation_warnings.go); nothing here sends anything itself.
 
 import (
 	"bytes"
@@ -21,11 +22,13 @@ const notificationsUsage = `Usage:
   gembo notifications show ID
   gembo notifications read ID...
   gembo notifications read -all
-  gembo notifications channels list|add webhook|update|test|remove`
+  gembo notifications channels list|add webhook|update|test|remove
+  gembo notifications liquidation-warnings [-warn PCT] [-urgent PCT]`
 
 const notificationListDescription = `
-Lists the inbox, the newest first: liquidations, legs lost, closes and opens that
-failed, margin transfers, halts, and positions opened and closed. -severity warning
+Lists the inbox, the newest first: liquidations, legs near liquidation, legs lost,
+closes and opens that failed, margin transfers, halts, and positions opened and
+closed. -severity warning
 leaves out info, and -severity critical shows only what is urgent. NUMBER of the
 last row is what -before takes for the older ones.
 
@@ -65,6 +68,8 @@ func (a *app) notifications(ctx context.Context, args []string) error {
 		return a.notificationsMarkRead(ctx, args[1:])
 	case "channels":
 		return a.channels(ctx, args[1:])
+	case "liquidation-warnings":
+		return a.liquidationWarnings(ctx, args[1:])
 	}
 	return usagef("unknown notifications subcommand %q\n\n%s", args[0], notificationsUsage)
 }

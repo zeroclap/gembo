@@ -12,6 +12,21 @@ const (
 	LegRiskNoPrice            LegRiskUnknown = "no_price"             // no price to measure from
 )
 
+// Words says why, for a message.
+func (u LegRiskUnknown) Words() string {
+	switch u {
+	case LegRiskNeverRead:
+		return "the venue's figures for the leg have not been read"
+	case LegRiskStale:
+		return "the venue's figures for the leg are over a minute old"
+	case LegRiskNoLiquidationPrice:
+		return "the venue states no liquidation price for the leg"
+	case LegRiskNoPrice:
+		return "there is no price to measure from"
+	}
+	return "the reason is not known"
+}
+
 // LegRisk is how far one leg is from liquidation, worked out when it is served
 // and never stored (issue #352). Unknown is never safe: a leg it is set on has no
 // distance.

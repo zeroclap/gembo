@@ -128,9 +128,9 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	leg := legOf(p, req.Leg)
-	exchangeID, credentialID := leg.exchangeID, leg.credentialID
-	if leg.cross() {
+	leg := marginrisk.LegOf(p, req.Leg)
+	exchangeID, credentialID := leg.ExchangeID, leg.CredentialID
+	if leg.Cross() {
 		writeCrossMargin(w, req.Leg, exchangeID)
 		return
 	}
@@ -196,14 +196,6 @@ func writeCrossMargin(w http.ResponseWriter, leg, exchangeID string) {
 		leg, exchangeID))
 }
 
-// riskWords are why a leg cannot be judged, for a message.
-var riskWords = map[domain.LegRiskUnknown]string{
-	domain.LegRiskNeverRead:          "the venue's figures for the leg have not been read",
-	domain.LegRiskStale:              "the venue's figures for the leg are over a minute old",
-	domain.LegRiskNoLiquidationPrice: "the venue states no liquidation price for the leg",
-	domain.LegRiskNoPrice:            "there is no price to measure from",
-}
-
 // handlePreviewMargin says what adding margin to a leg is expected to do: of a
 // given amount, or the amount for a given distance to liquidation. It reads and
 // changes nothing.
@@ -244,23 +236,23 @@ func (h *Handler) handlePreviewMargin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	leg := legOf(p, side)
-	if leg.cross() {
-		writeCrossMargin(w, side, leg.exchangeID)
+	leg := marginrisk.LegOf(p, side)
+	if leg.Cross() {
+		writeCrossMargin(w, side, leg.ExchangeID)
 		return
 	}
-	if !leg.held.BaseQty.IsPositive() {
+	if !leg.Held.BaseQty.IsPositive() {
 		writeErr(w, http.StatusConflict, "not_held", "the "+side+" leg holds nothing")
 		return
 	}
 	now := time.Now().UTC()
-	if t, err := h.store.GetTicker(r.Context(), leg.exchangeID, p.Symbol); err == nil && t != nil &&
+	if t, err := h.store.GetTicker(r.Context(), leg.ExchangeID, p.Symbol); err == nil && t != nil &&
 		t.CheckUsable(now, h.quality) == nil {
-		leg.quoted(t)
+		leg.Quoted(t)
 	}
 	risk := marginrisk.Judge(leg.Leg, now)
 	out := domain.MarginPreview{
-		Leg: side, ExchangeID: leg.exchangeID, Coin: pnl.SettleCurrency(leg.exchangeID, p.Symbol),
+		Leg: side, ExchangeID: leg.ExchangeID, Coin: pnl.SettleCurrency(leg.ExchangeID, p.Symbol),
 		DistancePct: risk.DistancePct,
 	}
 	if leg.LiquidationPrice.IsPositive() {
@@ -270,10 +262,10 @@ func (h *Handler) handlePreviewMargin(w http.ResponseWriter, r *http.Request) {
 	if distanceParam != "" {
 		if risk.Unknown != "" {
 			writeErr(w, http.StatusConflict, "margin_estimate_unavailable",
-				"the amount cannot be worked out: "+riskWords[risk.Unknown]+": give an amount instead")
+				"the amount cannot be worked out: "+risk.Unknown.Words()+": give an amount instead")
 			return
 		}
-		amount, err = marginrisk.Needed(leg.Leg, leg.held, distance)
+		amount, err = marginrisk.Needed(leg.Leg, leg.Held, distance)
 		if errors.Is(err, marginrisk.ErrAlreadyThere) {
 			writeErr(w, http.StatusConflict, "already_there", fmt.Sprintf(
 				"the %s leg is %s%% from liquidation already: nothing needs adding to reach %s%%",
@@ -289,8 +281,8 @@ func (h *Handler) handlePreviewMargin(w http.ResponseWriter, r *http.Request) {
 	out.Amount = amount
 
 	if risk.Unknown != "" {
-		out.Unknown = riskWords[risk.Unknown]
-	} else if after, err := marginrisk.After(leg.Leg, leg.held, amount); err != nil {
+		out.Unknown = risk.Unknown.Words()
+	} else if after, err := marginrisk.After(leg.Leg, leg.Held, amount); err != nil {
 		out.Unknown = err.Error()
 	} else {
 		out.ExpectedLiquidationPrice = decimal.NewNullDecimal(after.Round(8))
@@ -298,12 +290,12 @@ func (h *Handler) handlePreviewMargin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// What the account held free when it was last read; unknown if it cannot be.
-	balances, err := h.store.ListBalances(r.Context(), au.ID, leg.exchangeID)
+	balances, err := h.store.ListBalances(r.Context(), au.ID, leg.ExchangeID)
 	if err != nil {
-		slog.Warn("read balances for a margin preview", "exchange", leg.exchangeID, "error", err)
+		slog.Warn("read balances for a margin preview", "exchange", leg.ExchangeID, "error", err)
 	}
 	for _, b := range balances {
-		if b.CredentialID == leg.credentialID && b.Currency == out.Coin {
+		if b.CredentialID == leg.CredentialID && b.Currency == out.Coin {
 			out.FreeBalance = decimal.NewNullDecimal(b.Free)
 			out.BalanceAt = &b.UpdatedAt
 			out.OverFreeBalance = amount.GreaterThan(b.Free)

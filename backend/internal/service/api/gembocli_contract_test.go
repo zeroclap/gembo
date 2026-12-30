@@ -889,3 +889,14 @@ func TestGemboCLIKeepsTheChannels(t *testing.T) {
 		t.Errorf("left %+v", f.destinations)
 	}
 }
+
+func TestGemboCLISetsItsLiquidationWarnings(t *testing.T) {
+	cli := gembo(t, newLevelsHandler(&fakeLevels{byUser: map[string]domain.LiquidationLevels{}}))
+
+	cli("notifications", "liquidation-warnings").want(t, 0, "warn at 30% and under", "urgent at 15%", "starts with")
+	cli("notifications", "liquidation-warnings", "-warn", "22.5", "-urgent", "9").want(t, 0, "warn at 22.5% and under, urgent at 9%")
+	// One level named leaves the other as it is.
+	cli("notifications", "liquidation-warnings", "-warn", "25").want(t, 0, "warn at 25% and under, urgent at 9%")
+	cli("notifications", "liquidation-warnings", "-urgent", "30").want(t, 1, "invalid_levels", "urgent_pct must not be over warn_pct")
+	cli("-json", "notifications", "liquidation-warnings").want(t, 0, `"warn_pct"`, `"default"`)
+}

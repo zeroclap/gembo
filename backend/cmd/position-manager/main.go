@@ -148,6 +148,7 @@ func main() {
 		positionmanager.WithPnLStore(ps),
 		positionmanager.WithLedgerStore(ps),
 		positionmanager.WithArmedDeals(ps),
+		positionmanager.WithRiskWatch(ps),
 		positionmanager.WithEventInterval(cfg.ArbitrageWorker.MinInterval()),
 	)
 

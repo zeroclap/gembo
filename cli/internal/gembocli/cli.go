@@ -81,6 +81,8 @@ Commands:
                         send a test and say whether it arrived
   notifications channels remove ID
                         remove one
+  notifications liquidation-warnings
+                        when a leg near liquidation is told about (-warn, -urgent)
   auth login            sign in to the API and keep the session (-email, -password-stdin)
   auth status           who is signed in to the API, and until when
   auth logout           end the stored token at the API, and forget it (-all, -everywhere)
