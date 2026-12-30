@@ -224,7 +224,7 @@ const (
 	EventTriggered      DealEventKind = "triggered"               // TriggeredEvent: an armed deal's conditions were met
 	EventExpired        DealEventKind = "expired"                 // ExpiredEvent
 	EventLiquidation    DealEventKind = "liquidation_detected"    // LiquidationEvent: the venue forced contracts off a leg
-	EventLegLost        DealEventKind = "leg_lost"                // LegLostEvent: a leg holds less, and Gembo did not ask
+	EventLegLost        DealEventKind = "leg_lost"                // LegLostEvent: the venue holds less of a leg than Gembo records
 )
 
 // ArmedEvent is the acceptance of a deal that waits: what it waits for, until

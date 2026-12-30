@@ -329,6 +329,7 @@ Each user's inbox is the `notifications` table: what happened to them, kept in P
 
 - A title, a body and the data may be shown or sent anywhere: venues, symbols, ids and the figures the message is about. Never a key, an account's name or id, an email, a balance or a venue's error text. Such a text goes in `detail`, redacted, which never leaves the inbox.
 - What happens to a position is told from its deal events, in `notify.FromEvents`: no order path raises a notification, and none waits for one or fails because of one. A new event kind that a user should hear of gets its case there and a row in `events_test.go`.
+- A leg that a venue holds less of than Gembo records is written as `leg_lost` by the position reactor (`legLost`, `reactor.go`), with the write it makes of the position anyway, once for what is left. It only records: nothing is sent or held back because of it. An order whose result is unknown can be what took the contracts, so its text says nothing of who did.
 - Anything else is raised with `notify.Raise`, or, when the change it reports is a write of the Postgres store, in that transaction, after `notify.Prepare` and in a savepoint that cannot fail the write (`SetKillSwitch`, which announces a halt and a resume to every user, is the example).
 - A dedupe key is unique per user: raising twice stores one, and a repeating check puts in the key what makes it news again.
 - Only a numbered notification is listed. One pass at a time numbers them, so a reader that asks for what is after the last number it saw misses none.

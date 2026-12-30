@@ -12,6 +12,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/dealevent"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
@@ -126,17 +127,23 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 		action := t.detectAction(p, event, leg)
 		// Whatever is done about it, the venue may have taken the contracts
 		// itself, which its trades say later (issue #221).
+		var lost []domain.DealEvent
 		if action != reactorActionNone {
 			t.suspectLeg(p, leg, event.Contracts.String(), action == reactorActionAutoClose)
+			lost = t.legLost(ctx, p, leg, event, action == reactorActionAutoClose)
 		} else {
 			t.forgetSuspicions(p.ID, leg)
+			t.forgetLost(p.ID, leg)
 		}
 
 		// Persist updated state.
-		if err := t.store.UpdatePosition(ctx, p); err != nil {
+		if err := t.store.UpdatePosition(ctx, p, lost...); err != nil {
 			t.logger.Error("reactor: update position",
 				"position_id", p.ID, "error", err)
 			continue
+		}
+		if len(lost) > 0 {
+			t.noteLost(p.ID, leg, event.Contracts.String())
 		}
 
 		// React synchronously — the reactor loop blocks until the reaction
@@ -172,6 +179,54 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 	}
 
 	return nil
+}
+
+// legLost is the event of contracts that the venue no longer holds of a leg
+// while Gembo's records say it should (issue #356). It only says so: nothing is
+// sent or held back because of it, whatever is then done about the loss. The
+// reactor sees a loss again on every read of the feed until the records change,
+// so it is written once for what the venue still holds: nil when it already is.
+// The caller holds reactMu.
+func (t *Trader) legLost(ctx context.Context, p *domain.Position, leg string, event *domain.ExchangePositionEvent,
+	whole bool) []domain.DealEvent {
+	if t.lost[suspectKey{p.ID, leg, event.Contracts.String()}] {
+		return nil
+	}
+	base := event.BaseQty
+	if base.IsZero() {
+		base = contractsToBaseQty(event.Contracts, legContractSize(p, leg))
+	}
+	actor := actorFrom(ctx)
+	if actor.Kind == domain.ActorPositionManager {
+		actor.Kind = domain.ActorReactor
+	}
+	return []domain.DealEvent{dealevent.New(p, domain.EventLegLost, actor, domain.LegLostEvent{
+		Leg: leg, Venue: event.ExchangeID,
+		Contracts:          legContracts(p, leg).Sub(event.Contracts),
+		RemainingContracts: event.Contracts,
+		RemainingBaseQty:   base,
+		Whole:              whole,
+	})}
+}
+
+// noteLost remembers that a loss is on the deal's timeline. It is kept in memory
+// alone: after a restart it is written once more, and the inbox holds one
+// notification of it all the same. The caller holds reactMu.
+func (t *Trader) noteLost(positionID, leg, left string) {
+	if t.lost == nil {
+		t.lost = make(map[suspectKey]bool)
+	}
+	t.lost[suspectKey{positionID, leg, left}] = true
+}
+
+// forgetLost is for a leg that the venue is seen to hold as recorded, so that a
+// later loss is written even if it leaves as much. The caller holds reactMu.
+func (t *Trader) forgetLost(positionID, leg string) {
+	for key := range t.lost {
+		if key.positionID == positionID && key.leg == leg {
+			delete(t.lost, key)
+		}
+	}
 }
 
 // reactorAction represents what the reactor should do after processing an event.

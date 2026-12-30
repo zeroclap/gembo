@@ -100,11 +100,11 @@ func fromEvent(e domain.NotifiableEvent) (domain.Notification, int, bool) {
 		n.Topic, n.Venue, n.Data = domain.TopicPositionLegLost, p.Venue, data(p)
 		n.Title = fmt.Sprintf("Leg lost: %s %s leg on %s", e.Symbol, p.Leg, p.Venue)
 		if p.Whole {
-			n.Body = fmt.Sprintf("The %s leg of %s on %s is gone: the venue holds none of it, and Gembo did not ask for that. "+
-				"Check the position: the other leg is unhedged until it is closed.", p.Leg, pair, p.Venue)
+			n.Body = fmt.Sprintf("The %s leg of %s on %s is gone: the venue holds none of it, while Gembo's records say it "+
+				"should. Check the position: the other leg is unhedged until it is closed.", p.Leg, pair, p.Venue)
 		} else {
-			n.Body = fmt.Sprintf("The %s leg of %s on %s holds less than Gembo had: %s contracts are gone without Gembo asking, "+
-				"and %s are left. Check the position.", p.Leg, pair, p.Venue, p.Contracts, p.RemainingContracts)
+			n.Body = fmt.Sprintf("The %s leg of %s on %s holds less than Gembo's records say: %s contracts are gone and "+
+				"%s are left. Check the position.", p.Leg, pair, p.Venue, p.Contracts, p.RemainingContracts)
 		}
 		dedupe("leg_lost", p.Leg, p.RemainingContracts.String())
 

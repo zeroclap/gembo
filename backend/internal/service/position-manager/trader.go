@@ -66,6 +66,9 @@ type Trader struct {
 	// positions it leaves alone; see holdPosition.
 	reactMu sync.Mutex
 	held    sync.Map
+	// lost are the losses of a leg already written to a deal's timeline
+	// (reactor.go, issue #356). reactMu guards it.
+	lost map[suspectKey]bool
 
 	// suspects are the legs that lost contracts no order of Gembo's took, to be
 	// looked at in the venue's trades (liquidation.go, issue #221).

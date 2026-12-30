@@ -45,6 +45,7 @@ func eventKinds(events []domain.DealEvent) []domain.DealEventKind {
 func TestEveryOrderPathLeavesItsEvents(t *testing.T) {
 	check := func(t *testing.T, path orderPath, got outcome, want []domain.DealEventKind) {
 		t.Helper()
+		want = slices.Concat(path.traced.noticed, want)
 		if !slices.Equal(eventKinds(got.events), want) {
 			t.Errorf("events %v, want %v", eventKinds(got.events), want)
 		}
