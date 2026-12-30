@@ -243,6 +243,10 @@ type Position struct {
 	LongMarginReadAt  *time.Time `json:"long_margin_read_at,omitempty"`
 	ShortMarginReadAt *time.Time `json:"short_margin_read_at,omitempty"`
 
+	// LastFillAt is when a leg last grew in the records, set by the store on the
+	// write that grew it (issue #362). Nil when none has.
+	LastFillAt *time.Time `json:"-"`
+
 	// Close metadata.
 	CloseReason CloseReason `json:"close_reason,omitempty"`
 

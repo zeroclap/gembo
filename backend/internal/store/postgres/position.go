@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
@@ -48,7 +49,7 @@ const positionColumns = `
 	COALESCE(close_reason, ''),
 	liquidations,
 	COALESCE(error_message, ''),
-	created_at, opened_at, closed_at, updated_at`
+	created_at, opened_at, closed_at, updated_at, last_fill_at`
 
 // scanPosition scans a row into a domain.Position using the positionColumns order.
 func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, error) {
@@ -86,6 +87,7 @@ func scanPosition(scanner interface{ Scan(...any) error }) (*domain.Position, er
 		&p.Liquidations,
 		&p.ErrorMessage,
 		&p.CreatedAt, &p.OpenedAt, &p.ClosedAt, &p.UpdatedAt,
+		&p.LastFillAt,
 	)
 	if err != nil {
 		return nil, err
@@ -221,12 +223,15 @@ const updatePositionSQL = `
 			long_adl_quantile = $48, short_adl_quantile = $49,
 			long_exit_impact_pct = $50, short_exit_impact_pct = $51,
 			long_margin_read_at = $52, short_margin_read_at = $53,
+			last_fill_at = CASE WHEN COALESCE($8::numeric, 0) > COALESCE(long_filled_qty, 0)
+					OR COALESCE($13::numeric, 0) > COALESCE(short_filled_qty, 0)
+				THEN $54::timestamptz ELSE last_fill_at END,
 			updated_at = NOW()
 		WHERE id = $1 AND user_id = $2`
 
 // updateWithEventsSQL is updatePositionSQL with the state of the deal and the
 // events of the change in the same statement, so that they are written together
-// or not at all, in one round trip. $54 is the deal's state, $55 the events.
+// or not at all, in one round trip. $55 is the deal's state, $56 the events.
 // A closed deal ends for the position's close reason as it was stored, and the
 // event of the close states that one too. Its end time is $45, the closing time.
 //
@@ -237,13 +242,13 @@ const updatePositionSQL = `
 const updateWithEventsSQL = `WITH u AS (` + updatePositionSQL + ` RETURNING id, deal_id, user_id, close_reason
 ), d AS (
 	UPDATE deals SET
-		state = $54,
-		ended_at = CASE WHEN $54 IN ('closed', 'failed') THEN COALESCE(ended_at, $45, NOW()) END,
+		state = $55,
+		ended_at = CASE WHEN $55 IN ('closed', 'failed') THEN COALESCE(ended_at, $45, NOW()) END,
 		end_reason = CASE
-			WHEN $54 = 'closed' THEN (SELECT close_reason FROM u)
-			WHEN $54 = 'failed' THEN COALESCE(end_reason, CASE
-				WHEN $55::jsonb @> '[{"kind":"` + string(domain.EventNotSent) + `"}]'
-					AND NOT $55::jsonb @> '[{"kind":"` + string(domain.EventRollback) + `"}]'
+			WHEN $55 = 'closed' THEN (SELECT close_reason FROM u)
+			WHEN $55 = 'failed' THEN COALESCE(end_reason, CASE
+				WHEN $56::jsonb @> '[{"kind":"` + string(domain.EventNotSent) + `"}]'
+					AND NOT $56::jsonb @> '[{"kind":"` + string(domain.EventRollback) + `"}]'
 				THEN '` + domain.DealEndRefused + `' END)
 		END
 	WHERE id = (SELECT deal_id FROM u)
@@ -253,7 +258,7 @@ SELECT u.deal_id, u.user_id, u.id, (a.e->>'at')::timestamptz, a.e->>'kind', a.e-
 	CASE WHEN a.e->>'kind' = '` + string(domain.EventClosed) + `' AND u.close_reason = '` + string(domain.CloseReasonLiquidated) + `'
 		THEN jsonb_set(a.e->'payload', '{close_reason}', to_jsonb(u.close_reason))
 		ELSE a.e->'payload' END
-FROM u CROSS JOIN LATERAL jsonb_array_elements($55::jsonb) WITH ORDINALITY AS a(e, n)
+FROM u CROSS JOIN LATERAL jsonb_array_elements($56::jsonb) WITH ORDINALITY AS a(e, n)
 WHERE u.deal_id IS NOT NULL
 ORDER BY a.n`
 
@@ -287,6 +292,9 @@ func updatePositionArgs(p *domain.Position) []any {
 		nullableInt(p.LongAdlQuantile), nullableInt(p.ShortAdlQuantile),
 		p.LongExitImpactPct, p.ShortExitImpactPct,
 		p.LongMarginReadAt, p.ShortMarginReadAt,
+		// The clock of the process that writes, as the position reads it is
+		// compared with are stamped by (reactor.go).
+		time.Now().UTC(),
 	}
 }
 

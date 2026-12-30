@@ -112,6 +112,12 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 			continue
 		}
 
+		if readBeforeFill(p, event) {
+			t.logger.Debug("reactor: position read is older than the last fill",
+				"position_id", p.ID, "leg", leg, "read_at", event.Timestamp, "last_fill_at", p.LastFillAt)
+			continue
+		}
+
 		t.logger.Debug("reactor: position event matched",
 			"position_id", p.ID,
 			"exchange", event.ExchangeID,
@@ -179,6 +185,24 @@ func (t *Trader) handlePositionEvent(ctx context.Context, event *domain.Exchange
 	}
 
 	return nil
+}
+
+// fillSettle is how long after a fill a position read may still show what the
+// venue held before it: a venue's position reply can trail its order reply, and
+// a stream message can be delivered late.
+const fillSettle = 2 * time.Second
+
+// readBeforeFill says that event was read before the position's last fill, or so
+// soon after it that it may not show it (issue #362). Such a read says a leg is
+// smaller than it is, and the reactor would reduce the other leg to match, or
+// close it: it is not used. A real loss in that span is seen by the next read.
+// A reconciliation read comes from the venue at this process's own request, and
+// an event of unknown age is left as it was.
+func readBeforeFill(p *domain.Position, event *domain.ExchangePositionEvent) bool {
+	if p.LastFillAt == nil || event.Timestamp.IsZero() || event.Source == domain.PositionEventSourceReconcile {
+		return false
+	}
+	return event.Timestamp.Before(p.LastFillAt.Add(fillSettle))
 }
 
 // legLost is the event of contracts that the venue no longer holds of a leg
