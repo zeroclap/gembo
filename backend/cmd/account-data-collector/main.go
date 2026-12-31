@@ -93,7 +93,7 @@ func main() {
 	log.Info("postgres connected and migrated")
 
 	st := redistore.New(rc)
-	c := accountdatacollector.New(ps, st, rc, emitter, log)
+	c := accountdatacollector.New(ps, st, rc, emitter, log, accountdatacollector.WithWallets(ps, st))
 
 	pprofAddr := os.Getenv("PPROF_ADDR")
 	if pprofAddr == "" {

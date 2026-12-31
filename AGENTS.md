@@ -62,7 +62,7 @@ Changes of direction need the owner's approval in an issue.
 | `make run-notifier` | Build + run the notifier |
 | `make docker-build` | Build a Docker image per service binary from `deployments/Dockerfile` |
 | `make docker-build-e2e-public` | Build the `e2e-public` image (e2e command + collector + API + `arbitrage-worker` + `redis-server`) used only by the live e2e job on the non-US egress runner (`.github/workflows/e2e-live.yml`, issue #7) |
-| `make docker-build-private-smoke` | Build the `private-smoke` image: the read-only balance, position and trade list check of the CI test accounts (issue #72). See `backend/cmd/private-smoke/README.md` |
+| `make docker-build-private-smoke` | Build the `private-smoke` image: the read-only check of the CI test accounts: balance, position, trades, ledger, and the account's key, wallets, networks and movements (issues #72, #374). See `backend/cmd/private-smoke/README.md` |
 | `make e2e-private` | **Sends real orders** on the CI test accounts (issue #74): starts every service under `GEMBO_ENV=ci`, opens and closes positions with the `gembo` CLI (built from `../cli`), checks what each venue and ledger say, and ends with every account flat. Needs the `CI_*` keys in the environment, `redis-server` and Postgres. Run only when the owner says so. `E2E_PRIVATE_ARGS` passes flags. See `backend/cmd/e2e-private/README.md` |
 | `make docker-build-e2e-private` / `docker-build-private-flatten` | Build the `e2e-private` image (every service, `gembo` from `../cli`, Redis and Postgres) and the `private-flatten` image (closes what the test accounts hold with nothing but their keys) |
 | `make docker-build-private-reconnect-check` | Build the `private-reconnect-check` image, with the race detector compiled in, so that the private CI can run the check from the address the test accounts' keys are bound to (issue #68) |
@@ -111,7 +111,7 @@ CI's `Frontend (lint, typecheck)` job runs `npm ci`, lint, typecheck and `npm ru
 ### Project layout
 
 - `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, `notifier/`, `migrate/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-browser/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `private-integration/`, `liquidation-probe/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
-- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`, `pkg/pairbooks/`)
+- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`, `pkg/pairbooks/`, `pkg/venueaccounts/`, `pkg/networks/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo` (the backend's, whatever its directory). The CLI's is `github.com/zeroclap/gembo/cli`, a module of its own in `cli/`: `cmd/gembo/` and `internal/gembocli/`, with its own `go.mod`.
 
@@ -340,8 +340,22 @@ Every order carries a client order ID, and the order is stored with it before it
 `position-manager` also reads each venue's own ledger (Bybit's transaction log, Binance's and Aster's income, OKX's bills) and records each account's equity, and the API compares the two with the P&L (issue #70). `internal/pkg/reconcile` does the comparing and its package doc has the rules.
 
 - A ledger row is stored once per account; a ledger is claimed as read for a span only when every page of it came back, so a comparison over a span that was not read says so instead of treating a missing row as zero.
-- A row that matches no position is shown as unowned, never dropped: the balance moved by it.
+- A row that matches no position is shown as unowned, never dropped: the balance moved by it. One that is a deposit, withdrawal or transfer the venue lists is shown as `moved` instead (`movements.go`), each movement for one row at most. It changes no verdict.
 - A new venue's ledger reader needs a recorded reply file, a canned-reply test for each call and a `reconciletest.Run` test beside the others in its package.
+
+### Accounts, keys and wallets (issue #374)
+
+Phase 1 of #344: Gembo shows each account at a venue, what its keys may do, what every wallet holds, by which networks a coin can go, and what moved. **It moves no money**, and nothing here may: a transfer or a withdrawal is a later phase, with a decision of the owner's.
+
+- **An account is not its key.** `venue_accounts` is one row per user, venue and the venue's own id (`venue_uid`), and a credential points to it. The id is account data: never in a log, an error or a check, and the API serves its last four characters. A key of another account is refused in place of a stored one (`checkReplacedKey`, `internal/service/api/venue_accounts.go`), because positions and the ledger refer to the credential. `same_account` is the operator's word for a venue that cannot tell, and never overrides one that does.
+- **A read-only key is in a table of its own** (`venue_account_keys`), which no trading process reads. It is stored only when the venue says it can neither trade, move nor withdraw; a permission the venue does not state refuses it. Never let one reach `NewPrivateExchangeFromCredential`.
+- **Reads go through `exchanges.NewAccountReader`**, which hides the adapter, so that whoever holds one can send nothing. Its interface, `base.AccountReader`, has no call that changes anything at a venue, and must not get one: `Addresses` does not even make the venue create an address.
+- **Unknown is never zero.** A wallet that was not read has a problem and no amounts, is in no total, and the reply says `complete: false` and what is missing. A permission, a fee or a minimum that is not stated is null. A period of movements counts as read only when every page of it came back (`venue_movement_spans`); a gap stays a gap.
+- **A network is known by its name at the venue and its token contract, both** (`internal/pkg/networks`). One that is not in the table is never a route, and its address is marked. A row is added only with the contract from the issuer's own list.
+- What can be done with an account, or why not, is `venueaccounts.Capabilities` alone. A client shows it and works nothing out.
+- `account-data-collector` reads it all (`wallets.go`) with clients, goroutines and a request budget per venue of its own (`walletBudgets`), so that nothing it does can hold up the position feed. Keep it apart.
+- A venue is covered by implementing `base.AccountReader`, with canned replies for each call, and is listed in `venueaccounts.Covered`. `private-smoke` and the private integration tests then read it (`internal/exchanges/base/accountcheck`). WhiteBIT is not covered: its API states neither whose a key is nor what it may do.
+- The browser has no screen for it yet (task 9 of #344).
 
 ### Liquidations
 

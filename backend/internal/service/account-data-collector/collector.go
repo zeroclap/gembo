@@ -54,7 +54,12 @@ type Collector struct {
 	// exchanges.NewPrivateExchangeFromCredential, except in tests.
 	newClient   func(*slog.Logger, domain.ExchangeCredential, *orderguard.Guard) (base.PrivateExchange, error)
 	reloadEvery time.Duration
+
+	wallets *wallets // nil: they are not read
 }
+
+// Option configures a Collector.
+type Option func(*Collector)
 
 // New creates a Collector.
 func New(
@@ -63,8 +68,9 @@ func New(
 	rc *goredis.Client,
 	emitter hook.Emitter,
 	logger *slog.Logger,
+	options ...Option,
 ) *Collector {
-	return &Collector{
+	c := &Collector{
 		userStore: userStore,
 		store:     st,
 		redis:     rc,
@@ -80,6 +86,10 @@ func New(
 		newClient:      exchanges.NewPrivateExchangeFromCredential,
 		reloadEvery:    reloadEvery,
 	}
+	for _, o := range options {
+		o(c)
+	}
+	return c
 }
 
 // Run collects the private data of every stored exchange credential and blocks
@@ -104,6 +114,9 @@ func (c *Collector) Run(ctx context.Context) error {
 
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return c.followCredentials(ctx, g, creds) })
+	if c.wallets != nil {
+		g.Go(func() error { return c.wallets.run(ctx) })
+	}
 
 	err = g.Wait()
 	c.logger.Info("account-data collector stopped", "error", err)

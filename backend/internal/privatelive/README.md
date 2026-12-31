@@ -31,6 +31,12 @@ with the `CI_*` variables `private-smoke` reads.
 
 ## What it does on each account
 
+Before any of it, and except on WhiteBIT, it reads what Gembo shows of the account
+(issue #374): the key, each wallet, the networks, the deposit addresses and the
+movements of the last 14 days (`Account_...`). These replies are not recorded,
+because they name the account and its addresses. What the venue does not serve to
+the key is `skip`.
+
 1. Reads the balance and the open positions. With less than 10 USDT free, or any
    position open, **nothing is sent**.
 2. Picks the cheapest market that passes the owner's rules on that venue

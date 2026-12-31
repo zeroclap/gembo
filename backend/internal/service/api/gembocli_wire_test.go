@@ -23,13 +23,39 @@ import (
 	"testing"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/networks"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
 )
 
 // wireTypes pairs each struct of wire.go with the domain type the API writes it
 // from. A struct that is not here fails the test, so that a new wire type
 // cannot be added without saying what it is read from.
 var wireTypes = map[string]reflect.Type{
+	"KeyCheck":           reflect.TypeFor[domain.KeyCheck](),
+	"VenueAccount":       reflect.TypeFor[venueAccountView](),
+	"AccountCredential":  reflect.TypeFor[accountCredentialView](),
+	"VenueKey":           reflect.TypeFor[venueKeyView](),
+	"Capability":         reflect.TypeFor[venueaccounts.Capability](),
+	"Wallets":            reflect.TypeFor[walletsView](),
+	"AccountWallets":     reflect.TypeFor[accountWalletsView](),
+	"Wallet":             reflect.TypeFor[domain.Wallet](),
+	"WalletView":         reflect.TypeFor[walletView](),
+	"WalletAmount":       reflect.TypeFor[domain.WalletAmount](),
+	"CoinTotal":          reflect.TypeFor[coinTotalView](),
+	"Movements":          reflect.TypeFor[movementsView](),
+	"Movement":           reflect.TypeFor[domain.Movement](),
+	"MovementCoverage":   reflect.TypeFor[movementCoverageView](),
+	"TimeSpan":           reflect.TypeFor[timeSpanView](),
+	"Networks":           reflect.TypeFor[networksView](),
+	"Route":              reflect.TypeFor[networks.Route](),
+	"VenueNetworks":      reflect.TypeFor[venueNetworksView](),
+	"CoinNetwork":        reflect.TypeFor[domain.CoinNetwork](),
+	"VenueNetwork":       reflect.TypeFor[networkView](),
+	"AccountAddresses":   reflect.TypeFor[accountAddressesView](),
+	"DepositAddress":     reflect.TypeFor[domain.DepositAddress](),
+	"AddressView":        reflect.TypeFor[addressView](),
+	"MovedEntry":         reflect.TypeFor[domain.MovedEntry](),
 	"Position":           reflect.TypeFor[domain.Position](),
 	"PositionView":       reflect.TypeFor[positionView](),
 	"LegRisk":            reflect.TypeFor[domain.LegRisk](),
@@ -161,6 +187,9 @@ var wireTypes = map[string]reflect.Type{
 
 // wireConstants pairs each constant of wire.go with the value the backend writes.
 var wireConstants = map[string]string{
+	"KeyCheckOK":                  string(domain.KeyCheckOK),
+	"KeyCheckNotStated":           string(domain.KeyCheckNotStated),
+	"FactStated":                  string(domain.FactStated),
 	"CloseNotSentNote":            domain.CloseNotSentNote,
 	"SizeChangeNote":              domain.SizeChangeNote,
 	"LegRiskNeverRead":            string(domain.LegRiskNeverRead),

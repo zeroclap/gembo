@@ -363,3 +363,18 @@ func RevokedToken(tokenID string) string {
 func TokensRevokedBefore(userID string) string {
 	return AuthPrefix + "revoked_before:" + userID
 }
+
+// AccountSnapshot returns the key for what was last read of one account at a
+// venue: its wallets and addresses. It is under UserPrefix, which a flush keeps.
+//
+//	gembo:users:accounts:<account_id>:snapshot
+func AccountSnapshot(accountID string) string {
+	return fmt.Sprintf("%s:users:accounts:%s:snapshot", prefix, accountID)
+}
+
+// CoinNetworks returns the key for the networks a venue moves coins over.
+//
+//	gembo:<exchange>:coin_networks
+func CoinNetworks(exchangeID string) string {
+	return fmt.Sprintf("%s:%s:coin_networks", prefix, exchangeID)
+}

@@ -194,12 +194,12 @@ func renderLedgerReconciliation(out *bytes.Buffer, rep LedgerReconciliation, wit
 	if len(rep.Accounts) == 0 {
 		fmt.Fprintln(out, "No account traded or was recorded in the period.")
 	} else {
-		fmt.Fprintln(out, "Per account: equity change = positions' net P&L + what no position owns + unexplained (in the settle currency).")
+		fmt.Fprintln(out, "Per account: equity change = positions' net P&L + moved in or out + what no position owns + unexplained (in the settle currency).")
 		tw := newTable(out)
-		tw.row("  EXCHANGE\tCREDENTIAL\tCCY\tEQUITY CHANGE\tPOSITIONS\tUNOWNED\tUNEXPLAINED\tTOLERANCE\tVERDICT")
+		tw.row("  EXCHANGE\tCREDENTIAL\tCCY\tEQUITY CHANGE\tPOSITIONS\tMOVED\tUNOWNED\tUNEXPLAINED\tTOLERANCE\tVERDICT")
 		for _, a := range rep.Accounts {
-			tw.row("  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", orDash(a.ExchangeID), orDash(a.CredentialID), orDash(a.Currency),
-				equityCell(a, a.EquityChange), equityCell(a, a.PositionNet), equityCell(a, a.Unowned), equityCell(a, a.Unexplained),
+			tw.row("  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", orDash(a.ExchangeID), orDash(a.CredentialID), orDash(a.Currency),
+				equityCell(a, a.EquityChange), equityCell(a, a.PositionNet), equityCell(a, a.Moved), equityCell(a, a.Unowned), equityCell(a, a.Unexplained),
 				equityCell(a, a.Tolerance), verdictOf(a.Status))
 		}
 		tw.flush()
@@ -227,6 +227,18 @@ func renderLedgerReconciliation(out *bytes.Buffer, rep LedgerReconciliation, wit
 	}
 
 	if withEntries {
+		for _, a := range rep.Accounts {
+			if len(a.MovedEntries) == 0 {
+				continue
+			}
+			fmt.Fprintf(out, "Deposits, withdrawals and transfers of %s %s:\n", orDash(a.ExchangeID), orDash(a.CredentialID))
+			tw := newTable(out)
+			tw.row("  TIME\tKIND\tCHANGE\tCCY\tROW")
+			for _, e := range a.MovedEntries {
+				tw.row("  %s\t%s\t%s\t%s\t%s", ts(e.At), orDash(e.Kind), e.Change, orDash(e.Currency), orDash(e.Key))
+			}
+			tw.flush()
+		}
 		for _, a := range rep.Accounts {
 			if len(a.UnownedEntries) == 0 {
 				continue

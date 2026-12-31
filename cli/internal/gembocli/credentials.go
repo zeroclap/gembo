@@ -17,6 +17,7 @@ const credentialsUsage = `Usage:
   gembo credentials add -exchange E -title T [-default]   store an exchange API key, secret and passphrase
   gembo credentials update [-title T] [-default] [-new-key] ID
                                                           change a stored account's title, default flag or key
+  gembo credentials check [ID]                            whose account a key is of, and what it may do
   gembo credentials remove ID                             forget a stored account and its key
 `
 
@@ -55,6 +56,8 @@ func (a *app) credentials(ctx context.Context, args []string) error {
 		return a.credentialsAdd(ctx, rest)
 	case "update":
 		return a.credentialsUpdate(ctx, rest)
+	case "check":
+		return a.credentialsCheck(ctx, rest)
 	case "remove":
 		return a.credentialsRemove(ctx, rest)
 	}
@@ -87,11 +90,18 @@ func (a *app) credentialsList(ctx context.Context, args []string) error {
 	}
 	var out bytes.Buffer
 	tw := newTable(&out)
-	tw.row("ID\tEXCHANGE\tTITLE\tKEY\tDEFAULT\tCREATED")
+	tw.row("ID\tEXCHANGE\tTITLE\tKEY\tDEFAULT\tCREATED\tCHECK")
 	for _, c := range creds {
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s", clean(c.ID), clean(c.ExchangeID), orDash(c.Title), orDash(c.APIKey), yesNo(c.IsDefault), ts(c.CreatedAt))
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s", clean(c.ID), clean(c.ExchangeID), orDash(c.Title), orDash(c.APIKey), yesNo(c.IsDefault), ts(c.CreatedAt), checkText(c.Check))
 	}
 	tw.flush()
+	for _, c := range creds {
+		if c.Check != nil {
+			for _, w := range c.Check.Warnings {
+				fmt.Fprintf(&out, "WARNING: %s: %s\n", c, clean(w))
+			}
+		}
+	}
 	a.write(out.Bytes())
 	return nil
 }
@@ -106,6 +116,8 @@ type credentialRequest struct {
 	APISecret  string `json:"api_secret"`
 	Passphrase string `json:"passphrase,omitempty"`
 	IsDefault  bool   `json:"is_default"`
+	// SameAccount says that a new key is of the stored one's account.
+	SameAccount bool `json:"same_account,omitempty"`
 }
 
 const credentialsAddDescription = `Store an exchange API key for the signed-in user, for position-manager and
@@ -190,6 +202,11 @@ func (a *app) credentialsAdd(ctx context.Context, args []string) error {
 	}
 	a.printf("Stored credential %s on %s: %s, %s, key %s%s.\n", clean(c.ID), a.target,
 		clean(c.ExchangeID), orDash(c.Title), orDash(c.APIKey), isDefaultNote)
+	if c.Check != nil {
+		var out bytes.Buffer
+		printKey(&out, "credential", c.ID, c.Title, c.Check)
+		a.write(out.Bytes())
+	}
 	a.println("A running account-data-collector picks it up within a few seconds.")
 	a.printf("Then check what it sees: %s\n", a.command("balances"))
 	return nil
@@ -280,18 +297,23 @@ are asked for without echo on a terminal, or with -secrets-stdin read from
 standard input, one per line in that order. As with credentials add, they are
 never taken from a flag or the environment, and never printed.
 
+The new key must be of the same account: positions and the ledger refer to it, so
+the API asks the venue and refuses a key of another. Where the venue cannot tell,
+-same-account says that you are sure. It never overrides what a venue does say.
+
 position-manager uses a new key from its next call, and account-data-collector
 within a few seconds. Neither needs a restart.
 `
 
 func (a *app) credentialsUpdate(ctx context.Context, args []string) error {
 	var title string
-	var isDefault, newKey, secretsStdin bool
-	fs := a.flags("credentials update", "gembo credentials update [-title T] [-default[=false]] [-new-key [-secrets-stdin]] ID", credentialsUpdateDescription)
+	var isDefault, newKey, secretsStdin, sameAccount bool
+	fs := a.flags("credentials update", "gembo credentials update [-title T] [-default[=false]] [-new-key [-secrets-stdin] [-same-account]] ID", credentialsUpdateDescription)
 	fs.StringVar(&title, "title", "", "the new title")
 	fs.BoolVar(&isDefault, "default", false, "make it the default account of its exchange; -default=false makes it no longer the default")
 	fs.BoolVar(&newKey, "new-key", false, "replace the key: ask for the new key, its secret and for OKX its passphrase")
 	fs.BoolVar(&secretsStdin, "secrets-stdin", false, "with -new-key, read them from standard input, one per line, instead of asking")
+	fs.BoolVar(&sameAccount, "same-account", false, "with -new-key, say that the new key is of the same account, for a venue that cannot tell")
 	rest, err := a.parseAnywhere(fs, args)
 	if err != nil {
 		return err
@@ -310,6 +332,8 @@ func (a *app) credentialsUpdate(ctx context.Context, args []string) error {
 		return usagef("-title must not be empty")
 	case secretsStdin && !newKey:
 		return usagef("-secrets-stdin reads a new key: add -new-key")
+	case sameAccount && !newKey:
+		return usagef("-same-account is said of a new key: add -new-key")
 	case newKey && !secretsStdin && a.p.ReadPassword == nil:
 		return usagef("standard input is not a terminal: pass -secrets-stdin")
 	}
@@ -321,7 +345,7 @@ func (a *app) credentialsUpdate(ctx context.Context, args []string) error {
 	// The API requires the title and takes a missing is_default for false, so
 	// both are sent back as they are unless they change. An empty key, secret
 	// and passphrase keep the stored ones.
-	req := credentialRequest{ExchangeID: stored.ExchangeID, Title: stored.Title, IsDefault: stored.IsDefault}
+	req := credentialRequest{ExchangeID: stored.ExchangeID, Title: stored.Title, IsDefault: stored.IsDefault, SameAccount: sameAccount}
 	if given["title"] {
 		req.Title = title
 	}
@@ -356,6 +380,11 @@ func (a *app) credentialsUpdate(ctx context.Context, args []string) error {
 	}
 	a.printf("Updated credential %s on %s: %s, %s, key %s%s.\n", clean(c.ID), a.target,
 		clean(c.ExchangeID), orDash(c.Title), orDash(c.APIKey), isDefaultNote)
+	if newKey && c.Check != nil {
+		var out bytes.Buffer
+		printKey(&out, "credential", c.ID, c.Title, c.Check)
+		a.write(out.Bytes())
+	}
 	return nil
 }
 

@@ -190,10 +190,19 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `api list` | The named APIs, the current one marked, and who is signed in to each, as stored on this machine. |
 | `api current` | The current API. Exits 1 when there is none. |
 | `api remove NAME` | Forgets a name; removing the current one leaves none. The session for its address stays. None of the `api` commands asks anything of an API. |
-| `credentials list` | The exchange accounts stored for you: id, exchange, title, the last four characters of the key, and which is the default of its exchange (`GET /v1/account/credentials`). Never a secret. |
+| `credentials list` | The exchange accounts stored for you: id, exchange, title, the last four characters of the key, and which is the default of its exchange (`GET /v1/account/credentials`). How the last check of each key ended is shown, with its warnings. Never a secret. |
 | `credentials add -exchange E -title T [-default] [-secrets-stdin]` | Stores an exchange API key (`POST /v1/account/credentials`). The key, the secret and for OKX the passphrase are asked for without echo, never taken from a flag or the environment ([Exchange keys](#exchange-keys)). |
-| `credentials update [-title T] [-default[=false]] [-new-key [-secrets-stdin]] ID` | Changes a stored account's title, default flag or key (`PUT /v1/account/credentials/{id}`). What is not given stays as it is. |
+| `credentials update [-title T] [-default[=false]] [-new-key [-secrets-stdin] [-same-account]] ID` | Changes a stored account's title, default flag or key (`PUT /v1/account/credentials/{id}`). What is not given stays as it is. A new key must be of the same account ([Accounts and wallets](#accounts-and-wallets)). |
+| `credentials check [ID]` | Asks the venue whose account a stored key is of, or every one, and what it may do (`POST /v1/account/credentials/{id}/check`). Warns of a trading key that can withdraw. Exits 1 when a key did not pass. |
 | `credentials remove [-yes] ID` | Asks, then forgets a stored account and its key (`DELETE /v1/account/credentials/{id}`). Its stored ledger rows and equity snapshots are deleted with it. |
+| `accounts list` | The accounts at the venues that your keys belong to: kind, master account, each key's permissions, and what can be done with the account or why not (`GET /v1/account/venue-accounts`) ([Accounts and wallets](#accounts-and-wallets)). |
+| `accounts set [-label L] [-kind K] [-master ID] ID` | Names an account, or says what its venue does not state (`PUT /v1/account/venue-accounts/{id}`). |
+| `accounts keys add -exchange E -title T [-master-of ID] [-secrets-stdin]` | Stores a key that can only read (`POST /v1/account/venue-keys`), for Binance, Bybit and OKX. Refused when it can do more. |
+| `accounts keys remove [-yes] KEY_ID` | Asks, then forgets a read-only key (`DELETE /v1/account/venue-keys/{id}`). |
+| `wallets` | What every wallet of every account holds, and the sum per coin (`GET /v1/wallets`). A wallet that could not be read is unknown, never zero, and makes it exit 1. |
+| `wallets history [-account ID] [-kind K] [-coin C] [-from DAY] [-to DAY] [-limit N]` | Deposits, withdrawals and transfers, and which periods were read (`GET /v1/wallets/movements`). |
+| `wallets networks [COIN]` | Every route of USDT and USDC between Binance, Bybit and OKX: open or why not, fee and minimum (`GET /v1/wallets/networks`). |
+| `wallets addresses [COIN]` | Each account's deposit addresses, by verified network (`GET /v1/wallets/addresses`). |
 | `balances [-exchange E] [-all] [-stale-after 2m] [-watch]` | What each account holds per currency, and how old each reading is (`GET /v1/balances`). Marks a reading older than `-stale-after` and exits 1 ([Balances](#balances)). |
 | `exchanges` | The exchanges the API serves market data for (`GET /v1/exchanges`). |
 | `markets [-symbol TEXT] [-limit N] EXCHANGE [SYMBOL]` | An exchange's contracts, or one in full: contract size, order limits, trading status and fees (`GET /v1/exchanges/{exchange}/markets`, `.../markets/{symbol}`) ([Market data](#market-data)). |
@@ -228,7 +237,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `pnl summary [-from DAY] [-to DAY] [-by close-reason\|venue]` | Realized net P&L by UTC day, venue and strategy (`GET /v1/pnl/summary`); a day is like `2026-12-01`, both ends included. `-by close-reason` shows it by why each position closed and how long positions were held; `-by venue` shows it by venue, with how the opening fills compared with the offers' quotes and spreads. Exits 1 when it leaves a position out or holds one that is incomplete. |
 | `pnl recompute` | Computes every stored P&L again from the stored fills and funding payments (`POST /v1/pnl/recompute`). Asks no venue. |
 | `pnl reconcile ID [-entries]` | One position's P&L against what each venue's own ledger says (`GET /v1/positions/{id}/reconciliation`): price P&L, funding and fees per leg, and the net, each with the tolerance. `-entries` lists the ledger rows matched to it. Exits 1 unless the ledgers agree and could be judged. |
-| `pnl equity [-from DAY] [-to DAY] [-entries]` | Each account's equity change over a period against the net P&L of Gembo's positions on it, with what no position owns taken out (`GET /v1/pnl/reconciliation`); and the positions closed in the period that do not match their ledger. With no days, the last 7. Exits 1 unless everything agrees and could be judged. |
+| `pnl equity [-from DAY] [-to DAY] [-entries]` | Each account's equity change over a period against the net P&L of Gembo's positions on it, with what was deposited, withdrawn or transferred, and what no position owns, taken out (`GET /v1/pnl/reconciliation`); and the positions closed in the period that do not match their ledger. With no days, the last 7. Exits 1 unless everything agrees and could be judged. |
 | `guard [-watch]` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, kill switch, automatic paths, each cap with what is in use. |
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
@@ -245,6 +254,36 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `notifications rule-warnings [-funding PCT\|off] [-spread PCT\|off]` | Shows how near its limit an entry or exit rule must be to be told as close (`GET /v1/rule-warnings`); with `-funding` or `-spread`, sets the distances (`PUT /v1/rule-warnings`) ([Messages of an entry or exit by rules](#messages-of-an-entry-or-exit-by-rules)). |
 | `health` | Whether the API answers (`GET /v1/health`), and how much funding history is stored for each venue. Needs no sign-in. Exits 1 when the API does not answer, whatever else it says ([Health and flush](#health-and-flush)). |
 | `flush [-yes]` | Asks, then deletes the market data the API keeps in Redis (`DELETE /v1/flush`), and says how many keys went. |
+
+### Accounts and wallets
+
+```
+gembo credentials check
+gembo accounts list
+gembo wallets
+gembo wallets history -from 2026-12-01
+gembo wallets networks USDT
+```
+
+They show; none of them moves money (issue #374). `account-data-collector` reads
+Bybit, Binance, OKX, Aster and Hyperliquid: balances every minute, movements
+every 5, networks every 10, addresses every 30, and each key every hour.
+
+- **An account is not its key.** The venue says whose a key is, and the account
+  stays the same when the key is replaced. A key of another account is refused in
+  place of a stored one, because positions and the ledger refer to that account.
+  Where a venue cannot tell, `-same-account` says that you are sure; it never
+  overrides what the venue does say. Two keys of one account count once.
+- **A read-only key** shows an account without being able to trade, and nothing
+  that sends an order can use it. Bybit shows withdrawals and a sub-account's
+  addresses only to the master account's key: add one with `-master-of`.
+- **Unknown is not zero.** A wallet that could not be read, or was read more than
+  3 minutes ago, is in no total and is named. A fee the venue does not state is
+  `unknown`. `wallets history` lists the periods it covers, the first at most 29
+  days back, and a gap says `NOT READ`.
+- **Networks.** Only a network known by its name and by its token contract at both
+  venues is a route. An address that says `NOT VERIFIED` is not one to send to.
+- WhiteBIT's wallets are not read yet: `wallets` names them as unknown.
 
 ### Who may resume
 

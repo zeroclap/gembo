@@ -11,6 +11,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
 	"github.com/zeroclap/gembo/internal/pkg/webhook"
 	"github.com/zeroclap/gembo/internal/store"
 )
@@ -34,6 +35,12 @@ type Handler struct {
 	marginStore store.MarginTransferStore
 	pnlStore    store.PnLStore    // nil if PostgreSQL is not configured.
 	ledger      store.LedgerStore // nil if PostgreSQL is not configured.
+	// venueAccounts are the accounts at the venues with their read keys and
+	// movements, and wallets what was last read of them (issue #374); nil when not
+	// configured. inspectKey asks a venue about a key; nil asks none.
+	venueAccounts store.VenueAccountStore
+	wallets       store.WalletStore
+	inspectKey    venueaccounts.Inspect
 	// notifications is each user's inbox; nil if PostgreSQL is not configured.
 	notifications store.NotificationStore
 	// liquidationLevels are the users' levels of liquidation warnings (issue
@@ -130,6 +137,17 @@ func WithLedgerStore(ls store.LedgerStore) HandlerOption {
 	return func(h *Handler) { h.ledger = ls }
 }
 
+// WithVenueAccounts sets the stores behind the accounts, wallets and movements.
+func WithVenueAccounts(accounts store.VenueAccountStore, wallets store.WalletStore) HandlerOption {
+	return func(h *Handler) { h.venueAccounts, h.wallets = accounts, wallets }
+}
+
+// WithKeyInspector sets what asks a venue whose a key is and what it may do. A
+// handler without one asks no venue, and says that a key is not checked.
+func WithKeyInspector(inspect venueaccounts.Inspect) HandlerOption {
+	return func(h *Handler) { h.inspectKey = inspect }
+}
+
 // WithQualityPolicy sets the thresholds used to flag stale or invalid quotes.
 func WithQualityPolicy(p domain.QualityPolicy) HandlerOption {
 	return func(h *Handler) { h.quality = p }
@@ -211,6 +229,19 @@ func (h *Handler) routes() []route {
 		auth("POST /v1/account/credentials", h.handleCreateExchangeCredential),
 		auth("PUT /v1/account/credentials/{id}", h.handleUpdateExchangeCredential),
 		auth("DELETE /v1/account/credentials/{id}", h.handleDeleteExchangeCredential),
+		auth("POST /v1/account/credentials/{id}/check", h.handleCheckExchangeCredential),
+
+		// The accounts behind the keys, their read-only keys, and what they hold and
+		// moved (issue #374). None of these moves money.
+		auth("GET /v1/account/venue-accounts", h.handleListVenueAccounts),
+		auth("PUT /v1/account/venue-accounts/{id}", h.handleDescribeVenueAccount),
+		auth("POST /v1/account/venue-keys", h.handleCreateVenueKey),
+		auth("DELETE /v1/account/venue-keys/{id}", h.handleDeleteVenueKey),
+		auth("GET /v1/wallets", h.handleWallets),
+		auth("GET /v1/wallets/movements", h.handleWalletMovements),
+		auth("GET /v1/wallets/networks", h.handleWalletNetworks),
+		auth("GET /v1/wallets/addresses", h.handleWalletAddresses),
+
 		auth("GET /v1/account/workspaces", h.handleGetWorkspaces),
 		auth("PUT /v1/account/workspaces", h.handleSaveWorkspaces),
 

@@ -105,6 +105,7 @@ import (
 	ccxtpro "github.com/ccxt/ccxt/go/v4/pro"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/exchanges/base/agentwallet"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/exchanges/base/wsfeed"
@@ -340,7 +341,7 @@ func (c *Client) pollPrices(ctx context.Context, out chan<- []ccxt.Ticker) {
 
 // errUnreadable marks a reply that does not read as the venue documents it.
 // Asking again would get the same, so it is not retried.
-var errUnreadable = errors.New("unreadable reply")
+var errUnreadable = fmt.Errorf("unreadable reply: %w", base.ErrUnreadableReply)
 
 // retryable reports whether asking again could end otherwise: a transient
 // failure of the request. Unlike ccxtutil.IsRetryable it looks through the

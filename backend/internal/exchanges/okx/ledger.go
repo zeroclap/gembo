@@ -3,6 +3,7 @@ package okx
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	ccxt "github.com/ccxt/ccxt/go/v4"
@@ -19,7 +20,8 @@ const ledgerFetchLimit = 100
 const billFundingFee = "8"
 
 // FetchLedger returns one page of the account's bills for perpetual swaps
-// (GET /api/v5/account/bills), which OKX keeps for seven days.
+// (GET /api/v5/account/bills), which OKX keeps for seven days, and one of its
+// transfers, which are not among those (issue #374).
 func (c *Client) FetchLedger(ctx context.Context, q base.LedgerQuery) (base.LedgerPage, error) {
 	params := map[string]any{"type": "swap"}
 	if !q.Until.IsZero() {
@@ -37,9 +39,19 @@ func (c *Client) FetchLedger(ctx context.Context, q base.LedgerQuery) (base.Ledg
 	if err != nil {
 		return base.LedgerPage{}, fmt.Errorf("okx fetch ledger: %w", err)
 	}
+	transfers, err := c.transferBills(q)
+	if err != nil {
+		return base.LedgerPage{}, fmt.Errorf("okx fetch ledger: transfers: %w", err)
+	}
+	entries := mapLedger(rows, c.unifiedSymbol)
+	for _, e := range mapLedger(transfers, c.unifiedSymbol) {
+		if !slices.ContainsFunc(entries, func(o base.LedgerEntry) bool { return o.Key == e.Key }) {
+			entries = append(entries, e)
+		}
+	}
 	return base.LedgerPage{
-		Entries: mapLedger(rows, c.unifiedSymbol),
-		Full:    len(rows) >= ledgerFetchLimit,
+		Entries: entries,
+		Full:    len(rows) >= ledgerFetchLimit || len(transfers) >= ledgerFetchLimit,
 	}, nil
 }
 

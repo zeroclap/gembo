@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,9 +17,12 @@ import (
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/e2eprivate"
+	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/exchanges/base/accountcheck"
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
 )
 
 const (
@@ -127,7 +132,7 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 			return pick(ctx, e2eprivate.DefaultRules(), a.data(venue), first.Symbol)
 		}
 	}
-	Run(ctx, account, DefaultTiming(), func(name string, check func() error) {
+	step := func(name string, check func() error) {
 		rec.Step(name)
 		t.Run(name, func(t *testing.T) {
 			err := check()
@@ -148,13 +153,37 @@ func Test(t *testing.T, venue string, build func(domain.ExchangeCredential) Adap
 				t.Error(err)
 			}
 		})
-	})
+	}
+	readAccount(ctx, venue, cred, step)
+	Run(ctx, account, DefaultTiming(), step)
 
 	// Recordings are of a run in which nothing failed (issue #73).
 	if !t.Failed() {
 		if err := rec.Write(os.Stdout, venue, cred.APIKey, cred.APISecret, cred.Passphrase); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+// readAccount reads the key, wallets, networks, addresses and movements of the
+// account (issue #374). It has a client of its own, which the recorder is not on:
+// these replies name the account and its addresses.
+func readAccount(ctx context.Context, venue string, cred domain.ExchangeCredential, step Step) {
+	if !slices.Contains(venueaccounts.Covered, venue) {
+		return
+	}
+	r, err := exchanges.NewAccountReader(slog.New(slog.DiscardHandler), cred.Key())
+	for _, c := range accountcheck.Checks(venue) {
+		step("Account_"+c.Name, func() error {
+			if err != nil {
+				return err
+			}
+			err := c.Run(ctx, r)
+			if accountcheck.NotServed(err) {
+				return fmt.Errorf("%w: %w", ErrNothingToCheck, err)
+			}
+			return err
+		})
 	}
 }
 

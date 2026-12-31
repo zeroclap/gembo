@@ -35,12 +35,21 @@ var coveredRoutes = map[string]string{
 	"GET /v1/exchanges/{exchange}/funding-rates":          "funding-rates EXCHANGE",
 	"GET /v1/exchanges/{exchange}/funding-rates/{symbol}": "funding-rates EXCHANGE SYMBOL",
 
-	"GET /v1/account/credentials":           "credentials list",
-	"POST /v1/account/credentials":          "credentials add",
-	"PUT /v1/account/credentials/{id}":      "credentials update ID",
-	"DELETE /v1/account/credentials/{id}":   "credentials remove ID",
-	"GET /v1/balances":                      "balances",
-	"GET /v1/exchanges/{exchange}/balances": "balances -exchange E",
+	"GET /v1/account/credentials":             "credentials list",
+	"POST /v1/account/credentials":            "credentials add",
+	"PUT /v1/account/credentials/{id}":        "credentials update ID",
+	"DELETE /v1/account/credentials/{id}":     "credentials remove ID",
+	"POST /v1/account/credentials/{id}/check": "credentials check ID",
+	"GET /v1/account/venue-accounts":          "accounts list",
+	"PUT /v1/account/venue-accounts/{id}":     "accounts set ID",
+	"POST /v1/account/venue-keys":             "accounts keys add",
+	"DELETE /v1/account/venue-keys/{id}":      "accounts keys remove ID",
+	"GET /v1/wallets":                         "wallets",
+	"GET /v1/wallets/movements":               "wallets history",
+	"GET /v1/wallets/networks":                "wallets networks",
+	"GET /v1/wallets/addresses":               "wallets addresses",
+	"GET /v1/balances":                        "balances",
+	"GET /v1/exchanges/{exchange}/balances":   "balances -exchange E",
 
 	"POST /v1/positions/preflight-open":       "positions preflight",
 	"GET /v1/positions":                       "positions list",
@@ -256,6 +265,18 @@ var browserPendingRoutes = map[string]int{
 	// The distances at which a rule is close (#371), with the notifications.
 	"GET /v1/rule-warnings": 355,
 	"PUT /v1/rule-warnings": 355,
+
+	// The accounts at the venues, their keys, wallets and movements (#374): the
+	// wallets screen is task 9 of #344, after the browser work of #270.
+	"POST /v1/account/credentials/{id}/check": 344,
+	"GET /v1/account/venue-accounts":          344,
+	"PUT /v1/account/venue-accounts/{id}":     344,
+	"POST /v1/account/venue-keys":             344,
+	"DELETE /v1/account/venue-keys/{id}":      344,
+	"GET /v1/wallets":                         344,
+	"GET /v1/wallets/movements":               344,
+	"GET /v1/wallets/networks":                344,
+	"GET /v1/wallets/addresses":               344,
 }
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not

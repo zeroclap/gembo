@@ -45,10 +45,18 @@ type exchangeCredentialView struct {
 	IsDefault  bool      `json:"is_default"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// VenueAccountID is the account the key belongs to, empty until the venue has
+	// named it, and Check the last check of the key, null before the first (issue
+	// #374).
+	VenueAccountID string           `json:"venue_account_id"`
+	Check          *domain.KeyCheck `json:"check"`
 }
 
 func viewCredential(c domain.ExchangeCredential) exchangeCredentialView {
 	return exchangeCredentialView{
+		VenueAccountID: c.VenueAccountID,
+		Check:          c.Check,
+
 		ID:         c.ID,
 		UserID:     c.UserID,
 		ExchangeID: c.ExchangeID,
@@ -140,6 +148,9 @@ type upsertExchangeCredentialRequest struct {
 	APISecret  string `json:"api_secret"`
 	Passphrase string `json:"passphrase"`
 	IsDefault  bool   `json:"is_default"`
+	// SameAccount says that a new key is of the same account as the stored one,
+	// for a venue that cannot be asked. It never overrides what a venue says.
+	SameAccount bool `json:"same_account"`
 }
 
 // validateCredentialRequest normalizes req and says what is wrong with it. An
@@ -240,6 +251,10 @@ func (h *Handler) handleCreateExchangeCredential(w http.ResponseWriter, r *http.
 		Passphrase: normalized.Passphrase,
 		IsDefault:  normalized.IsDefault,
 	}
+	if err := h.checkNewCredential(r.Context(), cred); err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to check credential")
+		return
+	}
 
 	if err := h.userStore.CreateExchangeCredential(r.Context(), cred); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to create credential")
@@ -281,6 +296,14 @@ func (h *Handler) handleUpdateExchangeCredential(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Positions, ledgers and snapshots refer to the credential as an account at its
+	// exchange: another exchange's is another credential.
+	if venue := strings.ToLower(strings.TrimSpace(req.ExchangeID)); venue != stored.ExchangeID {
+		writeErr(w, http.StatusBadRequest, "exchange_change_refused",
+			"a stored credential stays with its exchange, "+stored.ExchangeID+": add another credential for another exchange")
+		return
+	}
+
 	normalized, msg := validateCredentialRequest(req, stored)
 	if msg != "" {
 		writeErr(w, http.StatusBadRequest, "invalid_credential", msg)
@@ -297,6 +320,15 @@ func (h *Handler) handleUpdateExchangeCredential(w http.ResponseWriter, r *http.
 		Passphrase: normalized.Passphrase,
 		IsDefault:  normalized.IsDefault,
 	}
+	refusal, err := h.checkReplacedKey(r.Context(), *stored, cred, req.SameAccount)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to check credential")
+		return
+	}
+	if refusal != nil {
+		writeErr(w, refusal.status, refusal.code, refusal.message)
+		return
+	}
 
 	updated, err := h.userStore.UpdateExchangeCredential(r.Context(), cred)
 	if err != nil {
@@ -308,6 +340,12 @@ func (h *Handler) handleUpdateExchangeCredential(w http.ResponseWriter, r *http.
 		return
 	}
 
+	if cred.VenueAccountID == "" {
+		cred.VenueAccountID = stored.VenueAccountID
+	}
+	if cred.Check == nil {
+		cred.Check = stored.Check
+	}
 	writeOK(w, viewCredential(*cred))
 }
 

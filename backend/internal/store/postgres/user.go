@@ -155,122 +155,84 @@ func (s *Store) DeleteUser(ctx context.Context, email string, apply bool) (*User
 	return &d, nil
 }
 
-// ListExchangeCredentialsByUserID returns all credentials for a user.
-func (s *Store) ListExchangeCredentialsByUserID(ctx context.Context, userID string) ([]domain.ExchangeCredential, error) {
-	const q = `
-		SELECT id, user_id, exchange_id, title, api_key, api_secret, COALESCE(passphrase, ''), is_default, created_at, updated_at
-		FROM exchange_credentials
-		WHERE user_id = $1
-		ORDER BY exchange_id ASC, created_at ASC`
-	rows, err := s.pool.Query(ctx, q, userID)
+// credentialColumns are what scanCredential reads, in its order.
+const credentialColumns = `id, user_id, exchange_id, title, api_key, api_secret, COALESCE(passphrase, ''), is_default,
+	COALESCE(venue_account_id::text, ''), key_check, created_at, updated_at`
+
+// scanCredential reads one row of credentialColumns, with its secrets decrypted.
+func (s *Store) scanCredential(row pgx.Row) (domain.ExchangeCredential, error) {
+	var c domain.ExchangeCredential
+	if err := row.Scan(&c.ID, &c.UserID, &c.ExchangeID, &c.Title, &c.APIKey, &c.APISecret, &c.Passphrase, &c.IsDefault,
+		&c.VenueAccountID, &c.Check, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		return c, fmt.Errorf("scan exchange credential: %w", err)
+	}
+	if err := s.decryptSecrets(&c.APIKey, &c.APISecret, &c.Passphrase); err != nil {
+		return c, fmt.Errorf("exchange credential: %w", err)
+	}
+	return c, nil
+}
+
+// decryptSecrets decrypts a stored key, its secret and its passphrase in place.
+func (s *Store) decryptSecrets(apiKey, apiSecret, passphrase *string) error {
+	for _, f := range []struct {
+		name  string
+		value *string
+	}{{"api key", apiKey}, {"api secret", apiSecret}, {"passphrase", passphrase}} {
+		plain, err := s.decryptCredentialValue(*f.value)
+		if err != nil {
+			return fmt.Errorf("decrypt %s: %w", f.name, err)
+		}
+		*f.value = plain
+	}
+	return nil
+}
+
+func (s *Store) listCredentials(ctx context.Context, where string, args ...any) ([]domain.ExchangeCredential, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+credentialColumns+` FROM exchange_credentials `+where, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list exchange credentials by user id: %w", err)
+		return nil, err
 	}
 	defer rows.Close()
-
 	creds := make([]domain.ExchangeCredential, 0)
 	for rows.Next() {
-		var c domain.ExchangeCredential
-		if err := rows.Scan(
-			&c.ID,
-			&c.UserID,
-			&c.ExchangeID,
-			&c.Title,
-			&c.APIKey,
-			&c.APISecret,
-			&c.Passphrase,
-			&c.IsDefault,
-			&c.CreatedAt,
-			&c.UpdatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan exchange credential: %w", err)
-		}
-
-		apiKey, err := s.decryptCredentialValue(c.APIKey)
+		c, err := s.scanCredential(rows)
 		if err != nil {
-			return nil, fmt.Errorf("decrypt exchange credential api key: %w", err)
+			return nil, err
 		}
-		apiSecret, err := s.decryptCredentialValue(c.APISecret)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt exchange credential api secret: %w", err)
-		}
-		passphrase, err := s.decryptCredentialValue(c.Passphrase)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt exchange credential passphrase: %w", err)
-		}
-		c.APIKey = apiKey
-		c.APISecret = apiSecret
-		c.Passphrase = passphrase
 		creds = append(creds, c)
 	}
+	return creds, rows.Err()
+}
 
-	if creds == nil {
-		return []domain.ExchangeCredential{}, nil
+// ListExchangeCredentialsByUserID returns all credentials for a user.
+func (s *Store) ListExchangeCredentialsByUserID(ctx context.Context, userID string) ([]domain.ExchangeCredential, error) {
+	creds, err := s.listCredentials(ctx, `WHERE user_id = $1 ORDER BY exchange_id ASC, created_at ASC`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list exchange credentials by user id: %w", err)
 	}
 	return creds, nil
 }
 
 // ListExchangeCredentials returns all credentials across users.
 func (s *Store) ListExchangeCredentials(ctx context.Context) ([]domain.ExchangeCredential, error) {
-	const q = `
-		SELECT id, user_id, exchange_id, title, api_key, api_secret, COALESCE(passphrase, ''), is_default, created_at, updated_at
-		FROM exchange_credentials
-		ORDER BY user_id ASC, exchange_id ASC, created_at ASC`
-	rows, err := s.pool.Query(ctx, q)
+	creds, err := s.listCredentials(ctx, `ORDER BY user_id ASC, exchange_id ASC, created_at ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list exchange credentials: %w", err)
-	}
-	defer rows.Close()
-
-	creds := make([]domain.ExchangeCredential, 0)
-	for rows.Next() {
-		var c domain.ExchangeCredential
-		if err := rows.Scan(
-			&c.ID,
-			&c.UserID,
-			&c.ExchangeID,
-			&c.Title,
-			&c.APIKey,
-			&c.APISecret,
-			&c.Passphrase,
-			&c.IsDefault,
-			&c.CreatedAt,
-			&c.UpdatedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan exchange credential: %w", err)
-		}
-
-		apiKey, err := s.decryptCredentialValue(c.APIKey)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt exchange credential api key: %w", err)
-		}
-		apiSecret, err := s.decryptCredentialValue(c.APISecret)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt exchange credential api secret: %w", err)
-		}
-		passphrase, err := s.decryptCredentialValue(c.Passphrase)
-		if err != nil {
-			return nil, fmt.Errorf("decrypt exchange credential passphrase: %w", err)
-		}
-		c.APIKey = apiKey
-		c.APISecret = apiSecret
-		c.Passphrase = passphrase
-		creds = append(creds, c)
-	}
-
-	if creds == nil {
-		return []domain.ExchangeCredential{}, nil
 	}
 	return creds, nil
 }
 
-// CountUnencryptedExchangeCredentials returns how many exchange credentials,
-// across users, have a key, secret or passphrase stored as given.
+// CountUnencryptedExchangeCredentials returns how many exchange credentials and
+// read keys, across users, have a key, secret or passphrase stored as given.
 func (s *Store) CountUnencryptedExchangeCredentials(ctx context.Context) (int, error) {
 	// An empty or null field holds nothing: Encrypt leaves it empty.
 	const q = `
 		SELECT count(*)
-		FROM exchange_credentials
+		FROM (
+			SELECT api_key, api_secret, passphrase FROM exchange_credentials
+			UNION ALL
+			SELECT api_key, api_secret, passphrase FROM venue_account_keys
+		) AS stored
 		WHERE (api_key <> '' AND NOT starts_with(api_key, $1))
 			OR (api_secret <> '' AND NOT starts_with(api_secret, $1))
 			OR (passphrase <> '' AND NOT starts_with(passphrase, $1))`
@@ -284,47 +246,14 @@ func (s *Store) CountUnencryptedExchangeCredentials(ctx context.Context) (int, e
 
 // GetExchangeCredentialByID returns a credential by id scoped to a user.
 func (s *Store) GetExchangeCredentialByID(ctx context.Context, userID, credentialID string) (*domain.ExchangeCredential, error) {
-	const q = `
-		SELECT id, user_id, exchange_id, title, api_key, api_secret, COALESCE(passphrase, ''), is_default, created_at, updated_at
-		FROM exchange_credentials
-		WHERE user_id = $1 AND id = $2`
-	row := s.pool.QueryRow(ctx, q, userID, credentialID)
-
-	var c domain.ExchangeCredential
-	if err := row.Scan(
-		&c.ID,
-		&c.UserID,
-		&c.ExchangeID,
-		&c.Title,
-		&c.APIKey,
-		&c.APISecret,
-		&c.Passphrase,
-		&c.IsDefault,
-		&c.CreatedAt,
-		&c.UpdatedAt,
-	); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
-		}
+	c, err := s.scanCredential(s.pool.QueryRow(ctx,
+		`SELECT `+credentialColumns+` FROM exchange_credentials WHERE user_id = $1 AND id = $2`, userID, credentialID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, fmt.Errorf("get exchange credential by id: %w", err)
 	}
-
-	apiKey, err := s.decryptCredentialValue(c.APIKey)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt exchange credential api key: %w", err)
-	}
-	apiSecret, err := s.decryptCredentialValue(c.APISecret)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt exchange credential api secret: %w", err)
-	}
-	passphrase, err := s.decryptCredentialValue(c.Passphrase)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt exchange credential passphrase: %w", err)
-	}
-	c.APIKey = apiKey
-	c.APISecret = apiSecret
-	c.Passphrase = passphrase
-
 	return &c, nil
 }
 
@@ -360,8 +289,8 @@ func (s *Store) CreateExchangeCredential(ctx context.Context, c *domain.Exchange
 	}
 
 	const q = `
-		INSERT INTO exchange_credentials (user_id, exchange_id, title, api_key, api_secret, passphrase, is_default)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO exchange_credentials (user_id, exchange_id, title, api_key, api_secret, passphrase, is_default, venue_account_id, key_check)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid, $9)
 		RETURNING id, created_at, updated_at`
 	row := tx.QueryRow(ctx, q,
 		c.UserID,
@@ -371,6 +300,8 @@ func (s *Store) CreateExchangeCredential(ctx context.Context, c *domain.Exchange
 		encryptedAPISecret,
 		nullableString(encryptedPassphrase),
 		c.IsDefault,
+		c.VenueAccountID,
+		c.Check,
 	)
 	if err := row.Scan(&c.ID, &c.CreatedAt, &c.UpdatedAt); err != nil {
 		return fmt.Errorf("create exchange credential: %w", err)
@@ -382,7 +313,8 @@ func (s *Store) CreateExchangeCredential(ctx context.Context, c *domain.Exchange
 	return nil
 }
 
-// UpdateExchangeCredential updates an existing credential and returns true when found.
+// UpdateExchangeCredential updates an existing credential and returns true when
+// found. A nil check and an empty account leave what is stored of them.
 func (s *Store) UpdateExchangeCredential(ctx context.Context, c *domain.ExchangeCredential) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -422,9 +354,12 @@ func (s *Store) UpdateExchangeCredential(ctx context.Context, c *domain.Exchange
 			api_secret = $6,
 			passphrase = $7,
 			is_default = $8,
+			venue_account_id = COALESCE(NULLIF($9, '')::uuid, venue_account_id),
+			key_check = COALESCE($10, key_check),
 			updated_at = now()
-		WHERE id = $1 AND user_id = $2`
-	result, err := tx.Exec(ctx, q,
+		WHERE id = $1 AND user_id = $2
+		RETURNING created_at, updated_at`
+	err = tx.QueryRow(ctx, q,
 		c.ID,
 		c.UserID,
 		c.ExchangeID,
@@ -433,7 +368,12 @@ func (s *Store) UpdateExchangeCredential(ctx context.Context, c *domain.Exchange
 		encryptedAPISecret,
 		nullableString(encryptedPassphrase),
 		c.IsDefault,
-	)
+		c.VenueAccountID,
+		c.Check,
+	).Scan(&c.CreatedAt, &c.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("update exchange credential: %w", err)
 	}
@@ -441,7 +381,7 @@ func (s *Store) UpdateExchangeCredential(ctx context.Context, c *domain.Exchange
 	if err := tx.Commit(ctx); err != nil {
 		return false, fmt.Errorf("update exchange credential commit: %w", err)
 	}
-	return result.RowsAffected() > 0, nil
+	return true, nil
 }
 
 // DeleteExchangeCredential removes a credential by id for a user and returns true when deleted.
