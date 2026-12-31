@@ -13,7 +13,7 @@ import (
 func TestParseSuites(t *testing.T) {
 	for _, in := range []string{"", "all", " all "} {
 		got, err := ParseSuites(in)
-		if err != nil || !slices.Equal(got, AllSuites) {
+		if err != nil || !slices.Equal(got, DefaultSuites()) {
 			t.Errorf("ParseSuites(%q) = %v, %v, want all", in, got, err)
 		}
 	}

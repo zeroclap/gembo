@@ -39,6 +39,8 @@ const (
 	// SuiteAutoPaths tests the paths that send orders on their own: the
 	// reactor closing the other leg, and the spread monitor.
 	SuiteAutoPaths = "auto_paths"
+	// SuiteTopUp tests automatic margin top-up (issue #377).
+	SuiteTopUp = "topup"
 	// SuiteNegative tests what must be refused: an order over a cap, an open
 	// under the kill switch, and any order in dry_run.
 	SuiteNegative = "negative"
@@ -46,9 +48,21 @@ const (
 	SuiteFunding = "funding"
 )
 
-// AllSuites is every suite, in the order a default run takes them. Funding is
-// last: it waits for a settlement, which the others do not.
-var AllSuites = []string{SuiteOpenClose, SuiteArmed, SuiteRules, SuiteAutoPaths, SuiteNegative, SuiteFunding}
+// AllSuites is every suite, in the order a run takes them. Funding is last: it
+// waits for a settlement, which the others do not.
+var AllSuites = []string{
+	SuiteOpenClose, SuiteArmed, SuiteRules, SuiteAutoPaths, SuiteTopUp, SuiteNegative, SuiteFunding,
+}
+
+// onRequestSuites are run only when they are named. topup adds margin, which a
+// run must have free beside the reserve, and with it the other suites a run can
+// take longer than the private CI job's default limit of an hour allows.
+var onRequestSuites = []string{SuiteTopUp}
+
+// DefaultSuites is what "all" runs: every suite but those on request.
+func DefaultSuites() []string {
+	return slices.DeleteFunc(slices.Clone(AllSuites), func(s string) bool { return slices.Contains(onRequestSuites, s) })
+}
 
 // Pairs says which pairs of venues the two-venue suites cover.
 type Pairs string
@@ -161,11 +175,11 @@ func DefaultVenues() []string {
 	return slices.DeleteFunc(slices.Clone(ciaccounts.Venues), func(v string) bool { return slices.Contains(onRequest, v) })
 }
 
-// DefaultSpec is a run with the defaults: every suite, every pair, no leftovers
-// closed.
+// DefaultSpec is a run with the defaults: every suite but those on request,
+// every pair, no leftovers closed.
 func DefaultSpec() Spec {
 	return Spec{
-		Suites:     slices.Clone(AllSuites),
+		Suites:     DefaultSuites(),
 		Pairs:      PairsAll,
 		Venues:     DefaultVenues(),
 		MinFreeUSD: 10,
@@ -174,11 +188,12 @@ func DefaultSpec() Spec {
 	}
 }
 
-// ParseSuites reads the -suites flag: names separated by commas, or "all".
+// ParseSuites reads the -suites flag: names separated by commas, or "all", which
+// leaves out the suites on request.
 func ParseSuites(list string) ([]string, error) {
 	list = strings.TrimSpace(list)
 	if list == "" || list == "all" {
-		return slices.Clone(AllSuites), nil
+		return DefaultSuites(), nil
 	}
 	var out []string
 	for _, name := range strings.Split(list, ",") {
@@ -238,8 +253,12 @@ func (s Spec) Validate() error {
 	return nil
 }
 
-// rulesBudget is what the rules suite adds to a run's deadline.
-const rulesBudget = 6 * time.Minute
+// rulesBudget and topUpBudget are what the rules and topup suites add to a run's
+// deadline.
+const (
+	rulesBudget = 6 * time.Minute
+	topUpBudget = 8 * time.Minute
+)
 
 // EffectiveDeadline is how long the suites may take. The default allows for the
 // stores to fill, every cycle, and the ledgers to be read, and, when funding is
@@ -257,6 +276,9 @@ func (s Spec) EffectiveDeadline() time.Duration {
 	if s.has(SuiteRules) {
 		// Its scenarios wait out an expiry and a max hold, one after another.
 		d += rulesBudget
+	}
+	if s.has(SuiteTopUp) && len(s.Suites) > 1 {
+		d += topUpBudget
 	}
 	if s.has(SuiteFunding) {
 		wait := t.FundingMax

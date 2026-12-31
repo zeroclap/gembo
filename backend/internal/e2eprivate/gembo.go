@@ -574,6 +574,40 @@ func (g *GemboCLI) Show(ctx context.Context, id string) (domain.Position, []doma
 	return out.Position, out.Orders, nil
 }
 
+// AutoMargin is `gembo positions auto-margin`: it shows a position's automatic
+// top-up, or with set "on" or "off" changes it.
+func (g *GemboCLI) AutoMargin(ctx context.Context, id string, req AutoMarginRequest) (domain.MarginTopUpSettings, error) {
+	args := []string{id}
+	if req.Set != "" {
+		args = append(args, req.Set)
+	}
+	if req.Set == "on" {
+		args = append(args, "-trigger", req.TriggerPct, "-target", req.TargetPct, "-yes")
+		if req.Now {
+			args = append(args, "-now")
+		}
+	}
+	var out domain.MarginTopUpSettings
+	if err := g.do(ctx, &out, "positions auto-margin", args...); err != nil {
+		return domain.MarginTopUpSettings{}, err
+	}
+	if out.PositionID != id {
+		return out, fmt.Errorf("gembo positions auto-margin %s printed position %q", id, out.PositionID)
+	}
+	return out, nil
+}
+
+// MarginTransfers are the margin transfers `gembo positions show` prints.
+func (g *GemboCLI) MarginTransfers(ctx context.Context, id string) ([]domain.MarginTransfer, error) {
+	var out struct {
+		Transfers []domain.MarginTransfer `json:"margin_transfers"`
+	}
+	if err := g.do(ctx, &out, "positions show", id); err != nil {
+		return nil, err
+	}
+	return out.Transfers, nil
+}
+
 // Close is `gembo positions close`.
 func (g *GemboCLI) Close(ctx context.Context, id string) error {
 	var p domain.Position
@@ -679,6 +713,7 @@ func (g *GemboCLI) Guard(ctx context.Context) (GuardView, error) {
 		v.AutoClose, v.Rebalance = s.Settings.Automatic.AutoClose, s.Settings.Automatic.Rebalance
 		v.SpreadMonitor, v.Reconcile = s.Settings.Automatic.SpreadMonitor, s.Settings.Automatic.Reconcile
 		v.ArmedEntry, v.ExitOrder = s.Settings.Automatic.ArmedEntry, s.Settings.Automatic.ExitOrder
+		v.MarginTopUp, v.TopUpCaps = s.Settings.Automatic.MarginTopUp, s.Settings.Caps.MarginTopUp
 		v.MaxOrderNotional, v.MaxLegNotional = s.Settings.Caps.MaxOrderNotional, s.Settings.Caps.MaxLegNotional
 	}
 	return v, nil

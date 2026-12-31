@@ -9,6 +9,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/accountflat"
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/execlog"
@@ -45,10 +46,12 @@ type GuardView struct {
 	Mode      orderguard.Mode
 	// Automatic says which automatic paths are on.
 	AutoClose, Rebalance, SpreadMonitor, Reconcile bool
-	ArmedEntry, ExitOrder                          bool
-	MaxOrderNotional, MaxLegNotional               decimal.Decimal
-	Halted                                         bool
-	Listening                                      bool
+	ArmedEntry, ExitOrder, MarginTopUp             bool
+	// TopUpCaps are the caps of automatic margin top-ups.
+	TopUpCaps                        config.MarginTopUpCaps
+	MaxOrderNotional, MaxLegNotional decimal.Decimal
+	Halted                           bool
+	Listening                        bool
 }
 
 // RulesRequest is a deal to arm with entry rules, or the exit rules to put on a
@@ -61,6 +64,15 @@ type RulesRequest struct {
 	ConfirmFor           time.Duration
 	ExpiresIn            time.Duration
 	AtMaxHold            domain.MaxHoldAction
+}
+
+// AutoMarginRequest is what `gembo positions auto-margin` is asked: nothing, to
+// read it, or "on" with both levels, or "off".
+type AutoMarginRequest struct {
+	Set                   string
+	TriggerPct, TargetPct string
+	// Now accepts that a leg is under the trigger already.
+	Now bool
 }
 
 // APIError is an answer of the API that is not a success.
@@ -79,6 +91,10 @@ func (e *APIError) Error() string {
 // command that did not do what it was asked. A command that exits 1 to answer
 // "no" (a preflight that refuses, a P&L that is incomplete) returns the answer.
 type Gembo interface {
+	// AutoMargin is `gembo positions auto-margin`.
+	AutoMargin(ctx context.Context, id string, req AutoMarginRequest) (domain.MarginTopUpSettings, error)
+	// MarginTransfers are the margin transfers of `gembo positions show`.
+	MarginTransfers(ctx context.Context, id string) ([]domain.MarginTransfer, error)
 	// Preflight is `gembo positions preflight`.
 	Preflight(ctx context.Context, req OpenRequest) (Preflight, error)
 	// Open is `gembo positions open`: it stores a position and asks

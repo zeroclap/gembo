@@ -18,6 +18,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/internal/store/storetest"
 )
 
 // DriverSymbol is the market DriverAPI can open.
@@ -149,6 +150,42 @@ func NewDriverTradingAPI(t *testing.T) *DriverAPI {
 	if err := gs.SaveOrderGuardSettings(context.Background(), raw); err != nil {
 		t.Fatal(err)
 	}
+	return serveDriverAPI(t, &DriverAPI{h: h, ps: ps})
+}
+
+// DriverTopUpPositionID is the open position of NewDriverTopUpAPI.
+const DriverTopUpPositionID = "p1"
+
+// NewDriverTopUpAPI is an API of automatic margin top-up (issue #377): its guard
+// publishes the margin_topup path on with its caps, and it has an open position
+// whose long leg is close to liquidation and one transfer made by itself.
+func NewDriverTopUpAPI(t *testing.T) *DriverAPI {
+	t.Helper()
+	gs := &fakeGuardStore{}
+	h, ps := newGuardHandler(gs)
+	raw, err := json.Marshal(orderguard.Settings{
+		Env: "ci", Mode: orderguard.ModeLive,
+		Automatic: config.AutomaticPaths{MarginTopUp: true},
+		Caps: config.OrderCaps{MarginTopUp: config.MarginTopUpCaps{
+			MaxTransfer: dec("1"), MaxLegDay: dec("2"), MaxAccountDay: dec("4"), Reserve: dec("2"),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.SaveOrderGuardSettings(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	p := openPositionFor(ps)
+	now := time.Now().UTC()
+	p.LongMarkPrice, p.LongLiquidationPrice, p.LongMarginReadAt = dec("61000"), dec("55000"), &now
+	p.LongCollateral, p.LongMaintenanceMargin, p.LongNotional = dec("3000"), dec("150"), dec("30500")
+	transfers := &storetest.MarginTransfers{}
+	transfers.Add(domain.MarginTransfer{
+		ID: "auto-1", UserID: "test-user-id", PositionID: p.ID, Leg: "long", ExchangeID: "bybit", Coin: "USDT",
+		Amount: dec("1"), State: domain.MarginTransferDone, Source: domain.MarginByAutoTopUp, RequestedAt: now,
+	})
+	h.marginStore, h.marginTopUps = transfers, &storetest.MarginTopUps{Transfers: transfers}
 	return serveDriverAPI(t, &DriverAPI{h: h, ps: ps})
 }
 

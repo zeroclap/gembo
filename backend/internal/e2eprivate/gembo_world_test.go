@@ -62,12 +62,14 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 	maxHold := fs.Duration("max-hold", 0, "")
 	timeout := fs.Duration("timeout", 0, "")
 	yes := fs.Bool("yes", false, "")
+	trigger, topUpTo, accept := str("trigger"), str("target"), fs.Bool("now", false, "")
 	minNetAPR := str("min-net-apr")
 	expiresIn := fs.Duration("expires-in", 0, "")
 	var rules ruleFlagSet
 	rules.register(fs)
 	// A positional argument may stand among the flags, as gembo takes it.
 	id := ""
+	var words []string
 	for rest := args; ; {
 		if err := fs.Parse(rest); err != nil {
 			return gemboSays(2, nil, "gembo: "+err.Error()), nil
@@ -76,6 +78,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 			break
 		}
 		id, rest = fs.Arg(0), fs.Args()[1:]
+		words = append(words, id)
 	}
 	// order prints the work order a rules command answers with.
 	order := func(w domain.WorkOrder, err error) (GemboResult, error) {
@@ -222,7 +225,21 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		if err != nil {
 			return gemboAPIError(err), nil
 		}
-		return gemboSays(0, map[string]any{"position": p, "orders": w.orders[id]}, ""), nil
+		return gemboSays(0, map[string]any{"position": p, "orders": w.orders[id], "margin_transfers": w.transfers[id]}, ""), nil
+
+	case "positions auto-margin":
+		set := ""
+		if len(words) > 1 {
+			id, set = words[0], words[1]
+		}
+		if set == "on" && !*yes {
+			return gemboSays(2, nil, "gembo: -json needs -yes"), nil
+		}
+		out, err := w.autoMargin(id, set, *trigger, *topUpTo, *accept)
+		if err != nil {
+			return gemboAPIError(err), nil
+		}
+		return gemboSays(0, out, ""), nil
 
 	case "positions close":
 		if !w.f.gemboSaysClosed {
@@ -264,7 +281,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		return gemboSays(0, rec, ""), nil
 
 	case "guard":
-		caps := config.OrderCaps{MaxOrderNotional: w.capUSD, MaxLegNotional: w.capLeg}
+		caps := config.OrderCaps{MaxOrderNotional: w.capUSD, MaxLegNotional: w.capLeg, MarginTopUp: fakeTopUpCaps}
 		if w.f.capOver {
 			caps.MaxOrderNotional = decimal.NewFromInt(100)
 		}
@@ -272,7 +289,8 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 			"settings": map[string]any{
 				"env": "ci", "mode": w.mode, "caps": caps,
 				"automatic": config.AutomaticPaths{AutoClose: !w.f.autoPathsOff, Rebalance: true, SpreadMonitor: true, Reconcile: true,
-					ArmedEntry: !w.f.armedSwitchedOff, ExitOrder: !w.f.exitSwitchedOff},
+					ArmedEntry: !w.f.armedSwitchedOff, ExitOrder: !w.f.exitSwitchedOff,
+					MarginTopUp: !w.f.topUpSwitchedOff},
 			},
 			"kill_switch":                domain.KillSwitch{Halted: w.halted},
 			"position_manager_listening": !w.f.listenNever,

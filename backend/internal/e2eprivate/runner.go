@@ -12,6 +12,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -51,7 +52,9 @@ type runner struct {
 	snap   Snapshot
 	chosen map[Pair]Candidate
 	pairs  []Pair
-	books  map[string]*base.OrderBook
+	// topUpCaps are the caps of automatic top-ups the stack published.
+	topUpCaps config.MarginTopUpCaps
+	books     map[string]*base.OrderBook
 
 	// created holds the positions this run created, so that the cleanup knows
 	// what to look for.
@@ -143,6 +146,8 @@ func (r *runner) run(ctx context.Context) {
 			r.suiteRules(ctx)
 		case SuiteAutoPaths:
 			r.suiteAutoPaths(ctx)
+		case SuiteTopUp:
+			r.suiteTopUp(ctx)
 		case SuiteNegative:
 			r.suiteNegative(ctx)
 		case SuiteFunding:
@@ -278,8 +283,9 @@ func (r *runner) waitReady(ctx context.Context) bool {
 		for name, on := range map[string]bool{
 			"auto_close": last.AutoClose, "rebalance": last.Rebalance,
 			"spread_monitor": last.SpreadMonitor, "reconcile": last.Reconcile,
-			"armed_entry": last.ArmedEntry || !r.spec.has(SuiteArmed) && !r.spec.has(SuiteRules),
-			"exit_order":  last.ExitOrder || !r.spec.has(SuiteRules),
+			"armed_entry":  last.ArmedEntry || !r.spec.has(SuiteArmed) && !r.spec.has(SuiteRules),
+			"exit_order":   last.ExitOrder || !r.spec.has(SuiteRules),
+			"margin_topup": last.MarginTopUp || !r.spec.has(SuiteTopUp),
 		} {
 			if !on {
 				off = append(off, name)
@@ -294,7 +300,7 @@ func (r *runner) waitReady(ctx context.Context) bool {
 		if !last.MaxOrderNotional.Equal(r.spec.Rules.MaxOrderUSD) {
 			return "", fmt.Errorf("the order cap is %s, the run sizes orders to %s", last.MaxOrderNotional, r.spec.Rules.MaxOrderUSD)
 		}
-		r.maxLeg = last.MaxLegNotional
+		r.maxLeg, r.topUpCaps = last.MaxLegNotional, last.TopUpCaps
 		if last.Halted {
 			return "", errors.New("the kill switch is on")
 		}

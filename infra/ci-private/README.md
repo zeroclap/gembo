@@ -337,9 +337,10 @@ gh workflow run ci-private.yml --repo zeroclap/gembo --ref main -f image=e2e-pri
 ```
 
 The inputs are `suites` (`all`, or some of `open_close`, `armed`, `rules`,
-`auto_paths`, `negative` and `funding`, separated by commas), `pairs` (`all`, `cover` or `one`), `symbol`
+`auto_paths`, `topup`, `negative` and `funding`, separated by commas), `pairs` (`all`, `cover` or `one`), `symbol`
 (one market, such as `SOL/USDT:USDT`) and `close_leftovers` (`true` or `false`);
-their defaults are the default run: every suite, every pair, no leftover closed.
+their defaults are the default run: every suite but `topup`, every pair, no
+leftover closed. `topup` runs only when it is named.
 Their meaning is in [the command's README](../../backend/cmd/e2e-private/README.md).
 They are refused for any other image. A run from a branch, which you approve in
 the `ci-private` environment, takes them the same way (`--ref BRANCH`).
@@ -419,7 +420,7 @@ What `e2e-private` needs of the job, and why the defaults are what they are.
 
 **Time: `job_timeout_seconds` = 3600.** A run ends on its own: the suites have a
 deadline, then the cleanup has its own three minutes. The deadline of the default
-run (every suite, the six pairs of four venues) is 45 minutes: 26 for the cycles,
+run (every suite but `topup`, the six pairs of four venues) is 45 minutes: 26 for the cycles,
 six for entry and exit by rules, five for a funding settlement, eight for the
 ledgers. With every suite named by flag it is 50. A fifth venue makes ten pairs
 and the longest run 58 minutes, so set `job_timeout_seconds` to its ceiling when
@@ -428,9 +429,10 @@ ceiling does not hold: name at most five with the `venues` input, or use
 `pairs=cover`. The job adds about four minutes at its start (up to three of them
 waiting for its network, see the address check) and the cleanup three: about 52
 minutes for the default run, so an hour leaves a margin of eight minutes, and
-**about 57 with every suite named**, which leaves three: set the ceiling for such
-a run. Cloud Run kills a task at the limit, and a run that is killed does not
-clean up.
+**about 57 with every suite but `topup` named**, which leaves three: set the
+ceiling for such a run. Cloud Run kills a task at the limit, and a run that is
+killed does not clean up. `topup` named beside others adds 8 minutes, so name it
+alone (20 minutes) rather than raise the limit for it.
 
 The limit has a ceiling, 4200 s, which Terraform enforces. The workflow gives up
 after 90 minutes (`timeout-minutes`), 20 of which are for the build and the
