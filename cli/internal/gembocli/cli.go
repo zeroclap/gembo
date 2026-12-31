@@ -39,7 +39,8 @@ Commands:
   accounts keys remove KEY_ID
                         forget a read-only key
   wallets               what every wallet of every account holds, per coin
-  wallets history       deposits, withdrawals and transfers, and which periods were read (-account, -kind, -coin)
+  wallets history       every move of money and each day's trading, and what was not read (-account, -kind, -coin)
+  wallets purpose ID    say what a move was for (-clear removes it)
   wallets networks [COIN]
                         the routes of USDT and USDC between venues: open or why not, fee, minimum
   wallets addresses [COIN]

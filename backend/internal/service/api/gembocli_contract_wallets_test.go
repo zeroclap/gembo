@@ -63,8 +63,19 @@ func TestGemboCLIAccountsAndWallets(t *testing.T) {
 
 	_ = w.stored.SaveMovements(ctx, []domain.Movement{{UserID: "test-user-id", AccountID: cred.VenueAccountID, Kind: domain.MovementDeposit, VenueID: "d1",
 		Coin: "USDT", Amount: decimal.NewFromInt(17), ToWallet: domain.WalletFunding, Status: domain.MovementDone, At: now}})
-	cli("", "wallets", "history", "-kind", "deposit", "-coin", "USDT").want(t, 0, "17", "funding", "NOTHING READ")
+	cli("", "wallets", "history", "-kind", "deposit", "-coin", "USDT").want(t, 0, "17", "funding", "on the exchange", "Not read", "deposits")
 	cli("", "wallets", "history", "-kind", "gift").want(t, 1, "invalid_query")
+
+	paid := decimal.RequireFromString("2.5")
+	WithLedgerStore(&mockLedgerStore{entries: []domain.LedgerEntry{{UserID: "test-user-id", CredentialID: cred.ID, ExchangeID: "bybit", Key: "1", Type: "SETTLEMENT",
+		Symbol: "BTC/USDT:USDT", Currency: "USDT", Change: paid, Funding: paid, At: now}}})(w.h)
+	cli("", "wallets", "history").want(t, 0, "bybit main-account", "trading", "+2.5", "funding +2.5", "partial")
+
+	moved, _ := w.stored.ListMovements(ctx, "test-user-id", domain.MovementFilter{})
+	cli("", "wallets", "purpose", moved[0].ID, "margin for the hedge").want(t, 0, "deposit of 17 USDT", "is for: margin for the hedge")
+	cli("", "wallets", "history", "-kind", "deposit").want(t, 0, "for: margin for the hedge")
+	oneJSON[any](t, cli("", "-json", "wallets", "purpose", moved[0].ID, "-clear"))
+	cli("", "wallets", "purpose", "nothing", "x").want(t, 1, "not_found")
 
 	for _, venue := range []string{"bybit", "binance"} {
 		_ = w.stored.SetVenueNetworks(ctx, domain.VenueNetworks{ExchangeID: venue, ReadAt: now, Networks: []domain.CoinNetwork{

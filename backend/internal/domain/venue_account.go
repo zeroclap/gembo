@@ -248,10 +248,13 @@ type Movement struct {
 	Tag     string `json:"tag,omitempty"`
 	TxID    string `json:"tx_id,omitempty"`
 
-	Status      MovementStatus  `json:"status"`
-	VenueStatus string          `json:"venue_status,omitempty"`
-	At          time.Time       `json:"at"`
-	Raw         json.RawMessage `json:"-"`
+	Status      MovementStatus `json:"status"`
+	VenueStatus string         `json:"venue_status,omitempty"`
+	At          time.Time      `json:"at"`
+	// Purpose is what the operator said the move was for. No venue knows it, and
+	// reading the movement again leaves it.
+	Purpose string          `json:"purpose,omitempty"`
+	Raw     json.RawMessage `json:"-"`
 }
 
 // TradingChange is what the movement did to the wallet the perpetuals are

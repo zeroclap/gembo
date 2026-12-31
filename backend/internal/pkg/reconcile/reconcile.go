@@ -490,7 +490,7 @@ func Account(in AccountInput) domain.AccountReconciliation {
 		}
 		return true
 	}
-	moved, unowned := splitMoved(in.Unowned, in.Movements)
+	moved, unowned := SplitMoved(in.Unowned, in.Movements)
 	for _, e := range moved {
 		if counts(e.LedgerEntry) {
 			out.Moved = out.Moved.Add(e.Change)

@@ -42,22 +42,65 @@ func TestWalletsShowsWhatIsUnknownAsUnknown(t *testing.T) {
 	mustNotContain(t, "stdout", r.stdout, "UNKNOWN", "NOT of everything")
 }
 
-func TestWalletsHistoryShowsAGap(t *testing.T) {
+func TestWalletsHistoryListsEveryChange(t *testing.T) {
 	f := newFakeAPI(t)
-	f.onData("GET /v1/account/venue-accounts", http.StatusOK, []VenueAccount{{ID: "a1", ExchangeID: "bybit", Label: "main"}})
-	f.onData("GET /v1/wallets/movements", http.StatusOK, Movements{
-		Movements: []Movement{{AccountID: "a1", Kind: "deposit", Coin: "USDT", Amount: decimal.NewFromInt(7), ToWallet: "funding", Status: "done", At: apiNow}},
-		Coverage: []MovementCoverage{
-			{AccountID: "a1", Kind: "deposit", Spans: []TimeSpan{{apiNow.AddDate(0, 0, -9), apiNow.AddDate(0, 0, -5)}, {apiNow.AddDate(0, 0, -2), apiNow}}},
-			{AccountID: "a1", Kind: "withdrawal", Spans: []TimeSpan{}, Problem: "the key may not read this"},
+	f.onData("GET /v1/account/venue-accounts", http.StatusOK, []VenueAccount{{ID: "a1", ExchangeID: "bybit", Label: "main"}, {ID: "a2", ExchangeID: "okx", Label: "hedge"}})
+	bybit, okx := &ActivityEnd{AccountID: "a1", ExchangeID: "bybit", Wallet: "funding"}, &ActivityEnd{AccountID: "a2", ExchangeID: "okx"}
+	f.onData("GET /v1/wallets/activity", http.StatusOK, ActivityList{
+		From: "2020-02-01", To: "2020-03-01", More: true,
+		Rows: []Activity{
+			{Kind: ActivityTrading, At: apiNow, Coin: "USDT", Amount: decimal.RequireFromString("12.48"), ValueUSD: some("12.48"), Status: "done",
+				Trading: &TradingDay{AccountID: "a1", ExchangeID: "bybit", Day: "2020-02-29", PricePnL: decimal.NewFromInt(13), Fee: decimal.RequireFromString("-0.52"), Other: decimal.NewFromInt(7)}},
+			{ID: "m1", Kind: ActivityAccount, At: apiNow, Coin: "USDT", Amount: decimal.NewFromInt(100), ValueUSD: some("100"), From: bybit, To: okx,
+				Fee: some("1"), FeeCoin: "USDT", Status: "pending", Origin: OriginExchange, Purpose: "margin\x1b[31m", Movements: []Movement{{Chain: "APTOS", TxID: "0xabc"}, {}}},
+			{ID: "m2", Kind: ActivityDeposit, At: apiNow, Coin: "BTC", Amount: decimal.NewFromInt(2), To: okx, Status: "done", Origin: OriginExchange,
+				PossibleMatches: []string{"m3", "m4"}},
 		},
-		More: true,
+		Gaps: []ActivityGap{
+			{AccountID: "a2", ExchangeID: "okx", Sources: []ActivityKind{ActivityWithdrawal, ActivityTrading}, From: apiNow.AddDate(0, 0, -2), To: apiNow, Reason: "the key may not read this"},
+			{CredentialID: "c9", ExchangeID: "whitebit", Sources: []ActivityKind{ActivityWallet}, From: apiNow.AddDate(0, 0, -2), To: apiNow},
+		},
 	})
-	r := f.run("", "wallets", "history", "-kind", "deposit", "-coin", "USDT", "-from", "2020-02-01", "-to", "2020-03-01", "-limit", "1", "-account", "a1")
+	r := f.run("", "wallets", "history", "-kind", "account", "-coin", "USDT", "-from", "2020-02-01", "-to", "2020-03-01", "-limit", "3", "-account", "a1")
 	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "bybit main", "7", "not stated", "raise -limit", "then NOT READ until 2020-02-28", "NOTHING READ (last read failed: the key may not read this)")
-	if got := f.askedFor(http.MethodGet, "/v1/wallets/movements"); len(got) != 1 || got[0].Path != "/v1/wallets/movements?account=a1&coin=USDT&from=2020-02-01&kind=deposit&limit=1&to=2020-03-01" {
+	mustContain(t, "stdout", r.stdout,
+		"From 2020-02-01 to 2020-03-01", "raise -limit",
+		"bybit main", "+12.48", "partial", "price P&L +13, funding 0, fees -0.52; other +7, which no listed move explains",
+		"bybit main funding", "okx hedge", "1 USDT", "on the exchange", "pending", "for: margin?[31m; network APTOS; tx 0xabc",
+		"undecided", "unknown", "not stated", "other side may be m3 or m4",
+		"Not read, so rows may be missing:", "okx hedge: withdrawals, trading from", "(the key may not read this)", "whitebit (credential c9): moves between wallets")
+	mustNotContain(t, "stdout", r.stdout, "\x1b")
+	if got := f.askedFor(http.MethodGet, "/v1/wallets/activity"); len(got) != 1 ||
+		got[0].Path != "/v1/wallets/activity?account=a1&coin=USDT&from=2020-02-01&kind=account&limit=3&to=2020-03-01" {
 		t.Errorf("asked %+v", got)
+	}
+
+	f.onData("GET /v1/wallets/activity", http.StatusOK, ActivityList{From: "2020-02-01", To: "2020-03-01"})
+	r = f.run("", "wallets", "history")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "Nothing is listed")
+	mustNotContain(t, "stdout", r.stdout, "Not read", "older rows")
+}
+
+func TestWalletsPurpose(t *testing.T) {
+	f := newFakeAPI(t)
+	row := Activity{ID: "m1", Kind: ActivityAccount, At: apiNow, Coin: "USDT", Amount: decimal.NewFromInt(100), Purpose: "margin for BTC"}
+	f.onData("PUT /v1/wallets/activity/{id}/purpose", http.StatusOK, row)
+	r := f.run("", "wallets", "purpose", "m1", "margin", "for BTC")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "account of 100 USDT", "is for: margin for BTC", f.srv.URL)
+	wantExactBody(t, oneChange(t, f, "PUT", "/v1/wallets/activity/m1/purpose"), map[string]any{"purpose": "margin for BTC"})
+
+	f = newFakeAPI(t)
+	row.Purpose = ""
+	f.onData("PUT /v1/wallets/activity/{id}/purpose", http.StatusOK, row)
+	r = f.run("", "wallets", "purpose", "m1", "-clear")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "has no purpose now")
+	wantExactBody(t, oneChange(t, f, "PUT", "/v1/wallets/activity/m1/purpose"), map[string]any{"purpose": ""})
+
+	for _, args := range [][]string{{}, {"m1"}, {"m1", " "}, {"m1", "x", "-clear"}, {"-clear"}} {
+		wantCode(t, f.run("", append([]string{"wallets", "purpose"}, args...)...), 2)
 	}
 }
 

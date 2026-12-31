@@ -312,14 +312,12 @@ func TestWallets(t *testing.T) {
 		}
 		return domain.Wallet{Name: name, Amounts: []domain.WalletAmount{a}, ReadAt: at, Problem: problem}
 	}
-	add := func(user, uid string, wallets ...domain.Wallet) string {
+	add := func(user, uid string, wallets ...domain.Wallet) {
 		a, _ := w.stored.SaveVenueAccount(ctx, domain.VenueAccount{UserID: user, ExchangeID: "bybit", VenueUID: uid})
-		_ = w.stored.SetAccountSnapshot(ctx, domain.AccountSnapshot{AccountID: a.ID, ExchangeID: "bybit", Wallets: wallets,
-			MovementProblems: map[domain.MovementKind]string{domain.MovementWithdrawal: "the key may not"}})
-		return a.ID
+		_ = w.stored.SetAccountSnapshot(ctx, domain.AccountSnapshot{AccountID: a.ID, ExchangeID: "bybit", Wallets: wallets})
 	}
-	id := add("test-user-id", uidA, holds("funding", "5", "5", &now, ""), holds("trading", "7", "6", &now, ""))
-	stranger := add("other", uidB, holds("funding", "1000", "1000", &now, ""))
+	add("test-user-id", uidA, holds("funding", "5", "5", &now, ""), holds("trading", "7", "6", &now, ""))
+	add("other", uidB, holds("funding", "1000", "1000", &now, ""))
 
 	got := read[walletsView](w, 200, "GET", "/v1/wallets", "")
 	if len(got.Accounts) != 1 || !got.Complete || len(got.Totals) != 1 || got.Totals[0].Total.String() != "12" || got.Totals[0].Free.Decimal.String() != "11" {
@@ -335,31 +333,6 @@ func TestWallets(t *testing.T) {
 	}
 	if m := strings.Join(got.Missing, "\n"); !strings.Contains(m, "trading wallet: refused") || !strings.Contains(m, "credential W (whitebit)") {
 		t.Errorf("missing = %s", m)
-	}
-
-	day := func(n int) time.Time { return time.Date(2026, 12, n, 5, 0, 0, 0, time.UTC) }
-	for i, a := range []string{id, id, stranger} {
-		m := domain.Movement{UserID: "test-user-id", AccountID: a, Kind: domain.MovementDeposit, VenueID: string(rune('a' + i)), Coin: "USDT", At: day(10 + i)}
-		if a == stranger {
-			m.UserID = "other"
-		}
-		_ = w.stored.SaveMovements(ctx, []domain.Movement{m})
-	}
-	_ = w.stored.AddMovementSpan(ctx, domain.MovementSpan{AccountID: id, Kind: domain.MovementDeposit, From: day(1), To: day(5)})
-	_ = w.stored.AddMovementSpan(ctx, domain.MovementSpan{AccountID: id, Kind: domain.MovementDeposit, From: day(8), To: day(12)})
-	all := read[movementsView](w, 200, "GET", "/v1/wallets/movements", "")
-	if len(all.Movements) != 2 || all.More || len(all.Coverage) != 4 || len(all.Coverage[0].Spans) != 2 || all.Coverage[1].Problem == "" || len(all.Coverage[1].Spans) != 0 {
-		t.Errorf("movements = %+v", all)
-	}
-	if one := read[movementsView](w, 200, "GET", "/v1/wallets/movements?limit=1&kind=deposit&coin=usdt&account="+id, ""); len(one.Movements) != 1 || !one.More || len(one.Coverage) != 1 {
-		t.Errorf("one = %+v", one)
-	}
-	if d := read[movementsView](w, 200, "GET", "/v1/wallets/movements?from=2026-12-10&to=2026-12-10", ""); len(d.Movements) != 1 {
-		t.Errorf("a day = %+v", d)
-	}
-	w.refused(404, "not_found", "GET", "/v1/wallets/movements?account="+stranger, "")
-	for _, q := range []string{"kind=x", "limit=0", "limit=1001", "from=x", "from=2026-12-02&to=2026-12-01"} {
-		w.refused(400, "invalid_query", "GET", "/v1/wallets/movements?"+q, "")
 	}
 }
 

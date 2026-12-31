@@ -111,7 +111,7 @@ CI's `Frontend (lint, typecheck)` job runs `npm ci`, lint, typecheck and `npm ru
 ### Project layout
 
 - `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `arbitrage-worker/`, `position-manager/`, `notifier/`, `migrate/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-browser/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `private-integration/`, `liquidation-probe/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
-- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`, `pkg/pairbooks/`, `pkg/venueaccounts/`, `pkg/networks/`)
+- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`, `pkg/pairbooks/`, `pkg/venueaccounts/`, `pkg/networks/`, `pkg/activity/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo` (the backend's, whatever its directory). The CLI's is `github.com/zeroclap/gembo/cli`, a module of its own in `cli/`: `cmd/gembo/` and `internal/gembocli/`, with its own `go.mod`.
 
@@ -365,6 +365,17 @@ Phase 1 of #344: Gembo shows each account at a venue, what its keys may do, what
 - `account-data-collector` reads it all (`wallets.go`) with clients, goroutines and a request budget per venue of its own (`walletBudgets`), so that nothing it does can hold up the position feed. Keep it apart.
 - A venue is covered by implementing `base.AccountReader`, with canned replies for each call, and is listed in `venueaccounts.Covered`. `private-smoke` and the private integration tests then read it (`internal/exchanges/base/accountcheck`). WhiteBIT is not covered: its API states neither whose a key is nor what it may do.
 - The browser has no screen for it yet (task 9 of #344).
+
+### Activity list (issue #344)
+
+`GET /v1/wallets/activity` (`gembo wallets history`) is everything that changed the accounts' balances: every move, and each day's trading of each account. It is made on each request from the stored movements and ledger rows by `internal/pkg/activity`, whose package doc has the rules; it asks no venue, and nothing decides anything from it.
+
+- **A join is never a guess.** A withdrawal and a deposit, or the two sides of a transfer between accounts, are one row only when they fit each other and nothing else. Where more than one fits, none is joined and each names the others. Without a shared transaction id, transfer id or destination address nothing is joined. A new venue whose records fit in another way gets its rule there, with a row in `activity_test.go`.
+- **A ledger row that is a listed move is that move's**, not trading's (`reconcile.SplitMoved`), and two keys of one account read one ledger, whose rows count once. A balance change that no move explains is `other`, apart from the trading result.
+- **Unknown is never zero.** The value counts USDT and USDC one to one and is null for any other coin, a fee no venue states is null, and `gaps` names every account, kind and period that was not read whole.
+- Where a move came from is `origin`, only `exchange` while Gembo moves no money; whatever plans or sends a move adds its own. What it was for (`venue_movements.purpose`) is the one thing a user writes, on every side of the row, and reading a movement again leaves it.
+- A list asks for 30 days unless it says from when, and for 366 at most: it reads every ledger row of its days.
+- A ledger row is deleted with its credential (issue #70), so the trading rows of a removed key go with it.
 
 ### Liquidations
 

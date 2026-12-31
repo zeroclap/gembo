@@ -21,7 +21,7 @@ var transferTypes = map[string][]string{
 	"okx":     {"1"},
 }
 
-// splitMoved takes out of an account's unowned rows those that are a movement the
+// SplitMoved takes out of an account's unowned rows those that are a movement the
 // venue lists: money moved in or out of the wallet the perpetuals are margined
 // from (issue #374). A movement explains one row at most.
 //
@@ -29,7 +29,7 @@ var transferTypes = map[string][]string{
 // else by coin, signed amount and time, to the nearest in time. A row that two
 // movements fit equally well still takes one: they are the same amount of the
 // same coin, so the sum is right whichever it is.
-func splitMoved(rows []domain.LedgerEntry, movements []domain.Movement) (moved []domain.MovedEntry, unowned []domain.LedgerEntry) {
+func SplitMoved(rows []domain.LedgerEntry, movements []domain.Movement) (moved []domain.MovedEntry, unowned []domain.LedgerEntry) {
 	used := make([]bool, len(movements))
 	match := make([]int, len(rows))
 	fits := func(e domain.LedgerEntry, i int) bool {
