@@ -173,7 +173,8 @@ func openAccount(key domain.CredentialKey) (base.AccountReader, error) {
 }
 
 // run prints one line per check and reports whether every line said ok. A line
-// never holds anything but the venue, the check and ok or fail.
+// holds the venue, the check and ok or fail, and for a failed read of the account
+// also why, in words that hold nothing of the account (accountcheck.Reason).
 func run(ctx context.Context, o options, getenv func(string) string, open opener, out io.Writer) bool {
 	passed := true
 	report := func(check string, ok bool) {
@@ -233,16 +234,32 @@ func run(ctx context.Context, o options, getenv func(string) string, open opener
 			continue
 		}
 		for _, c := range accountcheck.Checks(id) {
-			report(id+" "+c.Name, succeeds(ctx, o.timeout, func(ctx context.Context) error {
+			// Buffered, so that a read left behind does not wait to say why.
+			why := make(chan string, 1)
+			ok := succeeds(ctx, o.timeout, func(ctx context.Context) error {
 				r, err := o.accounts(cred.Key())
+				if err == nil {
+					err = c.Run(ctx, r)
+				}
+				if accountcheck.NotServed(err) {
+					return nil
+				}
 				if err != nil {
-					return err
+					why <- accountcheck.Reason(err)
 				}
-				if err := c.Run(ctx, r); !accountcheck.NotServed(err) {
-					return err
-				}
-				return nil
-			}))
+				return err
+			})
+			if ok {
+				report(id+" "+c.Name, true)
+				continue
+			}
+			passed = false
+			reason := "it did not finish"
+			select {
+			case reason = <-why:
+			default:
+			}
+			_, _ = fmt.Fprintf(out, "%s %s fail: %s\n", id, c.Name, reason)
 		}
 	}
 	return passed

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -64,9 +65,26 @@ func (e Unavailable) Error() string { return "not available: " + e.Reason }
 // ErrUnreadableReply is a reply that lacks what is read from it.
 var ErrUnreadableReply = errors.New("the reply lacks a field it should have")
 
+// venueCode finds the number a venue gave a refusal: Bybit's retCode, or the code
+// of OKX, Binance and Aster.
+var venueCode = regexp.MustCompile(`(?:"(?:retCode|code)"\s*:\s*"?|\b(?:bybit|okx): code )(-?\d{1,6})\b`)
+
 // ReadProblem is why a read failed, in words that may be stored and shown: it
-// holds nothing of the venue's text, which can name the account or a URL.
+// holds nothing of the venue's text, which can name the account or a URL, but the
+// number of its error.
 func ReadProblem(err error) string {
+	problem := readProblem(err)
+	var un Unavailable
+	if err == nil || errors.As(err, &un) || errors.Is(err, ErrUnreadableReply) {
+		return problem
+	}
+	if m := venueCode.FindStringSubmatch(err.Error()); m != nil && m[1] != "0" {
+		problem += " (its code " + m[1] + ")"
+	}
+	return problem
+}
+
+func readProblem(err error) string {
 	var un Unavailable
 	t, _ := ccxtType(err)
 	switch {

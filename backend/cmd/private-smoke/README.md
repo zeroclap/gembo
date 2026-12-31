@@ -71,7 +71,10 @@ before then.
 Exit code: 0 when every line says `ok`, 1 when any says `fail`, 2 for a bad
 command line.
 
-A `fail` gives no reason, on purpose: venue errors can carry account data.
+A failed read of the account (`key` to `movements_...`) says why after the
+`fail`: in Gembo's own words, with the number of the venue's error and the names
+and contracts of its networks, which are public. No other `fail` gives a reason,
+on purpose: venue errors can carry account data.
 Anything the libraries print or log is discarded. A crash of the Go runtime
 itself would still write a stack trace to stderr, so whatever runs this should
 copy only the lines above into a public log.

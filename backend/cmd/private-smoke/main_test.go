@@ -205,7 +205,7 @@ func TestRunChecksTheAccount(t *testing.T) {
 	if run(context.Background(), o, lookup(allKeys()), open, &out) {
 		t.Error("run passed")
 	}
-	for _, line := range []string{"bybit key fail\n", "bybit wallets fail\n", "bybit networks fail\n", "bybit movements_withdrawal fail\n"} {
+	for _, line := range []string{"bybit key fail: the venue refused the request\n", "bybit wallets fail: the venue refused the request\n", "bybit networks fail: the venue refused the request\n", "bybit movements_withdrawal fail: the venue refused the request\n"} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("no %q in\n%s", line, out.String())
 		}
