@@ -153,6 +153,8 @@ func TestEventsThatAreNotNews(t *testing.T) {
 		event(t, 5, domain.EventStep, domain.StepEvent{N: 1}),
 		event(t, 6, domain.EventCloseRequested, domain.CloseRequestedEvent{}),
 		event(t, 7, domain.EventFeedHeld, domain.FeedEvent{}),
+		// Margin an operator asked for is no news to them; automatic margin is.
+		event(t, 8, domain.EventMarginDone, domain.MarginEvent{TransferID: "t1", Leg: "long"}),
 	})
 	if len(got) != 0 {
 		t.Errorf("made %+v", got)

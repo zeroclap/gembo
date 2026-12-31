@@ -98,7 +98,7 @@ The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` its
 | Setting | Where | Default |
 |---|---|---|
 | Mode: `off`, `dry_run` (record what would be sent) or `live` | `ORDER_GUARD_MODE`, or `order_guard.mode` in `config.yaml` | `off` |
-| Automatic paths | `ORDER_GUARD_AUTO_CLOSE`, `ORDER_GUARD_REBALANCE`, `ORDER_GUARD_SPREAD_MONITOR`, `ORDER_GUARD_RECONCILE`, `ORDER_GUARD_ARMED_ENTRY`, `ORDER_GUARD_EXIT_ORDER` (`true` or `1`) | all off |
+| Automatic paths | `ORDER_GUARD_AUTO_CLOSE`, `ORDER_GUARD_REBALANCE`, `ORDER_GUARD_SPREAD_MONITOR`, `ORDER_GUARD_RECONCILE`, `ORDER_GUARD_ARMED_ENTRY`, `ORDER_GUARD_EXIT_ORDER`, `ORDER_GUARD_MARGIN_TOPUP` (`true` or `1`) | all off |
 | Caps | `order_guard.caps.<GEMBO_ENV>` in `config.yaml` | a `ci` profile only |
 
 - An open or an increase needs `live`, a cap profile with all six caps, the kill switch clear, and a quote on both venues no older than `quote_quality.max_ticker_age`.
@@ -106,6 +106,7 @@ The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` its
 - Switching an automatic path off also stops the closes that path sends.
 - `armed_entry` is the one automatic path that opens: an armed deal ([`gembo deals arm`](cli/cmd/gembo/README.md)) enters once its conditions are met. With the switch off, or while the guard would refuse it, the deal waits and sends nothing.
 - A deal with [entry and exit rules](cli/cmd/gembo/README.md) enters in chunks under `armed_entry` and exits under `exit_order`, which only reduces. With `exit_order` off, its exit rules, stop-loss and max hold send nothing: close the position yourself.
+- With `margin_topup` on, `position-manager` adds margin by itself to a leg that comes close to liquidation, on the positions that opted in ([`gembo positions auto-margin`](cli/cmd/gembo/README.md)), within four caps of its own (`order_guard.caps.<GEMBO_ENV>.margin_topup`). The kill switch does not hold it.
 - With no `prod` or `dev` profile, nothing opens there until one is added.
 - The daily loss cap sets the kill switch. It stays set until someone resumes.
 

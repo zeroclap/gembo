@@ -71,7 +71,7 @@ func (w *world) heldAt(venue, symbol string, side domain.PositionSide) *base.Exc
 
 func (w *world) topUpTick(p *domain.Position) {
 	opt := w.topUps[p.ID]
-	if opt == nil || w.f.topUpNever || w.mode != orderguard.ModeLive || !opt.on && !(w.f.topUpIgnoresOff && !w.sentAfterOff) {
+	if opt == nil || w.f.topUpNever || w.mode != orderguard.ModeLive || !opt.on && (!w.f.topUpIgnoresOff || w.sentAfterOff) {
 		return
 	}
 	for _, leg := range []struct {
