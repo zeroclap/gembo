@@ -221,6 +221,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` or `failed` with `-for`. Sends nothing. |
 | `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
 | `positions add-margin ID -leg long\|short AMOUNT\|-to-distance PCT [-wait 5m] [-after-unknown TRANSFER]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in the coin the leg settles in (USDT; USDC on Hyperliquid), to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
+| `positions auto-margin ID [on [-trigger PCT] [-target PCT] [-now] [-after-unknown TRANSFER] [-yes] \| off]` | Shows whether margin is added by itself to the position's legs; `on` asks and switches it on, `off` switches it off (`GET`/`PUT`/`DELETE /v1/positions/{id}/margin/auto`) ([Adding margin by itself](#adding-margin-by-itself)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
 | `deals enter [REF]` | The same command as `positions open`, under the name of the deal it makes: same flags, checks, question and result ([Open](#open)). |
 | `deals arm [REF]` | Asks, then stores a deal that `position-manager` opens **by itself, with real orders**, once its conditions are met and before it expires (`POST /v1/deals` with `"enter": "when"`). With `-enter` it is entered, and exited, by rules on funding and spread in chunks. Sends no order ([Armed entry](#armed-entry), [Entry and exit by rules](#entry-and-exit-by-rules)). |
@@ -785,7 +786,8 @@ close to one ([warnings](#liquidation-warnings)), contracts that
 are gone and Gembo did not close, a close or an open that failed, an order in
 doubt, a margin transfer, a spread stop or target, an armed deal that expired,
 a halt or resume of the order guard, each position opened or closed (issue
-#356), and what an [entry or exit by rules](#messages-of-an-entry-or-exit-by-rules)
+#356), [margin added by itself](#adding-margin-by-itself) or not added when a leg
+needed it (issue #377), and what an [entry or exit by rules](#messages-of-an-entry-or-exit-by-rules)
 does. The `notifier` service fills it from what `position-manager` records.
 To be told without looking, add a [channel](#channels).
 
@@ -1375,7 +1377,8 @@ liquidation price leaves the other leg to judge the position by; when neither
 venue states one, the position is listed with those that cannot be judged.
 
 You are also [warned](#liquidation-warnings) when a leg gets close. Nothing acts
-on a distance: no order is sent and no margin added because of it.
+on a distance, unless you have switched [adding margin by itself](#adding-margin-by-itself)
+on for the position and the server sends it.
 
 ### Liquidation warnings
 
@@ -1459,6 +1462,51 @@ held free. `positions show` prints the collateral and margin ratio too.
   is under way goes through, and a transfer does not wait behind an open.
 - Only the guard's mode holds margin back, as it does a close. The kill switch
   and the caps do not.
+
+### Adding margin by itself
+
+```
+gembo positions auto-margin POSITION_ID
+gembo positions auto-margin POSITION_ID on
+gembo positions auto-margin POSITION_ID on -trigger 20 -target 35
+gembo positions auto-margin POSITION_ID off
+```
+
+`position-manager` can add isolated margin by itself to a leg that gets close to
+liquidation (issue #377). It is **off** for every position until you switch it
+on, and it moves real money, so `on` asks first. It needs both:
+
+- your choice for the position, which these commands show and set, and
+- the server: the order guard `live`, its `margin_topup` switch on and its four
+  top-up caps set (`gembo guard` shows them). Without that the choice is stored,
+  nothing is added, and you are told once a leg needs it.
+
+What it does, every 2 seconds, for each leg you switched it on for:
+
+- A leg under `-trigger` percent from liquidation is read again at the venue, and
+  the margin expected to put it back to `-target` percent is sent once. With no
+  levels a position keeps what it has, or takes 20 and 35, smaller in proportion
+  above 2x leverage as the [warning levels](#liquidation-warnings) are.
+- The amount is the smallest of what the target needs, the cap of one transfer,
+  what is left of the day's cap of the leg and of the account, and the account's
+  free balance less the reserve. It can be less than the target needs; the next
+  one comes no sooner than 30 seconds after.
+- A transfer that failed is tried again only after 5 minutes, doubling to an hour.
+- After a transfer that may or may not have been made (`unknown`), nothing more
+  is added to that leg until you have looked at the venue and switched it on
+  again with `on -after-unknown TRANSFER_ID`.
+- A leg under the trigger when you switch it on would be topped up at once, so
+  `on` is refused until you add `-now`.
+- A leg on cross margin takes none. A position that is opening, closing or
+  changing size is left alone, and so is one already waiting for a transfer.
+- The kill switch does not stop it: adding margin makes a position that is
+  there safer. `dry_run` sends nothing and tells what it would have sent.
+
+Each transfer is listed by `positions show` marked `by itself`, is in the deal's
+timeline and reaches your [inbox](#notifications) as `margin.added`. When a leg
+needs margin and gets none, `margin.blocked` says why, once per reason until the
+leg has been over its trigger for 5 minutes. A transfer that failed or is unknown
+is told as any margin transfer is.
 
 ### Funding payments
 

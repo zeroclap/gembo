@@ -250,6 +250,31 @@ func TestGemboCLIAddsMargin(t *testing.T) {
 	})
 }
 
+func TestGemboCLIAutoMargin(t *testing.T) {
+	h, ps := newGuardHandler(&fakeGuardStore{})
+	p := openPositionFor(ps)
+	now := time.Now().UTC()
+	p.LongMarkPrice, p.LongLiquidationPrice, p.LongMarginReadAt = dec("61000"), dec("55000"), &now
+	p.LongCollateral, p.LongMaintenanceMargin, p.LongNotional = dec("3000"), dec("150"), dec("30500")
+	p.ShortMarginMode = "cross"
+	transfers := &storetest.MarginTransfers{}
+	h.marginStore = transfers
+	h.marginTopUps = &storetest.MarginTopUps{Transfers: transfers}
+	srv := gemboServer(t, h)
+	cli := func(stdin string, args ...string) cliRun {
+		return runGembo(t, srv.URL, stdin, append([]string{"positions", "auto-margin", "p1"}, args...)...)
+	}
+
+	cli("").want(t, 0, "not added by itself", "not covered: the leg is on cross margin")
+	cli("n\n", "on").want(t, 1, "by itself", "not confirmed")
+	cli("", "on", "-yes").want(t, 1, "under the trigger", "-now")
+	cli("", "on", "-yes", "-now", "-trigger", "25", "-target", "40").want(t, 0,
+		"under 25% from liquidation, to put it back to 40%", "long  bybit")
+	cli("", "on", "-yes", "-now", "-trigger", "50").want(t, 1, "invalid_levels")
+	cli("", "-h").want(t, 0, "-after-unknown")
+	cli("", "off").want(t, 0, "not added by itself")
+}
+
 // managerThatEnds is a position-manager that ends the transfer it is asked for.
 func managerThatEnds(h *Handler, state domain.MarginTransferState, why string) *fakeSignaler {
 	return &fakeSignaler{listeners: 1, during: func(ctx context.Context) {

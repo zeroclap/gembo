@@ -54,6 +54,9 @@ func (m *MarginTransfers) CreateMarginTransfer(_ context.Context, t *domain.Marg
 	}
 	t.ID = fmt.Sprintf("transfer-%d", len(m.rows)+1)
 	t.State, t.RequestedAt = domain.MarginTransferRequested, time.Now().UTC()
+	if t.Source == "" {
+		t.Source = domain.MarginByOperator
+	}
 	m.rows = append(m.rows, *t)
 	return nil
 }

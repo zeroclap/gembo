@@ -154,7 +154,7 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	if unknown := unknownTransfer(transfers, req.Leg); unknown != nil && unknown.ID != req.AfterUnknown {
+	if unknown := domain.UnresolvedTransfer(transfers, req.Leg); unknown != nil && unknown.ID != req.AfterUnknown {
 		writeErr(w, http.StatusConflict, "margin_transfer_unknown", fmt.Sprintf(
 			"the transfer of %s %s asked for on the %s leg at %s may or may not have been made: check the venue, then add again naming it in after_unknown (%s)",
 			unknown.Amount, unknown.Coin, unknown.Leg, unknown.RequestedAt.UTC().Format(time.RFC3339), unknown.ID))
@@ -163,7 +163,7 @@ func (h *Handler) handleTransferMargin(w http.ResponseWriter, r *http.Request) {
 
 	transfer := domain.MarginTransfer{
 		UserID: au.ID, PositionID: p.ID, Leg: req.Leg, ExchangeID: exchangeID, CredentialID: credentialID,
-		Coin: pnl.SettleCurrency(exchangeID, p.Symbol), Amount: amount,
+		Coin: pnl.SettleCurrency(exchangeID, p.Symbol), Amount: amount, Source: domain.MarginByOperator,
 	}
 	err = h.marginStore.CreateMarginTransfer(r.Context(), &transfer)
 	if errors.Is(err, store.ErrMarginTransferInFlight) {
@@ -302,22 +302,6 @@ func (h *Handler) handlePreviewMargin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeOK(w, out)
-}
-
-// unknownTransfer is the leg's transfer that may or may not have been made, when
-// nothing that was made has been asked for since: the newest that did not fail.
-func unknownTransfer(transfers []domain.MarginTransfer, leg string) *domain.MarginTransfer {
-	for i := range transfers {
-		t := &transfers[i] // newest first
-		if t.Leg != leg || t.State == domain.MarginTransferFailed {
-			continue
-		}
-		if t.State == domain.MarginTransferUnknown {
-			return t
-		}
-		return nil
-	}
-	return nil
 }
 
 // dropMarginTransfer ends a transfer that position-manager could not be asked

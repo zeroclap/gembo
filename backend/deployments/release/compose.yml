@@ -100,6 +100,7 @@ services:
       ORDER_GUARD_RECONCILE: ${ORDER_GUARD_RECONCILE:-false}
       ORDER_GUARD_ARMED_ENTRY: ${ORDER_GUARD_ARMED_ENTRY:-false}
       ORDER_GUARD_EXIT_ORDER: ${ORDER_GUARD_EXIT_ORDER:-false}
+      ORDER_GUARD_MARGIN_TOPUP: ${ORDER_GUARD_MARGIN_TOPUP:-false}
       # Venues opened in cross margin, for one with no isolated margin (issue
       # #337). Empty: the configuration's list (whitebit). "none": no venue.
       TRADER_CROSS_MARGIN_EXCHANGES: ${TRADER_CROSS_MARGIN_EXCHANGES:-}

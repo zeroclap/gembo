@@ -33,8 +33,11 @@ type Handler struct {
 	guardStore store.OrderGuardStore // nil if PostgreSQL is not configured.
 	// marginStore keeps margin transfers; nil if PostgreSQL is not configured.
 	marginStore store.MarginTransferStore
-	pnlStore    store.PnLStore    // nil if PostgreSQL is not configured.
-	ledger      store.LedgerStore // nil if PostgreSQL is not configured.
+	// marginTopUps keeps each position's opt-in to automatic top-up; nil if
+	// PostgreSQL is not configured.
+	marginTopUps store.MarginTopUpSettingsStore
+	pnlStore     store.PnLStore    // nil if PostgreSQL is not configured.
+	ledger       store.LedgerStore // nil if PostgreSQL is not configured.
 	// venueAccounts are the accounts at the venues with their read keys and
 	// movements, and wallets what was last read of them (issue #374); nil when not
 	// configured. inspectKey asks a venue about a key; nil asks none.
@@ -255,6 +258,9 @@ func (h *Handler) routes() []route {
 		auth("POST /v1/positions/{id}/margin", h.handleTransferMargin),
 		auth("GET /v1/positions/{id}/margin-transfers", h.handleListMarginTransfers),
 		auth("GET /v1/positions/{id}/margin/preview", h.handlePreviewMargin),
+		auth("GET /v1/positions/{id}/margin/auto", h.handleGetMarginTopUp),
+		auth("PUT /v1/positions/{id}/margin/auto", h.handleSetMarginTopUp),
+		auth("DELETE /v1/positions/{id}/margin/auto", h.handleDeleteMarginTopUp),
 		auth("DELETE /v1/positions/{id}", h.handleDeletePosition),
 		auth("GET /v1/positions/{id}/orders", h.handleListPositionOrders),
 		auth("GET /v1/positions/{id}/funding", h.handleListPositionFunding),

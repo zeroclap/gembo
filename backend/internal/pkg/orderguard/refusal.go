@@ -27,6 +27,11 @@ const (
 	RuleStateUnavailable Rule = "state_unavailable"
 	RuleNotApproved      Rule = "not_approved"
 	RuleMarginRemoval    Rule = "margin_removal"
+	// The caps of automatic margin top-ups, under margin_topup in a profile.
+	RuleTopUpTransfer   Rule = "margin_topup.max_transfer_usd"
+	RuleTopUpLegDay     Rule = "margin_topup.max_leg_day_usd"
+	RuleTopUpAccountDay Rule = "margin_topup.max_account_day_usd"
+	RuleTopUpReserve    Rule = "margin_topup.reserve_usd"
 )
 
 // Refusal is why the guard sent nothing: the rule, and the numbers it was

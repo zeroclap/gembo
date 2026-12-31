@@ -28,6 +28,14 @@ func (s MarginTransferState) InFlight() bool {
 	return s == MarginTransferRequested || s == MarginTransferSending
 }
 
+// MarginSource is who asked for a transfer.
+type MarginSource string
+
+const (
+	MarginByOperator  MarginSource = "operator" // someone asked for it
+	MarginByAutoTopUp MarginSource = "auto"     // position-manager, by the position's opt-in (issue #377)
+)
+
 // MarginNotSentPrefix begins the error of a transfer that never left Gembo.
 const MarginNotSentPrefix = "not sent: "
 
@@ -54,6 +62,7 @@ type MarginTransfer struct {
 	Coin         string              `json:"coin"`
 	Amount       decimal.Decimal     `json:"amount"`
 	State        MarginTransferState `json:"state"`
+	Source       MarginSource        `json:"source"`
 	// Error is why it failed or is unknown; one that begins with
 	// MarginNotSentPrefix never left Gembo.
 	Error       string         `json:"error,omitempty"`
@@ -73,6 +82,23 @@ const GuardRefusedText = "order guard refused"
 func MarginNoteCleared(current, leg string) bool {
 	rest, ok := strings.CutPrefix(current, "margin transfer of ")
 	return ok && strings.Contains(rest, " on the "+leg+" leg ") || strings.Contains(current, GuardRefusedText)
+}
+
+// UnresolvedTransfer is the leg's transfer that may or may not have been made,
+// when nothing that was made has been asked for since: the newest that did not
+// fail. transfers are the position's, newest first.
+func UnresolvedTransfer(transfers []MarginTransfer, leg string) *MarginTransfer {
+	for i := range transfers {
+		t := &transfers[i]
+		if t.Leg != leg || t.State == MarginTransferFailed {
+			continue
+		}
+		if t.State == MarginTransferUnknown {
+			return t
+		}
+		return nil
+	}
+	return nil
 }
 
 // Note is what an ended transfer leaves as its position's error message: what

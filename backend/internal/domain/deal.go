@@ -211,20 +211,25 @@ const (
 	EventMarginFailed  DealEventKind = "margin_transfer_failed" // MarginEvent
 	// EventMarginUnknown is a transfer that was sent and that the venue does not
 	// show one way or the other.
-	EventMarginUnknown  DealEventKind = "margin_transfer_unknown" // MarginEvent
-	EventCloseRequested DealEventKind = "close_requested"         // CloseRequestedEvent
-	EventExitSnapshot   DealEventKind = "exit_snapshot"           // ExitSnapshot, of an operator's close
-	EventCloseNotSent   DealEventKind = "close_not_sent"          // ErrorEvent
-	EventCloseFailed    DealEventKind = "close_failed"            // ErrorEvent
-	EventOrderUnknown   DealEventKind = "order_unknown"           // OrderEvent
-	EventOrderResolved  DealEventKind = "order_resolved"          // OrderEvent
-	EventClosed         DealEventKind = "closed"                  // ClosedEvent
-	EventCancelled      DealEventKind = "cancelled"               // CancelledEvent
-	EventArmed          DealEventKind = "armed"                   // ArmedEvent
-	EventTriggered      DealEventKind = "triggered"               // TriggeredEvent: an armed deal's conditions were met
-	EventExpired        DealEventKind = "expired"                 // ExpiredEvent
-	EventLiquidation    DealEventKind = "liquidation_detected"    // LiquidationEvent: the venue forced contracts off a leg
-	EventLegLost        DealEventKind = "leg_lost"                // LegLostEvent: the venue holds less of a leg than Gembo records
+	EventMarginUnknown DealEventKind = "margin_transfer_unknown" // MarginEvent
+	// EventMarginTopUpSet is automatic top-up switched on, changed or off, and
+	// EventMarginBlocked a leg that needed margin and was given none (issue
+	// #377).
+	EventMarginTopUpSet DealEventKind = "margin_topup_set"     // MarginTopUpEvent
+	EventMarginBlocked  DealEventKind = "margin_topup_blocked" // MarginBlockedEvent
+	EventCloseRequested DealEventKind = "close_requested"      // CloseRequestedEvent
+	EventExitSnapshot   DealEventKind = "exit_snapshot"        // ExitSnapshot, of an operator's close
+	EventCloseNotSent   DealEventKind = "close_not_sent"       // ErrorEvent
+	EventCloseFailed    DealEventKind = "close_failed"         // ErrorEvent
+	EventOrderUnknown   DealEventKind = "order_unknown"        // OrderEvent
+	EventOrderResolved  DealEventKind = "order_resolved"       // OrderEvent
+	EventClosed         DealEventKind = "closed"               // ClosedEvent
+	EventCancelled      DealEventKind = "cancelled"            // CancelledEvent
+	EventArmed          DealEventKind = "armed"                // ArmedEvent
+	EventTriggered      DealEventKind = "triggered"            // TriggeredEvent: an armed deal's conditions were met
+	EventExpired        DealEventKind = "expired"              // ExpiredEvent
+	EventLiquidation    DealEventKind = "liquidation_detected" // LiquidationEvent: the venue forced contracts off a leg
+	EventLegLost        DealEventKind = "leg_lost"             // LegLostEvent: the venue holds less of a leg than Gembo records
 	// The events of a work order (issue #362).
 	EventWorkChunk   DealEventKind = "work_chunk"   // WorkChunkEvent: a rule held, and a chunk was sent
 	EventWorkHeld    DealEventKind = "work_held"    // WorkHeldEvent: something keeps the order from sending
@@ -412,6 +417,30 @@ type MarginEvent struct {
 	Error      string          `json:"error,omitempty"`
 	// Unknown is that the venue does not show whether it was made.
 	Unknown bool `json:"unknown,omitempty"`
+	// Auto is that position-manager asked for it by the position's opt-in (issue
+	// #377), not an operator.
+	Auto bool `json:"auto,omitempty"`
+}
+
+// MarginTopUpEvent is automatic top-up switched on for a position, changed, or
+// switched off.
+type MarginTopUpEvent struct {
+	Enabled    bool                `json:"enabled"`
+	TriggerPct decimal.NullDecimal `json:"trigger_pct"`
+	TargetPct  decimal.NullDecimal `json:"target_pct"`
+}
+
+// MarginBlockedEvent is a leg that needs margin and was given none. It is written
+// once for each reason of an episode.
+type MarginBlockedEvent struct {
+	Leg    string     `json:"leg"`
+	Reason TopUpBlock `json:"reason"`
+	// DistancePct is how far the leg was from liquidation, and Needed the margin
+	// it was short of, when they could be worked out.
+	DistancePct decimal.NullDecimal `json:"distance_pct"`
+	Needed      decimal.NullDecimal `json:"needed"`
+	// Detail is what the guard or the venue said, redacted.
+	Detail string `json:"detail,omitempty"`
 }
 
 // CloseRequestedEvent is who asked for a close and, when an automatic path

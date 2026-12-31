@@ -156,6 +156,9 @@ order_guard:
     reconcile: false      # ORDER_GUARD_RECONCILE
     armed_entry: false    # ORDER_GUARD_ARMED_ENTRY: open armed deals
     exit_order: false     # ORDER_GUARD_EXIT_ORDER: close by exit rules
+    # ORDER_GUARD_MARGIN_TOPUP: add margin to a leg near liquidation, for the
+    # positions that opted in (issue #377).
+    margin_topup: false
   # One profile per GEMBO_ENV, in USDT. A cap that is zero or missing refuses
   # every order that opens or increases exposure; it never means "no limit".
   caps:
@@ -168,7 +171,15 @@ order_guard:
       max_daily_realized_loss_usd: "10"
       max_venue_gross_notional_usd: "20"
       max_open_positions: 2
-    # prod has no profile yet, so it opens nothing. An unset GEMBO_ENV is prod.
+      # Caps of automatic margin top-ups (issue #377), apart from those of opens.
+      # A missing one refuses a top-up and nothing else.
+      margin_topup:
+        max_transfer_usd: "1"
+        max_leg_day_usd: "2"       # per leg, in one UTC day
+        max_account_day_usd: "4"   # per account (credential), in one UTC day
+        reserve_usd: "2"           # what an account is to be left with free
+    # prod has no profile yet, so it opens nothing and tops nothing up. An unset
+    # GEMBO_ENV is prod.
 
 log:
   level: "info"   # LOG_LEVEL  (debug|info|warn|error)

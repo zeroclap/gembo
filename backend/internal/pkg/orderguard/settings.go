@@ -42,6 +42,9 @@ const (
 	// PathExitOrder is position-manager closing by the exit rules of a work
 	// order (issue #362). What it sends only reduces.
 	PathExitOrder Path = "exit_order"
+	// PathMarginTopUp is position-manager adding margin to a leg by itself
+	// (issue #377). What it sends is capped as ApproveTopUp says.
+	PathMarginTopUp Path = "margin_topup"
 )
 
 type pathsKey struct{}
@@ -83,7 +86,7 @@ func SettingsFrom(c *config.Config) (Settings, error) {
 	caps := c.OrderGuard.Caps[c.Env]
 	if caps.MaxOrderNotional.IsNegative() || caps.MaxLegNotional.IsNegative() ||
 		caps.MaxVenueGrossNotional.IsNegative() || caps.MaxDailyRealizedLoss.IsNegative() ||
-		caps.MaxOpenPositions < 0 || caps.MaxLeverage < 0 {
+		caps.MaxOpenPositions < 0 || caps.MaxLeverage < 0 || anyNegative(caps.MarginTopUp) {
 		return Settings{}, fmt.Errorf("order guard caps for %s must not be negative", c.Env)
 	}
 	// With no margin mode position-manager never tells a venue the leverage, so
@@ -132,6 +135,13 @@ func (s Settings) enabled(p Path) bool {
 		return s.Automatic.ArmedEntry
 	case PathExitOrder:
 		return s.Automatic.ExitOrder
+	case PathMarginTopUp:
+		return s.Automatic.MarginTopUp
 	}
 	return false
+}
+
+func anyNegative(c config.MarginTopUpCaps) bool {
+	return c.MaxTransfer.IsNegative() || c.MaxLegDay.IsNegative() || c.MaxAccountDay.IsNegative() ||
+		c.Reserve.IsNegative()
 }
