@@ -38,11 +38,17 @@ func (t *Trader) runExecutor(ctx context.Context) error {
 	}
 
 	ch := pubsub.Channel()
+	t.rootCtx = ctx
 
 	for {
+		// A close for liquidation risk waits behind nothing that has not started.
+		t.closeUrgent()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+
+		case u := <-t.urgent:
+			t.executeMarginClose(ctx, u)
 
 		case d := <-t.armedReady():
 			if !t.enterAfterRequests(ctx, ch, d) {
@@ -81,6 +87,7 @@ func (t *Trader) afterRequests(ctx context.Context, ch <-chan *goredis.Message, 
 			}
 			t.handleSignal(ctx, msg)
 		default:
+			t.closeUrgent()
 			then()
 			return true
 		}

@@ -432,6 +432,36 @@ func TestGemboCLIDriverOfTheE2EOnTopUp(t *testing.T) {
 	})
 }
 
+// What the margin_close suite does (issue #379): reads the guard, is refused
+// without -now, opts in and opts out.
+func TestGemboCLIDriverOfTheE2EOnMarginClose(t *testing.T) {
+	a := api.NewDriverMarginCloseAPI(t)
+	g, ctx := driver(a), context.Background()
+	id := api.DriverTopUpPositionID
+	a.Do(func() {
+		v, err := g.Guard(ctx)
+		if err != nil || !v.MarginClose || v.MarginTopUp {
+			t.Fatalf("guard: %+v, %v", v, err)
+		}
+		req := e2eprivate.MarginCloseRequest{Set: "on", TriggerPct: "70"}
+		var ae *e2eprivate.APIError
+		if _, err := g.MarginClose(ctx, id, req); !errors.As(err, &ae) || ae.Code != "close_met" {
+			t.Fatalf("without -now: %v", err)
+		}
+		req.Now = true
+		set, err := g.MarginClose(ctx, id, req)
+		if err != nil || !set.Enabled || !set.ClosePct.Decimal.Equal(decimal.NewFromInt(70)) {
+			t.Fatalf("on: %+v, %v", set, err)
+		}
+		if got, err := g.MarginClose(ctx, id, e2eprivate.MarginCloseRequest{}); err != nil || !got.Enabled {
+			t.Errorf("show: %+v, %v", got, err)
+		}
+		if set, err = g.MarginClose(ctx, id, e2eprivate.MarginCloseRequest{Set: "off"}); err != nil || set.Enabled {
+			t.Errorf("off: %+v, %v", set, err)
+		}
+	})
+}
+
 func TestGemboCLIDriverOfTheE2EOnSpreadLimits(t *testing.T) {
 	a := api.NewDriverTradingAPI(t)
 	a.SpreadBooks() // the exit spread is 0.50%

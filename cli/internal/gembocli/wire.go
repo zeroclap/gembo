@@ -70,6 +70,13 @@ type MarginTopUpLeg struct {
 	Why        string `json:"why,omitempty"`
 }
 
+// MarginCloseSettings are a position's opt-in to being closed before a venue
+// takes one of its legs (issue #379).
+type MarginCloseSettings struct {
+	Enabled  bool                `json:"enabled"`
+	ClosePct decimal.NullDecimal `json:"close_pct"`
+}
+
 // MarginFigures is what the venue stated of a leg when it was read for a
 // transfer.
 type MarginFigures struct {
@@ -170,11 +177,13 @@ const (
 	dealArmed    DealState = "armed"
 )
 
-// guardPathArmedEntry and guardPathExitOrder are the names of armed entry and of
-// exit orders among the automatic paths of the order guard.
+// guardPathArmedEntry, guardPathExitOrder and guardPathMarginClose are the names
+// of armed entry, of exit orders and of closing in time among the automatic paths
+// of the order guard.
 const (
-	guardPathArmedEntry = "armed_entry"
-	guardPathExitOrder  = "exit_order"
+	guardPathArmedEntry  = "armed_entry"
+	guardPathExitOrder   = "exit_order"
+	guardPathMarginClose = "margin_close"
 )
 
 // The phases of a work order, and the state of one that has ended.

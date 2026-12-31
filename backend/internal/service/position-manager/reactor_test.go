@@ -673,6 +673,8 @@ func newTestTrader(ps store.PositionStore, exchanges ...base.PrivateExchange) *T
 
 		marginClients: make(map[string]cachedClient),
 		margins:       marginStoreOf(ps),
+		urgent:        make(chan urgentClose, urgentCloses),
+		closeReaders:  make(map[string]cachedClient),
 	}
 	// Tests that are about the order guard set their own (issue #66).
 	setGuard(tr, openSettings())

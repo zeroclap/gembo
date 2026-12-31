@@ -25,8 +25,9 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// SchemaVersion is the version of the records below.
-const SchemaVersion = 1
+// SchemaVersion is the version of the records below. 2 added the margin_close
+// record; a record of version 1 reads as it did.
+const SchemaVersion = 2
 
 // Kind says what a record is of.
 type Kind string
@@ -44,6 +45,9 @@ const (
 	KindEnd Kind = "end"
 	// KindSummary is what a waiting work order has seen since the last one.
 	KindSummary Kind = "summary"
+	// KindMarginClose is a close of a pair decided on for liquidation risk (issue
+	// #379): asked for, or not with the reason. It is of no work order.
+	KindMarginClose Kind = "margin_close"
 )
 
 // Sides of a work order.
@@ -83,6 +87,27 @@ type Record struct {
 	Hold    *Hold    `json:"hold,omitempty"`
 	End     *End     `json:"end,omitempty"`
 	Waiting *Summary `json:"waiting,omitempty"`
+
+	MarginClose *MarginClose `json:"margin_close,omitempty"`
+}
+
+// MarginClose is a decision to close a position before a venue takes a leg.
+type MarginClose struct {
+	// Leg is the one at its level.
+	Leg string `json:"leg"`
+	// Send is true when the close was asked for, and Reason why it was not.
+	Send   bool   `json:"send"`
+	Reason string `json:"reason"`
+	// DistancePct is how far the leg was from liquidation and LevelPct the
+	// position's level.
+	DistancePct decimal.NullDecimal `json:"distance_pct"`
+	LevelPct    decimal.Decimal     `json:"level_pct"`
+	// What was read of the leg at ReadAt, null on a record of a close that was
+	// not asked for.
+	MarkPrice        decimal.NullDecimal `json:"mark_price"`
+	Quote            decimal.NullDecimal `json:"quote"`
+	LiquidationPrice decimal.NullDecimal `json:"liquidation_price"`
+	ReadAt           *time.Time          `json:"read_at"`
 }
 
 // Rule is a change of whether a rule is met. Condition is the index of one

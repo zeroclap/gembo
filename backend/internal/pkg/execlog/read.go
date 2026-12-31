@@ -49,8 +49,9 @@ func readFile(path string) ([]Record, error) {
 		if err := json.Unmarshal(lines.Bytes(), &r); err != nil {
 			return nil, fmt.Errorf("%s line %d: %w", path, n, err)
 		}
-		if r.V != SchemaVersion {
-			return nil, fmt.Errorf("%s line %d: schema version %d, this reads %d", path, n, r.V, SchemaVersion)
+		// Every version so far only added to the one before.
+		if r.V < 1 || r.V > SchemaVersion {
+			return nil, fmt.Errorf("%s line %d: schema version %d, this reads up to %d", path, n, r.V, SchemaVersion)
 		}
 		out = append(out, r)
 	}

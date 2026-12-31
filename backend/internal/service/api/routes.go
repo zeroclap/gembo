@@ -36,6 +36,9 @@ type Handler struct {
 	// marginTopUps keeps each position's opt-in to automatic top-up; nil if
 	// PostgreSQL is not configured.
 	marginTopUps store.MarginTopUpSettingsStore
+	// marginCloses keeps each position's opt-in to being closed before a leg is
+	// liquidated; nil if not configured.
+	marginCloses store.MarginCloseSettingsStore
 	pnlStore     store.PnLStore    // nil if PostgreSQL is not configured.
 	ledger       store.LedgerStore // nil if PostgreSQL is not configured.
 	// venueAccounts are the accounts at the venues with their read keys and
@@ -261,6 +264,9 @@ func (h *Handler) routes() []route {
 		auth("GET /v1/positions/{id}/margin/auto", h.handleGetMarginTopUp),
 		auth("PUT /v1/positions/{id}/margin/auto", h.handleSetMarginTopUp),
 		auth("DELETE /v1/positions/{id}/margin/auto", h.handleDeleteMarginTopUp),
+		auth("GET /v1/positions/{id}/margin/close", h.handleGetMarginClose),
+		auth("PUT /v1/positions/{id}/margin/close", h.handleSetMarginClose),
+		auth("DELETE /v1/positions/{id}/margin/close", h.handleDeleteMarginClose),
 		auth("DELETE /v1/positions/{id}", h.handleDeletePosition),
 		auth("GET /v1/positions/{id}/orders", h.handleListPositionOrders),
 		auth("GET /v1/positions/{id}/funding", h.handleListPositionFunding),

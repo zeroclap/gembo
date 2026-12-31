@@ -184,6 +184,10 @@ var gemboWorkflows = []browserWorkflow{
 	{name: "positions auto-margin", kind: commandWorkflow, task: 282, routes: []string{
 		"GET /v1/positions/{id}/margin/auto", "PUT /v1/positions/{id}/margin/auto", "DELETE /v1/positions/{id}/margin/auto"},
 		what: "show whether margin is added by itself to a position, and switch it on or off"},
+	{name: "positions margin-close", kind: commandWorkflow, task: 282, routes: []string{
+		"GET /v1/positions/{id}/margin/close", "PUT /v1/positions/{id}/margin/close",
+		"DELETE /v1/positions/{id}/margin/close"},
+		what: "show whether a position is closed before a leg is liquidated, and switch it on or off"},
 	{name: "positions delete", kind: commandWorkflow, task: 282, routes: []string{"DELETE /v1/positions/{id}"},
 		what: "ask, then remove a pending position that never opened"},
 	{name: "flatten", kind: commandWorkflow, task: 282,

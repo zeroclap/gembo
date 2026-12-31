@@ -154,7 +154,7 @@ func (u *topper) check(ctx context.Context) {
 			if !leg.Held.BaseQty.IsPositive() || leg.Cross() {
 				continue
 			}
-			u.quote(ctx, &leg, p.Symbol)
+			u.t.quoteLeg(ctx, &leg, p.Symbol, u.now())
 			price := leg.Price()
 			// A leg whose distance is not known is the risk watcher's to tell of.
 			if !price.Valid || !leg.LiquidationPrice.IsPositive() {
@@ -180,18 +180,6 @@ func (u *topper) check(ctx context.Context) {
 				u.topUp(context.WithoutCancel(ctx), o, key, state)
 			}()
 		}
-	}
-}
-
-// quote puts a usable quote of the side that would close the leg on it, and
-// leaves the venue's mark alone without one.
-func (u *topper) quote(ctx context.Context, leg *marginrisk.PositionLeg, symbol string) {
-	if u.t.marketStore == nil {
-		return
-	}
-	q, err := u.t.marketStore.GetTicker(ctx, leg.ExchangeID, symbol)
-	if err == nil && q != nil && q.CheckUsable(u.now(), u.t.quality) == nil {
-		leg.Quoted(q)
 	}
 }
 
@@ -283,7 +271,7 @@ func (u *topper) topUp(ctx context.Context, o domain.MarginTopUp, key topUpLeg, 
 	fresh := marginrisk.PositionLeg{Leg: marginrisk.Leg{
 		Side: key.leg, LiquidationPrice: pos.LiquidationPrice, MarkPrice: pos.MarkPrice, ReadAt: &readAt,
 	}, ExchangeID: leg.ExchangeID}
-	u.quote(ctx, &fresh, p.Symbol)
+	u.t.quoteLeg(ctx, &fresh, p.Symbol, u.now())
 	price := fresh.Price()
 	if !price.Valid || !fresh.LiquidationPrice.IsPositive() {
 		unreadable(errors.New("the venue's position states no liquidation price or no price"))

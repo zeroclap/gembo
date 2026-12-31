@@ -597,6 +597,29 @@ func (g *GemboCLI) AutoMargin(ctx context.Context, id string, req AutoMarginRequ
 	return out, nil
 }
 
+// MarginClose is `gembo positions margin-close`: it shows whether a position is
+// closed before a liquidation, or with set "on" or "off" changes it.
+func (g *GemboCLI) MarginClose(ctx context.Context, id string, req MarginCloseRequest) (domain.MarginCloseSettings, error) {
+	args := []string{id}
+	if req.Set != "" {
+		args = append(args, req.Set)
+	}
+	if req.Set == "on" {
+		args = append(args, "-trigger", req.TriggerPct, "-yes")
+		if req.Now {
+			args = append(args, "-now")
+		}
+	}
+	var out domain.MarginCloseSettings
+	if err := g.do(ctx, &out, "positions margin-close", args...); err != nil {
+		return domain.MarginCloseSettings{}, err
+	}
+	if out.PositionID != id {
+		return out, fmt.Errorf("gembo positions margin-close %s printed position %q", id, out.PositionID)
+	}
+	return out, nil
+}
+
 // MarginTransfers are the margin transfers `gembo positions show` prints.
 func (g *GemboCLI) MarginTransfers(ctx context.Context, id string) ([]domain.MarginTransfer, error) {
 	var out struct {
@@ -714,6 +737,7 @@ func (g *GemboCLI) Guard(ctx context.Context) (GuardView, error) {
 		v.SpreadMonitor, v.Reconcile = s.Settings.Automatic.SpreadMonitor, s.Settings.Automatic.Reconcile
 		v.ArmedEntry, v.ExitOrder = s.Settings.Automatic.ArmedEntry, s.Settings.Automatic.ExitOrder
 		v.MarginTopUp, v.TopUpCaps = s.Settings.Automatic.MarginTopUp, s.Settings.Caps.MarginTopUp
+		v.MarginClose = s.Settings.Automatic.MarginClose
 		v.MaxOrderNotional, v.MaxLegNotional = s.Settings.Caps.MaxOrderNotional, s.Settings.Caps.MaxLegNotional
 	}
 	return v, nil

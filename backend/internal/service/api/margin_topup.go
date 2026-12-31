@@ -153,6 +153,20 @@ func (h *Handler) handleSetMarginTopUp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_levels", err.Error())
 		return
 	}
+	// A leg is topped up before its position is closed (margin_close.go).
+	if h.marginCloses != nil {
+		closing, err := h.marginCloses.GetMarginClose(r.Context(), au.ID, p.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		if closing != nil && !m.TriggerPct.GreaterThan(closing.ClosePct) {
+			writeErr(w, http.StatusBadRequest, "invalid_levels", fmt.Sprintf(
+				"trigger_pct must be over the level that closes the position, %s%%: a leg is topped up before "+
+					"the position is closed", closing.ClosePct))
+			return
+		}
+	}
 
 	var covered []marginrisk.PositionLeg
 	for _, side := range []string{"long", "short"} {

@@ -411,6 +411,22 @@ What it does:
 - A leg that needs margin and gets none is told once per reason per episode (`margin.blocked`), and a transfer that was made is told (`margin.added`); both come from deal events. The day's caps are summed from `margin_transfers` of source `auto` that did not fail, so a restart forgets nothing.
 - Running it on a venue is the owner's (`e2e-private`'s `topup` suite, which runs only when named).
 
+### Closing before a liquidation (issue #379)
+
+`position-manager`'s closer (`margin_close.go`) closes a position by itself before a venue takes one of its legs. It sends real orders, so two things must both say so:
+
+- **Its guard path is `margin_close` (`ORDER_GUARD_MARGIN_CLOSE`), off by default, and only the owner turns it on.** The position's user opts it in (`margin_closes`, `GET`/`PUT`/`DELETE /v1/positions/{id}/margin/close`, `gembo positions margin-close`), apart from automatic top-up; with both, the level that closes is under the trigger that adds margin, and both `PUT`s hold to it.
+- It only reduces, so neither the kill switch nor a cap holds it back. The guard `off` or in `dry_run` does.
+
+What it does, every 2 seconds:
+
+- A stored figure and a quote only raise a candidate; a fresh read of the venue decides (`internal/pkg/marginclose`). A figure that is not known never closes anything. The venue's mark alone closes at once; a quote alone has to stay past the level for 3 s. It does not wait for the position feed.
+- **It never closes one leg by itself.** The other leg is read too; unread, or empty at the venue or on the record, nothing is sent and the user is told.
+- The position is marked closing under the reason `liquidation_risk` and the close is the one any request makes (`executeClose`, under `PathMarginClose`, also after a restart). The executor takes it before anything not started, **also between the portions of a stepped open**, which goes on afterwards (`closeUrgent`). A new loop in the executor that sends several orders calls it between them.
+- A close that failed is not sent again, and a margin transfer under way on the leg is waited for at most 20 s.
+- Why a due position was not closed is told once for each reason of an episode (`margin.close_blocked`, critical), from `margin_close_blocked` deal events. The close itself is in the execution log (`margin_close`, and its two orders) and the timeline.
+- Running it on a venue is the owner's (`e2e-private`'s `margin_close` suite, which runs only when named).
+
 ### Notifications (issue #356)
 
 Each user's inbox is the `notifications` table: what happened to them, kept in Postgres (design in #350). `internal/pkg/notify` says what a message holds. `notifier` reads the deal events every second, stores what they make, numbers every notification and removes those a year old; one pass is one transaction, so it can be killed at any moment.

@@ -148,6 +148,8 @@ func (r *runner) run(ctx context.Context) {
 			r.suiteAutoPaths(ctx)
 		case SuiteTopUp:
 			r.suiteTopUp(ctx)
+		case SuiteMarginClose:
+			r.suiteMarginClose(ctx)
 		case SuiteNegative:
 			r.suiteNegative(ctx)
 		case SuiteFunding:
@@ -286,6 +288,7 @@ func (r *runner) waitReady(ctx context.Context) bool {
 			"armed_entry":  last.ArmedEntry || !r.spec.has(SuiteArmed) && !r.spec.has(SuiteRules),
 			"exit_order":   last.ExitOrder || !r.spec.has(SuiteRules),
 			"margin_topup": last.MarginTopUp || !r.spec.has(SuiteTopUp),
+			"margin_close": last.MarginClose || !r.spec.has(SuiteMarginClose),
 		} {
 			if !on {
 				off = append(off, name)

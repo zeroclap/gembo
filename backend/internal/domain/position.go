@@ -57,7 +57,10 @@ const (
 	CloseReasonExitRule      CloseReason = "exit_rule"      // an exit rule of a work order (issue #362)
 	CloseReasonExitStopLoss  CloseReason = "exit_stop_loss" // the stop-loss of a work order's exit
 	CloseReasonExitMaxHold   CloseReason = "exit_max_hold"  // the max hold of a work order's exit
-	CloseReasonFailed        CloseReason = "close_failed"   // not closed: a close or a rollback did not complete, the position is still held
+	// CloseReasonLiquidationRisk is a pair closed before a venue took one of its
+	// legs, for a position that opted in (issue #379).
+	CloseReasonLiquidationRisk CloseReason = "liquidation_risk"
+	CloseReasonFailed          CloseReason = "close_failed" // not closed: a close or a rollback did not complete, the position is still held
 )
 
 // ForcedClose is why a venue closed contracts by itself (issue #221). A trade or

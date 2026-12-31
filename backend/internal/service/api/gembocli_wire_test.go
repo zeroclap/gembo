@@ -80,6 +80,8 @@ var wireTypes = map[string]reflect.Type{
 	// Automatic margin top-up (issue #377).
 	"MarginTopUpSettings": reflect.TypeFor[domain.MarginTopUpSettings](),
 	"MarginTopUpLeg":      reflect.TypeFor[domain.MarginTopUpLeg](),
+	// Closing a pair before a leg is liquidated (issue #379).
+	"MarginCloseSettings": reflect.TypeFor[domain.MarginCloseSettings](),
 	"SizeEvent":           reflect.TypeFor[domain.SizeEvent](),
 	"RebalancedEvent":     reflect.TypeFor[domain.RebalancedEvent](),
 	"TraceFeedHold":       reflect.TypeFor[domain.TraceFeedHold](),
@@ -235,6 +237,7 @@ var wireConstants = map[string]string{
 	"dealProposed":                string(domain.DealStateProposed),
 	"guardPathArmedEntry":         string(orderguard.PathArmedEntry),
 	"guardPathExitOrder":          string(orderguard.PathExitOrder),
+	"guardPathMarginClose":        string(orderguard.PathMarginClose),
 	"workPhaseEntry":              string(domain.WorkEntry),
 	"workPhaseExit":               string(domain.WorkExit),
 	"workEnded":                   string(domain.WorkEnded),

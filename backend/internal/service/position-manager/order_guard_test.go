@@ -412,6 +412,22 @@ var orderPaths = []orderPath{
 			u.wg.Wait()
 		},
 	},
+	{
+		name: "close before a liquidation", records: true, switches: []orderguard.Path{orderguard.PathMarginClose},
+		traced: traced{
+			sent:    kinds(domain.EventCloseRequested, domain.EventClosed),
+			refused: kinds(domain.EventMarginCloseBlocked),
+		},
+		setup: nearTaken,
+		arm:   func(tr *Trader, ps *mockPositionStore, p *domain.Position) { closeAt(tr, ps, p, "8") },
+		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
+			c := newCloser(tr)
+			c.check(context.Background())
+			c.wg.Wait()
+			// What the executor does with what was asked for.
+			tr.closeUrgent()
+		},
+	},
 }
 
 type outcome struct {

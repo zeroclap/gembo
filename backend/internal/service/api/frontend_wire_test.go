@@ -161,6 +161,7 @@ func defaultWirePairs() wirePairs {
 				string(domain.CloseReasonStopLoss), string(domain.CloseReasonTimeout),
 				string(domain.CloseReasonExitRule), string(domain.CloseReasonExitStopLoss),
 				string(domain.CloseReasonExitMaxHold), string(domain.CloseReasonFailed),
+				string(domain.CloseReasonLiquidationRisk),
 			}},
 			"SizeType": {domainType: "SizeType", values: []string{
 				string(domain.SizeTypePrice), string(domain.SizeTypeQuantity),

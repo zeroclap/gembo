@@ -41,6 +41,7 @@ var topics = map[domain.NotificationTopic]domain.Severity{
 	domain.TopicPositionOpenFailed:  domain.SeverityWarning,
 	domain.TopicMarginFailed:        domain.SeverityWarning,
 	domain.TopicMarginBlocked:       domain.SeverityWarning,
+	domain.TopicMarginCloseBlocked:  domain.SeverityCritical,
 	domain.TopicMarginAdded:         domain.SeverityInfo,
 	domain.TopicGuardHalted:         domain.SeverityWarning,
 	domain.TopicGuardResumed:        domain.SeverityWarning,

@@ -45,6 +45,7 @@ type world struct {
 
 	// the automatic top-ups asked for and sent
 	topUps       map[string]*topUpOpt
+	closeLevels  map[string]decimal.Decimal // the positions opted into closing in time
 	transfers    map[string][]domain.MarginTransfer
 	sentAfterOff bool
 
@@ -156,6 +157,13 @@ type faults struct {
 	topUpNeverAsks   bool // switching on with a leg under its trigger is not refused
 	topUpNotTold     bool // the deal does not tell the transfer
 
+	// of closing in time
+	closeSwitchedOff bool // position-manager has the margin_close path off
+	closeNever       bool // an opted-in leg at its level closes nothing
+	closeWrongReason bool // it is closed as asked for by an operator
+	closeNoTrigger   bool // the deal does not say what the close was decided on
+	closeNeverAsks   bool // switching on with a leg at its level is not refused
+
 	// of armed entry
 	armedNeverEnters bool
 	armedIgnoresEdge bool // a deal is entered whatever edge it waits for
@@ -178,6 +186,9 @@ func newWorld() *world {
 		capLeg:    decimal.NewFromInt(20),
 		positions: map[string]*domain.Position{},
 		topUps:    map[string]*topUpOpt{},
+
+		closeLevels: map[string]decimal.Decimal{},
+
 		transfers: map[string][]domain.MarginTransfer{},
 		deals:     map[string]*domain.DealTrace{},
 		armed:     map[string]ArmRequest{},
@@ -368,7 +379,9 @@ func (w *world) tick() {
 			w.finishClose(p, domain.CloseReasonNormal, true)
 		case domain.PositionStatusOpen:
 			w.topUpTick(p)
-			w.watch(p)
+			if !w.marginCloseTick(p) {
+				w.watch(p)
+			}
 		}
 	}
 }

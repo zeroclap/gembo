@@ -241,6 +241,20 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		}
 		return gemboSays(0, out, ""), nil
 
+	case "positions margin-close":
+		set := ""
+		if len(words) > 1 {
+			id, set = words[0], words[1]
+		}
+		if set == "on" && !*yes {
+			return gemboSays(2, nil, "gembo: -json needs -yes"), nil
+		}
+		out, err := w.marginClose(id, set, *trigger, *accept)
+		if err != nil {
+			return gemboAPIError(err), nil
+		}
+		return gemboSays(0, out, ""), nil
+
 	case "positions close":
 		if !w.f.gemboSaysClosed {
 			if err := w.close(id); err != nil {
@@ -290,7 +304,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 				"env": "ci", "mode": w.mode, "caps": caps,
 				"automatic": config.AutomaticPaths{AutoClose: !w.f.autoPathsOff, Rebalance: true, SpreadMonitor: true, Reconcile: true,
 					ArmedEntry: !w.f.armedSwitchedOff, ExitOrder: !w.f.exitSwitchedOff,
-					MarginTopUp: !w.f.topUpSwitchedOff},
+					MarginTopUp: !w.f.topUpSwitchedOff, MarginClose: !w.f.closeSwitchedOff},
 			},
 			"kill_switch":                domain.KillSwitch{Halted: w.halted},
 			"position_manager_listening": !w.f.listenNever,

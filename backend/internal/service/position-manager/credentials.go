@@ -74,6 +74,7 @@ func (t *Trader) legExchange(
 		delete(t.clients, cacheKey)
 		delete(t.readers, cacheKey)
 		delete(t.marginClients, cacheKey)
+		delete(t.closeReaders, cacheKey)
 		t.clientMu.Unlock()
 		return nil, fmt.Errorf("credential %s not found for user %s", credentialID, p.UserID)
 	}

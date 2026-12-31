@@ -63,6 +63,14 @@ func workOf(ctx context.Context) (workTag, bool) {
 	return tag, ok
 }
 
+// clock is the time now, by the work orders' clock where there is one.
+func (t *Trader) clock() time.Time {
+	if t.work != nil {
+		return t.work.now().UTC()
+	}
+	return time.Now().UTC()
+}
+
 // logWorkOrder records an order of a chunk as it is handed to the venue, and
 // returns what records how it ended. Both do nothing for an order of no chunk.
 func (t *Trader) logWorkOrder(ctx context.Context, rec *domain.ExchangeOrder, contracts, base decimal.Decimal,
@@ -97,7 +105,7 @@ func (t *Trader) logWorkOrder(ctx context.Context, rec *domain.ExchangeOrder, co
 		r.Order = &order
 		t.executions.Write(r)
 	}
-	sent := t.work.now().UTC()
+	sent := t.clock()
 	record(execlog.StageSent, "", &sent, nil)
 	return func(err error) {
 		outcome := execlog.OutcomeFilled
@@ -111,7 +119,7 @@ func (t *Trader) logWorkOrder(ctx context.Context, rec *domain.ExchangeOrder, co
 				outcome = execlog.OutcomeNotSent
 			}
 		}
-		ended := t.work.now().UTC()
+		ended := t.clock()
 		record(execlog.StageDone, outcome, &sent, &ended)
 	}
 }

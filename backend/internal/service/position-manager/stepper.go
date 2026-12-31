@@ -158,6 +158,8 @@ func (t *Trader) executeSteppedOpen(ctx context.Context, p *domain.Position, gat
 
 	for step := range p.StepsTotal {
 		stepNum := step + 1
+		// A pair about to lose a leg is closed before this open goes on.
+		t.closeUrgent()
 
 		// For the last step, clamp to remaining base quantity. Once all of it has
 		// been sent there is nothing left to order, whatever the step count says.

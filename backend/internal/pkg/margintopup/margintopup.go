@@ -14,12 +14,12 @@ package margintopup
 
 import (
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/episode"
 )
 
 const (
@@ -47,6 +47,8 @@ var (
 	maxTarget = decimal.NewFromInt(90)
 	// minAmount is the least that is sent: less is not worth a transfer.
 	minAmount = decimal.RequireFromString("0.01")
+
+	told = episode.Rule[domain.TopUpBlock]{ClearFor: ClearFor, Graced: domain.TopUpUnreadable, Grace: UnreadableGrace}
 )
 
 // Defaults are the trigger and target of a position that names none: 20% and
@@ -148,40 +150,14 @@ type Observation struct {
 // the user is to be told of o.Block. s is not changed. A leg whose distance is
 // not known is not observed at all.
 func Step(s domain.MarginTopUpState, o Observation, now time.Time) (domain.MarginTopUpState, bool) {
-	s.Told = slices.Clone(s.Told)
-	if !o.Needs {
-		s.Reason, s.Since = "", nil
-		if len(s.Told) == 0 {
-			s.ClearSince = nil
-			return s, false
-		}
-		if s.ClearSince == nil {
-			s.ClearSince = &now
-		} else if now.Sub(*s.ClearSince) >= ClearFor {
-			s.Told, s.ClearSince = nil, nil
-		}
-		return s, false
-	}
-	s.ClearSince = nil
-	if o.Block == "" {
-		s.Reason, s.Since = "", nil
-		return s, false
-	}
-	if s.Reason != o.Block || s.Since == nil {
-		s.Reason, s.Since = o.Block, &now
-	}
-	if slices.Contains(s.Told, o.Block) || (o.Block == domain.TopUpUnreadable && now.Sub(*s.Since) < UnreadableGrace) {
-		return s, false
-	}
-	s.Told = append(s.Told, o.Block)
-	return s, true
+	e, tell := told.Step(episodeOf(s), o.Needs, o.Block, now)
+	s.Reason, s.Since, s.Told, s.ClearSince = e.Reason, e.Since, e.Told, e.ClearSince
+	return s, tell
 }
 
 // Changed reports whether b differs from a, and so has to be stored.
-func Changed(a, b domain.MarginTopUpState) bool {
-	same := func(x, y *time.Time) bool {
-		return (x == nil && y == nil) || (x != nil && y != nil && x.Equal(*y))
-	}
-	return a.Reason != b.Reason || !slices.Equal(a.Told, b.Told) ||
-		!same(a.Since, b.Since) || !same(a.ClearSince, b.ClearSince)
+func Changed(a, b domain.MarginTopUpState) bool { return episode.Changed(episodeOf(a), episodeOf(b)) }
+
+func episodeOf(s domain.MarginTopUpState) episode.Episode[domain.TopUpBlock] {
+	return episode.Episode[domain.TopUpBlock]{Reason: s.Reason, Since: s.Since, Told: s.Told, ClearSince: s.ClearSince}
 }

@@ -19,10 +19,11 @@ Redis, Postgres, `market-data-collector`, `account-data-collector`, `api`,
 held to the same startup checks as production and to the `ci` caps of
 `configs/config.yaml` (order $12, leg $15, venue gross $20, 2 positions, leverage
 2). Every automatic path is on, in `live` mode (owner decision 8), armed entry,
-exit by rules (`exit_order`) and automatic margin top-up (`margin_topup`)
-included: they are on here so that the `armed`, `rules` and `topup` suites can
-test them, and stay off everywhere else unless the owner switches them on. A
-position is topped up only when it is opted in, which only `topup` does.
+exit by rules (`exit_order`), automatic margin top-up (`margin_topup`) and
+closing before a liquidation (`margin_close`) included: they are on here so that
+the `armed`, `rules`, `topup` and `margin_close` suites can test them, and stay
+off everywhere else unless the owner switches them on. A position is topped up,
+or closed in time, only when it is opted in, which only those two suites do.
 
 - Redis and Postgres are throwaway and bound to loopback. With `-postgres-url` the
   run creates and drops a database on a server you name instead of starting one.
@@ -41,7 +42,7 @@ position is topped up only when it is opted in, which only `topup` does.
 ## Use
 
 ```
-e2e-private [-suites all|open_close,armed,rules,auto_paths,topup,negative,funding]
+e2e-private [-suites all|open_close,armed,rules,auto_paths,topup,margin_close,negative,funding]
             [-pairs all|cover|one] [-symbol SYM] [-close-leftovers]
             [-exchanges bybit,binance,okx,aster] [-deadline D] [-min-free-usdt N]
             [-expect-ip ADDRESS] [-ip-url URL] [-ip-wait 3m]
@@ -61,11 +62,11 @@ sub-accounts' keys go there.
 
 | Flag | |
 |---|---|
-| `-suites` | What to run. A suite **named** here must run: one that cannot (no market in time, no settlement soon) is a failure, not a skip. Without the flag, or with `all`, a suite that cannot run is skipped, and a skip is never reported as a pass. `all` leaves out `topup`, which runs only when named. |
+| `-suites` | What to run. A suite **named** here must run: one that cannot (no market in time, no settlement soon) is a failure, not a skip. Without the flag, or with `all`, a suite that cannot run is skipped, and a skip is never reported as a pass. `all` leaves out `topup` and `margin_close`, which run only when named. |
 | `-pairs` | The pairs of venues the two-venue suites cover. `all`: every pair. `cover`: the two cheapest pairs that together trade every venue. `one`: the cheapest pair. A pair with no market that passes the rules is a failure under `all`, and under `cover` and `one` the mode is met or nothing is sent. |
 | `-symbol` | Restrict the selection to one market, to repeat a run. It must still pass the rules. |
 | `-close-leftovers` | Close a position found open on a test account at the start, and go on. Without it a leftover fails the run **and nothing is closed**: it may not be this run's. |
-| `-deadline` | How long the suites may take. `0` allows for the suites chosen (26 minutes for `open_close` over every pair, 6 more with `rules`, 8 more with `topup` beside others, more with `funding`). The cleanup runs after it with a time of its own. |
+| `-deadline` | How long the suites may take. `0` allows for the suites chosen (26 minutes for `open_close` over every pair, 6 more with `rules`, 8 more with `topup` and 4 with `margin_close` beside others, more with `funding`). The cleanup runs after it with a time of its own. |
 | `-min-free-usdt` | The free balance each derivatives wallet needs to start (default 10). The balance is never printed: the check says `ok` or `fail`. |
 | `-expect-ip` | The public address the run must leave from. It is checked **first**, before a key is read, and waits up to `-ip-wait` (3 minutes) for the job's network to come up. It prints `egress_ip ok`, or `egress_ip fail` and sends nothing. Without the flag it is not checked, and an empty value is an error, not a way to switch the check off. |
 
@@ -144,8 +145,9 @@ error with the API's code, which is how the run knows to ask again on
 | finds it among the open or closed ones | `gembo positions list -status` |
 | reads its funding payments (`funding` suite) | `gembo positions funding` |
 | switches automatic top-up on and off (`topup`) | `gembo positions auto-margin ID on -yes`, `gembo positions auto-margin ID off` |
+| switches closing in time on and off (`margin_close`) | `gembo positions margin-close ID on -yes`, `gembo positions margin-close ID off` |
 | closes it | `gembo positions close` |
-| reads the deal of a position it opened and closed (`open_close`, `armed`, `rules`, `topup`) | `gembo deals show` |
+| reads the deal of a position it opened and closed (`open_close`, `armed`, `rules`, `topup`, `margin_close`) | `gembo deals show` |
 | sets and clears the kill switch | `gembo halt`, `gembo resume` |
 | reads the P&L and the ledger verdict | `gembo pnl show`, `gembo pnl reconcile` |
 | compares each account's equity | `gembo pnl equity` |
@@ -265,6 +267,23 @@ Each account needs about $2 of free balance over what the position's margin take
 caps are counted from the run's own database, so a second run starts them again.
 A leg on cross margin (WhiteBIT) is named as not covered. The run does not start
 `notifier`, so no message is checked.
+
+**`margin_close`** (issue #379): closing a pair before a venue takes a leg,
+**only when named** (`-suites margin_close`). On the run's pairs, until every
+venue of them has been tested: a position at 2x is opted in with `gembo positions
+margin-close ID on -trigger 70`, a level over the distance it has, so nothing has
+to move. It checks that without `-now` this is refused (`close_met`), and that
+with it:
+- **both legs** are closed, under the reason `liquidation_risk`;
+- the venues are flat and the two close orders are recorded;
+- the deal says what the close was decided on: the trigger, the distance seen and
+  the level.
+
+It costs what one `open_close` cycle does. A leg whose venue states no
+liquidation price does not trigger it, and the other leg's does. It does not test
+a leg the venue really is about to take, a venue that cannot be read, or a close
+that meets a running stepped open: `position-manager`'s unit tests have those. The
+run does not start `notifier`, so no message is checked.
 
 **`negative`**: on the cheapest pair, each refused with nothing reaching a venue.
 An open with a max impact no book can meet (0.0000001 %), refused before
@@ -414,6 +433,11 @@ The `topup` suite (issue #377) has not run on the test accounts, and Gembo has
 added no margin by itself on a real account: it is verified against fakes, a
 real Postgres and the real API handlers only, until the owner runs it. Not seen
 on a venue: what the ledger shows of a margin transfer.
+
+The `margin_close` suite (issue #379) has not run on the test accounts, and Gembo
+has closed no position before a liquidation on a real account: it is verified
+against fakes, a real Postgres and the real API handlers only, until the owner
+runs it.
 
 The private CI job (`infra/ci-private/`) can run this image: `ci-private.yml` takes
 `image: e2e-private` and the run flags as inputs, and the job has the time, the

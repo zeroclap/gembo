@@ -221,6 +221,21 @@ func fromEvent(e domain.NotifiableEvent) (domain.Notification, int, bool) {
 		// Each is written once for a reason of an episode.
 		once("margin_blocked")
 
+	case domain.EventMarginCloseBlocked:
+		p := payload[domain.MarginCloseBlockedEvent](e)
+		n.Topic, n.Venue, n.Detail = domain.TopicMarginCloseBlocked, venueOf(p.Leg), p.Detail
+		n.Data = data(domain.MarginCloseBlockedEvent{Leg: p.Leg, Reason: p.Reason, DistancePct: p.DistancePct,
+			ClosePct: p.ClosePct})
+		n.Title = fmt.Sprintf("Not closed in time: %s %s leg on %s", e.Symbol, p.Leg, n.Venue)
+		n.Body = fmt.Sprintf("The %s leg of %s is at the level that closes it, and the position was not closed: %s.",
+			p.Leg, pair, p.Reason.Words())
+		if p.DistancePct.Valid {
+			n.Body += fmt.Sprintf(" It was %s%% from liquidation.", p.DistancePct.Decimal)
+		}
+		n.Body += " Check the position and close it yourself if you have to."
+		// Each is written once for a reason of an episode.
+		once("margin_close_blocked")
+
 	case domain.EventOpened:
 		p := payload[domain.OpenedEvent](e)
 		n.Topic, n.Data = domain.TopicPositionOpened, data(p)
@@ -246,6 +261,10 @@ func fromEvent(e domain.NotifiableEvent) (domain.Notification, int, bool) {
 		if p.CloseReason == domain.CloseReasonStopLoss || p.CloseReason == domain.CloseReasonExitStopLoss {
 			n.Severity = domain.SeverityWarning
 			n.Title = "Stop-loss: " + e.Symbol
+		}
+		if p.CloseReason == domain.CloseReasonLiquidationRisk {
+			n.Severity = domain.SeverityWarning
+			n.Title = "Closed before liquidation: " + e.Symbol
 		}
 		dedupe("closed")
 
@@ -341,6 +360,8 @@ func closedBecause(reason domain.CloseReason) string {
 		return "its spread reached the stop-loss of its exit"
 	case domain.CloseReasonExitMaxHold:
 		return "it was held for the longest time its exit allows"
+	case domain.CloseReasonLiquidationRisk:
+		return "a leg was close to liquidation, so Gembo closed both"
 	case "":
 		return "no reason was recorded"
 	}

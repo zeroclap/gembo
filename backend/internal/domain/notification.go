@@ -50,6 +50,7 @@ const (
 	TopicMarginFailed        NotificationTopic = "margin.failed"
 	TopicMarginAdded         NotificationTopic = "margin.added"
 	TopicMarginBlocked       NotificationTopic = "margin.blocked"
+	TopicMarginCloseBlocked  NotificationTopic = "margin.close_blocked"
 	TopicGuardHalted         NotificationTopic = "guard.halted"
 	TopicGuardResumed        NotificationTopic = "guard.resumed"
 	TopicPositionOpened      NotificationTopic = "position.opened"

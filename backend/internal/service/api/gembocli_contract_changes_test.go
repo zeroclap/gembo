@@ -275,6 +275,27 @@ func TestGemboCLIAutoMargin(t *testing.T) {
 	cli("", "off").want(t, 0, "not added by itself")
 }
 
+func TestGemboCLIMarginClose(t *testing.T) {
+	h, ps := newGuardHandler(&fakeGuardStore{})
+	p := openPositionFor(ps)
+	now := time.Now().UTC()
+	p.LongMarkPrice, p.LongLiquidationPrice, p.LongMarginReadAt = dec("61000"), dec("57000"), &now
+	p.LongCollateral, p.LongMaintenanceMargin, p.LongNotional = dec("3000"), dec("150"), dec("30500")
+	h.marginCloses = &storetest.MarginCloses{}
+	srv := gemboServer(t, h)
+	cli := func(stdin string, args ...string) cliRun {
+		return runGembo(t, srv.URL, stdin, append([]string{"positions", "margin-close", "p1"}, args...)...)
+	}
+
+	cli("").want(t, 0, "not closed by itself")
+	cli("n\n", "on").want(t, 1, "Close both legs", "not confirmed")
+	cli("", "on", "-yes").want(t, 1, "at or under 8%", "-now")
+	cli("", "on", "-yes", "-now").want(t, 0, "8% from liquidation or nearer")
+	cli("", "on", "-yes", "-now", "-trigger", "95").want(t, 1, "invalid_levels")
+	cli("", "-h").want(t, 0, "never closes one leg")
+	cli("", "off").want(t, 0, "not closed by itself")
+}
+
 // managerThatEnds is a position-manager that ends the transfer it is asked for.
 func managerThatEnds(h *Handler, state domain.MarginTransferState, why string) *fakeSignaler {
 	return &fakeSignaler{listeners: 1, during: func(ctx context.Context) {

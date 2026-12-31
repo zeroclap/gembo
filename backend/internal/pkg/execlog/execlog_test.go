@@ -58,7 +58,10 @@ func samples() []Record {
 	summary := envelope(KindSummary)
 	summary.Waiting = &Summary{ForMs: 60000, Filled: num("0.5"), Total: num("1"), Held: "guard",
 		Conditions: []Condition{condition}, Best: []decimal.NullDecimal{some("0.3")}}
-	return []Record{rule, chunk, order, hold, end, summary}
+	closing := envelope(KindMarginClose)
+	closing.MarginClose = &MarginClose{Leg: "long", Send: true, Reason: "venue_unreadable", DistancePct: some("7.5"),
+		LevelPct: num("8"), MarkPrice: some("43000"), Quote: some("43010"), LiquidationPrice: some("40000"), ReadAt: &at}
+	return []Record{rule, chunk, order, hold, end, summary, closing}
 }
 
 // The names and shapes of the fields are a contract: a later job reads them.
@@ -128,8 +131,8 @@ func TestEverySampleSetsEveryField(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 9 {
-		t.Errorf("%d record types walked, want 9", len(seen))
+	if len(seen) != 10 {
+		t.Errorf("%d record types walked, want 10", len(seen))
 	}
 }
 
@@ -179,7 +182,7 @@ func TestLogKeepsADayPerFileAndRemovesOldOnes(t *testing.T) {
 	if got := strings.Count(out.String(), `"msg":"execution record"`); got != 2 {
 		t.Errorf("%d records in the process log, want 2:\n%s", got, out.String())
 	}
-	if !strings.Contains(out.String(), `"record":{"v":1`) {
+	if !strings.Contains(out.String(), `"record":{"v":2`) {
 		t.Errorf("the record is not a JSON object in the process log:\n%s", out.String())
 	}
 }
@@ -200,10 +203,23 @@ func TestAnUnwritableLogDoesNotFailTheCaller(t *testing.T) {
 
 func TestReadRefusesAnotherVersion(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "executions-2026-01-01.jsonl"), []byte("{\"v\":2}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "executions-2026-01-01.jsonl"), []byte("{\"v\":3}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Read(dir); err == nil {
-		t.Error("a record of another version was read")
+		t.Error("a record of a later version was read")
+	}
+}
+
+// A log is kept a year, over releases: what an earlier one wrote is still read.
+func TestReadTakesAnEarlierVersion(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "executions-2026-01-01.jsonl")
+	if err := os.WriteFile(path, []byte("{\"v\":1,\"kind\":\"hold\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	records, err := Read(dir)
+	if err != nil || len(records) != 1 || records[0].Kind != KindHold {
+		t.Fatalf("Read = %+v, %v", records, err)
 	}
 }

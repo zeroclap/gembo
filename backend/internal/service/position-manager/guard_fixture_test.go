@@ -83,7 +83,7 @@ func openSettings() orderguard.Settings {
 		Mode: orderguard.ModeLive,
 		Automatic: config.AutomaticPaths{
 			AutoClose: true, Rebalance: true, SpreadMonitor: true, Reconcile: true, ArmedEntry: true,
-			ExitOrder: true, MarginTopUp: true,
+			ExitOrder: true, MarginTopUp: true, MarginClose: true,
 		},
 		Caps: config.OrderCaps{
 			MaxOrderNotional: high, MaxLegNotional: high, MaxVenueGrossNotional: high,
