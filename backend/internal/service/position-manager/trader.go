@@ -35,6 +35,8 @@ import (
 //     and sends nothing (risk_watcher.go)
 //   - Margin top-up: adds margin to a leg of a position that opted in, within
 //     the guard's caps (topup.go)
+//   - Closing in time: closes a position that opted in before a venue takes one
+//     of its legs (margin_close.go)
 type Trader struct {
 	registry      *base.PrivateExchangeRegistry
 	store         store.PositionStore
@@ -103,6 +105,16 @@ type Trader struct {
 	// topUps is the positions that opted into automatic margin top-up (issue
 	// #377). Nil tops up none.
 	topUps store.MarginTopUpStore
+
+	// closes is the positions that opted into being closed before a venue takes
+	// a leg (issue #379). Nil closes none. urgent are the closes the executor has
+	// to carry out before anything it has not started, closeReaders the clients
+	// the venues are read with to decide them, which can send nothing, and
+	// rootCtx the executor's own context, set and read by its goroutine only.
+	closes       store.MarginCloseStore
+	urgent       chan urgentClose
+	closeReaders map[string]cachedClient
+	rootCtx      context.Context
 
 	// Margin transfers (issue #352): their store, the clients they go through,
 	// the waits before each look for one at its venue, and a lock per account.
@@ -183,6 +195,9 @@ func New(
 		quality:  domain.DefaultQualityPolicy(),
 		clients:  make(map[string]cachedClient),
 		readers:  make(map[string]cachedClient),
+
+		urgent:       make(chan urgentClose, urgentCloses),
+		closeReaders: make(map[string]cachedClient),
 
 		marginClients: make(map[string]cachedClient),
 		marginChecks:  marginChecks,
@@ -282,6 +297,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.ledger != nil {
 		g.Go(func() error {
 			return t.runLedgerSync(ctx)
+		})
+	}
+
+	if t.closes != nil {
+		g.Go(func() error {
+			return newCloser(t).run(ctx)
 		})
 	}
 

@@ -125,6 +125,7 @@ export type CloseReason =
   | "exit_rule"
   | "exit_stop_loss"
   | "exit_max_hold"
+  | "liquidation_risk"
   | "close_failed";
 
 export type SizeType = "price" | "quantity";

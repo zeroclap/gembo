@@ -189,6 +189,30 @@ func NewDriverTopUpAPI(t *testing.T) *DriverAPI {
 	return serveDriverAPI(t, &DriverAPI{h: h, ps: ps})
 }
 
+// NewDriverMarginCloseAPI is an API of closing in time (issue #379): its guard
+// publishes the margin_close path on, and it has the open position
+// DriverTopUpPositionID whose long leg is close to liquidation.
+func NewDriverMarginCloseAPI(t *testing.T) *DriverAPI {
+	t.Helper()
+	gs := &fakeGuardStore{}
+	h, ps := newGuardHandler(gs)
+	raw, err := json.Marshal(orderguard.Settings{
+		Env: "ci", Mode: orderguard.ModeLive, Automatic: config.AutomaticPaths{MarginClose: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gs.SaveOrderGuardSettings(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	p := openPositionFor(ps)
+	now := time.Now().UTC()
+	p.LongMarkPrice, p.LongLiquidationPrice, p.LongMarginReadAt = dec("61000"), dec("55000"), &now
+	p.LongCollateral, p.LongMaintenanceMargin, p.LongNotional = dec("3000"), dec("150"), dec("30500")
+	h.marginCloses = &storetest.MarginCloses{}
+	return serveDriverAPI(t, &DriverAPI{h: h, ps: ps})
+}
+
 // DriverWorkPositionID is the open position of NewDriverRulesAPI.
 const DriverWorkPositionID = workPositionID
 

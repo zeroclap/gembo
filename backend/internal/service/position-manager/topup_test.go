@@ -47,10 +47,13 @@ func optIn(tr *Trader, ps *mockPositionStore, p *domain.Position, trigger, targe
 	return tops
 }
 
+// lastBlocked is the detail of the last time margin was not added, or a
+// position was not closed.
 func lastBlocked(events []domain.DealEvent) string {
 	for i := len(events) - 1; i >= 0; i-- {
 		var e domain.MarginBlockedEvent
-		if events[i].Kind == domain.EventMarginBlocked && json.Unmarshal(events[i].Payload, &e) == nil {
+		if (events[i].Kind == domain.EventMarginBlocked || events[i].Kind == domain.EventMarginCloseBlocked) &&
+			json.Unmarshal(events[i].Payload, &e) == nil {
 			return e.Detail
 		}
 	}

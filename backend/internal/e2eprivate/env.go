@@ -47,6 +47,7 @@ type GuardView struct {
 	// Automatic says which automatic paths are on.
 	AutoClose, Rebalance, SpreadMonitor, Reconcile bool
 	ArmedEntry, ExitOrder, MarginTopUp             bool
+	MarginClose                                    bool
 	// TopUpCaps are the caps of automatic margin top-ups.
 	TopUpCaps                        config.MarginTopUpCaps
 	MaxOrderNotional, MaxLegNotional decimal.Decimal
@@ -75,6 +76,15 @@ type AutoMarginRequest struct {
 	Now bool
 }
 
+// MarginCloseRequest is what `gembo positions margin-close` is asked: nothing,
+// to read it, or "on" with the level, or "off".
+type MarginCloseRequest struct {
+	Set        string
+	TriggerPct string
+	// Now accepts that a leg is at the level already.
+	Now bool
+}
+
 // APIError is an answer of the API that is not a success.
 type APIError struct {
 	Status  int
@@ -93,6 +103,8 @@ func (e *APIError) Error() string {
 type Gembo interface {
 	// AutoMargin is `gembo positions auto-margin`.
 	AutoMargin(ctx context.Context, id string, req AutoMarginRequest) (domain.MarginTopUpSettings, error)
+	// MarginClose is `gembo positions margin-close`.
+	MarginClose(ctx context.Context, id string, req MarginCloseRequest) (domain.MarginCloseSettings, error)
 	// MarginTransfers are the margin transfers of `gembo positions show`.
 	MarginTransfers(ctx context.Context, id string) ([]domain.MarginTransfer, error)
 	// Preflight is `gembo positions preflight`.

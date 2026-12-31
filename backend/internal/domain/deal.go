@@ -217,19 +217,24 @@ const (
 	// #377).
 	EventMarginTopUpSet DealEventKind = "margin_topup_set"     // MarginTopUpEvent
 	EventMarginBlocked  DealEventKind = "margin_topup_blocked" // MarginBlockedEvent
-	EventCloseRequested DealEventKind = "close_requested"      // CloseRequestedEvent
-	EventExitSnapshot   DealEventKind = "exit_snapshot"        // ExitSnapshot, of an operator's close
-	EventCloseNotSent   DealEventKind = "close_not_sent"       // ErrorEvent
-	EventCloseFailed    DealEventKind = "close_failed"         // ErrorEvent
-	EventOrderUnknown   DealEventKind = "order_unknown"        // OrderEvent
-	EventOrderResolved  DealEventKind = "order_resolved"       // OrderEvent
-	EventClosed         DealEventKind = "closed"               // ClosedEvent
-	EventCancelled      DealEventKind = "cancelled"            // CancelledEvent
-	EventArmed          DealEventKind = "armed"                // ArmedEvent
-	EventTriggered      DealEventKind = "triggered"            // TriggeredEvent: an armed deal's conditions were met
-	EventExpired        DealEventKind = "expired"              // ExpiredEvent
-	EventLiquidation    DealEventKind = "liquidation_detected" // LiquidationEvent: the venue forced contracts off a leg
-	EventLegLost        DealEventKind = "leg_lost"             // LegLostEvent: the venue holds less of a leg than Gembo records
+	// EventMarginCloseSet is closing in time switched on, changed or off, and
+	// EventMarginCloseBlocked a position that was due to be closed and was not
+	// (issue #379). A close that is asked for is EventCloseRequested.
+	EventMarginCloseSet     DealEventKind = "margin_close_set"     // MarginCloseEvent
+	EventMarginCloseBlocked DealEventKind = "margin_close_blocked" // MarginCloseBlockedEvent
+	EventCloseRequested     DealEventKind = "close_requested"      // CloseRequestedEvent
+	EventExitSnapshot       DealEventKind = "exit_snapshot"        // ExitSnapshot, of an operator's close
+	EventCloseNotSent       DealEventKind = "close_not_sent"       // ErrorEvent
+	EventCloseFailed        DealEventKind = "close_failed"         // ErrorEvent
+	EventOrderUnknown       DealEventKind = "order_unknown"        // OrderEvent
+	EventOrderResolved      DealEventKind = "order_resolved"       // OrderEvent
+	EventClosed             DealEventKind = "closed"               // ClosedEvent
+	EventCancelled          DealEventKind = "cancelled"            // CancelledEvent
+	EventArmed              DealEventKind = "armed"                // ArmedEvent
+	EventTriggered          DealEventKind = "triggered"            // TriggeredEvent: an armed deal's conditions were met
+	EventExpired            DealEventKind = "expired"              // ExpiredEvent
+	EventLiquidation        DealEventKind = "liquidation_detected" // LiquidationEvent: the venue forced contracts off a leg
+	EventLegLost            DealEventKind = "leg_lost"             // LegLostEvent: the venue holds less of a leg than Gembo records
 	// The events of a work order (issue #362).
 	EventWorkChunk   DealEventKind = "work_chunk"   // WorkChunkEvent: a rule held, and a chunk was sent
 	EventWorkHeld    DealEventKind = "work_held"    // WorkHeldEvent: something keeps the order from sending
@@ -443,6 +448,26 @@ type MarginBlockedEvent struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// MarginCloseEvent is closing in time switched on for a position, changed, or
+// switched off.
+type MarginCloseEvent struct {
+	Enabled  bool                `json:"enabled"`
+	ClosePct decimal.NullDecimal `json:"close_pct"`
+}
+
+// MarginCloseBlockedEvent is a position that was due to be closed and was not.
+// It is written once for each reason of an episode.
+type MarginCloseBlockedEvent struct {
+	Leg    string     `json:"leg"`
+	Reason CloseBlock `json:"reason"`
+	// DistancePct is how far the leg was from liquidation, and ClosePct the
+	// level of the opt-in.
+	DistancePct decimal.NullDecimal `json:"distance_pct"`
+	ClosePct    decimal.NullDecimal `json:"close_pct"`
+	// Detail is what the guard or the venue said, redacted.
+	Detail string `json:"detail,omitempty"`
+}
+
 // CloseRequestedEvent is who asked for a close and, when an automatic path
 // decided it, what the market showed. An operator's snapshot is taken after the
 // close was asked for and is an exit_snapshot of its own.
@@ -477,6 +502,9 @@ const (
 	TriggerTimeout       = "timeout"
 	TriggerLegGone       = "leg_gone"
 	TriggerExitRule      = "exit_rule" // observed and threshold are its first condition's
+	// TriggerLiquidationRisk is a leg at or under the level of its position's
+	// opt-in: observed is its distance to liquidation and threshold the level.
+	TriggerLiquidationRisk = "liquidation_risk"
 )
 
 // ExitTrigger is the rule that fired and what it saw: a spread in percent, or

@@ -136,6 +136,7 @@ func main() {
 		"armed_entry", guardSettings.Automatic.ArmedEntry,
 		"exit_order", guardSettings.Automatic.ExitOrder,
 		"margin_topup", guardSettings.Automatic.MarginTopUp,
+		"margin_close", guardSettings.Automatic.MarginClose,
 	)
 	if missing := orderguard.MissingCaps(guardSettings.Caps); len(missing) > 0 {
 		log.Warn("order guard: nothing that opens or increases exposure is allowed, caps are not set",
@@ -162,6 +163,7 @@ func main() {
 		positionmanager.WithUserStore(ps),
 		positionmanager.WithMarginTransferStore(ps),
 		positionmanager.WithMarginTopUps(ps),
+		positionmanager.WithMarginCloses(ps),
 		positionmanager.WithGuard(guard),
 		positionmanager.WithQualityPolicy(quality),
 		positionmanager.WithDepthReaders(depthReaders),

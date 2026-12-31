@@ -188,14 +188,16 @@ func clearGuardNote(p *domain.Position) {
 	}
 }
 
-// closePath is what asked for a position that is closing to be closed: the
-// spread monitor marks it with its reason.
+// closePath is what asked for a position that is closing to be closed: an
+// automatic path marks it with its reason.
 func closePath(reason domain.CloseReason) orderguard.Path {
 	switch reason {
 	case domain.CloseReasonTargetReached, domain.CloseReasonStopLoss, domain.CloseReasonTimeout:
 		return orderguard.PathSpreadMonitor
 	case domain.CloseReasonExitRule, domain.CloseReasonExitStopLoss, domain.CloseReasonExitMaxHold:
 		return orderguard.PathExitOrder
+	case domain.CloseReasonLiquidationRisk:
+		return orderguard.PathMarginClose
 	}
 	return orderguard.PathOperator
 }

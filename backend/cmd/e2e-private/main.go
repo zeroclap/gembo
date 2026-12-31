@@ -143,7 +143,7 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (op
 
 	fs := flag.NewFlagSet("e2e-private", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	suites := fs.String("suites", suitesDefault, "suites to run, separated by commas: "+strings.Join(e2eprivate.AllSuites, ", ")+", or all (which leaves out topup). A suite named here must run: one that cannot is a failure. Default: $"+envSuites+", else all")
+	suites := fs.String("suites", suitesDefault, "suites to run, separated by commas: "+strings.Join(e2eprivate.AllSuites, ", ")+", or all (which leaves out topup and margin_close). A suite named here must run: one that cannot is a failure. Default: $"+envSuites+", else all")
 	pairs := fs.String("pairs", pairsDefault, "pairs of venues the two-venue suites cover: all, cover (two pairs that together trade every venue) or one (the cheapest). Default: $"+envPairs+", else all")
 	symbol := fs.String("symbol", symbolDefault, "restrict the selection to one market, to repeat a run; it must still pass the rules. Default: $"+envSymbol)
 	closeLeftovers := fs.Bool("close-leftovers", closeDefault, "close a position found open on a test account at the start and go on; without it a leftover fails the run and nothing is closed. Default: $"+envCloseLeftovers+", else false")

@@ -47,7 +47,8 @@ func TestChildEnvTurnsEveryAutomaticPathOnWithAMode(t *testing.T) {
 	env := childEnv(testEnv(), 1, orderguard.ModeDryRun)
 	for _, want := range []string{"ORDER_GUARD_MODE=dry_run", "ORDER_GUARD_AUTO_CLOSE=true", "ORDER_GUARD_REBALANCE=true",
 		"ORDER_GUARD_SPREAD_MONITOR=true", "ORDER_GUARD_RECONCILE=true", "ORDER_GUARD_ARMED_ENTRY=true",
-		"ORDER_GUARD_EXIT_ORDER=true", "ORDER_GUARD_MARGIN_TOPUP=true"} {
+		"ORDER_GUARD_EXIT_ORDER=true", "ORDER_GUARD_MARGIN_TOPUP=true",
+		"ORDER_GUARD_MARGIN_CLOSE=true"} {
 		if !hasEntry(env, want) {
 			t.Errorf("missing %s", want)
 		}

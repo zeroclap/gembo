@@ -150,6 +150,7 @@ func childEnv(e stackEnv, pprofPort int, mode orderguard.Mode) []string {
 			"ORDER_GUARD_ARMED_ENTRY=true",
 			"ORDER_GUARD_EXIT_ORDER=true",
 			"ORDER_GUARD_MARGIN_TOPUP=true",
+			"ORDER_GUARD_MARGIN_CLOSE=true",
 		)
 	}
 	return env

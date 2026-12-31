@@ -45,6 +45,9 @@ const (
 	// PathMarginTopUp is position-manager adding margin to a leg by itself
 	// (issue #377). What it sends is capped as ApproveTopUp says.
 	PathMarginTopUp Path = "margin_topup"
+	// PathMarginClose is position-manager closing a pair before a venue takes
+	// one of its legs (issue #379). What it sends only reduces.
+	PathMarginClose Path = "margin_close"
 )
 
 type pathsKey struct{}
@@ -137,6 +140,8 @@ func (s Settings) enabled(p Path) bool {
 		return s.Automatic.ExitOrder
 	case PathMarginTopUp:
 		return s.Automatic.MarginTopUp
+	case PathMarginClose:
+		return s.Automatic.MarginClose
 	}
 	return false
 }

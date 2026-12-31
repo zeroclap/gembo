@@ -159,6 +159,9 @@ order_guard:
     # ORDER_GUARD_MARGIN_TOPUP: add margin to a leg near liquidation, for the
     # positions that opted in (issue #377).
     margin_topup: false
+    # ORDER_GUARD_MARGIN_CLOSE: close both legs of a position before a venue
+    # takes one of them, for the positions that opted in (issue #379).
+    margin_close: false
   # One profile per GEMBO_ENV, in USDT. A cap that is zero or missing refuses
   # every order that opens or increases exposure; it never means "no limit".
   caps:

@@ -222,6 +222,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `positions increase ID QTY [-wait 5m]`, `positions reduce ID QTY [-wait 5m]` | Asks, then asks `position-manager` to change both legs of an open position by `QTY` in the base asset (`POST /v1/positions/{id}/size`) ([Changing the size](#changing-the-size)). |
 | `positions add-margin ID -leg long\|short AMOUNT\|-to-distance PCT [-wait 5m] [-after-unknown TRANSFER]` | Asks, then asks `position-manager` to add isolated margin, `AMOUNT` in the coin the leg settles in (USDT; USDC on Hyperliquid), to one leg (`POST /v1/positions/{id}/margin`) ([Adding margin](#adding-margin)). |
 | `positions auto-margin ID [on [-trigger PCT] [-target PCT] [-now] [-after-unknown TRANSFER] [-yes] \| off]` | Shows whether margin is added by itself to the position's legs; `on` asks and switches it on, `off` switches it off (`GET`/`PUT`/`DELETE /v1/positions/{id}/margin/auto`) ([Adding margin by itself](#adding-margin-by-itself)). |
+| `positions margin-close ID [on [-trigger PCT] [-now] [-yes] \| off]` | Shows whether both legs are closed by themselves before one is liquidated; `on` asks and switches it on, `off` switches it off (`GET`/`PUT`/`DELETE /v1/positions/{id}/margin/close`) ([Closing before a liquidation](#closing-before-a-liquidation)). |
 | `positions delete [-yes] ID` | Asks, then removes a `pending` position, one that never opened (`DELETE /v1/positions/{id}`). Sends no order and closes nothing: a position that has traded is ended with `positions close`. The API refuses any other status, and the command exits 1. |
 | `deals enter [REF]` | The same command as `positions open`, under the name of the deal it makes: same flags, checks, question and result ([Open](#open)). |
 | `deals arm [REF]` | Asks, then stores a deal that `position-manager` opens **by itself, with real orders**, once its conditions are met and before it expires (`POST /v1/deals` with `"enter": "when"`). With `-enter` it is entered, and exited, by rules on funding and spread in chunks. Sends no order ([Armed entry](#armed-entry), [Entry and exit by rules](#entry-and-exit-by-rules)). |
@@ -1507,6 +1508,55 @@ timeline and reaches your [inbox](#notifications) as `margin.added`. When a leg
 needs margin and gets none, `margin.blocked` says why, once per reason until the
 leg has been over its trigger for 5 minutes. A transfer that failed or is unknown
 is told as any margin transfer is.
+
+### Closing before a liquidation
+
+```
+gembo positions margin-close POSITION_ID
+gembo positions margin-close POSITION_ID on
+gembo positions margin-close POSITION_ID on -trigger 8
+gembo positions margin-close POSITION_ID off
+```
+
+`position-manager` can close a position by itself before a venue takes one of its
+legs (issue #379). It is **off** for every position until you switch it on, and
+it sends real orders, so `on` asks first. It needs both:
+
+- your choice for the position, which these commands show and set, and
+- the server: the order guard `live` and its `margin_close` switch on (`gembo
+  guard` shows them). Without that the choice is stored, nothing is closed, and
+  you are told once a position is due.
+
+It is apart from [adding margin by itself](#adding-margin-by-itself): a position
+can have either, both or neither. With both, the level that closes has to be
+under the trigger that adds margin, so that a leg is topped up first and closed
+only when that was not enough.
+
+What it does, every 2 seconds, for each position you switched it on for:
+
+- A leg `-trigger` percent from liquidation or nearer is read again at the venue,
+  and **both legs** are closed at the market, under the close reason
+  `liquidation_risk`. With no level a position keeps what it has, or takes 8,
+  smaller in proportion above 2x leverage.
+- The distance is the worse of the venue's mark price and a fresh quote. A quote
+  that alone is past the level has to stay past it for 3 seconds; the venue's
+  mark price does not wait.
+- **It never closes one leg by itself.** The other leg is read at the venue too.
+  When it cannot be read, or the venue or Gembo holds nothing there, nothing is
+  sent and you are told (`margin.close_blocked`).
+- A close that did not go through is not sent again. You are told, and you close
+  the position yourself.
+- A leg that just got margin on its way is waited for, for at most 20 seconds.
+- It goes ahead of everything `position-manager` has not sent yet, also between
+  the portions of a stepped open, which goes on afterwards.
+- A leg on cross margin counts as any.
+- The kill switch and the caps do not stop it, since it only reduces. The guard
+  `off` or in `dry_run` does, and `dry_run` tells what it would have sent.
+- A position at the level when you switch it on would be closed at once, so `on`
+  is refused until you add `-now`.
+
+It is in the deal's timeline with what was seen when it was decided, and the
+close reaches your [inbox](#notifications) as `position.closed`.
 
 ### Funding payments
 

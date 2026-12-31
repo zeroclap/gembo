@@ -68,6 +68,7 @@ type AutomaticPaths struct {
 	ArmedEntry    bool `yaml:"armed_entry" json:"armed_entry"`       // open an armed deal once its conditions are met
 	ExitOrder     bool `yaml:"exit_order" json:"exit_order"`         // close by the exit rules of a work order
 	MarginTopUp   bool `yaml:"margin_topup" json:"margin_topup"`     // add margin to a leg near liquidation
+	MarginClose   bool `yaml:"margin_close" json:"margin_close"`     // close a pair before a leg is liquidated
 }
 
 // OrderCaps are the limits of one environment, in the quote currency (USDT). A
@@ -578,6 +579,7 @@ func applyEnv(cfg *Config) {
 		"ORDER_GUARD_ARMED_ENTRY":    &cfg.OrderGuard.Automatic.ArmedEntry,
 		"ORDER_GUARD_EXIT_ORDER":     &cfg.OrderGuard.Automatic.ExitOrder,
 		"ORDER_GUARD_MARGIN_TOPUP":   &cfg.OrderGuard.Automatic.MarginTopUp,
+		"ORDER_GUARD_MARGIN_CLOSE":   &cfg.OrderGuard.Automatic.MarginClose,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v == "true" || v == "1"

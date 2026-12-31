@@ -41,6 +41,9 @@ const (
 	SuiteAutoPaths = "auto_paths"
 	// SuiteTopUp tests automatic margin top-up (issue #377).
 	SuiteTopUp = "topup"
+	// SuiteMarginClose tests closing a pair before a leg is liquidated (issue
+	// #379).
+	SuiteMarginClose = "margin_close"
 	// SuiteNegative tests what must be refused: an order over a cap, an open
 	// under the kill switch, and any order in dry_run.
 	SuiteNegative = "negative"
@@ -51,13 +54,15 @@ const (
 // AllSuites is every suite, in the order a run takes them. Funding is last: it
 // waits for a settlement, which the others do not.
 var AllSuites = []string{
-	SuiteOpenClose, SuiteArmed, SuiteRules, SuiteAutoPaths, SuiteTopUp, SuiteNegative, SuiteFunding,
+	SuiteOpenClose, SuiteArmed, SuiteRules, SuiteAutoPaths, SuiteTopUp, SuiteMarginClose, SuiteNegative,
+	SuiteFunding,
 }
 
 // onRequestSuites are run only when they are named. topup adds margin, which a
 // run must have free beside the reserve, and with it the other suites a run can
 // take longer than the private CI job's default limit of an hour allows.
-var onRequestSuites = []string{SuiteTopUp}
+// margin_close closes positions by a path that has not run on a venue yet.
+var onRequestSuites = []string{SuiteTopUp, SuiteMarginClose}
 
 // DefaultSuites is what "all" runs: every suite but those on request.
 func DefaultSuites() []string {
@@ -253,11 +258,12 @@ func (s Spec) Validate() error {
 	return nil
 }
 
-// rulesBudget and topUpBudget are what the rules and topup suites add to a run's
-// deadline.
+// rulesBudget, topUpBudget and marginCloseBudget are what the rules, topup and
+// margin_close suites add to a run's deadline.
 const (
-	rulesBudget = 6 * time.Minute
-	topUpBudget = 8 * time.Minute
+	rulesBudget       = 6 * time.Minute
+	topUpBudget       = 8 * time.Minute
+	marginCloseBudget = 4 * time.Minute
 )
 
 // EffectiveDeadline is how long the suites may take. The default allows for the
@@ -279,6 +285,9 @@ func (s Spec) EffectiveDeadline() time.Duration {
 	}
 	if s.has(SuiteTopUp) && len(s.Suites) > 1 {
 		d += topUpBudget
+	}
+	if s.has(SuiteMarginClose) && len(s.Suites) > 1 {
+		d += marginCloseBudget
 	}
 	if s.has(SuiteFunding) {
 		wait := t.FundingMax

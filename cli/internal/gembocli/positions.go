@@ -30,6 +30,8 @@ const positionsUsage = `Usage:
                                       ask for isolated margin to be added to a leg
   gembo positions auto-margin ID [on|off]
                                       show or set whether margin is added by itself near liquidation
+  gembo positions margin-close ID [on|off]
+                                      show or set whether both legs are closed before one is liquidated
   gembo positions delete ID           remove a pending position, one that never opened
 `
 
@@ -59,6 +61,8 @@ func (a *app) positions(ctx context.Context, args []string) error {
 		return a.addMargin(ctx, rest)
 	case "auto-margin":
 		return a.autoMargin(ctx, rest)
+	case "margin-close":
+		return a.marginClose(ctx, rest)
 	case "delete":
 		return a.deletePosition(ctx, rest)
 	}

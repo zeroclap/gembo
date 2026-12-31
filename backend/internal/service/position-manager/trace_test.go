@@ -33,6 +33,10 @@ func switchOff(s *orderguard.Settings, p orderguard.Path) {
 		s.Automatic.ExitOrder = false
 	case orderguard.PathMarginTopUp:
 		s.Automatic.MarginTopUp = false
+	case orderguard.PathMarginClose:
+		s.Automatic.MarginClose = false
+	default:
+		panic("switchOff does not know the path " + string(p))
 	}
 }
 
