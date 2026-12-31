@@ -124,6 +124,11 @@ type FundingArbitrage struct {
 	// Recommended do not look at it.
 	History *FundingPaid `json:"history,omitempty"`
 
+	// Timing is when each leg pays next and whether to enter now or wait (issue
+	// #366). The API sets it when it serves the row, since it depends on the time;
+	// it is never stored.
+	Timing *FundingTiming `json:"timing,omitempty"`
+
 	// Recommendation flag — set by the recommendation engine at query time.
 	Recommended bool `json:"recommended"`
 }
@@ -197,6 +202,11 @@ type SimulationRequest struct {
 	SizeType        SizeType        `json:"size_type"`     // "price" or "quantity"
 	SlippagePct     decimal.Decimal `json:"slippage_pct"`  // allowance beyond what the books say, in percent, each way
 	HoldHours       decimal.Decimal `json:"hold_hours"`    // hold period in hours for hold-based simulation (e.g. 30)
+
+	// EnterAt simulates entering then instead of now, zero for now (issue #366).
+	// The position is closed when one entered now and held for HoldHours would be,
+	// so that the two can be compared.
+	EnterAt time.Time `json:"enter_at,omitzero"`
 }
 
 // SimulationResult contains the computed P&L simulation for an arbitrage opportunity.
@@ -248,6 +258,17 @@ type SimulationResult struct {
 	// Both modes are always returned; the frontend switches display.
 	CleanLoop      LoopSimulation `json:"clean_loop"`      // theoretical LCM-based loop with open/close fee rows
 	HoldSimulation LoopSimulation `json:"hold_simulation"` // time-aware hold simulation with actual funding timings
+
+	// Set only for a later entry (issue #366): HoldSimulation opens at EnterAt, and
+	// EnterNow is the same trade opened now and closed at the same time. The costs
+	// of both are those of the books as they are now. WaitingGainUsd is what the
+	// later entry makes beyond the one now, null without the costs.
+	EnterAt        *time.Time          `json:"enter_at,omitempty"`
+	EnterNow       *LoopSimulation     `json:"enter_now,omitempty"`
+	WaitingGainUsd decimal.NullDecimal `json:"waiting_gain_usd"`
+
+	// RecentPayments is what the pair really paid at its latest payments.
+	RecentPayments FundingRecent `json:"recent_payments"`
 
 	// Deprecated: kept for backward compatibility. Use CleanLoop.Rows instead.
 	LoopPayments []SimulationLoopPayment `json:"loop_payments"`
@@ -307,6 +328,11 @@ type SimulationRow struct {
 	CumulativeUsd decimal.Decimal   `json:"cumulative_usd"` // running total $
 	At            *time.Time        `json:"at,omitempty"`   // absolute timestamp (only for hold-based rows)
 	Events        []SimulationEvent `json:"events"`         // per-exchange breakdown (always ≥ 1)
+
+	// Avoidable marks a net charge that closing before it would have avoided at a
+	// better total: no payment after it, up to the end of the hold, makes up for
+	// it (issue #366). Only funding rows of HoldSimulation are marked.
+	Avoidable bool `json:"avoidable"`
 }
 
 // SimulationLoopPayment mirrors LoopPayment but includes USD P&L values

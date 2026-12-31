@@ -86,6 +86,13 @@ func defaultWirePairs() wirePairs {
 			"NextPaymentInfo":  reflect.TypeFor[domain.NextPaymentInfo](),
 			"FullLoopInfo":     reflect.TypeFor[domain.FullLoopInfo](),
 			"FundingArbitrage": reflect.TypeFor[domain.FundingArbitrage](),
+			"FundingTiming":    reflect.TypeFor[domain.FundingTiming](),
+			"FundingDue":       reflect.TypeFor[domain.FundingDue](),
+			"FundingEntry":     reflect.TypeFor[domain.FundingEntry](),
+			"FundingExit":      reflect.TypeFor[domain.FundingExit](),
+			"FundingRecent":    reflect.TypeFor[domain.FundingRecent](),
+			"PaidPayment":      reflect.TypeFor[domain.PaidPayment](),
+			"FundingMissing":   reflect.TypeFor[domain.FundingMissing](),
 			"SpreadArbitrage":  reflect.TypeFor[domain.SpreadArbitrage](),
 
 			"SimulationEvent":  reflect.TypeFor[domain.SimulationEvent](),
@@ -93,7 +100,7 @@ func defaultWirePairs() wirePairs {
 			"LoopSimulation":   reflect.TypeFor[domain.LoopSimulation](),
 			"SimulationResult": reflect.TypeFor[domain.SimulationResult](),
 
-			"Position":         reflect.TypeFor[domain.Position](),
+			"Position":         reflect.TypeFor[positionView](),
 			"Deal":             reflect.TypeFor[domain.Deal](),
 			"DealTrace":        reflect.TypeFor[domain.DealTrace](),
 			"ExchangeOrder":    reflect.TypeFor[domain.ExchangeOrder](),
@@ -130,6 +137,12 @@ func defaultWirePairs() wirePairs {
 		unions: map[string]wireUnion{
 			"ArbitrageType": {domainType: "ArbitrageType", values: []string{
 				string(domain.ArbitrageTypeFunding), string(domain.ArbitrageTypeSpread),
+			}},
+			"FundingTimingUnknown": {domainType: "FundingTimingUnknown", values: []string{
+				string(domain.FundingTimingNoRate), string(domain.FundingTimingNoInterval), string(domain.FundingTimingNoTime),
+			}},
+			"FundingEntryAdvice": {domainType: "FundingEntryAdvice", values: []string{
+				string(domain.FundingEnterNow), string(domain.FundingEnterWait), string(domain.FundingEntryPays),
 			}},
 			"DealState": {domainType: "DealState", values: []string{
 				string(domain.DealStateProposed), string(domain.DealStateArmed), string(domain.DealStateExpired),

@@ -163,12 +163,13 @@ func wsPublishLoop(rc *goredis.Client, channel string, payload []byte) (stop fun
 type wsReceived struct {
 	Type string
 	Data struct {
-		Type      domain.ArbitrageType `json:"type"`
-		Symbol    string               `json:"symbol"`
-		ExchangeA string               `json:"exchange_a"`
-		ExchangeB string               `json:"exchange_b"`
-		Removed   bool                 `json:"removed"`
-		UpdatedAt time.Time            `json:"updated_at"`
+		Type      domain.ArbitrageType     `json:"type"`
+		Symbol    string                   `json:"symbol"`
+		ExchangeA string                   `json:"exchange_a"`
+		ExchangeB string                   `json:"exchange_b"`
+		Funding   *domain.FundingArbitrage `json:"funding"`
+		Removed   bool                     `json:"removed"`
+		UpdatedAt time.Time                `json:"updated_at"`
 	}
 }
 
@@ -268,6 +269,9 @@ func TestArbitrageWS_PubSubForward(t *testing.T) {
 	for _, m := range ws.readFor(300 * time.Millisecond) {
 		if m.Type == "arbitrage" && m.Data.Type == domain.ArbitrageTypeFunding {
 			found = true
+			if m.Data.Funding == nil || m.Data.Funding.Timing == nil {
+				t.Error("the feed's row does not say when to enter (issue #366)")
+			}
 		}
 	}
 	if !found {

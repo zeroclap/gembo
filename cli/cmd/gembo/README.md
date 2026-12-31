@@ -212,10 +212,10 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `opportunities spread [-watch] [flags]` | The price-spread opportunities, highest net spread first (`GET /v1/arbitrage/spread`). |
 | `opportunities simulate funding -symbol S -long A -short B -size N [flags]` | What a funding position of that size would make over a hold (`POST /v1/arbitrage/funding/simulate`). Sends no order and creates nothing ([What a trade would make](#what-a-trade-would-make)). |
 | `opportunities simulate spread -symbol S -buy A -sell B -size USD -target-spread PCT` | What a spread trade would make if its spread narrowed to the target (`POST /v1/arbitrage/spread/simulate`). Sends no order and creates nothing. |
-| `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`). Sends and creates nothing. Exits 1 when it cannot open. |
+| `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`), and warns of a net funding charge due within 2 hours, which keeps nothing from opening. Sends and creates nothing. Exits 1 when it cannot open. |
 | `positions open [REF]` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and the order guard's mode and kill switch, asks, then creates the position (`POST /v1/deals` with `"enter": "now"`). Creates nothing when the guard would refuse it, `position-manager` is not listening, the edge is below `-min-net-apr` or `-min-net-spread`, or its quotes are older than `-max-offer-age` ([Open](#open)). |
 | `positions list [-watch]` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so, and how far each leg is from liquidation; `-sort risk` puts the nearest first ([Distance to liquidation](#distance-to-liquidation)). |
-| `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`, each leg the venue liquidated or auto-deleveraged (`venue took`, [Liquidations](#liquidations)), and its margin transfers ([Adding margin](#adding-margin)). |
+| `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`, each leg the venue liquidated or auto-deleveraged (`venue took`, [Liquidations](#liquidations)), and its margin transfers ([Adding margin](#adding-margin)) For an open funding position, its next payments and what leaving comes to ([Leaving](#leaving-a-funding-position)). |
 | `positions close ID` | Asks `position-manager` to close a position. |
 | `positions funding ID` | Each funding payment recorded for a position (`GET /v1/positions/{id}/funding`): when, leg, exchange, rate and amount, and the sums ([Funding payments](#funding-payments)). |
 | `positions wait ID [-for closed] [-timeout 5m]` | Waits until a position is `closed`, or `open` or `failed` with `-for`. Sends nothing. |
@@ -891,6 +891,17 @@ applied here and applies to `-json` too, so a list reads every row.
   spread: the two prices, the spread, the round-trip fees and the net spread.
   Percentages are in percent; a funding rate is shown as a percent too
   (`0.0001` is `0.01%`).
+- **`enter` says when the funding alone says to enter** (issue #366; `ENTER` with
+  `-short`). The legs can be paid at different intervals, so the next hours can
+  cost what a day earns. `wait until T: saves 0.08%` is the payment to let pass,
+  with a minute's margin, and what an entry then makes beyond an entry now closed
+  at the same time; it holds until the next payment, which is named. `now` means
+  that no payment ahead leaves the position below where it began. An unknown
+  payment time or interval gives no advice (`—` with `-short`), and so does a
+  direction that pays over a whole cycle (`pays`). The next payment of each leg
+  is beside it, each at its own time. It assumes that today's rates and intervals
+  hold, and says nothing of the spread, or of an opportunity that is gone after
+  the wait. It changes no rank and no recommendation.
 - **What closing right now would cost is beside the entry spread** (issue #236).
   A row shows two figures the API works out, so that every client only displays
   them, both at the same two quotes as the entry spread and both in percent:
@@ -965,10 +976,26 @@ applied here and applies to `-json` too, so a list reads every row.
 - A row without the data of its kind is left out and counted, and is not shown
   as zeros.
 
+### Leaving a funding position
+
+`positions show` says of an open funding position, in the direction held (issue
+#366): the next payment of each leg at its own time, and for the next net charge
+when it is due, how much, and when the payments after it have made up for it, or
+that they do not within a cycle. Then what three choices come to by one cycle
+after the charge: closing for good before it, holding, and closing and opening
+again after it, less a second round trip (the taker fees and both books' widths
+as they are now). What was received before now is in none of them.
+
+All of it is at today's rates, and a venue may charge an order that fills within
+seconds of a payment, so the times keep a minute clear. A reopening can fail or
+find a worse spread. When a leg's payment time, interval or rate is not known,
+there is no advice. Nothing closes by itself, and no order is decided by it.
+
 ### What a trade would make
 
 ```
 gembo opportunities simulate funding -symbol BTC/USDT:USDT -long bybit -short okx -size 1000 -size-type price -slippage 0.05 -hold 30h
+gembo opportunities simulate funding -symbol BTC/USDT:USDT -long bybit -short okx -size 1 -hold 30h -enter-at 2026-12-31T08:01:00Z
 gembo opportunities simulate spread -symbol BTC/USDT:USDT -buy bybit -sell okx -size 1000 -target-spread 0.05
 ```
 
@@ -1020,6 +1047,17 @@ store nothing: no order is sent and nothing is created, so nothing is asked.
   paid recently. Without 7 days of history there is nothing to warn from.
 - `-json` prints the simulation reply as it came. What was paid over 24 hours
   and 7 days is not in it: it is in `history` of `-json opportunities funding`.
+
+A funding simulation also says (issue #366):
+
+- With `-enter-at TIME`, what entering then makes and what entering now does,
+  both closed when `-hold` from now is over, and the difference. The books and
+  rates are today's for both.
+- Which charges are `avoidable`: no later payment of the hold makes up for them,
+  so closing before the first of them pays more.
+- What the pair really paid at its latest payments of the last 24 hours, eight at
+  most (`paid lately`). When the stored history of a leg does not cover them, it
+  says which and lists none.
 
 ### Open
 

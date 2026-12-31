@@ -117,6 +117,9 @@ func adverseGapPct(longMid, shortMid decimal.Decimal) decimal.NullDecimal {
 	return decimal.NewNullDecimal(gap.Div(longMid.Add(shortMid).Div(dec2)).Mul(dec100))
 }
 
+// DefaultHoldHours is how long a position is held when the request does not say.
+var DefaultHoldHours = decimal.NewFromInt(24)
+
 // Simulate computes the P&L simulation for a given arbitrage opportunity
 // and position sizing parameters. This is a pure function — it does not
 // touch the store, so it leaves FundingRange24h, which comes from the stored
@@ -213,7 +216,17 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, depth *
 	// Resolve hold hours (default 24h).
 	holdHours := req.HoldHours
 	if holdHours.IsZero() || holdHours.IsNegative() {
-		holdHours = decimal.NewFromInt(24)
+		holdHours = DefaultHoldHours
+	}
+
+	// A later entry is closed when one made now would be, so it is held for less.
+	enterAt := now
+	closeAt := now.Add(time.Duration(holdHours.Mul(decimal.NewFromInt(3600)).IntPart()) * time.Second)
+	later := req.EnterAt.After(now) && req.EnterAt.Before(closeAt)
+	fullHold := holdHours
+	if later {
+		enterAt = req.EnterAt
+		holdHours = decimal.NewFromInt(int64(closeAt.Sub(enterAt))).Div(decimal.NewFromInt(int64(time.Hour)))
 	}
 
 	// Funding P&L over the hold period: funding8h * (holdHours / 8).
@@ -268,7 +281,18 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, depth *
 	if totalCost.Valid {
 		// Theoretical LCM-based, and time-aware.
 		cleanLoop = buildCleanLoop(arb, size, openCostPct, entryCost.Decimal, closeCostPct, exitCost.Decimal, feeDetail)
-		holdSim = buildHoldSimulation(arb, size, openCostPct, entryCost.Decimal, closeCostPct, exitCost.Decimal, holdHours, now, feeDetail)
+		holdSim = buildHoldSimulation(arb, size, openCostPct, entryCost.Decimal, closeCostPct, exitCost.Decimal, holdHours, enterAt, closeAt, feeDetail)
+	}
+	var enteredAt *time.Time
+	var enterNow *domain.LoopSimulation
+	var waitingGain decimal.NullDecimal
+	if later {
+		enteredAt = &enterAt
+		enterNow = &domain.LoopSimulation{DurationHours: fullHold, Rows: []domain.SimulationRow{}}
+		if totalCost.Valid {
+			*enterNow = buildHoldSimulation(arb, size, openCostPct, entryCost.Decimal, closeCostPct, exitCost.Decimal, fullHold, now, closeAt, feeDetail)
+			waitingGain = decimal.NewNullDecimal(holdSim.NetPnlUsd.Decimal.Sub(enterNow.NetPnlUsd.Decimal))
+		}
 	}
 
 	// Timing for countdowns.
@@ -304,6 +328,9 @@ func Simulate(arb domain.FundingArbitrage, req domain.SimulationRequest, depth *
 		LcmDurationHours:   lcmDurationHours,
 		CleanLoop:          cleanLoop,
 		HoldSimulation:     holdSim,
+		EnterAt:            enteredAt,
+		EnterNow:           enterNow,
+		WaitingGainUsd:     waitingGain,
 		LoopPayments:       loopPayments,
 	}
 }
@@ -490,8 +517,8 @@ func buildCleanLoop(
 }
 
 // buildHoldSimulation creates a time-aware simulation for a given hold period.
-// It projects forward from `now`, finding all funding payment times within
-// [now, now+holdHours] for both legs, and bookends with open/close fee rows.
+// It projects forward from now, when the position is opened, finding all funding
+// payment times within [now, endTime] for both legs, and bookends with open/close fee rows.
 // Simultaneous funding events are merged into a single row with sub-details.
 func buildHoldSimulation(
 	arb domain.FundingArbitrage,
@@ -499,11 +526,9 @@ func buildHoldSimulation(
 	openCostPct, entryCostUsd decimal.Decimal,
 	closeCostPct, exitCostUsd decimal.Decimal,
 	holdHours decimal.Decimal,
-	now time.Time,
+	now, endTime time.Time,
 	fd feeBreakdown,
 ) domain.LoopSimulation {
-	holdDuration := time.Duration(holdHours.Mul(decimal.NewFromInt(3600)).IntPart()) * time.Second
-	endTime := now.Add(holdDuration)
 
 	// Collect all funding events within the hold window.
 	type fundingEvent struct {
@@ -591,6 +616,7 @@ func buildHoldSimulation(
 	// Since hold simulation items have decimal AtHour, we use mergeFundingItems
 	// which groups by equal AtHour values.
 	mergedFunding := mergeFundingItems(fundingItems)
+	markAvoidable(mergedFunding)
 
 	var rows []domain.SimulationRow
 	cumPct := decimal.Zero
@@ -642,6 +668,21 @@ func buildHoldSimulation(
 		Rows:          rows,
 		NetPnlPct:     decimal.NewNullDecimal(cumPct),
 		NetPnlUsd:     decimal.NewNullDecimal(cumUsd),
+	}
+}
+
+// markAvoidable marks the net charges after the last time at which the funding
+// received is at its most: closing right after that time keeps more of it than
+// closing at the end.
+func markAvoidable(rows []domain.SimulationRow) {
+	after, most, running := 0, decimal.Zero, decimal.Zero
+	for i, r := range rows {
+		if running = running.Add(r.PnlPct); running.GreaterThanOrEqual(most) {
+			after, most = i+1, running
+		}
+	}
+	for i := after; i < len(rows); i++ {
+		rows[i].Avoidable = rows[i].PnlPct.IsNegative()
 	}
 }
 

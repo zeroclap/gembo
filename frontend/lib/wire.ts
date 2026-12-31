@@ -64,8 +64,7 @@
 //     and reads the sign of its payments. #280.
 //   components/arbitrage/active-position.tsx, position-history.tsx,
 //     activity-timeline.tsx: add up a position's P&L from its legs, fees and
-//     funding, estimate the next funding payment, and read its margin ratio as a
-//     number. The API serves a position's P&L (GET /v1/positions/{id}/pnl). #279
+//     funding, and read its margin ratio as a number. The API serves a position's P&L (GET /v1/positions/{id}/pnl). #279
 //     and #283.
 //   components/arbitrage/shared.tsx, lib/format.ts: format a decimal string for
 //     display by way of a JavaScript number, which rounds it, and read its sign
@@ -207,7 +206,70 @@ export interface FundingArbitrage {
   open_spread: string;
   next_payment: NextPaymentInfo;
   full_loop: FullLoopInfo;
+  timing?: FundingTiming;
   recommended: boolean;
+}
+
+// When a pair is paid next, and what that says of when to enter it or leave it
+// (issue #366). The API works it out; its percentages are in percent. An
+// opportunity carries entry and an open position exit.
+
+export type FundingTimingUnknown = "no_funding_rate" | "unknown_interval" | "unknown_payment_time";
+
+export type FundingEntryAdvice = "now" | "wait" | "pays";
+
+export interface FundingDue {
+  at: string;
+  payment_pct: string;
+  payment_usd: string | null;
+}
+
+export interface FundingEntry {
+  advice: FundingEntryAdvice;
+  wait_until: string | null;
+  enter_before: string | null;
+  saves_pct: string | null;
+}
+
+export interface FundingExit {
+  charge: FundingDue;
+  close_before: string;
+  lowest_at: string;
+  lowest_pct: string;
+  made_up_at: string | null;
+  compare_until: string;
+  close_pct: string;
+  hold_pct: string;
+  reopen_from: string;
+  reopen_cost_pct: string | null;
+  reopen_pct: string | null;
+}
+
+export interface FundingTiming {
+  unknown?: FundingTimingUnknown;
+  long_next: FundingDue | null;
+  short_next: FundingDue | null;
+  next: FundingDue | null;
+  cycle_hours: number;
+  entry?: FundingEntry;
+  exit?: FundingExit;
+}
+
+/** What a pair really paid at its latest payments; a leg not due then is null. */
+export interface FundingRecent {
+  payments: PaidPayment[];
+  missing: FundingMissing[];
+}
+
+export interface PaidPayment {
+  at: string;
+  long_pct: string | null;
+  short_pct: string | null;
+  net_pct: string;
+}
+
+export interface FundingMissing {
+  exchange_id: string;
 }
 
 export interface SpreadArbitrage {
@@ -229,6 +291,7 @@ export interface SimulationRequest {
   size_type: SizeType;
   slippage_pct: string;
   hold_hours?: string;
+  enter_at?: string;
 }
 
 export interface SimulationEvent {
@@ -241,6 +304,7 @@ export interface SimulationRow {
   pnl_usd: string;
   cumulative_usd: string;
   at?: string;
+  avoidable: boolean;
   events: SimulationEvent[];
 }
 
@@ -264,6 +328,10 @@ export interface SimulationResult {
   open_spread_pct: string;
   next_funding_at?: string;
   hold_simulation: LoopSimulation;
+  enter_at?: string;
+  enter_now?: LoopSimulation;
+  waiting_gain_usd: string | null;
+  recent_payments: FundingRecent;
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +409,10 @@ export interface Position {
   opened_at?: string;
   closed_at?: string;
   updated_at: string;
+
+  /** Of an open funding position; the show route alone serves the second. */
+  funding_timing?: FundingTiming;
+  recent_payments?: FundingRecent;
 }
 
 export interface ExchangeOrder {

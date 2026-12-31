@@ -739,6 +739,91 @@ type PositionView struct {
 	Position
 	LongRisk  *LegRisk `json:"long_risk,omitempty"`
 	ShortRisk *LegRisk `json:"short_risk,omitempty"`
+
+	// Of an open funding position; the second is served by the show route alone.
+	FundingTiming  *FundingTiming `json:"funding_timing,omitempty"`
+	RecentPayments *FundingRecent `json:"recent_payments,omitempty"`
+}
+
+// FundingTiming is when a funding pair is paid next, and what that says of when
+// to enter it or leave it (issue #366). The API works it out and gembo shows it.
+// Its percentages are in percent.
+type FundingTiming struct {
+	Unknown    FundingTimingUnknown `json:"unknown,omitempty"`
+	LongNext   *FundingDue          `json:"long_next"`
+	ShortNext  *FundingDue          `json:"short_next"`
+	Next       *FundingDue          `json:"next"`
+	CycleHours int                  `json:"cycle_hours"`
+	Entry      *FundingEntry        `json:"entry,omitempty"`
+	Exit       *FundingExit         `json:"exit,omitempty"`
+}
+
+// FundingTimingUnknown says why the payments ahead cannot be told.
+type FundingTimingUnknown string
+
+const (
+	FundingTimingNoRate     FundingTimingUnknown = "no_funding_rate"
+	FundingTimingNoInterval FundingTimingUnknown = "unknown_interval"
+	FundingTimingNoTime     FundingTimingUnknown = "unknown_payment_time"
+)
+
+// FundingDue is a funding payment that is ahead.
+type FundingDue struct {
+	At         time.Time           `json:"at"`
+	PaymentPct decimal.Decimal     `json:"payment_pct"`
+	PaymentUSD decimal.NullDecimal `json:"payment_usd"`
+}
+
+// FundingEntryAdvice is when to enter a pair, for its payments alone.
+type FundingEntryAdvice string
+
+const (
+	FundingEnterNow  FundingEntryAdvice = "now"
+	FundingEnterWait FundingEntryAdvice = "wait"
+	FundingEntryPays FundingEntryAdvice = "pays"
+)
+
+// FundingEntry says whether waiting is worth more than entering now. What is
+// after the advice is set for FundingEnterWait alone.
+type FundingEntry struct {
+	Advice         FundingEntryAdvice  `json:"advice"`
+	AfterPaymentAt *time.Time          `json:"after_payment_at"`
+	WaitUntil      *time.Time          `json:"wait_until"`
+	EnterBefore    *time.Time          `json:"enter_before"`
+	SavesPct       decimal.NullDecimal `json:"saves_pct"`
+}
+
+// FundingExit is the next net charge of a position, and what closing before it,
+// holding through it and closing and opening again come to by CompareUntil.
+type FundingExit struct {
+	Charge           FundingDue          `json:"charge"`
+	CloseBefore      time.Time           `json:"close_before"`
+	LowestAt         time.Time           `json:"lowest_at"`
+	LowestPct        decimal.Decimal     `json:"lowest_pct"`
+	MadeUpAt         *time.Time          `json:"made_up_at"`
+	CompareUntil     time.Time           `json:"compare_until"`
+	ClosePct         decimal.Decimal     `json:"close_pct"`
+	HoldPct          decimal.Decimal     `json:"hold_pct"`
+	ReopenFrom       time.Time           `json:"reopen_from"`
+	RoundTripFeesPct decimal.NullDecimal `json:"round_trip_fees_pct"`
+	BookCostPct      decimal.NullDecimal `json:"book_cost_pct"`
+	ReopenCostPct    decimal.NullDecimal `json:"reopen_cost_pct"`
+	ReopenPct        decimal.NullDecimal `json:"reopen_pct"`
+}
+
+// FundingRecent is what a pair really paid at its latest payments.
+type FundingRecent struct {
+	Payments []PaidPayment    `json:"payments"`
+	Missing  []FundingMissing `json:"missing"`
+}
+
+// PaidPayment is one time at which a leg or both were paid, in percent. A leg
+// that was not due then is null.
+type PaidPayment struct {
+	At       time.Time           `json:"at"`
+	LongPct  decimal.NullDecimal `json:"long_pct"`
+	ShortPct decimal.NullDecimal `json:"short_pct"`
+	NetPct   decimal.Decimal     `json:"net_pct"`
 }
 
 // MarginPreview is what adding margin to a leg is expected to do, from GET
@@ -1399,6 +1484,7 @@ type FundingArbitrage struct {
 	Fees        ArbitrageFees       `json:"fees"`
 	NextPayment NextPaymentInfo     `json:"next_payment"`
 	History     *FundingPaid        `json:"history,omitempty"`
+	Timing      *FundingTiming      `json:"timing,omitempty"`
 	Recommended bool                `json:"recommended"`
 }
 
@@ -1562,6 +1648,7 @@ type SimulationRow struct {
 	CumulativeUsd decimal.Decimal   `json:"cumulative_usd"`
 	At            *time.Time        `json:"at,omitempty"`
 	Events        []SimulationEvent `json:"events"`
+	Avoidable     bool              `json:"avoidable"` // closing before it would have paid more
 }
 
 // LoopSimulation is a simulated position from its opening to its closing.
@@ -1636,6 +1723,12 @@ type SimulationResult struct {
 	FundingRange24h    FundingRange24h     `json:"funding_range_24h"`
 	CleanLoop          LoopSimulation      `json:"clean_loop"`
 	HoldSimulation     LoopSimulation      `json:"hold_simulation"`
+	// Set only for a later entry: HoldSimulation opens at EnterAt, and EnterNow is
+	// the same trade opened now and closed at the same time.
+	EnterAt        *time.Time          `json:"enter_at,omitempty"`
+	EnterNow       *LoopSimulation     `json:"enter_now,omitempty"`
+	WaitingGainUsd decimal.NullDecimal `json:"waiting_gain_usd"`
+	RecentPayments FundingRecent       `json:"recent_payments"`
 }
 
 // SpreadSimulationResult is what POST /v1/arbitrage/spread/simulate computes.

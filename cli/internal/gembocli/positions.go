@@ -913,6 +913,8 @@ func renderPosition(out *bytes.Buffer, p PositionView, orders []ExchangeOrder, n
 			dec(p.LongCollateral), dec(p.LongMarginRatio), dec(p.ShortCollateral), dec(p.ShortMarginRatio))
 	}
 	fmt.Fprintf(out, "  funding     %s (total paid and received as the venues report it; not net of fees)\n", dec(p.TotalFundingPnL))
+	renderLeaving(out, p.FundingTiming, now)
+	renderRecent(out, p.RecentPayments)
 	fmt.Fprintf(out, "  fees        long %s + %s, short %s + %s (entry + close, as the orders report them)\n",
 		dec(p.LongEntryFees), dec(p.LongCloseFees), dec(p.ShortEntryFees), dec(p.ShortCloseFees))
 	if p.ArbitrageType == ArbitrageTypeSpread {

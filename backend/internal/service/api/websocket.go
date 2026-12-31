@@ -275,6 +275,7 @@ func (f *pairFeed) forward(conn *websocket.Conn, payload string) {
 		return
 	}
 	f.sent[a.Type] = a.UpdatedAt
+	timeEntry(&a, time.Now().UTC())
 	writeWSMessage(conn, "arbitrage", a)
 }
 
@@ -286,6 +287,7 @@ func (h *Handler) sendArbitrageSnapshot(ctx context.Context, conn *websocket.Con
 		arb, _ := h.store.GetArbitrage(ctx, arbType, sub.Symbol, sub.ExchangeA, sub.ExchangeB)
 		if arb != nil {
 			sent[arbType] = arb.UpdatedAt
+			timeEntry(arb, time.Now().UTC())
 			writeWSMessage(conn, "arbitrage", arb)
 		}
 	}

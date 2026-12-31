@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage/recommend"
+	"github.com/zeroclap/gembo/internal/pkg/fundingtiming"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -119,6 +121,21 @@ func (h *Handler) handleListFundingArbitrage(w http.ResponseWriter, r *http.Requ
 
 	// Flag recommended opportunities.
 	recommend.Default().Annotate(read.rows)
+	now := time.Now().UTC()
+	for i := range read.rows {
+		timeEntry(&read.rows[i], now)
+	}
 
 	read.write(w)
+}
+
+// timeEntry says on a funding opportunity when to enter it (issue #366). It is
+// worked out as the row is served, because it changes with the time alone: a row
+// is stored when its terms change, and its payments fall due in between.
+func timeEntry(a *domain.Arbitrage, now time.Time) {
+	if a.Funding == nil {
+		return
+	}
+	timing := fundingtiming.Entry(fundingtiming.LegOf(a.Funding.Long), fundingtiming.LegOf(a.Funding.Short), now)
+	a.Funding.Timing = &timing
 }

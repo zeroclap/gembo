@@ -24,6 +24,7 @@ type simulateRequest struct {
 	SizeType        string `json:"size_type"`    // "price" (default) or "quantity"
 	SlippagePct     string `json:"slippage_pct"` // allowance beyond the books, optional
 	HoldHours       string `json:"hold_hours"`   // hold period in hours (e.g. "30"), optional
+	EnterAt         string `json:"enter_at"`     // RFC 3339; enter then instead of now, optional
 }
 
 // allowanceOf reads a simulation's slippage_pct: what is charged on top of the
@@ -83,6 +84,25 @@ func (h *Handler) handleSimulateFundingArbitrage(w http.ResponseWriter, r *http.
 		simReq.HoldHours = holdHours
 	}
 
+	// Parse optional enter_at, which must leave some of the hold.
+	if req.EnterAt != "" {
+		enterAt, eerr := time.Parse(time.RFC3339, req.EnterAt)
+		if eerr != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", "enter_at must be an RFC 3339 time")
+			return
+		}
+		hold := simReq.HoldHours
+		if !hold.IsPositive() {
+			hold = arbitrage.DefaultHoldHours
+		}
+		wait := decimal.NewFromFloat(time.Until(enterAt).Hours())
+		if !wait.IsPositive() || !wait.LessThan(hold) {
+			writeErr(w, http.StatusBadRequest, "bad_request", "enter_at must be ahead, and before the end of the hold, which is counted from now")
+			return
+		}
+		simReq.EnterAt = enterAt.UTC()
+	}
+
 	switch sizeType {
 	case domain.SizeTypeQuantity:
 		qty, qerr := decimal.NewFromString(req.Quantity)
@@ -121,11 +141,13 @@ func (h *Handler) handleSimulateFundingArbitrage(w http.ResponseWriter, r *http.
 	now := time.Now().UTC()
 	result := arbitrage.Simulate(*arb.Funding, simReq, depth, now)
 	result.DepthIssues = issues
-	result.FundingRange24h, err = h.fundingRange24h(r.Context(), req.Symbol, *arb.Funding, now)
+	long, short, err := h.paidLegs(r.Context(), req.Symbol, arb.Funding.Long, arb.Funding.Short)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
+	result.FundingRange24h = fundinghistory.Range24h(long, short, arb.Funding.NetRate8h, now)
+	result.RecentPayments = fundinghistory.Recent(long, short, now)
 
 	writeOK(w, result)
 }
@@ -152,21 +174,22 @@ func WithFundingHistory(r FundingHistoryReader) HandlerOption {
 	return func(h *Handler) { h.paidHistory = r }
 }
 
-// fundingRange24h is what the pair paid, read as the arbitrage worker reads it
-// (issue #170). One pair is read for each request.
-func (h *Handler) fundingRange24h(
-	ctx context.Context, symbol string, pair domain.FundingArbitrage, now time.Time,
-) (domain.FundingRange24h, error) {
-	var legs [2]fundinghistory.Leg
-	for i, leg := range []domain.ArbitrageLeg{pair.Long, pair.Short} {
+// paidLegs are both legs of a pair with what is stored of what they paid, read as
+// the arbitrage worker reads it (issue #170). One pair is read for each request.
+func (h *Handler) paidLegs(ctx context.Context, symbol string, long, short domain.ArbitrageLeg) (l, s fundinghistory.Leg, err error) {
+	read := func(leg domain.ArbitrageLeg) (fundinghistory.Leg, error) {
 		var stored map[string]domain.ContractFundingHistory
 		if h.paidHistory != nil {
 			var err error
 			if stored, err = h.paidHistory.FundingHistories(ctx, leg.ExchangeID, []string{symbol}); err != nil {
-				return domain.FundingRange24h{}, err
+				return fundinghistory.Leg{}, err
 			}
 		}
-		legs[i] = fundinghistory.LegOf(leg, stored[symbol])
+		return fundinghistory.LegOf(leg, stored[symbol]), nil
 	}
-	return fundinghistory.Range24h(legs[0], legs[1], pair.NetRate8h, now), nil
+	if l, err = read(long); err != nil {
+		return l, s, err
+	}
+	s, err = read(short)
+	return l, s, err
 }
