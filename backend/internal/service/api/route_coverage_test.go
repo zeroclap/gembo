@@ -59,6 +59,18 @@ var coveredRoutes = map[string]string{
 	"GET /v1/rebalance":                       "rebalance",
 	"PUT /v1/rebalance/settings/{coin}":       "rebalance set",
 	"DELETE /v1/rebalance/settings/{coin}":    "rebalance clear",
+	"GET /v1/moves/plan":                      "wallets move",
+	"POST /v1/moves":                          "wallets move",
+	"POST /v1/moves/{id}/continue":            "transfers continue ID",
+	"POST /v1/moves/{id}/stop":                "transfers stop ID",
+	"POST /v1/moves/{id}/resolve":             "transfers resolve ID",
+	"POST /v1/moves/pause":                    "wallets pause",
+	"DELETE /v1/moves/pause":                  "wallets resume",
+	"GET /v1/move-limits":                     "wallets limits",
+	"PUT /v1/move-limits/{coin}":              "wallets limits set",
+	"DELETE /v1/move-limits/{coin}":           "wallets limits clear",
+	"POST /v1/account/transfer-keys":          "accounts transfer-keys add",
+	"DELETE /v1/account/transfer-keys/{id}":   "accounts transfer-keys remove ID",
 	"GET /v1/balances":                        "balances",
 	"GET /v1/exchanges/{exchange}/balances":   "balances -exchange E",
 
@@ -314,6 +326,20 @@ var browserPendingRoutes = map[string]int{
 	"GET /v1/rebalance":                    344,
 	"PUT /v1/rebalance/settings/{coin}":    344,
 	"DELETE /v1/rebalance/settings/{coin}": 344,
+
+	// Moves Gembo sends inside a venue (#384): their screen is task 19 of #344.
+	"GET /v1/moves/plan":                    344,
+	"POST /v1/moves":                        344,
+	"POST /v1/moves/{id}/continue":          344,
+	"POST /v1/moves/{id}/stop":              344,
+	"POST /v1/moves/{id}/resolve":           344,
+	"POST /v1/moves/pause":                  344,
+	"DELETE /v1/moves/pause":                344,
+	"GET /v1/move-limits":                   344,
+	"PUT /v1/move-limits/{coin}":            344,
+	"DELETE /v1/move-limits/{coin}":         344,
+	"POST /v1/account/transfer-keys":        344,
+	"DELETE /v1/account/transfer-keys/{id}": 344,
 }
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not

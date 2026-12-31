@@ -38,11 +38,11 @@ func (s *Store) decryptCredentialValue(value string) (string, error) {
 
 // GetUserByEmail returns a user by email, or nil if not found.
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (*domain.User, error) {
-	const q = `SELECT id, email, password_hash, can_resume, created_at, updated_at FROM users WHERE email = $1`
+	const q = `SELECT id, email, password_hash, can_resume, can_move_funds, created_at, updated_at FROM users WHERE email = $1`
 	row := s.pool.QueryRow(ctx, q, email)
 
 	var u domain.User
-	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CanResume, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CanResume, &u.CanMoveFunds, &u.CreatedAt, &u.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -53,11 +53,11 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (*domain.User,
 
 // GetUserByID returns a user by ID, or nil if not found.
 func (s *Store) GetUserByID(ctx context.Context, id string) (*domain.User, error) {
-	const q = `SELECT id, email, password_hash, can_resume, created_at, updated_at FROM users WHERE id = $1`
+	const q = `SELECT id, email, password_hash, can_resume, can_move_funds, created_at, updated_at FROM users WHERE id = $1`
 	row := s.pool.QueryRow(ctx, q, id)
 
 	var u domain.User
-	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CanResume, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CanResume, &u.CanMoveFunds, &u.CreatedAt, &u.UpdatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
@@ -69,10 +69,10 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (*domain.User, error
 // CreateUser inserts a new user record and populates generated fields.
 func (s *Store) CreateUser(ctx context.Context, u *domain.User) error {
 	const q = `
-		INSERT INTO users (email, password_hash, can_resume)
-		VALUES ($1, $2, $3)
+		INSERT INTO users (email, password_hash, can_resume, can_move_funds)
+		VALUES ($1, $2, $3, $4)
 		RETURNING id, created_at, updated_at`
-	row := s.pool.QueryRow(ctx, q, u.Email, u.PasswordHash, u.CanResume)
+	row := s.pool.QueryRow(ctx, q, u.Email, u.PasswordHash, u.CanResume, u.CanMoveFunds)
 	if err := row.Scan(&u.ID, &u.CreatedAt, &u.UpdatedAt); err != nil {
 		return fmt.Errorf("create user: %w", err)
 	}

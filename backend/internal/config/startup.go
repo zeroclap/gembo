@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/zeroclap/gembo/internal/pkg/security"
+	"github.com/zeroclap/gembo/internal/pkg/transferkey"
 )
 
 // Env says where a binary runs. Only GEMBO_ENV sets it.
@@ -41,6 +42,12 @@ type Needs struct {
 	// NotificationKey is that it reads or writes the addresses of webhooks
 	// (issue #358).
 	NotificationKey bool
+	// SealsTransferKeys is that it stores keys which may move money, sealed with
+	// the public key, and OpensTransferKeys that it opens them with the private
+	// one, which it needs only while the transfer guard is not off (issue #384).
+	// The first must not hold the private key.
+	SealsTransferKeys bool
+	OpensTransferKeys bool
 }
 
 // CheckStartup returns why a binary with these needs must not start, naming
@@ -68,6 +75,14 @@ func (c *Config) CheckStartup(needs Needs) error {
 	if needs.NotificationKey {
 		errs = append(errs, checkNotificationKey(c.Security.NotificationsEncryptionKeyBase64,
 			c.Security.CredentialsEncryptionKeyBase64))
+	}
+	if needs.SealsTransferKeys {
+		errs = append(errs, checkTransferPublicKey(c.Security.TransferKeysPublicKeyBase64,
+			c.Security.TransferKeysPrivateKeyBase64))
+	}
+	if needs.OpensTransferKeys {
+		errs = append(errs, checkTransferPrivateKey(c.Security.TransferKeysPrivateKeyBase64,
+			c.TransferGuard.Mode != "" && c.TransferGuard.Mode != "off"))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return c.refusal(err)
@@ -150,6 +165,34 @@ func checkNotificationKey(key, credentialKey string) error {
 	}
 	if strings.TrimSpace(key) == strings.TrimSpace(credentialKey) {
 		return errors.New("NOTIFICATIONS_ENCRYPTION_KEY_BASE64 is the key of the exchange credentials: it must be its own")
+	}
+	return nil
+}
+
+// checkTransferPublicKey takes no key at all, with which no transfer key can be
+// stored, or one that is usable. A process that seals holds no private key.
+func checkTransferPublicKey(public, private string) error {
+	if private != "" {
+		return errors.New("TRANSFER_KEYS_PRIVATE_KEY_BASE64 is set: only wallet-manager may hold it")
+	}
+	if public == "" {
+		return nil
+	}
+	if _, err := transferkey.DecodeKey(public); err != nil {
+		return fmt.Errorf("TRANSFER_KEYS_PUBLIC_KEY_BASE64: %w", err)
+	}
+	return nil
+}
+
+func checkTransferPrivateKey(private string, sending bool) error {
+	if private == "" {
+		if sending {
+			return errors.New("TRANSFER_KEYS_PRIVATE_KEY_BASE64 is not set, and the transfer guard is not off")
+		}
+		return nil
+	}
+	if _, err := transferkey.DecodeKey(private); err != nil {
+		return fmt.Errorf("TRANSFER_KEYS_PRIVATE_KEY_BASE64: %w", err)
 	}
 	return nil
 }

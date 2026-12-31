@@ -3,6 +3,7 @@ package binance
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,15 @@ func TestInspectKey(t *testing.T) {
 	}
 	accounttest.Equal(t, "key", accounttest.Key(got),
 		"354937868  parent= read=yes trade=yes wallets=yes accounts=no withdraw=no ip=yes expires=2030-01-01")
+
+	// The right to trade spot is named: a transfer key that has it is refused.
+	v.Reply(routeRestrictions, 200, `{"enableReading":true,"enableFutures":false,"enableSpotAndMarginTrading":true}`)
+	if got, err = c.InspectKey(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got.Permissions, "enableSpotAndMarginTrading") {
+		t.Errorf("permissions = %v", got.Permissions)
+	}
 
 	// What the venue leaves out is not stated: neither a yes nor a no.
 	v.Reply(routeRestrictions, 200, `{"enableReading":true}`)

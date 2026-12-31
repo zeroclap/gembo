@@ -13,8 +13,9 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Planning and following the moves an operator makes by hand (issue #382). No
-// command here moves money: it is moved at the venue.
+// Planning and following the moves of money between accounts (issues #382 and
+// #384). Those made by hand are moved at the venue; those Gembo sends are in
+// moves.go.
 
 const transfersUsage = `Usage:
   gembo transfers plan -from ACCOUNT -to ACCOUNT -coin C -amount N
@@ -26,8 +27,13 @@ const transfersUsage = `Usage:
   gembo transfers match ID RECORD...   say which record is the move's, when more than one fits
   gembo transfers confirm ID           say that it arrived, where no venue lists an arrival
   gembo transfers cancel ID            stop following it
+Of a move that Gembo sends (wallets move):
+  gembo transfers continue ID          confirm again what is left of a move that stopped
+  gembo transfers stop ID              send nothing more of it
+  gembo transfers resolve ID -step N -sent|-not-sent
+                                       say what became of a call whose outcome is not known
 ACCOUNT is the id of an account (gembo accounts list), or ID:WALLET with funding,
-spot or trading. Gembo moves no money: you make each step at the venue.
+spot or trading. A move planned or tracked here is made by you, at the venue.
 `
 
 const (
@@ -68,6 +74,12 @@ func (a *app) transfers(ctx context.Context, args []string) error {
 		return a.transfersShow(ctx, args[1:])
 	case "match":
 		return a.transfersMatch(ctx, args[1:])
+	case "continue":
+		return a.transfersContinue(ctx, args[1:])
+	case "stop":
+		return a.transfersStop(ctx, args[1:])
+	case "resolve":
+		return a.transfersResolve(ctx, args[1:])
 	case "confirm":
 		return a.transfersEnd(ctx, "confirm", "Say that a move arrived, on your word: for a venue that lists no record of an\narrival, such as a wallet's deposit to your main wallet. The move is then ended.\n", args[1:])
 	case "cancel":
@@ -184,32 +196,39 @@ func renderPlan(out *bytes.Buffer, p Plan) {
 		fmt.Fprintln(out, "\nYou make these steps at the venues:")
 		renderSteps(out, p.Steps, false)
 	}
-	if len(p.After) > 0 {
-		fmt.Fprintln(out, "\nHoldings, over all wallets of each account:")
-		tw := newTable(out)
-		tw.row("  ACCOUNT\tHOLDS\tAFTER\tNEEDS\tON THE WAY\tSTATE")
-		for _, x := range p.After {
-			state := "ok"
-			switch {
-			case x.Short:
-				state = "SHORT of what it needs"
-			case !x.Need.Valid:
-				state = "need not known"
-			}
-			if len(x.Notes) > 0 {
-				state += ": " + cleanList(x.Notes)
-			}
-			tw.row("  %s\t%s\t%s\t%s\t%s\t%s", clean(x.Name), figureOr(x.Held, "unknown"), figureOr(x.After, "unknown"),
-				figureOr(x.Need, "unknown"), x.InTransit, state)
-		}
-		tw.flush()
-	}
+	renderHoldings(out, p.After)
 	if len(p.Warnings) > 0 {
 		fmt.Fprintln(out, "\nNote:")
 		for _, w := range p.Warnings {
 			fmt.Fprintf(out, "  %s\n", clean(w))
 		}
 	}
+}
+
+// renderHoldings is what each account holds before and after a move, against
+// what it needs.
+func renderHoldings(out *bytes.Buffer, after []AccountAfter) {
+	if len(after) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "\nHoldings, over all wallets of each account:")
+	tw := newTable(out)
+	tw.row("  ACCOUNT\tHOLDS\tAFTER\tNEEDS\tON THE WAY\tSTATE")
+	for _, x := range after {
+		state := "ok"
+		switch {
+		case x.Short:
+			state = "SHORT of what it needs"
+		case !x.Need.Valid:
+			state = "need not known"
+		}
+		if len(x.Notes) > 0 {
+			state += ": " + cleanList(x.Notes)
+		}
+		tw.row("  %s\t%s\t%s\t%s\t%s\t%s", clean(x.Name), figureOr(x.Held, "unknown"), figureOr(x.After, "unknown"),
+			figureOr(x.Need, "unknown"), x.InTransit, state)
+	}
+	tw.flush()
 }
 
 func renderSteps(out *bytes.Buffer, steps []TransferStep, followed bool) {
@@ -229,6 +248,28 @@ func renderSteps(out *bytes.Buffer, steps []TransferStep, followed bool) {
 		if s.Contract != "" {
 			fmt.Fprintf(out, "       token contract %s\n", clean(s.Contract))
 		}
+	}
+}
+
+// renderSending says where the sending of a move Gembo sends is, and what the
+// operator can do about it.
+func renderSending(out *bytes.Buffer, t TransferView, command func(string) string) {
+	s := t.Send
+	fmt.Fprintf(out, "Gembo sends it: %s", clean(s.State))
+	if s.Reason != "" {
+		fmt.Fprintf(out, " (%s)", strings.ReplaceAll(clean(s.Reason), "_", " "))
+	}
+	if s.State == SendApproved && s.ApprovedUntil != nil {
+		fmt.Fprintf(out, ", confirmed until %s", tsPtr(s.ApprovedUntil))
+	}
+	fmt.Fprintln(out)
+	if i := slices.IndexFunc(t.Calls, func(c MoveCall) bool { return c.State == SendUnknown }); i >= 0 {
+		fmt.Fprintf(out, "Whether call %d was made is not known. Look at the venue, then: %s\n", t.Calls[i].N,
+			command(fmt.Sprintf("transfers resolve %s -step %d -sent|-not-sent", clean(t.ID), t.Calls[i].N)))
+		return
+	}
+	if s.State == SendStopped && (t.Status == "waiting" || t.Status == "sent") {
+		fmt.Fprintf(out, "Nothing more is sent until you say: %s\n", command("transfers continue "+clean(t.ID)))
 	}
 }
 
@@ -283,6 +324,9 @@ func renderTransfer(out *bytes.Buffer, t TransferView, command func(string) stri
 		fmt.Fprintf(out, ", for: %s", clean(t.Purpose))
 	}
 	fmt.Fprintln(out)
+	if t.Send != nil {
+		renderSending(out, t, command)
+	}
 	fmt.Fprintf(out, "Fee: planned %s, actual %s. Arrives: planned %s, actual %s.\n", figureOr(t.PlannedFee, "not stated"),
 		figureOr(t.ActualFee, "not known"), figureOr(t.PlannedArrives, "not known"), figureOr(t.Arrived, "not known"))
 	switch {
@@ -295,8 +339,13 @@ func renderTransfer(out *bytes.Buffer, t TransferView, command func(string) stri
 	case t.Status == "waiting":
 		fmt.Fprintf(out, "Nothing of it has been seen. It is followed until %s.\n", ts(t.ExpiresAt))
 	}
-	fmt.Fprintln(out, "\nSteps:")
-	renderSteps(out, t.Steps, true)
+	if t.Send != nil {
+		fmt.Fprintln(out, "\nCalls:")
+		renderCalls(out, t.Calls, t.Coin, true)
+	} else {
+		fmt.Fprintln(out, "\nSteps:")
+		renderSteps(out, t.Steps, true)
+	}
 	for _, n := range t.Notes {
 		fmt.Fprintf(out, "Note: %s\n", clean(n))
 	}

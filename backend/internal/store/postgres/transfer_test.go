@@ -154,7 +154,8 @@ func TestTheTransfersMigration(t *testing.T) {
 	ps, p, url := ordersFixtureAt(t)
 	ctx := context.Background()
 	_, conn := migrationDatabase(t, url)
-	for _, file := range []string{"041_transfers.down.sql", "041_transfers.up.sql"} {
+	// 042 refers to the table, so it goes first and comes back after.
+	for _, file := range []string{"042_moves.down.sql", "041_transfers.down.sql", "041_transfers.up.sql", "042_moves.up.sql"} {
 		sql, err := os.ReadFile("migrations/" + file)
 		if err != nil {
 			t.Fatal(err)

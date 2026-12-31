@@ -1,7 +1,7 @@
-.PHONY: bench-gate build market-data-collector account-data-collector api arbitrage-worker position-manager notifier migrate release-test \
-        run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager run-notifier \
+.PHONY: bench-gate build market-data-collector account-data-collector api arbitrage-worker position-manager notifier wallet-manager migrate release-test \
+        run-market-data-collector run-account-data-collector run-api run-arbitrage-worker run-position-manager run-notifier run-wallet-manager \
         tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-opportunities e2e-public-build e2e-browser e2e-browser-build clean \
-        reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration \
+        reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration test-private-moves \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
         docker-build-private-reconnect-check docker-build-private-integration \
         up down
@@ -19,7 +19,7 @@ COMMIT     := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
 # ---- local build -------------------------------------------------------
 
-build: market-data-collector account-data-collector api arbitrage-worker position-manager notifier
+build: market-data-collector account-data-collector api arbitrage-worker position-manager notifier wallet-manager
 
 market-data-collector:
 	@mkdir -p $(BIN_DIR)
@@ -45,6 +45,11 @@ notifier:
 	@mkdir -p $(BIN_DIR)
 	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/notifier ./cmd/notifier
 
+# The one process that moves money (issue #384).
+wallet-manager:
+	@mkdir -p $(BIN_DIR)
+	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/wallet-manager ./cmd/wallet-manager
+
 # Applies the database migrations and exits. A release runs it before its
 # services start (issue #76).
 migrate:
@@ -68,6 +73,9 @@ run-position-manager: position-manager
 
 run-notifier: notifier
 	./$(BIN_DIR)/notifier
+
+run-wallet-manager: wallet-manager
+	./$(BIN_DIR)/wallet-manager
 
 # ---- quality -----------------------------------------------------------
 
@@ -159,6 +167,13 @@ PRIVATE_INTEGRATION_EXCHANGES ?= bybit binance okx aster hyperliquid whitebit
 test-private-integration:
 	go test -tags private_integration -count=1 -v -p 1 -timeout 20m -run '^TestPrivateIntegration$$' \
 		$(foreach e,$(PRIVATE_INTEGRATION_EXCHANGES),./internal/exchanges/$(e)/)
+
+# MOVES REAL MONEY (issue #384): moves a little USDT between the wallets, and
+# between a master account and a sub-account, of the accounts whose transfer keys
+# the MOVES_* variables hold, and back. Run it only when the owner says so. See
+# internal/moveslive/README.md.
+test-private-moves:
+	go test -tags private_moves -count=1 -v -timeout 15m -run '^TestPrivateMoves$$' ./internal/moveslive/
 
 # Process-level negative tests for e2e-public: doctored fixtures (stale feed,
 # zero bid, missing BTC, ...) must make the replay e2e fail. Builds its own
@@ -276,6 +291,7 @@ docker-build:
 	docker build -f deployments/Dockerfile --target arbitrage-worker       -t gembo-arbitrage-worker:latest .
 	docker build -f deployments/Dockerfile --target position-manager       -t gembo-position-manager:latest .
 	docker build -f deployments/Dockerfile --target notifier               -t gembo-notifier:latest .
+	docker build -f deployments/Dockerfile --target wallet-manager         -t gembo-wallet-manager:latest .
 
 # Used only by the live e2e job on the non-US egress runner (issue #7,
 # .github/workflows/e2e-live.yml). Not part of docker-build/docker-up.

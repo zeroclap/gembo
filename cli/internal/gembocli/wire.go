@@ -1208,6 +1208,8 @@ type VenueAccount struct {
 	Credentials  []AccountCredential `json:"credentials"`
 	ReadKeys     []VenueKey          `json:"read_keys"`
 	Capabilities []Capability        `json:"capabilities"`
+	TransferKey  *TransferKey        `json:"transfer_key"`
+	VenueName    string              `json:"venue_name"` // shortened
 }
 
 // AccountCredential is a trading credential of an account.
@@ -1372,6 +1374,7 @@ type Transfer struct {
 	ExpiresAt      time.Time           `json:"expires_at"`
 	SentAt         *time.Time          `json:"sent_at"`
 	CreditedAt     *time.Time          `json:"credited_at"`
+	Send           *Send               `json:"send,omitempty"`
 }
 
 // TransferView is a transfer as the API serves it, from GET /v1/transfers.
@@ -1380,6 +1383,8 @@ type TransferView struct {
 	FromName  string     `json:"from_name"`
 	ToName    string     `json:"to_name"`
 	Movements []Movement `json:"movements"`
+	Calls     []MoveCall `json:"calls"`
+	Digest    string     `json:"digest"`
 }
 
 // PlanEnd is one end of a plan.
@@ -2109,4 +2114,116 @@ type RuleWarningDistances struct {
 // NotificationsRead is what POST /v1/notifications/read answers.
 type NotificationsRead struct {
 	Marked int `json:"marked"`
+}
+
+// The sending of a move that Gembo sends, and where its calls are (issue #384).
+const (
+	SendApproved  = "approved"
+	SendSending   = "sending"
+	SendStopped   = "stopped"
+	SendDone      = "done"
+	SendCancelled = "cancelled"
+)
+
+// The states of one call.
+const (
+	SendSubmitting = "submitting"
+	SendSubmitted  = "submitted"
+	SendUnknown    = "unknown"
+)
+
+// Send is the sending of a transfer by Gembo.
+type Send struct {
+	State         string     `json:"state"`
+	Reason        string     `json:"reason"`
+	ApprovedUntil *time.Time `json:"approved_until"`
+}
+
+// MoveCall is one call to a venue of a move Gembo sends, and whose transfer key
+// makes it.
+type MoveCall struct {
+	N          int             `json:"n"`
+	FromName   string          `json:"from_name"`
+	FromWallet string          `json:"from_wallet"`
+	ToName     string          `json:"to_name"`
+	ToWallet   string          `json:"to_wallet"`
+	Amount     decimal.Decimal `json:"amount"`
+	KeyName    string          `json:"key_name"`
+	KeyTitle   string          `json:"key_title"`
+	State      string          `json:"state"`
+	Reason     string          `json:"reason"`
+	Proof      string          `json:"proof"`
+}
+
+// MovePlan is a plan of a move Gembo would send, from GET /v1/moves/plan.
+type MovePlan struct {
+	Plan
+	Calls  []MoveCall `json:"calls"`
+	Digest string     `json:"digest"`
+	Caps   *MoveCaps  `json:"caps"`
+}
+
+// MoveCaps are the caps of a coin and what already counts against them.
+type MoveCaps struct {
+	Effective TransferCaps `json:"effective"`
+	Used      MoveUsage    `json:"used"`
+}
+
+// TransferCaps are the four figures a move is held to.
+type TransferCaps struct {
+	PerTransfer          decimal.Decimal `json:"per_transfer"`
+	PerDay               decimal.Decimal `json:"per_day"`
+	PerDestinationPerDay decimal.Decimal `json:"per_destination_per_day"`
+	InTransit            decimal.Decimal `json:"in_transit"`
+}
+
+// MoveUsage is what already counts against the caps.
+type MoveUsage struct {
+	Day            decimal.Decimal `json:"day"`
+	DestinationDay decimal.Decimal `json:"destination_day"`
+	InTransit      decimal.Decimal `json:"in_transit"`
+}
+
+// MoveSending is what the server does with a confirmed move now.
+type MoveSending struct {
+	On      bool   `json:"on"`
+	Mode    string `json:"mode"`
+	Problem string `json:"problem"`
+}
+
+// UserLimits are a user's limits of a coin.
+type UserLimits struct {
+	Coin                 string          `json:"coin"`
+	PerTransfer          decimal.Decimal `json:"per_transfer"`
+	PerDay               decimal.Decimal `json:"per_day"`
+	PerDestinationPerDay decimal.Decimal `json:"per_destination_per_day"`
+	InTransit            decimal.Decimal `json:"in_transit"`
+}
+
+// CoinLimit are the limits of a coin: the user's, the server's, and what holds.
+type CoinLimit struct {
+	Coin      string          `json:"coin"`
+	Limits    *UserLimits     `json:"limits"`
+	Ceiling   *TransferCaps   `json:"ceiling"`
+	Effective *TransferCaps   `json:"effective"`
+	Problem   string          `json:"problem"`
+	UsedToday decimal.Decimal `json:"used_today"`
+	InTransit decimal.Decimal `json:"in_transit"`
+}
+
+// MoveLimits is what a user's moves are held to, from GET /v1/move-limits.
+type MoveLimits struct {
+	CanMoveFunds bool        `json:"can_move_funds"`
+	PausedAt     *time.Time  `json:"paused_at"`
+	Sending      MoveSending `json:"sending"`
+	Coins        []CoinLimit `json:"coins"`
+}
+
+// TransferKey is a key that may move money, without its secrets.
+type TransferKey struct {
+	ID        string   `json:"id"`
+	AccountID string   `json:"account_id"`
+	Title     string   `json:"title"`
+	APIKey    string   `json:"api_key"` // masked
+	Check     KeyCheck `json:"check"`
 }

@@ -26,6 +26,8 @@ func scanTransfer(row pgx.CollectableRow) (domain.Transfer, error) {
 		return t, fmt.Errorf("transfer %s: %w", id, err)
 	}
 	t.ID, t.UserID = id, userID
+	// What Gembo sends of it is in columns of its own (issue #384).
+	t.Send = nil
 	return t, nil
 }
 
@@ -39,6 +41,9 @@ func collectTransfers(rows pgx.Rows, err error) ([]domain.Transfer, error) {
 // ListTransfers returns the user's transfers, newest first.
 func (s *Store) ListTransfers(ctx context.Context, userID string) ([]domain.Transfer, error) {
 	out, err := collectTransfers(s.pool.Query(ctx, selectTransfers+` WHERE user_id = $1 ORDER BY created_at DESC, id`, userID))
+	if err == nil {
+		err = loadSends(ctx, s.pool, userID, out)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list transfers: %w", err)
 	}
@@ -48,6 +53,9 @@ func (s *Store) ListTransfers(ctx context.Context, userID string) ([]domain.Tran
 // GetTransfer returns the user's transfer, or nil.
 func (s *Store) GetTransfer(ctx context.Context, userID, id string) (*domain.Transfer, error) {
 	out, err := collectTransfers(s.pool.Query(ctx, selectTransfers+` WHERE user_id = $1 AND id::text = $2`, userID, id))
+	if err == nil && len(out) > 0 {
+		err = loadSends(ctx, s.pool, userID, out)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get transfer: %w", err)
 	}
@@ -68,6 +76,9 @@ func (s *Store) ChangeTransfers(ctx context.Context, userID string,
 			return err
 		}
 		all, err := collectTransfers(tx.Query(ctx, selectTransfers+` WHERE user_id = $1 ORDER BY created_at DESC, id`, userID))
+		if err == nil {
+			err = loadSends(ctx, tx, userID, all)
+		}
 		if err != nil {
 			return err
 		}
@@ -83,7 +94,9 @@ func (s *Store) ChangeTransfers(ctx context.Context, userID string,
 					return err
 				}
 			}
-			body, err := json.Marshal(t)
+			stripped := t
+			stripped.Send = nil
+			body, err := json.Marshal(stripped)
 			if err != nil {
 				return err
 			}
@@ -97,6 +110,11 @@ func (s *Store) ChangeTransfers(ctx context.Context, userID string,
 			}
 			if tag.RowsAffected() != 1 {
 				return errors.New("not the user's transfer")
+			}
+			if t.Send != nil {
+				if err := saveSend(ctx, tx, userID, t); err != nil {
+					return err
+				}
 			}
 			stored = append(stored, t)
 		}
@@ -113,7 +131,10 @@ func (s *Store) ChangeTransfers(ctx context.Context, userID string,
 
 // UsersWithOpenTransfers returns the users who have a transfer to follow.
 func (s *Store) UsersWithOpenTransfers(ctx context.Context) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT user_id::text FROM transfers WHERE status IN ('waiting', 'sent')`)
+	// A move Gembo sent is followed for a day more, so that what the venues list
+	// of it is put on it.
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT user_id::text FROM transfers
+		WHERE status IN ('waiting', 'sent') OR send_state IS NOT NULL AND created_at > now() - interval '24 hours'`)
 	if err != nil {
 		return nil, fmt.Errorf("list users with open transfers: %w", err)
 	}

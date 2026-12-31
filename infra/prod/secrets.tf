@@ -12,6 +12,9 @@ locals {
     AUTH_JWT_SECRET                     = "gembo-auth-jwt-secret"
     CREDENTIALS_ENCRYPTION_KEY_BASE64   = "gembo-credentials-encryption-key"
     NOTIFICATIONS_ENCRYPTION_KEY_BASE64 = "gembo-notifications-encryption-key"
+    # Optional (issue #384): without a value, no key that moves money is taken.
+    TRANSFER_KEYS_PUBLIC_KEY_BASE64  = "gembo-transfer-keys-public-key"
+    TRANSFER_KEYS_PRIVATE_KEY_BASE64 = "gembo-transfer-keys-private-key"
   }
 }
 
@@ -35,7 +38,7 @@ resource "google_secret_manager_secret" "prod" {
   depends_on = [google_project_service.vm]
 }
 
-# Read only, and only these three. The VM reads them at start, and nothing
+# Read only, and only these. The VM reads them at start, and nothing
 # else can read them without the owner's own account.
 resource "google_secret_manager_secret_iam_member" "vm_reads" {
   for_each = local.secrets

@@ -253,8 +253,16 @@ func Advance(transfers []domain.Transfer, movements []domain.Movement, now time.
 	// A record that fails after it was taken is let go of, so that a move made
 	// again is followed.
 	for i := range all {
-		if all[i].Status.Open() {
+		if all[i].Status.Open() && all[i].Send == nil {
 			release(&all[i], byID, claimed)
+		}
+	}
+
+	// The records of the moves Gembo sends are found first: it knows what it
+	// sent, so none of them is left for a move made by hand to take.
+	for i := range all {
+		if all[i].Send != nil {
+			link(&all[i], movements, claimed)
 		}
 	}
 
@@ -269,7 +277,7 @@ func Advance(transfers []domain.Transfer, movements []domain.Movement, now time.
 		var claims []claim
 		for i := range all {
 			t := &all[i]
-			if !t.Status.Open() || !read(*t, byID) {
+			if t.Send != nil || !t.Status.Open() || !read(*t, byID) {
 				continue
 			}
 			t.Candidates = []string{}
@@ -333,7 +341,8 @@ func Advance(transfers []domain.Transfer, movements []domain.Movement, now time.
 	var changed []domain.Transfer
 	for i := range all {
 		t := &all[i]
-		if t.Status.Open() && read(*t, byID) {
+		// What a move Gembo sends is at is said by its send, not by the records.
+		if t.Send == nil && t.Status.Open() && read(*t, byID) {
 			settle(t, byID, now)
 		}
 		if fingerprint(*t) != before[t.ID] {
@@ -372,6 +381,81 @@ func release(t *domain.Transfer, byID map[string]domain.Movement, claimed map[st
 			return false
 		})
 	}
+}
+
+// linkSlack is how long after a step arrived its record may be stamped.
+const linkSlack = 10 * time.Minute
+
+// link puts on the steps of a move Gembo sent the records the venue lists of its
+// calls: the one with the venue's id of the call where the venue lists it under
+// that, else the only one that fits. A record is never taken for a call that was
+// not sent.
+func link(t *domain.Transfer, movements []domain.Movement, claimed map[string]bool) {
+	for j := range t.Steps {
+		s := &t.Steps[j]
+		var call *domain.SendStep
+		for k := range t.Send.Steps {
+			if t.Send.Steps[k].N == s.N {
+				call = &t.Send.Steps[k]
+			}
+		}
+		if call == nil || call.State != domain.SendCredited && !call.State.InFlight() {
+			continue
+		}
+		have := map[side]bool{}
+		for _, m := range movements {
+			if !slices.Contains(s.MovementIDs, m.ID) {
+				continue
+			}
+			if at, ok := recordOf(*t, *s, m); ok {
+				have[at] = true
+			}
+		}
+		wants := []side{receiving}
+		if s.Kind == domain.TransferStepAccount {
+			wants = []side{sending, receiving}
+		}
+		for _, want := range wants {
+			if have[want] {
+				continue
+			}
+			var byID, fitting []domain.Movement
+			for _, m := range movements {
+				at, ok := recordOf(*t, *s, m)
+				if !ok || at != want || claimed[m.ID] || m.Status == domain.MovementFailed {
+					continue
+				}
+				if call.VenueID != "" && m.VenueID == call.VenueID {
+					byID = append(byID, m)
+				} else if sentWithin(*call, m) && m.Amount.Equal(call.Amount) && !listsByCallID(call.ExchangeID) {
+					fitting = append(fitting, m)
+				}
+			}
+			if len(byID) == 0 {
+				byID = fitting
+			}
+			if len(byID) != 1 {
+				continue
+			}
+			claimed[byID[0].ID] = true
+			s.MovementIDs = append(s.MovementIDs, byID[0].ID)
+		}
+	}
+}
+
+// listsByCallID says whether the venue lists a transfer under the id it answered
+// the call with. OKX lists the entry of its ledger, which has an id of its own.
+func listsByCallID(exchangeID string) bool { return exchangeID == "bybit" || exchangeID == "binance" }
+
+func sentWithin(call domain.SendStep, m domain.Movement) bool {
+	from := call.ClaimedAt
+	if from == nil {
+		from = call.SentAt
+	}
+	if from == nil || m.At.Before(from.Add(-clockSkew)) {
+		return false
+	}
+	return call.CreditedAt == nil || !m.At.After(call.CreditedAt.Add(linkSlack))
 }
 
 // settle says what a transfer's records make of it.

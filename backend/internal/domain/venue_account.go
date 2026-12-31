@@ -42,8 +42,12 @@ type VenueAccount struct {
 	ParentUID    string
 	ParentSource FactSource
 	Label        string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// VenueName is how the venue names the account where its transfers go by name
+	// (a Binance sub-account's email, an OKX one's name), as the user states it.
+	// Account data: never logged, masked where it is shown.
+	VenueName string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // KeyInfo is what a venue says about a key. A nil permission is one the venue

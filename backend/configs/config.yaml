@@ -36,6 +36,14 @@ security:
   # #358), also 32 bytes in base64: the api and notifier need it outside
   # GEMBO_ENV=dev. Env override: NOTIFICATIONS_ENCRYPTION_KEY_BASE64
   notifications_encryption_key_base64: ""
+  # The pair that seals the keys which may move money (issue #384), each 32 bytes
+  # in base64; `wallet-manager -generate-key` makes one. The api holds the public
+  # key alone, and can store such a key and never read it; without it none is
+  # stored. wallet-manager holds the private key, which it needs outside
+  # GEMBO_ENV=dev. Env overrides: TRANSFER_KEYS_PUBLIC_KEY_BASE64,
+  # TRANSFER_KEYS_PRIVATE_KEY_BASE64
+  transfer_keys_public_key_base64: ""
+  transfer_keys_private_key_base64: ""
 
 # Where webhooks may go (issue #358). A webhook reaches public addresses only;
 # name here the networks of a receiver of your own, such as 10.0.0.0/8.
@@ -183,6 +191,24 @@ order_guard:
         reserve_usd: "2"           # what an account is to be left with free
     # prod has no profile yet, so it opens nothing and tops nothing up. An unset
     # GEMBO_ENV is prod.
+
+# The check before every move of money between wallets and accounts of a venue
+# (issue #384), read by wallet-manager. Off by default, and only the owner turns
+# it on. The order guard's kill switch stops moves too.
+transfer_guard:
+  mode: "off"            # TRANSFER_GUARD_MODE: off | dry_run | live
+  internal_moves: false  # TRANSFER_GUARD_INTERNAL_MOVES
+  # One profile per GEMBO_ENV, by coin, each figure in that coin: the most of one
+  # move, of one UTC day, of one destination in a day and of what is under way.
+  # Over them stands nothing: a user's own limits are under them. A coin or a
+  # figure that is missing refuses; it never means "no limit".
+  ceilings:
+    # Proposed for the round trip on the CI test accounts; the owner confirms
+    # them before running it.
+    ci:
+      USDT: {per_transfer: "5", per_day: "20", per_destination_per_day: "20", in_transit: "5"}
+      USDC: {per_transfer: "5", per_day: "20", per_destination_per_day: "20", in_transit: "5"}
+    # prod has no profile yet, so it moves nothing. An unset GEMBO_ENV is prod.
 
 log:
   level: "info"   # LOG_LEVEL  (debug|info|warn|error)

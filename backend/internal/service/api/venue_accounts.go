@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -228,11 +229,15 @@ type venueAccountView struct {
 	KindSource domain.FactSource       `json:"kind_source"`
 	// ParentUID is that of the master account of a sub-account, and ParentID the
 	// account itself where it is one of the user's here.
-	ParentUID    string                     `json:"parent_uid"`
-	ParentID     string                     `json:"parent_id"`
-	ParentSource domain.FactSource          `json:"parent_source"`
-	Credentials  []accountCredentialView    `json:"credentials"`
-	ReadKeys     []venueKeyView             `json:"read_keys"`
+	ParentUID    string                  `json:"parent_uid"`
+	ParentID     string                  `json:"parent_id"`
+	ParentSource domain.FactSource       `json:"parent_source"`
+	Credentials  []accountCredentialView `json:"credentials"`
+	ReadKeys     []venueKeyView          `json:"read_keys"`
+	// TransferKey is the key that may move money of the account, null without,
+	// and VenueName what the venue calls it in a transfer, shortened.
+	TransferKey  *transferKeyView           `json:"transfer_key"`
+	VenueName    string                     `json:"venue_name"`
 	Capabilities []venueaccounts.Capability `json:"capabilities"`
 }
 
@@ -262,6 +267,8 @@ type userAccounts struct {
 	accounts []domain.VenueAccount
 	creds    []domain.ExchangeCredential
 	keys     []domain.VenueAccountKey
+	// transferKeys are the keys that may move money, sealed.
+	transferKeys []domain.TransferKey
 }
 
 func (h *Handler) loadAccounts(ctx context.Context, userID string) (u userAccounts, err error) {
@@ -271,7 +278,10 @@ func (h *Handler) loadAccounts(ctx context.Context, userID string) (u userAccoun
 	if u.creds, err = h.userStore.ListExchangeCredentialsByUserID(ctx, userID); err != nil {
 		return u, err
 	}
-	u.keys, err = h.venueAccounts.ListVenueAccountKeys(ctx, userID)
+	if u.keys, err = h.venueAccounts.ListVenueAccountKeys(ctx, userID); err != nil || h.moveStore == nil {
+		return u, err
+	}
+	u.transferKeys, err = h.moveStore.ListTransferKeys(ctx, userID)
 	return u, err
 }
 
@@ -300,9 +310,17 @@ func (u userAccounts) checks(accountID string) (trading, read []*domain.KeyCheck
 }
 
 func (u userAccounts) view(a domain.VenueAccount) venueAccountView {
+	var keys venueaccounts.Keys
 	v := venueAccountView{
 		ID: a.ID, ExchangeID: a.ExchangeID, VenueUID: maskUID(a.VenueUID), Label: a.Label, Kind: a.Kind, KindSource: a.KindSource,
 		ParentUID: maskUID(a.ParentUID), ParentSource: a.ParentSource, Credentials: []accountCredentialView{}, ReadKeys: []venueKeyView{},
+		VenueName: maskName(a.VenueName),
+	}
+	for _, k := range u.transferKeys {
+		if k.AccountID == a.ID {
+			view := viewTransferKey(k)
+			v.TransferKey, keys.Transfer = &view, &k.Check
+		}
 	}
 	for _, c := range u.creds {
 		if c.VenueAccountID == a.ID {
@@ -314,12 +332,16 @@ func (u userAccounts) view(a domain.VenueAccount) venueAccountView {
 			v.ReadKeys = append(v.ReadKeys, viewVenueKey(k))
 		}
 	}
-	var keys venueaccounts.Keys
 	keys.Trading, keys.Read = u.checks(a.ID)
 	if p := u.parentOf(a); p != nil {
 		v.ParentID = p.ID
 		trading, read := u.checks(p.ID)
 		keys.Master = append(trading, read...)
+		for _, k := range u.transferKeys {
+			if k.AccountID == p.ID {
+				keys.MasterTransfer = &k.Check
+			}
+		}
 	}
 	v.Capabilities = venueaccounts.Capabilities(a, keys)
 	return v
@@ -345,9 +367,10 @@ func (h *Handler) handleListVenueAccounts(w http.ResponseWriter, r *http.Request
 // describeAccountRequest changes what a user may say of an account. What is left
 // out stays; an empty parent takes a stated one away.
 type describeAccountRequest struct {
-	Label    *string `json:"label"`
-	Kind     *string `json:"kind"`
-	ParentID *string `json:"parent_id"`
+	Label     *string `json:"label"`
+	Kind      *string `json:"kind"`
+	ParentID  *string `json:"parent_id"`
+	VenueName *string `json:"venue_name"`
 }
 
 func (h *Handler) handleDescribeVenueAccount(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +382,7 @@ func (h *Handler) handleDescribeVenueAccount(w http.ResponseWriter, r *http.Requ
 	body := json.NewDecoder(r.Body)
 	body.DisallowUnknownFields()
 	if err := body.Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_body", "the body holds label, kind and parent_id, each optional")
+		writeErr(w, http.StatusBadRequest, "invalid_body", "the body holds label, kind, parent_id and venue_name, each optional")
 		return
 	}
 	u, err := h.loadAccounts(r.Context(), au.ID)
@@ -402,6 +425,12 @@ func describe(a *domain.VenueAccount, req describeAccountRequest, u userAccounts
 		a.Label = strings.TrimSpace(*req.Label)
 		if len([]rune(a.Label)) > 100 {
 			return invalid("label is longer than 100 characters")
+		}
+	}
+	if req.VenueName != nil {
+		a.VenueName = strings.TrimSpace(*req.VenueName)
+		if len(a.VenueName) > 254 || strings.ContainsFunc(a.VenueName, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+			return invalid("venue_name is the email or the name the venue knows the account by, without spaces")
 		}
 	}
 	if req.Kind != nil {

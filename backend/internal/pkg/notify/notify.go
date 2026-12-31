@@ -62,6 +62,10 @@ var topics = map[domain.NotificationTopic]domain.Severity{
 	domain.TopicDealRuleClose:  domain.SeverityInfo,
 	// A held stop-loss is raised as critical.
 	domain.TopicDealStuck: domain.SeverityWarning,
+	// Money whose whereabouts are not known is what a user looks at first.
+	domain.TopicTransferDone:    domain.SeverityInfo,
+	domain.TopicTransferFailed:  domain.SeverityWarning,
+	domain.TopicTransferUnknown: domain.SeverityCritical,
 }
 
 // Topics is every topic there is, in order of name.

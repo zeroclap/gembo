@@ -70,6 +70,11 @@ services:
       # Encrypts the addresses of users' webhooks, a key of its own (issue #358).
       NOTIFICATIONS_ENCRYPTION_KEY_BASE64: ${NOTIFICATIONS_ENCRYPTION_KEY_BASE64:?}
       NOTIFICATIONS_ALLOWED_NETWORKS: ${NOTIFICATIONS_ALLOWED_NETWORKS:-}
+      # Seals the keys that may move money (issue #384). The api holds the public
+      # half alone, and without it takes none.
+      TRANSFER_KEYS_PUBLIC_KEY_BASE64: ${TRANSFER_KEYS_PUBLIC_KEY_BASE64:-}
+      TRANSFER_GUARD_MODE: ${TRANSFER_GUARD_MODE:-off}
+      TRANSFER_GUARD_INTERNAL_MOVES: ${TRANSFER_GUARD_INTERNAL_MOVES:-false}
     ports:
       # This machine only, unless the env file says otherwise.
       - "${GEMBO_API_BIND:-127.0.0.1}:${GEMBO_API_PORT:-8080}:8080"
@@ -122,6 +127,23 @@ services:
       DATABASE_URL: ${DATABASE_URL:?}
       NOTIFICATIONS_ENCRYPTION_KEY_BASE64: ${NOTIFICATIONS_ENCRYPTION_KEY_BASE64:?}
       NOTIFICATIONS_ALLOWED_NETWORKS: ${NOTIFICATIONS_ALLOWED_NETWORKS:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Sends the moves of money users confirmed (issue #384). The one service that
+  # moves money, and the one that holds the private key of transfer keys. It
+  # needs the database and the venues: no Redis, and no port.
+  wallet-manager:
+    <<: *service
+    image: ${GEMBO_IMAGE_WALLET_MANAGER:?}
+    environment:
+      GEMBO_ENV: prod
+      DATABASE_URL: ${DATABASE_URL:?}
+      TRANSFER_KEYS_PRIVATE_KEY_BASE64: ${TRANSFER_KEYS_PRIVATE_KEY_BASE64:-}
+      # Off until the owner switches it on.
+      TRANSFER_GUARD_MODE: ${TRANSFER_GUARD_MODE:-off}
+      TRANSFER_GUARD_INTERNAL_MOVES: ${TRANSFER_GUARD_INTERNAL_MOVES:-false}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -318,7 +318,8 @@ func (h *Handler) tellTransfers(ctx context.Context, userID string, rows []domai
 	}
 	of := map[string]domain.Transfer{}
 	for _, t := range transfers {
-		if t.Status == domain.TransferCancelled {
+		// One Gembo sends that was cancelled half way did move what it moved.
+		if t.Status == domain.TransferCancelled && t.Send == nil {
 			continue
 		}
 		for _, s := range t.Steps {

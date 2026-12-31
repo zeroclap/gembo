@@ -37,6 +37,7 @@ gembo/
 | `account-data-collector` | Positions, balances, funding payments; each account's keys, wallets, networks and movements; follows the transfers an operator declares | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
 | `notifier` | Fills each user's inbox of notifications from the database and pushes them to their webhooks; calls no venue | DB |
+| `wallet-manager` | **Moves real money** between the wallets and accounts of one venue, when a user confirmed it and the transfer guard is on (off by default); it never withdraws | transfer keys (from DB) |
 | `create-user` | Creates an API user in Postgres | DB |
 | `delete-user` | Deletes an API user with its credentials and positions; refuses while one is not closed; shows what would go unless `-yes` | DB |
 | `ccxt-raw-positions` | Prints raw authenticated positions | exchange keys |
@@ -47,7 +48,7 @@ gembo/
 | `e2e-private` | The whole path through `gembo` with **real orders** on the CI test accounts, ending with every account flat | CI keys |
 | `private-flatten` | Closes whatever the CI test accounts hold; the emergency command after a failed private run | CI keys |
 
-`market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager` and `notifier` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
+`market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager`, `notifier` and `wallet-manager` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
 
 The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, the order guard's halt and resume, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
 
@@ -62,7 +63,7 @@ cd backend
 cp .env.example .env
 export GEMBO_ENV=dev                             # local development only; unset means prod
 export AUTH_JWT_SECRET=$(openssl rand -hex 32)   # optional in dev; without it logins end when the api stops
-make build                         # market-data-collector, account-data-collector, api, arbitrage-worker, position-manager, notifier
+make build                         # market-data-collector, account-data-collector, api, arbitrage-worker, position-manager, notifier, wallet-manager
 make run-market-data-collector     # public data only, no credentials
 make run-arbitrage-worker
 make run-api
@@ -82,14 +83,30 @@ Bybit and Binance block US IP addresses.
 | `api` | `AUTH_JWT_SECRET` is unset, under 32 bytes, or the default this repository once shipped |
 | `api`, `account-data-collector`, `position-manager` | `CREDENTIALS_ENCRYPTION_KEY_BASE64` is unset or unusable, `DATABASE_URL` has the development password, or a stored exchange credential is not encrypted |
 | `api`, `notifier` | `NOTIFICATIONS_ENCRYPTION_KEY_BASE64` is unset, unusable or the same as `CREDENTIALS_ENCRYPTION_KEY_BASE64` |
-| `notifier` | `DATABASE_URL` has the development password, or a stored exchange credential is not encrypted |
-| all six service binaries | `GEMBO_ENV` is any other value |
+| `notifier`, `wallet-manager` | `DATABASE_URL` has the development password, or a stored exchange credential is not encrypted |
+| `api` | `TRANSFER_KEYS_PRIVATE_KEY_BASE64` is set, or `TRANSFER_KEYS_PUBLIC_KEY_BASE64` is unusable |
+| `wallet-manager` | `TRANSFER_KEYS_PRIVATE_KEY_BASE64` is unusable, or unset while the transfer guard is not off |
+| all seven service binaries | `GEMBO_ENV` is any other value |
 
 `AUTH_JWT_SECRET` has no default. In `dev`, an `api` without it signs logins with a random secret of its own.
 
 The browser app signs in with a session cookie that the `api` sets and no script can read, and only from the origins named in `GEMBO_WEB_ORIGINS` (`http://localhost:3000` for `npm run dev`); without it nobody can sign in from the browser. `gembo` and scripts sign in with a token. The `api` says which environment it is in `GET /v1/health`, and the app shows it. See [`frontend/README.md`](frontend/README.md#the-session).
 
 The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` itself. The operator tools (`create-user` and the others above) do not check it.
+
+## Moving money
+
+Gembo moves a coin between the wallets of an account, and between a master account and its sub-accounts, at Binance, Bybit and OKX. It never withdraws. `wallet-manager` alone sends, with a transfer key of the account that cannot withdraw, and only when a user who may move money (`create-user -can-move-funds`, or `users.can_move_funds`) confirmed it. As committed, it sends nothing: the transfer guard is off. See [`gembo wallets move`](cli/cmd/gembo/README.md#moves-gembo-sends).
+
+| Setting | Where | Default |
+|---|---|---|
+| Mode: `off`, `dry_run` (check and send nothing) or `live` | `TRANSFER_GUARD_MODE`, or `transfer_guard.mode` in `config.yaml` | `off` |
+| Moves inside a venue | `TRANSFER_GUARD_INTERNAL_MOVES`, or `transfer_guard.internal_moves` | off |
+| Ceilings, per coin | `transfer_guard.ceilings.<GEMBO_ENV>` in `config.yaml` | a `ci` profile only |
+| A user's own limits | `gembo wallets limits set` | none, which moves nothing |
+| Keys | `TRANSFER_KEYS_PUBLIC_KEY_BASE64` (`api`), `TRANSFER_KEYS_PRIVATE_KEY_BASE64` (`wallet-manager`); `wallet-manager -generate-key` makes the pair | none |
+
+The order guard's kill switch stops moves too.
 
 ## Order guard
 
@@ -139,8 +156,8 @@ Any signed-in user can halt. Resume needs the right to clear the kill switch (`c
 
 | Target | Description |
 |---|---|
-| `make build` | Build the five service binaries into `bin/` |
-| `make <binary>` / `make run-<binary>` | Build / build and run one of `market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager`, `notifier` |
+| `make build` | Build the seven service binaries into `bin/` |
+| `make <binary>` / `make run-<binary>` | Build / build and run one of `market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager`, `notifier`, `wallet-manager` |
 | `make test` / `vet` / `lint` / `tidy` | Tests, `go vet`, golangci-lint, `go mod tidy` |
 | `make test-cli-contract` | Build the CLI in `../cli` and run it against this backend's real API handlers, never from the test cache |
 | `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e; see [`backend/cmd/e2e-public/README.md`](backend/cmd/e2e-public/README.md) |

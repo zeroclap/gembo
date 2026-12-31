@@ -152,10 +152,12 @@ func TestNothingElseBuildsAClientWithKeys(t *testing.T) {
 		t.Fatalf("walk the module: %v", err)
 	}
 
-	// NewAccountReader hides the adapter: see TestAnAccountReaderIsNoTradingClient.
+	// NewAccountReader and NewInternalMover hide the adapter: see
+	// TestAnAccountReaderIsNoTradingClient and TestAnInternalMoverIsNoTradingClient.
 	want := []string{
 		"internal/exchanges/account_reader.go NewAccountReader",
 		"internal/exchanges/factory.go NewPrivateExchangeFromCredential",
+		"internal/exchanges/internal_mover.go NewInternalMover",
 	}
 	slices.Sort(adapterCalls)
 	if !slices.Equal(adapterCalls, want) {

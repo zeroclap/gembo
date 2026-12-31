@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/store"
@@ -19,6 +20,8 @@ type Transfers struct {
 	n         int
 	transfers []domain.Transfer
 	settings  []domain.RebalanceSettings
+	notes     []domain.Notification
+	events    int64
 }
 
 var _ store.TransferStore = (*Transfers)(nil)
@@ -37,7 +40,42 @@ func copyOf(t domain.Transfer) domain.Transfer {
 		panic(err)
 	}
 	out.UserID = t.UserID
+	// The ids of our calls are stored and never served, so no JSON holds them.
+	if t.Send != nil {
+		for i := range out.Send.Steps {
+			out.Send.Steps[i].ClientID = t.Send.Steps[i].ClientID
+		}
+	}
 	return out
+}
+
+// keep is what the database keeps of a change: new events are numbered, and the
+// messages go to the users' inboxes.
+func (s *Transfers) keep(userID string, t domain.Transfer) domain.Transfer {
+	if t.Send == nil {
+		return t
+	}
+	for _, n := range t.Send.Notes {
+		n.UserID = userID
+		if !slices.ContainsFunc(s.notes, func(x domain.Notification) bool { return x.UserID == userID && x.DedupeKey == n.DedupeKey }) {
+			s.notes = append(s.notes, n)
+		}
+	}
+	t = copyOf(t)
+	for i := range t.Send.Events {
+		if t.Send.Events[i].ID == 0 {
+			s.events++
+			t.Send.Events[i].ID = s.events
+		}
+	}
+	return t
+}
+
+// Notifications are those the changes raised, each once.
+func (s *Transfers) Notifications() []domain.Notification {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.notes)
 }
 
 func (s *Transfers) list(userID string) []domain.Transfer {
@@ -86,8 +124,8 @@ func (s *Transfers) ChangeTransfers(_ context.Context, userID string,
 	}
 	var stored []domain.Transfer
 	for _, t := range changed {
-		t = copyOf(t)
 		t.UserID = userID
+		t = s.keep(userID, t)
 		if t.ID == "" {
 			s.n++
 			t.ID = fmt.Sprintf("transfer-%d", s.n)
@@ -112,7 +150,8 @@ func (s *Transfers) UsersWithOpenTransfers(context.Context) ([]string, error) {
 	defer s.mu.Unlock()
 	var out []string
 	for _, t := range s.transfers {
-		if t.Status.Open() && !slices.Contains(out, t.UserID) {
+		recent := t.Send != nil && time.Since(t.CreatedAt) < 24*time.Hour
+		if (t.Status.Open() || recent) && !slices.Contains(out, t.UserID) {
 			out = append(out, t.UserID)
 		}
 	}

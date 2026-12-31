@@ -34,10 +34,12 @@ Commands:
   credentials check [ID]
                         whose account a key is of and what it may do, or of every key
   accounts list         the accounts at the venues, their keys, and what can be done with each
-  accounts set ID       name an account, or say what its venue does not (-label, -kind, -master)
+  accounts set ID       name an account, or say what its venue does not (-label, -kind, -master, -venue-name)
   accounts keys add     store a key that can only read (-exchange, -title, -master-of)
   accounts keys remove KEY_ID
                         forget a read-only key
+  accounts transfer-keys add|remove
+                        the key that may move money of an account, and cannot withdraw (-account, -title)
   wallets               what every wallet of every account holds, per coin
   wallets history       every move of money and each day's trading, and what was not read (-account, -kind, -coin)
   wallets purpose ID    say what a move was for (-clear removes it)
@@ -45,10 +47,17 @@ Commands:
                         the routes of USDT and USDC between venues: open or why not, fee, minimum
   wallets addresses [COIN]
                         each account's deposit addresses, by verified network
+  wallets move          have Gembo move a coin inside a venue: shows every call, asks, then MOVES MONEY
+                        (-from, -to, -coin, -amount, -wait)
+  wallets limits [set|clear]
+                        what your moves are held to; without all four figures a coin is not moved
+  wallets pause|resume  hold your moves, or let them go on
   transfers plan        how to move a coin between accounts by hand: network, fee, steps (-from, -to,
                         -coin, -amount); sends nothing
   transfers track|list|show|match|confirm|cancel
-                        follow a move you make by hand until it arrives; Gembo moves no money
+                        follow a move you make by hand until it arrives, or see one Gembo sends
+  transfers continue|stop|resolve ID
+                        a move Gembo sends: confirm what is left, send no more, or say what became of a call
   rebalance             how far each venue has drifted from your targets, and what would fix it
   rebalance set|clear   a coin's share per venue (-coin, -target VENUE=PCT)
   balances              what each account holds, and how old each reading is (-exchange, -all, -watch)

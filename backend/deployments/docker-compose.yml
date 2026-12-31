@@ -331,3 +331,28 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+
+  # Sends the moves of money users confirmed (issue #384). It sends nothing while
+  # the transfer guard is off, which it is by default.
+  wallet-manager:
+    image: golang:1.26-alpine
+    networks: [gembo]
+    working_dir: /src
+    volumes:
+      - ..:/src
+      - gomodcache:/root/go/pkg/mod
+      - gobuildcache:/root/.cache/go-build
+    env_file:
+      - ../.env
+    environment:
+      GEMBO_ENV: dev
+      DATABASE_URL: postgres://gembo:gembo@postgres:5432/gembo?sslmode=disable
+      GOMODCACHE: /root/go/pkg/mod
+      GOCACHE: /root/.cache/go-build
+    command: go run ./cmd/wallet-manager
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped

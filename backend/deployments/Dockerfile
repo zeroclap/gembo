@@ -58,6 +58,11 @@ FROM deps AS build-notifier
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/notifier ./cmd/notifier
 
+# wallet-manager (issue #384) sends the moves of money users confirmed.
+FROM deps AS build-wallet-manager
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/wallet-manager ./cmd/wallet-manager
+
 # migrate (issue #76) applies the database migrations once per release.
 FROM deps AS build-migrate
 COPY . .
@@ -165,6 +170,11 @@ FROM gcr.io/distroless/static-debian12 AS notifier
 COPY --from=build-notifier /out/notifier /notifier
 COPY configs/config.yaml /configs/config.yaml
 ENTRYPOINT ["/notifier"]
+
+FROM gcr.io/distroless/static-debian12 AS wallet-manager
+COPY --from=build-wallet-manager /out/wallet-manager /wallet-manager
+COPY configs/config.yaml /configs/config.yaml
+ENTRYPOINT ["/wallet-manager"]
 
 FROM gcr.io/distroless/static-debian12 AS migrate
 COPY --from=build-migrate /out/migrate /migrate

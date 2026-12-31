@@ -317,3 +317,57 @@ func TestFollowOverTheStore(t *testing.T) {
 		t.Errorf("a month later = %+v", got)
 	}
 }
+
+// sentMove is a move Gembo sent from a sub-account of venue to its master.
+func sentMove(venue, venueID string, state domain.SendStepState) domain.Transfer {
+	claimed := start
+	return domain.Transfer{
+		ID: "s", UserID: "u", Coin: "USDT", Amount: dec("500"), From: end("sub", venue), To: end("main", venue), Status: domain.TransferSent,
+		Steps: []domain.TransferStep{{N: 1, Kind: domain.TransferStepAccount, From: end("sub", venue), To: end("main", venue),
+			Followed: true, Status: domain.StepSent}},
+		Send: &domain.Send{State: domain.SendSending, Steps: []domain.SendStep{
+			{N: 1, Kind: domain.TransferStepAccount, ExchangeID: venue, State: state, VenueID: venueID, Amount: dec("500"), ClaimedAt: &claimed}}},
+		CreatedAt: start, UpdatedAt: start, ExpiresAt: start.Add(Expiry),
+	}
+}
+
+func record(id, venue, account, venueID string) domain.Movement {
+	m := domain.Movement{ID: id, AccountID: account, ExchangeID: venue, VenueID: venueID, Kind: domain.MovementAccount, Coin: "USDT",
+		Amount: dec("500"), Status: domain.MovementDone, At: start.Add(time.Minute)}
+	if account == "sub" {
+		m.FromWallet = domain.WalletFunding
+	} else {
+		m.ToWallet = domain.WalletFunding
+	}
+	return m
+}
+
+// The records of a move Gembo sent are put on it for the activity list. Its
+// status is what its calls say, never what a record does.
+func TestTheRecordsOfASentMoveAreLinked(t *testing.T) {
+	now := start.Add(time.Hour)
+	two := []domain.Movement{record("out", "bybit", "sub", "call-1"), record("in", "bybit", "main", "call-1")}
+	got := Advance([]domain.Transfer{sentMove("bybit", "call-1", domain.SendSubmitted)}, two, now)
+	if len(got) != 1 || told(got) != "s sent [out,in]" || got[0].Status != domain.TransferSent {
+		t.Fatalf("linked = %s", told(got))
+	}
+	// A venue that lists a transfer under its call's id is not matched otherwise.
+	other := []domain.Movement{record("out", "bybit", "sub", "someone-else's")}
+	if got := Advance([]domain.Transfer{sentMove("bybit", "call-1", domain.SendCredited)}, other, now); len(got) != 0 {
+		t.Errorf("another call's record: %s", told(got))
+	}
+	// OKX lists it under an id of its own: the one record that fits is taken, and
+	// none when two do.
+	one := []domain.Movement{record("out", "okx", "sub", "ledger-1")}
+	if got := Advance([]domain.Transfer{sentMove("okx", "call-1", domain.SendCredited)}, one, now); told(got) != "s sent [out]" {
+		t.Errorf("by fit: %s", told(got))
+	}
+	two = []domain.Movement{record("out", "okx", "sub", "ledger-1"), record("out2", "okx", "sub", "ledger-2")}
+	if got := Advance([]domain.Transfer{sentMove("okx", "call-1", domain.SendCredited)}, two, now); len(got) != 0 {
+		t.Errorf("two that fit: %s", told(got))
+	}
+	// Nothing is taken for a call that was not made.
+	if got := Advance([]domain.Transfer{sentMove("okx", "", domain.SendPlanned)}, one, now); len(got) != 0 {
+		t.Errorf("a planned call: %s", told(got))
+	}
+}

@@ -20,6 +20,10 @@ const walletsUsage = `Usage:
   gembo wallets purpose ID TEXT        say what a move was for (-clear removes it)
   gembo wallets networks [COIN]        the routes of a coin between venues: open or why not, fee, minimum
   gembo wallets addresses [COIN]       each account's deposit addresses, by verified network
+  gembo wallets move -from A -to B -coin C -amount N
+                                       have Gembo move it inside a venue, once you confirm
+  gembo wallets limits [set|clear]     what your moves are held to
+  gembo wallets pause|resume           hold your moves, or let them go on
 `
 
 func (a *app) wallets(ctx context.Context, args []string) error {
@@ -33,6 +37,14 @@ func (a *app) wallets(ctx context.Context, args []string) error {
 			return a.walletsNetworks(ctx, args[1:])
 		case "addresses":
 			return a.walletsAddresses(ctx, args[1:])
+		case "move":
+			return a.walletsMove(ctx, args[1:])
+		case "limits":
+			return a.walletsLimits(ctx, args[1:])
+		case "pause":
+			return a.walletsPause(ctx, args[1:], false)
+		case "resume":
+			return a.walletsPause(ctx, args[1:], true)
 		}
 	}
 	fs := a.flags("wallets", "gembo wallets", "Show what each wallet of each account holds, as account-data-collector last read\nit, and the sum per coin. Coins are never added together. A wallet that could not\nbe read is unknown, never zero: it is named, it is left out of the sums, and the\ncommand exits 1.\n\n"+walletsUsage)

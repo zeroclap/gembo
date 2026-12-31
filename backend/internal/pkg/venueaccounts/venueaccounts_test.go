@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	ccxt "github.com/ccxt/ccxt/go/v4"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/store"
 )
@@ -62,6 +64,24 @@ func TestCapabilitiesOfEachSetup(t *testing.T) {
 			domain.VenueAccount{ExchangeID: "okx", Kind: domain.VenueAccountMaster}, Keys{Read: []*domain.KeyCheck{key(no, no, no, no)}},
 			"see_balances=true/true see_history=true/true trade=false/? move_between_wallets=false/false withdraw=false/false",
 		},
+		// A transfer key makes moves inside the venue available, and nothing out
+		// of it (issue #384).
+		"a sub-account and its transfer key": {
+			sub, Keys{Transfer: key(no, yes, yes, no)},
+			"see_balances=false/? see_history=false/? trade=false/? move_between_wallets=true/? move_to_master=true/? move_from_master=false/? withdraw=false/?",
+		},
+		"a sub-account and its master's transfer key": {
+			sub, Keys{MasterTransfer: key(no, yes, yes, no)},
+			"see_balances=false/? see_history=false/? trade=false/? move_between_wallets=false/? move_to_master=true/? move_from_master=true/? withdraw=false/?",
+		},
+		"binance moves between accounts by the master's key alone": {
+			domain.VenueAccount{ExchangeID: "binance", Kind: domain.VenueAccountSub}, Keys{Transfer: key(no, yes, yes, no)},
+			"see_balances=false/? see_history=false/? trade=false/? move_between_wallets=true/? move_to_master=false/? move_from_master=false/? withdraw=false/?",
+		},
+		"a venue Gembo moves nothing at": {
+			domain.VenueAccount{ExchangeID: "aster"}, Keys{Transfer: key(no, yes, yes, no)},
+			"see_balances=false/? see_history=false/? trade=false/? move_between_wallets=false/? withdraw=false/?",
+		},
 		"no key at all": {
 			domain.VenueAccount{ExchangeID: "okx", Kind: domain.VenueAccountMaster}, Keys{},
 			"see_balances=false/? see_history=false/? trade=false/? move_between_wallets=false/? withdraw=false/?",
@@ -84,13 +104,17 @@ func TestCapabilitiesOfEachSetup(t *testing.T) {
 			if !c.Available && c.Reason == "" {
 				t.Errorf("%s: %s is not available and does not say why", name, c.Name)
 			}
-			switch c.Name {
-			case MoveWallets, MoveToMaster, MoveFromMaster, Withdraw:
-				if c.Available {
-					t.Errorf("%s: %s is said to be available, and nothing moves money", name, c.Name)
-				}
+			if c.Name == Withdraw && c.Available {
+				t.Errorf("%s: a withdrawal is said to be available, and Gembo sends none", name)
 			}
 		}
+	}
+}
+
+// The venues said to be moved at are those Gembo has a mover of.
+func TestMoversAreTheVenuesMovedAt(t *testing.T) {
+	if !slices.Equal(Movers, exchanges.MoveVenues) {
+		t.Errorf("Movers is %v and Gembo moves money at %v", Movers, exchanges.MoveVenues)
 	}
 }
 

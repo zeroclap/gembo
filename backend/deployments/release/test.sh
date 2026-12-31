@@ -121,6 +121,10 @@ install test-1
 "$vm/releases/test-1/deploy.sh"
 expect "current" "$(linked current)" test-1
 expect "the api's image" "$(running_image api)" "$(released_image test-1 GEMBO_IMAGE_API)"
+# wallet-manager starts with no key to move money and the guard off (issue #384),
+# and stays up.
+sleep 5
+expect "wallet-manager" "$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(current ps --quiet wallet-manager)")" "running 0"
 first_schema=$(sql 'SELECT version FROM schema_migrations')
 sql "INSERT INTO users (email, password_hash) VALUES ('restore@example.test', 'unused')" >/dev/null
 
