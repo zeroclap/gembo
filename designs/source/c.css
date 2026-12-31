@@ -1,0 +1,13 @@
+@import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap');
+:root{--bg:#EEF2F5;--p:#fff;--ink:#14242E;--mut:#526570;--line:#D6DEE4;--t:#0078A0;--L:#2F6FDB;--S:#B85C1E;--warn:#7D4E00;--g:#8A979F}
+body{font-family:Figtree;background:var(--bg);color:var(--ink);font-size:14px;line-height:19px}
+header{height:52px;background:#fff;display:flex;align-items:center;gap:22px;padding:0 24px;flex:none}header b{font-size:17px}header a{color:var(--mut)}header a.on{color:var(--ink);background:var(--bg);padding:6px 12px;border-radius:16px;font-weight:600}
+.halt{border:0;background:#FBE4DF;color:#8E2A18;border-radius:16px;padding:6px 16px;font-weight:600}
+.wrap{padding:18px 24px;flex:1;display:flex;flex-direction:column;gap:14px;min-height:0}
+.p{background:#fff;border-radius:12px;padding:16px 20px}
+h1{font-size:24px;line-height:30px;letter-spacing:-.01em}h3{font-size:15px;line-height:20px}
+.big{font-size:28px;line-height:32px;font-weight:700;letter-spacing:-.01em}.k{color:var(--mut);font-size:13px;line-height:18px}
+.btn{background:var(--t);color:#fff;border-radius:10px;padding:11px 18px;font-weight:600;text-align:center;white-space:nowrap}.btn.sec{background:#fff;color:var(--t);box-shadow:inset 0 0 0 1px var(--t)}.btn.off{background:#E3E9ED;color:#526570}
+.in{border:1px solid #81919B;border-radius:8px;padding:6px 12px;font-weight:600;white-space:nowrap}
+svg text{font-family:Figtree;font-size:13px;fill:var(--mut)}svg .i{fill:var(--ink);font-weight:600}
+.warn{color:var(--warn)}

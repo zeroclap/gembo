@@ -1,0 +1,43 @@
+<!doctype html><meta charset=utf-8><link rel=stylesheet href=base.css><link rel=stylesheet href=a.css>
+<header><b>Gembo</b><a>Home</a><a class="on">Arbitrage</a><a class="">Positions</a><a>Deals</a><a>Wallets</a><span class=sp></span><span style="color:var(--mut)">DEV &nbsp; demo@example.com</span><span>14:32 UTC</span><button class=halt>Halt</button></header>
+<main>
+<div class=side><h4>Saved pairs</h4>
+<div class=on><span><b>SUI/USDT</b><small>Bybit, OKX</small></span><span>+0.0300%</span></div>
+<div><span><b>ETH/USDT</b><small>Bybit, OKX</small></span><span>+0.0300%</span></div>
+<div><span><b>LINK/USDT</b><small>Gate, Binance</small></span><span>+0.0212%</span></div>
+<div><span><b>BTC/USDT</b><small>OKX, Gate</small></span><span>+0.0081%</span></div>
+<div><span><b>ARB/USDT</b><small>Bybit, Gate</small></span><span>—</span></div>
+<div style="color:var(--acc);font-weight:600"><span>Find a pair</span><span>⌘K</span></div></div>
+<div class=doc>
+<h1>SUI/USDT</h1><div class=sub>Long on Bybit, short on OKX. $10,000 per leg, held for 7 days.</div>
+<h2>The market now</h2>
+<table><tr><th style="width:34%"><th class=r>Long, Bybit<th class=r>Short, OKX<th class=r>The pair<th class=src style="width:25%">Known from</tr>
+<tr><td>Price to enter<td class=r>3.2000<td class=r>3.2010<td class=r>+0.031%<td class=src>Quotes, 0.2 s and 0.3 s old</tr>
+<tr><td>Price to leave<td class=r>3.1998<td class=r>3.2012<td class=r>−0.044%<td class=src>Quotes, 0.2 s and 0.3 s old</tr>
+<tr><td>Funding we receive per 8 h<td class=r>+0.0050%<td class=r>+0.0250%<td class=r><b>+0.0300%</b><td class=src>Next payment in 1 h 28 min</tr></table>
+<h2>What 7 days would bring</h2>
+<table><tr><th style="width:34%"><th class=r>If today's rate holds<th class=r>If it pays like the last 7 days<th class=src style="width:25%">Known from</tr>
+<tr><td>Funding, 21 payments<td class=r>+$63.00<td class=r>+$41.10<td class=src>Rate now, past payments</tr>
+<tr><td>Fees, opening and closing<td class="r neg">−$21.00<td class="r neg">−$21.00<td class=src>Taker fee of each account</tr>
+<tr><td>Gap between bid and ask<td class="r neg">−$1.25<td class="r neg">−$1.25<td class=src>Quotes now</tr>
+<tr><td>Price moved by our own size<td class="r neg">−$6.50<td class="r neg">−$6.50<td class=src>Order books at 14:31:58</tr>
+<tr class=sum><td>Net result<td class="r pos">+$34.25<td class="r pos">+$12.35<td class=src style="font-weight:400">Forecast, not a payment</tr>
+<tr><td>Costs are paid back after<td class=r>10 payments, 3 d 1 h<td class=r>15 payments, 4 d 17 h<td class=src></tr></table>
+</div>
+<aside><h2>Open this position</h2>
+<div class=f><span>Size per leg</span><span class=in>$10,000</span></div>
+<div class=f><span>Hold</span><span class=in>7 days</span></div>
+<div class=f><span>Most the price may move</span><span class=in>0.10%</span></div>
+<div class=f><span>Bybit account</span><span><b>Main</b>, 2×, isolated</span></div>
+<div class=f><span>OKX account</span><span><b>Main</b>, 2×, isolated</span></div>
+<h2>Checks</h2>
+<div class=f><span>Size fits both venues</span><b>Yes, 3,125 SUI</b></div>
+<div class=f><span>Order books hold the size</span><b>Yes, 0.03% moved</b></div>
+<div class=f><span>Order guard allows it</span><b>Yes, within caps</b></div>
+<div class=f><span>Free margin on Bybit</span><b>$8,210, needs $5,000</b></div>
+<div class=f><span>Free margin on OKX</span><b style="color:var(--warn)">Not known</b></div>
+<div class=note style="margin-top:14px"><b>One check has no answer.</b><br>OKX did not reply at 14:31:52. This is not a refusal, and the size is not the problem.</div>
+<div class=sp></div>
+<div class=btn style="margin-bottom:8px">Ask OKX again</div>
+<div class="btn off">Open position, waiting for 1 check</div>
+</aside></main>

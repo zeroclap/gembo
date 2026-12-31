@@ -1,0 +1,40 @@
+<!doctype html><meta charset=utf-8><link rel=stylesheet href=base.css><link rel=stylesheet href=c.css>
+<header><b>Gembo</b><a class="">Arbitrage</a><a class="on">Positions</a><a>Deals</a><a>Wallets</a><a>Home</a><span class=sp></span><span class=k>DEV &nbsp; demo@example.com</span><span>14:32 UTC</span><button class=halt>Halt</button></header>
+<div class=wrap>
+<div class=row style="gap:14px"><h1>ETH/USDT &nbsp;▾</h1><span class=k style="font-size:14px">Long Bybit, short OKX &nbsp;·&nbsp; Open for 4 d 5 h</span><span class=sp></span><div class="btn sec" style="padding:8px 16px">Change size</div><div class="btn sec" style="padding:8px 16px">Add margin</div><div class=btn style="padding:8px 16px">Review and close both legs</div></div>
+<div class=p style="flex:1;padding:0"><svg id=v width=1392 height=640></svg></div>
+<div class=row style="gap:14px;align-items:stretch">
+<div class=p style="flex:1.15"><div class=row style="gap:26px"><div><div class=k>Result so far</div><div class=big>+$33.80</div></div><div style="line-height:22px"><span class=k>Funding less fees</span> <b>+$30.16</b><br><span class=k>Price movement, still changes</span> <b>+$3.64</b></div></div></div>
+<div class=p style="flex:.8"><div class=k>If closed now</div><div class=big>+$17.83</div><div class=k>After $15.97 of fees and price gap</div></div>
+<div class=p style="flex:1"><div class=k>Room to liquidation, read 6 s ago</div><div class=row style="gap:26px;margin-top:4px"><div><b style="font-size:20px;line-height:26px">34.2%</b><div class=k>Bybit, long</div></div><div><b style="font-size:20px;line-height:26px">30.2%</b><div class=k>OKX, short</div></div></div></div></div></div>
+<script src=lib.js></script><script>
+let s='';const op=-101.33;// opened hours from now
+const x0=190,xN=1010,X=h=>h<=0?xN+h*((xN-x0)/101.33):xN+h*((xN-x0)/101.33);
+s+=`<rect x="${xN}" y="0" width="${1392-xN}" height="660" fill="#F6F9FA"/>`;
+s+=T(24,34,'Funding less fees, recorded at both venues',{c:'i',s:'font-size:15px'})+T(xN-14,34,'What happened',{a:'end'})+T(xN+14,34,'Due next, if rates hold');
+const z=226,k=3.3;
+[-20,0,20,40].forEach(v=>{s+=Ln(x0,z-v*k,1330,z-v*k,v?'#E0E7EB':'#6A7A84',v?1:1.5)+T(x0-12,z-v*k+4,(v<0?'−':'')+'$'+Math.abs(v),{a:'end'})});
+const pay=[3.6,3.9,4.1,4.2,4.0,3.9,3.7,3.8,3.9,3.9,3.88,3.92];
+let y=-15.44,d=`M${x0} ${z-y*k}`;pay.forEach((p,i)=>{const h=-6.53-(11-i)*8,x=X(h);d+=`H${x}`;y+=p;d+=`V${z-y*k}`});
+const xl=X(-2.87);d+=`H${xl}`;y-=1.20;d+=`V${z-y*k}H${xN}`;console.log(y);
+s+=P(d,'#0078A0',2.5);
+let y2=y,d2=`M${xN} ${z-y*k}`;[1.47,9.47,17.47,25.47,33.47].forEach(h=>{d2+=`H${X(h)}`;y2+=3.9;d2+=`V${z-y2*k}`});d2+=`H${X(38)}`;
+s+=P(d2,'#0078A0',2,'5 4');
+s+=`<circle cx="${xN}" cy="${z-y*k}" r="5" fill="#0078A0" stroke="#fff" stroke-width="2"/>`+T(xN-10,z-y*k-12,'+$30.16',{a:'end',c:'i',s:'font-size:16px'});
+s+=T(x0+8,z+20*k+19,'Opened, $15.44 of fees');
+s+=T(X(1.47)+8,z-(y+3.9)*k+30,'16:00, +$3.90 due',{c:'i'});
+// lanes
+const lane=(yy,n,sub,col)=>{s+=T(24,yy+2,n,{c:'i',s:'font-size:15px'})+T(24,yy+21,sub)};
+s+=Ln(0,322,1392,322,'#D6DEE4');
+lane(372,'Bybit, long','Size held');lane(456,'OKX, short','Size held');
+s+=`<rect x="${x0}" y="354"  width="${xN-x0}" height="34" rx="4" fill="#2F6FDB"/>`+T(x0+12,376,'5.00 ETH',{s:'fill:#fff;font-weight:600'});
+s+=`<rect x="${x0}" y="438" width="${xl-x0}" height="34" rx="4" fill="#B85C1E"/><rect x="${xl+2}" y="443.4" width="${xN-xl-2}" height="28.6" rx="3" fill="#B85C1E"/>`+T(x0+12,460,'5.00 ETH',{s:'fill:#fff;font-weight:600'});
+s+=T(xN+14,376,'5.00 ETH',{c:'i',s:'font-size:16px'})+T(xN+14,460,'4.20 ETH',{c:'i',s:'font-size:16px'});
+s+=`<rect x="${xN+14}" y="393" width="246" height="30" rx="6" fill="#FFF0CC"/>`+T(xN+26,413,'0.80 ETH long is unmatched',{s:'fill:#7D4E00;font-weight:700'});
+// event
+s+=Ln(xl,134,xl,500,'#A86B00',1.5,'5 4');
+s+=`<rect x="${xl-452}" y="500" width="452" height="50" rx="8" fill="#FFF0CC"/>`+T(xl-440,521,'31 Dec 11:40, OKX reported 4.20 ETH instead of 5.00',{s:'fill:#7D4E00;font-weight:700'})+T(xl-440,540,'Gembo sent no order for this. Automatic rebalancing is off.',{s:'fill:#7D4E00'});
+s+=Ln(xN,46,xN,592,'#14242E',2)+`<rect x="${xN-26}" y="590" width="52" height="24" rx="12" fill="#14242E"/>`+T(xN,606,'Now',{a:'middle',s:'fill:#fff;font-weight:600'});
+[['28 Dec',-86.53],['29 Dec',-62.53],['30 Dec',-38.53],['31 Dec',-14.53],['1 Jan',9.47],['2 Jan',33.47]].forEach(([t,h])=>{s+=T(X(h),606,t,{a:'middle'})+Ln(X(h),584,X(h),591,'#9AA8B0')});
+s+=T(24,606,'Midnight, UTC');
+v.innerHTML=s;</script>

@@ -1,0 +1,6 @@
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:900px;overflow:hidden;-webkit-font-smoothing:antialiased}
+body{font-size:13px;line-height:18px;font-variant-numeric:tabular-nums;display:flex;flex-direction:column}
+table{border-collapse:collapse;width:100%}th{font-weight:500;text-align:left}
+button,input{font:inherit;color:inherit}
+.r{text-align:right!important}.row{display:flex;align-items:center}.sp{flex:1}

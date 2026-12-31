@@ -1,0 +1,22 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap');
+:root{--bg:#15171C;--p:#1C1F26;--spine:#252932;--ink:#ECEEF2;--mut:#A0A7B4;--line:#323743;--L:#3D8BEB;--S:#C9762B;--warn:#F5C451;--good:#5FCB93}
+body{font-family:Manrope;background:var(--bg);color:var(--ink);font-weight:500}
+header{height:48px;display:flex;align-items:center;gap:22px;padding:0 24px;border-bottom:1px solid var(--line);flex:none}header b{font-weight:800;font-size:16px}header a{color:var(--mut)}header a.on{color:var(--ink);font-weight:700}
+.halt{border:1px solid #E57B6B;color:#FFA696;background:none;border-radius:6px;padding:4px 14px;font-weight:700}
+.grid{flex:1;display:grid;grid-template-columns:1fr 336px 1fr;min-height:0}
+.spine{background:var(--spine);display:contents}
+.c{border-bottom:1px solid var(--line);display:flex;align-items:center;min-height:0}
+.c.m{background:var(--spine);justify-content:center;text-align:center;flex-direction:column;border-bottom-color:#3A404D}
+.c.l{justify-content:flex-end;padding:0 24px 0 40px;gap:16px}.c.s{justify-content:flex-start;padding:0 40px 0 24px;gap:16px}
+.v{font-size:19px;font-weight:700;white-space:nowrap}.k{color:var(--mut);font-size:12.5px;line-height:17px}
+.bar{height:20px}.l .bar{background:var(--L);border-radius:4px 0 0 4px;margin-right:-24px}.s .bar{background:var(--S);border-radius:0 4px 4px 0;margin-left:-24px}
+.bar.cost{background:#6B7382!important}
+.pair{font-size:19px;font-weight:800}
+.side{font-size:26px;line-height:32px;font-weight:800;letter-spacing:-.02em}
+.chip{border:1px solid var(--line);border-radius:6px;padding:5px 11px;color:var(--ink);font-size:13px}
+.dot{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:7px}
+.btn{border-radius:8px;padding:11px 0;width:272px;text-align:center;font-weight:700;background:#ECEEF2;color:#15171C}.btn.off{background:#363C49;color:#B4BAC6}.btn.sec{background:none;border:1px solid #6B7382;color:var(--ink)}
+.w{color:var(--warn)}
+.pairs{height:56px;display:flex;align-items:center;gap:8px;padding:0 24px;flex:none;border-top:1px solid var(--line)}
+.pairs span{padding:7px 14px;border-radius:8px;color:var(--mut)}.pairs span b{color:var(--ink);margin-right:8px}.pairs span.on{background:var(--spine)}
+html{background:#15171C}.v{line-height:23px}.c.m .k{margin-top:2px}

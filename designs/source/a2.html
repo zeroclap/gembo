@@ -1,0 +1,38 @@
+<!doctype html><meta charset=utf-8><link rel=stylesheet href=base.css><link rel=stylesheet href=a.css>
+<header><b>Gembo</b><a>Home</a><a class="">Arbitrage</a><a class="on">Positions</a><a>Deals</a><a>Wallets</a><span class=sp></span><span style="color:var(--mut)">DEV &nbsp; demo@example.com</span><span>14:32 UTC</span><button class=halt>Halt</button></header>
+<main>
+<div class=side><h4>Open positions</h4>
+<div class=on><span><b>ETH/USDT</b><small style="color:var(--warn)">Legs differ</small></span><span>+$33.80</span></div>
+<div><span><b>BTC/USDT</b><small>OKX, Binance</small></span><span>+$61.12</span></div>
+<div><span><b>SOL/USDT</b><small>Binance, Bybit</small></span><span class=neg>−$4.28</span></div>
+<div><span><b>LINK/USDT</b><small>Bybit, OKX</small></span><span>+$18.55</span></div></div>
+<div class=doc>
+<h1>ETH/USDT</h1><div class=sub>Long on Bybit, short on OKX. Open for 4 d 5 h, since 27 Dec 09:12.</div>
+<div class=note style="margin-top:14px"><b>The long leg is 0.80 ETH larger than the short leg.</b> OKX reported 4.20 ETH instead of 5.00 at 11:40. Gembo sent no order for this, and automatic rebalancing is off.</div>
+<h2>What we hold</h2>
+<table><tr><th style="width:30%"><th class=r>Long, Bybit<th class=r>Short, OKX<th class=r>Difference<th class=src style="width:26%">Known from</tr>
+<tr><td>Size<td class=r>5.00 ETH<td class=r>4.20 ETH<td class=r style="color:var(--warn)"><b>0.80 ETH long</b><td class=src>Both venues, 6 s ago</tr>
+<tr><td>Entry price<td class=r>2,940.00<td class=r>2,941.50<td class=r>+0.051%<td class=src>Fills</tr>
+<tr><td>Price now<td class=r>3,000.00<td class=r>3,001.30<td class=r>+0.043%<td class=src>Venue mark prices</tr>
+<tr><td>Room to liquidation price<td class=r>34.2% away<td class=r>30.2% away<td class=r><td class=src>Both venues, 6 s ago</tr></table>
+<h2>What it has earned</h2>
+<table><tr><th style="width:30%"><th class=r>Long, Bybit<th class=r>Short, OKX<th class=r>The pair<th class=src style="width:26%">Known from</tr>
+<tr><td>Funding, 12 payments<td class=r>+$7.20<td class=r>+$39.60<td class=r>+$46.80<td class=src>Payments at both venues</tr>
+<tr><td>Price movement<td class=r>+$300.00<td class="r neg">−$296.36<td class=r>+$3.64<td class=src>Fills, and mark prices now</tr>
+<tr><td>Fees paid<td class="r neg">−$8.09<td class="r neg">−$8.55<td class="r neg">−$16.64<td class=src>Fills</tr>
+<tr class=sum><td>Result so far<td class=r>+$299.11<td class="r neg">−$265.31<td class="r pos">+$33.80<td class=src style="font-weight:400">Part of it still moves</tr>
+<tr><td>Cost of closing now<td class="r neg">−$9.25<td class="r neg">−$6.72<td class="r neg">−$15.97<td class=src>Fees and quotes, estimate</tr>
+<tr><td><b>If closed now</b><td class=r>+$289.86<td class="r neg">−$272.03<td class=r><b>+$17.83</b><td class=src>Estimate</tr></table>
+</div>
+<aside><h2>What you can do</h2>
+<div class=btn style="margin:6px 0 8px">Review and close both legs</div>
+<div class="btn sec" style="margin-bottom:8px">Change size</div><div class="btn sec">Add margin</div>
+<h2 style="margin-top:22px">Next payment, 16:00</h2>
+<div class=f><span>Bybit, 5.00 ETH</span><b>+$0.75</b></div><div class=f><span>OKX, 4.20 ETH</span><b>+$3.15</b></div><div class=f><span>The pair</span><b>+$3.90</b></div>
+<h2 style="margin-top:22px">What happened</h2>
+<div class=f><span>31 Dec 11:40</span><b style="color:var(--warn)">OKX leg fell to 4.20</b></div>
+<div class=f><span>31 Dec 08:00</span><b>Funding +$3.92</b></div>
+<div class=f><span>31 Dec 00:00</span><b>Funding +$3.88</b></div>
+<div class=f><span>27 Dec 09:12</span><b>Opened, 5.00 ETH a leg</b></div>
+<div class=sp></div><div style="color:var(--acc);font-weight:600">Open the deal record</div>
+</aside></main>
