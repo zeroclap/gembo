@@ -117,6 +117,11 @@ and creates nothing, so it asks nothing first.
                      filling, in percent, on the way in and again on the way
                      out; it is on top of what the books say
   -hold              how long it is held, like 30h; without it the API takes 24h
+  -enter-at          enter at this time instead of now, like
+                     2026-12-31T08:01:00Z, and close when an entry now would be
+                     closed: -hold is counted from now for both. The result is
+                     set beside entering now. The books and rates are today's
+                     for both, and the opportunity may be gone by then
 
 What filling the size costs comes from both venues' order books, 50 levels read
 when you ask. Going in and coming out, the whole distance from the middle of each
@@ -131,6 +136,11 @@ The net over the hold counts the funding times that fall within it, at today's
 rates, less the fees, the costs of filling and a price gap between the venues
 that is against you. Rates change from one funding to the next, and the prices
 you close at are not known.
+
+A charge marked "avoidable" is one that no later payment of the hold makes up
+for: closing before the first of them would have paid more. "enter" is when the
+funding alone says to enter, and "paid lately" what the pair really paid at its
+latest payments.
 
 Beside it is what the pair actually paid: over 24 hours and 7 days as a year's
 rate, and per 8 hours over the last day. A warning is printed when the current
@@ -149,13 +159,14 @@ type fundingSimulateRequest struct {
 	Quantity        string `json:"quantity,omitempty"`      // size_type quantity
 	SlippagePct     string `json:"slippage_pct"`
 	HoldHours       string `json:"hold_hours,omitempty"`
+	EnterAt         string `json:"enter_at,omitempty"` // RFC 3339
 }
 
 func (a *app) simulateFunding(ctx context.Context, args []string) error {
-	var symbol, long, short, size, sizeType, slippage string
+	var symbol, long, short, size, sizeType, slippage, enterAt string
 	var hold time.Duration
 	fs := a.flags("opportunities simulate funding",
-		"gembo opportunities simulate funding -symbol S -long A -short B -size N [-size-type quantity|price] [-slippage PCT] [-hold 30h]",
+		"gembo opportunities simulate funding -symbol S -long A -short B -size N [-size-type quantity|price] [-slippage PCT] [-hold 30h] [-enter-at TIME]",
 		simulateFundingDescription)
 	fs.StringVar(&symbol, "symbol", "", "the perpetual, like BTC/USDT:USDT (required)")
 	fs.StringVar(&long, "long", "", "the exchange to go long on (required)")
@@ -164,6 +175,7 @@ func (a *app) simulateFunding(ctx context.Context, args []string) error {
 	fs.StringVar(&sizeType, "size-type", string(SizeTypeQuantity), "what -size is: quantity (base units) or price (money, floored to whole contracts)")
 	fs.StringVar(&slippage, "slippage", "0", slippageFlag)
 	fs.DurationVar(&hold, "hold", 0, "how long the position is held, like 30h (without it: the API's 24h)")
+	fs.StringVar(&enterAt, "enter-at", "", "enter at this time instead of now, like 2026-12-31T08:01:00Z")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -197,6 +209,13 @@ func (a *app) simulateFunding(ctx context.Context, args []string) error {
 			return usagef("-hold must be more than 0")
 		}
 		req.HoldHours = decimal.NewFromInt(int64(hold)).Div(decimal.NewFromInt(int64(time.Hour))).String()
+	}
+	if flagSet(fs, "enter-at") {
+		at, err := time.Parse(time.RFC3339, enterAt)
+		if err != nil {
+			return usagef("-enter-at %q is not a time like 2026-12-31T08:01:00Z", enterAt)
+		}
+		req.EnterAt = at.UTC().Format(time.RFC3339)
 	}
 
 	row, raw, err := a.runSimulation(ctx, pair, req)
@@ -334,7 +353,9 @@ func renderSimulation(out *bytes.Buffer, r SimulationResult, opp *FundingArbitra
 	out.WriteString(bookCosts(r.EntryDepthCost, r.ExitDepthCost))
 	fmt.Fprintf(out, "  funding      %s per 8h at today's net rate, %s over %sh at that rate; next payment %s\n",
 		signedAmount(r.Funding8h), signedAmount(r.FundingHold), amount(r.HoldHours), signedAmount(r.NextPnL))
+	fmt.Fprintf(out, "  enter        %s\n", entryText(opp.Timing, time.Time{}))
 	renderPaid(out, opp, r.FundingRange24h)
+	renderRecent(out, &r.RecentPayments)
 	breakEven := "never: the funding does not earn"
 	switch {
 	case !r.BreakevenHours.Valid:
@@ -353,6 +374,9 @@ func renderSimulation(out *bytes.Buffer, r SimulationResult, opp *FundingArbitra
 		return
 	}
 
+	if r.EnterAt != nil {
+		fmt.Fprintf(out, "\nEntered at %s.", ts(*r.EnterAt))
+	}
 	fmt.Fprintf(out, "\nHeld for %sh, with each funding time in it:\n", amount(r.HoldSimulation.DurationHours))
 	tw := newTable(out)
 	tw.row("  TIME\tWHAT\tP&L\tTOTAL")
@@ -365,6 +389,9 @@ func renderSimulation(out *bytes.Buffer, r SimulationResult, opp *FundingArbitra
 	}
 	tw.flush()
 	fmt.Fprintf(out, "\nExpected net over the hold: %s\n", netText(r.HoldSimulation))
+	if r.EnterNow != nil && r.WaitingGainUsd.Valid {
+		fmt.Fprintf(out, "Entered now and closed at the same time: %s; waiting makes a difference of %s\n", netText(*r.EnterNow), signedAmount(r.WaitingGainUsd.Decimal))
+	}
 	if !r.CleanLoop.DurationHours.IsZero() {
 		fmt.Fprintf(out, "One whole funding cycle of %sh, opened and closed around it: %s\n", amount(r.CleanLoop.DurationHours), netText(r.CleanLoop))
 	}
@@ -383,7 +410,11 @@ func simulationRowText(r SimulationRow) string {
 	for i, e := range r.Events {
 		legs[i] = fmt.Sprintf("%s (%s) %s", clean(e.ExchangeID), clean(e.Side), signedAmount(e.PnlUsd))
 	}
-	return "funding: " + strings.Join(legs, ", ")
+	text := "funding: " + strings.Join(legs, ", ")
+	if r.Avoidable {
+		text += " (avoidable: close before it)"
+	}
+	return text
 }
 
 const simulateSpreadDescription = `Work out what a spread trade of a size would make if its spread narrowed to a

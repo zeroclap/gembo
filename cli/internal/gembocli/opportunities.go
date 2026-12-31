@@ -652,6 +652,10 @@ func (a *app) renderFundingBlock(out *bytes.Buffer, n int, r opportunityRow, now
 	fmt.Fprintf(out, "   paid 24h %s, paid 7d %s (APR); against 7d %s\n", paidText(day), paidText(week), againstText(f.History))
 	out.WriteString(r.topLine())
 	fmt.Fprintf(out, "   next payment %s\n", nextPaymentText(f.NextPayment, now))
+	if f.Timing != nil {
+		fmt.Fprintf(out, "   next of each leg: %s\n", legsNextText(f.Timing, now))
+	}
+	fmt.Fprintf(out, "   enter %s\n", entryText(f.Timing, now))
 	tw := newTable(out)
 	tw.row("   LEG\tEXCHANGE\tBID\tASK\tMARK\tFUNDING RATE\tINTERVAL\tNEXT FUNDING\tTAKER FEE\tQUOTE AGE\tFUNDING AGE")
 	for _, leg := range []struct {
@@ -685,7 +689,7 @@ func (a *app) renderSpreadBlock(out *bytes.Buffer, n int, r opportunityRow, now 
 
 func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time) {
 	tw := newTable(out)
-	tw.row("REF\tSYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tBOOK RT\tTOP $\tNEXT PAYMENT\tQUOTE AGE\tREC")
+	tw.row("REF\tSYMBOL\tLONG\tSHORT\tAPR\tPAID 7D\tNET APR\tNET RATE 8H\tOPEN SPREAD\tBOOK RT\tTOP $\tNEXT PAYMENT\tENTER\tQUOTE AGE\tREC")
 	for _, r := range rows {
 		f := r.arb.Funding
 		age, ok := r.oldestQuoteAge(now)
@@ -694,8 +698,8 @@ func renderFundingShort(out *bytes.Buffer, rows []opportunityRow, now time.Time)
 			next = ts(f.NextPayment.At)
 		}
 		_, week := paidAPRs(f.History)
-		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ref(), clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
-			pct(f.APR), paidText(week), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), nullPct(f.BookRoundTripPct), topText(f.EntryTopUSD), next, ageText(age, ok), yesNo(f.Recommended))
+		tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", r.ref(), clean(r.arb.Symbol), clean(f.Long.ExchangeID), clean(f.Short.ExchangeID),
+			pct(f.APR), paidText(week), pct(f.Fees.NetAPRAfterFees), fractionPct(f.NetRate8h), pct(f.OpenSpread), nullPct(f.BookRoundTripPct), topText(f.EntryTopUSD), next, entryShort(f.Timing), ageText(age, ok), yesNo(f.Recommended))
 	}
 	tw.flush()
 }

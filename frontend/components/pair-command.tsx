@@ -5,8 +5,9 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { fetchFundingArbitrage, fetchPositions } from "@/lib/api";
-import type { Arbitrage, Position } from "@/lib/wire";
+import type { Arbitrage, FundingTiming, Position } from "@/lib/wire";
 import { formatPrice, formatCountdown } from "@/lib/format";
+import { EntryTiming } from "@/components/arbitrage/funding-timing";
 import { ExchangeBadge } from "@/components/arbitrage/shared";
 import {
   ArrowUp,
@@ -60,6 +61,7 @@ interface DirectionalPair {
   lcmSpread: number;
   nextSpread: number;
   recommended: boolean;
+  timing?: FundingTiming; // of the direction the API serves; the opposite one has none
 }
 
 function buildDirectionalPairs(
@@ -92,6 +94,7 @@ function buildDirectionalPairs(
       lcmSpread: lcm,
       nextSpread: next,
       recommended: arb.recommended,
+      timing: arb.timing,
     });
 
     // Direction B: swapped (long = arb.short, short = arb.long)
@@ -488,6 +491,7 @@ function DataRowPair({
             )}
             {pair.symbol}
           </div>
+          <EntryTiming timing={pair.timing} />
           <LegLine
             side="long"
             exchangeId={pair.longExchange}
@@ -530,14 +534,17 @@ function DataRowPair({
       {/* ── Desktop: 6 columns ── */}
       <div className={cn(GRID_DESKTOP, "items-center")}>
         {/* Symbol */}
-        <div className="px-3 py-2 flex items-center gap-1 whitespace-nowrap font-medium text-xs">
-          {isActive && (
-            <span className="h-1.5 w-1.5 rounded-full bg-violet-500 shrink-0" />
-          )}
-          {pair.recommended && (
-            <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
-          )}
-          {pair.symbol}
+        <div className="px-3 py-2 flex flex-col min-w-0">
+          <div className="flex items-center gap-1 whitespace-nowrap font-medium text-xs">
+            {isActive && (
+              <span className="h-1.5 w-1.5 rounded-full bg-violet-500 shrink-0" />
+            )}
+            {pair.recommended && (
+              <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+            )}
+            {pair.symbol}
+          </div>
+          <EntryTiming timing={pair.timing} className="font-normal" />
         </div>
 
         {/* Exchanges */}

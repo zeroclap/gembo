@@ -403,3 +403,34 @@ func TestCurrentVsPaid(t *testing.T) {
 		}
 	}
 }
+
+func TestRecentPayments(t *testing.T) {
+	line := func(p domain.PaidPayment) string {
+		return p.At.Format("15:04") + " " + text(p.LongPct) + " " + text(p.ShortPct) + " " + p.NetPct.String()
+	}
+	// The long leg every 8 h, the short one every 4 h and some seconds late.
+	short := whole(4, "0.0003")
+	for i := range short.Settlements {
+		short.Settlements[i].SettledAt = short.Settlements[i].SettledAt.Add(2 * time.Second)
+	}
+	got := Recent(legOn("bybit", 8, whole(8, "0.0001")), legOn("okx", 4, short), now.Add(10*time.Minute))
+	if len(got.Missing) != 0 || len(got.Payments) != 6 {
+		t.Fatalf("recent = %+v", got)
+	}
+	for i, want := range []string{"12:00 null 0.03 0.03", "08:00 -0.01 0.03 0.02", "04:00 null 0.03 0.03", "00:00 -0.01 0.03 0.02"} {
+		if line(got.Payments[i]) != want {
+			t.Errorf("payment %d = %q, want %q", i, line(got.Payments[i]), want)
+		}
+	}
+
+	// A leg paid every hour: the latest eight.
+	if got := Recent(legOn("bybit", 8, whole(8, "0.0001")), legOn("okx", 1, whole(1, "0.0003")), now); len(got.Payments) != recentPayments {
+		t.Errorf("%d payments, want %d", len(got.Payments), recentPayments)
+	}
+
+	// What the history does not cover is said, never listed as part of it.
+	got = Recent(legOn("bybit", 8, whole(8, "0.0001")), legOn("okx", 8, domain.ContractFundingHistory{}), now)
+	if len(got.Payments) != 0 || got.Payments == nil || len(got.Missing) != 1 || got.Missing[0].ExchangeID != "okx" {
+		t.Errorf("with one leg unread: %+v", got)
+	}
+}

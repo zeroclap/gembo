@@ -1221,3 +1221,63 @@ func flatBooksAt(longMid, shortMid string) *domain.PairDepth {
 		Short: domain.LegDepth{Mid: d(shortMid), In: fill, Out: fill},
 	}
 }
+
+// hourlyAgainst8h is the pair of issue #366 at 07:50.
+func hourlyAgainst8h(now time.Time) domain.FundingArbitrage {
+	at8 := now.Add(10 * time.Minute)
+	return domain.FundingArbitrage{
+		Long:  mergeLeg(testLegDefaults(), domain.ArbitrageLeg{ExchangeID: "bybit", FundingRate: d("0.001"), IntervalHours: 8, NextFundingAt: at8}),
+		Short: mergeLeg(testLegDefaults(), domain.ArbitrageLeg{ExchangeID: "okx", FundingRate: d("0.0002"), IntervalHours: 1, NextFundingAt: at8}),
+		Fees:  domain.ArbitrageFees{OpenFeesPct: d("0.05"), CloseFeesPct: d("0.05")},
+	}
+}
+
+func TestSimulateALaterEntry(t *testing.T) {
+	now := time.Date(2026, 12, 1, 7, 50, 0, 0, time.UTC)
+	arb := hourlyAgainst8h(now)
+	req := domain.SimulationRequest{PositionSize: d("1000"), HoldHours: d("8"), EnterAt: now.Add(11 * time.Minute)}
+	size := d("1000")
+	depth := flatBooks()
+	got := Simulate(arb, req, depth, now)
+	if !got.TotalCost.Valid || got.EnterAt == nil || got.EnterNow == nil || !got.WaitingGainUsd.Valid {
+		t.Fatalf("result = %+v", got)
+	}
+	// 0.08 % of 1,000, which is what the issue's example gives for waiting.
+	if want := size.Mul(d("0.0008")); !got.WaitingGainUsd.Decimal.Equal(want) {
+		t.Errorf("waiting gains %s, want %s", got.WaitingGainUsd.Decimal, want)
+	}
+	last := func(l domain.LoopSimulation) time.Time { return *l.Rows[len(l.Rows)-1].At }
+	if !last(got.HoldSimulation).Equal(last(*got.EnterNow)) {
+		t.Errorf("closed at %s and %s, want the same time", last(got.HoldSimulation), last(*got.EnterNow))
+	}
+	if !got.HoldSimulation.Rows[0].At.Equal(req.EnterAt) || !got.EnterNow.Rows[0].At.Equal(now) {
+		t.Error("the two do not open when they should")
+	}
+
+	req.EnterAt = time.Time{}
+	if got := Simulate(arb, req, depth, now); got.EnterAt != nil || got.EnterNow != nil || got.WaitingGainUsd.Valid {
+		t.Errorf("an entry now is compared with itself: %+v", got)
+	}
+}
+
+func TestChargesAShorterHoldAvoidsAreMarked(t *testing.T) {
+	now := time.Date(2026, 12, 1, 7, 50, 0, 0, time.UTC)
+	avoidable := func(hold string) []string {
+		var out []string
+		req := domain.SimulationRequest{PositionSize: d("1000"), HoldHours: d(hold)}
+		for _, r := range Simulate(hourlyAgainst8h(now), req, flatBooks(), now).HoldSimulation.Rows {
+			if r.Avoidable {
+				out = append(out, r.At.Format("15:04"))
+			}
+		}
+		return out
+	}
+	// Ending at 16:10 pays the 16:00 charge for nothing.
+	if got := avoidable("8.5"); len(got) != 1 || got[0] != "16:00" {
+		t.Errorf("held to 16:20, avoidable = %v, want the charge of 16:00", got)
+	}
+	// The charge of 08:00 is what the rest of the hold is worth paying for.
+	if got := avoidable("8"); len(got) != 0 {
+		t.Errorf("held to 15:50, avoidable = %v, want none", got)
+	}
+}

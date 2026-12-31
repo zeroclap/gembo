@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
+import { LeavingTiming, RecentPayments } from "@/components/arbitrage/funding-timing";
 import { StatusBadge } from "@/components/arbitrage/shared";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApiRequestError, fetchPosition } from "@/lib/api";
@@ -31,6 +32,14 @@ export default function PositionPage() {
                 <dt>Short venue</dt><dd>{found.short_exchange_id}</dd>
                 <dt>Requested size</dt><dd>{found.requested_size} ({found.size_type})</dd>
               </dl>
+              {found.funding_timing && (
+                <LeavingTiming
+                  timing={found.funding_timing}
+                  longExchange={found.long_exchange_id}
+                  shortExchange={found.short_exchange_id}
+                />
+              )}
+              <RecentPayments recent={found.recent_payments} />
               <div className="flex flex-wrap gap-4">
                 <Link className="underline" href={opportunityHref({
                   symbol: found.symbol, longExchange: found.long_exchange_id, shortExchange: found.short_exchange_id,

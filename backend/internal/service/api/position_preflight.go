@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/fundingtiming"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
+	"github.com/zeroclap/gembo/internal/pkg/rulefigures"
 )
 
 const defaultMinContracts = 1
@@ -165,6 +168,7 @@ func (h *Handler) buildOpenPreflight(ctx context.Context, req preflightOpenReque
 	errs := validateInstrumentIdentity(h.identity, req.Symbol, sizing.Long.Market, sizing.Short.Market)
 	errs = append(errs, violationItems(sizing.Violations)...)
 	warns := warnMarginConfig(req)
+	warns = append(warns, h.warnFundingCharge(ctx, req, time.Now().UTC())...)
 
 	portionQty := decimal.Zero
 	if steps > 1 {
@@ -492,6 +496,29 @@ func warnMarginConfig(req preflightOpenRequest) []openPreflightItem {
 	}
 
 	return warns
+}
+
+// codeFundingChargeDue warns that a net funding charge is due soon after the open
+// (issue #366). It never changes can_open.
+const codeFundingChargeDue = "funding_charge_due"
+
+// warnFundingCharge warns of a net charge that is due soon and that the payments
+// before it do not cover, and of what waiting saves. When the payments ahead
+// cannot be told it says nothing.
+func (h *Handler) warnFundingCharge(ctx context.Context, req preflightOpenRequest, now time.Time) []openPreflightItem {
+	pair := rulefigures.Read(ctx, h.store, h.quality, now, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
+	long, short := fundingtiming.LegOfRate(pair.Long.Funding), fundingtiming.LegOfRate(pair.Short.Funding)
+	charge, due := fundingtiming.ChargeSoon(long, short, now)
+	if !due {
+		return nil
+	}
+	const clock = "15:04 UTC"
+	message := fmt.Sprintf("a net funding charge of %s%% of the size is due at %s, and the payments before it do not cover it",
+		charge.PaymentPct.Neg(), charge.At.UTC().Format(clock))
+	if entry := fundingtiming.Entry(long, short, now).Entry; entry != nil && entry.Advice == domain.FundingEnterWait {
+		message += fmt.Sprintf(": at today's rates, opening after %s saves %s%%", entry.WaitUntil.UTC().Format(clock), entry.SavesPct.Decimal)
+	}
+	return []openPreflightItem{{Code: codeFundingChargeDue, Message: message}}
 }
 
 // deriveOrderPlanForLeg returns the smallest order on one market that is at or

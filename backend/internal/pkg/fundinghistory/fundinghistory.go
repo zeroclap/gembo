@@ -55,6 +55,8 @@ const (
 	buckets7d  = 21
 
 	day = 24 * time.Hour
+
+	recentPayments = 8 // a whole cycle of a leg paid hourly beside one paid every 8 h
 )
 
 var (
@@ -153,6 +155,41 @@ func Range24h(long, short Leg, currentRate8h decimal.Decimal, now time.Time) dom
 	out.MinRate8h = valid(decimal.Min(net[0], net[1:]...))
 	out.MaxRate8h = valid(decimal.Max(net[0], net[1:]...))
 	out.MeanRate8h = valid(decimal.Avg(net[0], net[1:]...))
+	return out
+}
+
+// Recent is what the pair paid at each of its latest payments of the last 24
+// hours, at most recentPayments of them, the latest first (issue #366). It says
+// nothing when the history of either leg does not cover those hours.
+func Recent(long, short Leg, now time.Time) domain.FundingRecent {
+	end := windowEnd(now, long, short)
+	start := end.Add(-day)
+	w := window(long, short, start, end, now)
+	out := domain.FundingRecent{Payments: []domain.PaidPayment{}, Missing: w.Missing}
+	if !w.Complete {
+		return out
+	}
+	for _, s := range between(long, start, end) {
+		pct := s.Rate.Neg().Mul(hundred)
+		out.Payments = append(out.Payments, domain.PaidPayment{At: s.SettledAt, LongPct: valid(pct), NetPct: pct})
+	}
+	for _, s := range between(short, start, end) {
+		pct := s.Rate.Mul(hundred)
+		// The two legs' settlements of one funding time are some seconds apart.
+		i := slices.IndexFunc(out.Payments, func(p domain.PaidPayment) bool {
+			return !p.ShortPct.Valid && p.At.Sub(s.SettledAt).Abs() <= slack
+		})
+		if i < 0 {
+			out.Payments = append(out.Payments, domain.PaidPayment{At: s.SettledAt, ShortPct: valid(pct), NetPct: pct})
+			continue
+		}
+		p := &out.Payments[i]
+		p.ShortPct, p.NetPct = valid(pct), p.NetPct.Add(pct)
+	}
+	slices.SortStableFunc(out.Payments, func(a, b domain.PaidPayment) int { return b.At.Compare(a.At) })
+	if len(out.Payments) > recentPayments {
+		out.Payments = out.Payments[:recentPayments]
+	}
 	return out
 }
 

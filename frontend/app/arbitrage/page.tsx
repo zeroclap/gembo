@@ -10,6 +10,7 @@ import { WorkspaceNav } from "@/components/arbitrage/workspace-nav";
 import { ArbitrageTopBar, type MobileTab } from "@/components/arbitrage/arbitrage-top-bar";
 import { MetricCards } from "@/components/arbitrage/metric-cards";
 import { ActivePosition } from "@/components/arbitrage/active-position";
+import { EntryTiming } from "@/components/arbitrage/funding-timing";
 import { OpenPositionPanel } from "@/components/arbitrage/open-position-panel";
 import { ArbitrageBottomTabs } from "@/components/arbitrage/arbitrage-bottom-tabs";
 import { PairCommand, type PairSelection } from "@/components/pair-command";
@@ -214,11 +215,17 @@ function ArbitrageContent() {
                   shortExchange={pair.shortExchange}
                 />
 
+                {/* The advice is for the direction the API serves, not its opposite. */}
+                {arbitrage.funding?.long.exchange_id === pair.longExchange && (
+                  <div className="mt-2">
+                    <EntryTiming timing={arbitrage.funding.timing} />
+                  </div>
+                )}
+
                 <div className="mt-4">
                    <ActivePosition
                      position={positions.active}
                      isLoading={positions.isLoading}
-                     funding={arbitrage.funding}
                    />
                 </div>
 

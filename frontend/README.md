@@ -104,6 +104,7 @@ The app holds no token (issue #275). The API sets the session as a cookie that n
 
 - Open an opportunity through its symbol and venue link on `/arbitrage`. The link can be opened separately from the account’s saved workspaces. Use **Add to workspaces** to add a linked opportunity, and **Save workspaces** to replace the server’s list. A failed save keeps the draft in memory for retry during the same session.
 - Position and deal links open their own detail pages by ID. A link opened while signed out resumes after sign-in.
+- When to enter a funding pair is shown in the pair picker and on `/arbitrage`, and what leaving comes to on an open funding position, there and on its own page (issue #366). The API works all of it out. A simulation takes an entry time and marks the charges that a shorter hold avoids. `e2e/funding-timing.spec.ts` covers them.
 - `/account` lists exchange credentials and supports editing the title, choosing the default, adding or rotating the key, and confirmed removal. If the removal response is lost, **Check again** reads the credential list before another removal can be attempted.
 - `/dashboard` shows each credential’s balance reading and its age. The venue filter reads the selected venue from the API.
 

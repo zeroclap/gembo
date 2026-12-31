@@ -210,6 +210,15 @@ An opportunity has a key (`domain.OpportunityKey`: strategy, symbol, direction) 
 
 A create reads the offer itself with one keyed read and stores it, typed, on the position's deal (`deals.offer_at_create`, with `offer_shown` and `offer_drift`). A position keeps no copy of its offer (issue #213): whatever compares with it, `internal/pkg/pnl` included, is given the deal's. `min_net_apr`, `min_net_spread` and `max_offer_age_ms` are held against that read, never against what the client echoes, and only they refuse: without them a missing or unreadable offer is stored as absent and the create goes on (`internal/service/api/offer.go`). The client's `shown` is kept, labelled, only when its version differs. `gembo` names a row by a `REF`, which it resolves itself; the API only ever receives the key.
 
+### Funding timing
+
+When to enter a funding pair and when to leave it, from the times its legs are really paid (issue #366), is worked out by `internal/pkg/fundingtiming` alone; its package doc has the rules.
+
+- **It informs and decides nothing.** Ranking, `recommended`, `can_open` and every order path are as they are without it, and `position-manager` does not read it. Opening or closing on it would be a new order path and the owner's decision.
+- The API works it out as it serves an opportunity (`timing`: list, feed), a position (`funding_timing`) and a preflight (the warning `funding_charge_due`), because it changes with the time alone. It is never stored, and `ContentVersion` leaves it out.
+- What is not known gives no advice, never "enter now" or "hold". A payment is shown at its own leg's time and never added to one due at another.
+- What a pair really paid at its latest payments (`recent_payments`) is `fundinghistory.Recent`'s, on a simulation and on one position, not on the lists.
+
 ### Exit spread and book round trip
 
 Both kinds of opportunity serve what closing right now would cost, next to the entry spread (issue #236; epic #228, from the spike #160).

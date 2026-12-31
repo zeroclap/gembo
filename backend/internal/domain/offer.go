@@ -116,7 +116,7 @@ const offerVersionScheme = "v2:"
 // ContentVersion is a hash of the terms of the opportunity: its rates, quotes and
 // their source times, fees and what it paid. What changes on a recompute without
 // the terms changing, or is added when it is served, is left out: updated_at, the
-// seconds until the next payment and recommended, and the key and version
+// seconds until the next payment, recommended and the timing, and the key and version
 // themselves. Versions are compared, never parsed. TestContentVersionIsPinned
 // pins the hash of one opportunity, so that a change to a field that alters
 // versions is seen.
@@ -126,6 +126,7 @@ func (a Arbitrage) ContentVersion() (string, error) {
 		funding := *a.Funding // the caller's is not changed
 		funding.NextPayment.TimeUntilSecs = 0
 		funding.Recommended = false
+		funding.Timing = nil
 		a.Funding = &funding
 	}
 	b, err := json.Marshal(a)

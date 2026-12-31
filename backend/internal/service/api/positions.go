@@ -485,7 +485,11 @@ func (h *Handler) handleGetPosition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeOK(w, h.positionViews(r.Context(), []domain.Position{*p})[0])
+	view := h.positionViews(r.Context(), []domain.Position{*p})[0]
+	if view.FundingTiming != nil {
+		view.RecentPayments = h.recentPayments(r.Context(), p)
+	}
+	writeOK(w, view)
 }
 
 // handleClosePosition marks a position for closing and signals the trader. A

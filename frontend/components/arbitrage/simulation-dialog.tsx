@@ -11,7 +11,8 @@ import type {
 } from "@/lib/wire";
 import { Button } from "@/components/ui/button";
 import { ExchangeBadge } from "@/components/arbitrage/shared";
-import { formatUsd, formatPct } from "@/lib/format";
+import { RecentPayments } from "@/components/arbitrage/funding-timing";
+import { formatUsd, formatPct, formatTimeShort } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Loader2, ChevronRight } from "lucide-react";
 
@@ -52,6 +53,8 @@ export function SimulationPanelView({
   autoRun = false,
 }: SimulationPanelViewProps) {
   const [holdHours, setHoldHours] = useState("24");
+  // Local time, as the input gives it; empty enters now.
+  const [enterAt, setEnterAt] = useState("");
   const [simLoading, setSimLoading] = useState(false);
   const [simError, setSimError] = useState<string | null>(null);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
@@ -70,6 +73,7 @@ export function SimulationPanelView({
           : { quantity: size }),
         slippage_pct: slippagePct || "0",
         hold_hours: holdHours,
+        ...(enterAt ? { enter_at: new Date(enterAt).toISOString() } : {}),
       });
       setSimResult(result);
     } catch (err) {
@@ -77,7 +81,7 @@ export function SimulationPanelView({
     } finally {
       setSimLoading(false);
     }
-  }, [symbol, longExchange, shortExchange, sizeType, size, slippagePct, holdHours]);
+  }, [symbol, longExchange, shortExchange, sizeType, size, slippagePct, holdHours, enterAt]);
 
   // Auto-run once on mount
   const didAutoRun = useRef(false);
@@ -127,6 +131,17 @@ export function SimulationPanelView({
         </Button>
       </div>
 
+      <label className="flex items-center gap-2 px-3 py-1.5 border-b shrink-0 text-[0.625rem] text-muted-foreground">
+        <span className="uppercase tracking-wider shrink-0">Enter at</span>
+        <input
+          type="datetime-local"
+          value={enterAt}
+          onChange={(e) => setEnterAt(e.target.value)}
+          className="rounded-md border bg-transparent px-1 py-0.5 font-mono"
+        />
+        <span>{enterAt ? "Compared with entering now" : "Empty: now"}</span>
+      </label>
+
       {/* Content */}
       <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
         {simLoading ? (
@@ -160,17 +175,21 @@ function SimulationContent({ result }: { result: SimulationResult }) {
   const loop = result.hold_simulation;
   const rows = loop?.rows ?? [];
 
-  if (!rows.length || !loop) {
-    return (
-      <div className="px-3 py-3 text-xs text-muted-foreground">
-        No breakdown data available.
-      </div>
-    );
-  }
-
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-      <SimulationBreakdown loop={loop} rows={rows} />
+      {result.enter_at && result.enter_now && (
+        <p className="px-3 pt-2 text-[0.625rem]">
+          Entered at {formatTimeShort(result.enter_at)}. Entered now and closed at the same time:{" "}
+          {result.enter_now.net_pnl_usd === null ? "—" : formatUsd(result.enter_now.net_pnl_usd)}; waiting makes a difference of{" "}
+          {result.waiting_gain_usd === null ? "—" : formatUsd(result.waiting_gain_usd)}.
+        </p>
+      )}
+      <div className="px-3 pt-2 shrink-0"><RecentPayments recent={result.recent_payments} /></div>
+      {rows.length > 0 ? (
+        <SimulationBreakdown loop={loop} rows={rows} />
+      ) : (
+        <p className="px-3 py-3 text-xs text-muted-foreground">No breakdown data available.</p>
+      )}
     </div>
   );
 }
@@ -387,6 +406,11 @@ function ParentRow({
       </td>
       <td className="pr-2 py-0.5 align-middle">
         <EventKindBadge kind={row.kind} />
+        {row.avoidable && (
+          <span className="ml-1 text-[0.5625rem] text-amber-600 dark:text-amber-400" title="No later payment of this hold makes up for it: closing before it pays more.">
+            Avoidable
+          </span>
+        )}
       </td>
       <td
         className={cn(
