@@ -112,6 +112,7 @@ func (s *VenueAccounts) DescribeVenueAccount(_ context.Context, a domain.VenueAc
 		if s.accounts[i].ID == a.ID && s.accounts[i].UserID == a.UserID {
 			have := &s.accounts[i]
 			have.Label, have.Kind, have.KindSource, have.ParentUID, have.ParentSource = a.Label, a.Kind, a.KindSource, a.ParentUID, a.ParentSource
+			have.VenueName = a.VenueName
 			return true, nil
 		}
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
 	"github.com/zeroclap/gembo/internal/pkg/security"
+	"github.com/zeroclap/gembo/internal/pkg/transferkey"
 	serviceapi "github.com/zeroclap/gembo/internal/service/api"
 	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
 	redistore "github.com/zeroclap/gembo/internal/store/redis"
@@ -39,7 +40,7 @@ func main() {
 
 	log := logger.New(cfg.Log)
 
-	needs := config.Needs{JWTSecret: true, Database: true, CredentialKey: true, NotificationKey: true}
+	needs := config.Needs{JWTSecret: true, Database: true, CredentialKey: true, NotificationKey: true, SealsTransferKeys: true}
 	if err := cfg.CheckStartup(needs); err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
@@ -78,6 +79,18 @@ func main() {
 	reg := exchanges.BuildPublicRegistry(cfg, log)
 
 	var handlerOpts []serviceapi.HandlerOption
+	// The api seals keys that may move money to wallet-manager's public key and
+	// cannot open them again (issue #384).
+	if public := cfg.Security.TransferKeysPublicKeyBase64; public != "" {
+		sealer, err := transferkey.NewSealer(public)
+		if err != nil {
+			log.Error("refusing to start", "error", err)
+			os.Exit(1)
+		}
+		handlerOpts = append(handlerOpts, serviceapi.WithTransferKeySealer(sealer))
+	} else {
+		log.Info("no transfer keys public key: no key that moves money can be added (set TRANSFER_KEYS_PUBLIC_KEY_BASE64)")
+	}
 	handlerOpts = append(handlerOpts, serviceapi.WithRedis(rc))
 	handlerOpts = append(handlerOpts, serviceapi.WithJWTSecret(cfg.Auth.JWTSecret))
 	handlerOpts = append(handlerOpts, serviceapi.WithTokenTTL(cfg.Auth.TokenTTL))
@@ -137,7 +150,7 @@ func main() {
 		handlerOpts = append(handlerOpts, serviceapi.WithRuleWarningStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithPnLStore(ps), serviceapi.WithLedgerStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithUserStore(ps))
-		handlerOpts = append(handlerOpts, serviceapi.WithTransfers(ps))
+		handlerOpts = append(handlerOpts, serviceapi.WithTransfers(ps), serviceapi.WithMoves(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithVenueAccounts(ps, st),
 			serviceapi.WithKeyInspector(func(ctx context.Context, key domain.CredentialKey) (domain.KeyInfo, error) {
 				// The reader can send nothing: no order, transfer or withdrawal.

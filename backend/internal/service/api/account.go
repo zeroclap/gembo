@@ -251,6 +251,9 @@ func (h *Handler) handleCreateExchangeCredential(w http.ResponseWriter, r *http.
 		Passphrase: normalized.Passphrase,
 		IsDefault:  normalized.IsDefault,
 	}
+	if h.refuseTransferKeyAsTradingKey(w, r.Context(), au.ID, cred.APIKey) {
+		return
+	}
 	if err := h.checkNewCredential(r.Context(), cred); err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to check credential")
 		return
@@ -319,6 +322,9 @@ func (h *Handler) handleUpdateExchangeCredential(w http.ResponseWriter, r *http.
 		APISecret:  normalized.APISecret,
 		Passphrase: normalized.Passphrase,
 		IsDefault:  normalized.IsDefault,
+	}
+	if h.refuseTransferKeyAsTradingKey(w, r.Context(), au.ID, cred.APIKey) {
+		return
 	}
 	refusal, err := h.checkReplacedKey(r.Context(), *stored, cred, req.SameAccount)
 	if err != nil {

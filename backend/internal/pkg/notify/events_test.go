@@ -137,6 +137,8 @@ func TestEachEventMakesItsNotification(t *testing.T) {
 		domain.TopicPositionRiskUnknown, domain.TopicPositionRiskKnown,
 		// And the rule watcher (work.go).
 		domain.TopicDealRuleClose, domain.TopicDealStuck,
+		// And the store, with the change of a move that Gembo sends (transfer.go).
+		domain.TopicTransferDone, domain.TopicTransferFailed, domain.TopicTransferUnknown,
 	}
 	for _, topic := range Topics() {
 		if !made[topic] && !slices.Contains(raised, topic) {

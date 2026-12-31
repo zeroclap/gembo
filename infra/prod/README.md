@@ -15,7 +15,7 @@ internet: an operator reaches the API through an IAP tunnel and `gembo`.
 |---|---|
 | [`backups.tf`](backups.tf) | the backup bucket, and `gembo-vm`, the service account the VM runs as (#76) |
 | [`network.tf`](network.tf) | a network and subnet; the reserved public address the venues' allowlists hold; the API's internal address; firewall rules that admit only IAP's range, on ports 8080 and 22; the APIs; removes `roles/editor` from the default compute account |
-| [`secrets.tf`](secrets.tf) | four Secret Manager secrets without a value, readable by `gembo-vm` |
+| [`secrets.tf`](secrets.tf) | the Secret Manager secrets without a value, readable by `gembo-vm` |
 | [`vm.tf`](vm.tf) | the VM: Debian 12, `e2-medium`, 30 GB, europe-west1, not Spot, shielded, OS Login, no SSH keys |
 | [`access.tf`](access.tf) | the operators' tunnel to the API, and a read-only role to find the VM |
 | [`scripts/startup.sh`](scripts/startup.sh) | what the VM does on every boot: installs Docker, writes its env file from the secrets, deploys the first release, waits for the API |
@@ -69,7 +69,7 @@ is not ready yet, run the plan and the apply again.
 2. **Create the database** in Neon, in an EU region, and copy its **direct**
    connection string (not the pooled one; Postgres 17 or older).
 
-3. **Add the four values.** The VM has booted without them and says so
+3. **Add the values.** The VM has booted without them and says so
    (`make startup-log`). The commands take the value from a pipe, so it is not in
    your shell history. The project is `$GEMBO_PROD_PROJECT`:
 
@@ -88,6 +88,16 @@ is not ready yet, run the plan and the apply again.
    ```bash
    openssl rand -base64 32 | tr -d '\n' | gcloud secrets versions add gembo-notifications-encryption-key --project "$GEMBO_PROD_PROJECT" --data-file=-
    ```
+
+   The two keys that moving money needs are optional (issue #384): without them
+   `wallet-manager` sends nothing and no transfer key can be added. Make a pair
+   with `go run ./cmd/wallet-manager -generate-key` in `backend/`, and add each
+   half as a version of `gembo-transfer-keys-public-key` and
+   `gembo-transfer-keys-private-key`. Keep the private one in your password
+   manager: without it the transfer keys are added again. The transfer guard
+   stays off until you set `TRANSFER_GUARD_MODE` and
+   `TRANSFER_GUARD_INTERNAL_MOVES` by hand in the env file, outside the block
+   the startup script writes, and `configs/config.yaml` has ceilings for `prod`.
 
    ```bash
    read -rs -p "Neon direct URL: " url; echo; printf %s "$url" | gcloud secrets versions add gembo-database-url --project "$GEMBO_PROD_PROJECT" --data-file=-; unset url

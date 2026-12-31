@@ -63,14 +63,18 @@ install_docker() {
 	systemctl enable --now docker
 }
 
-# The latest version of a secret, on stdout. Fails, saying why, when it has none.
+# The latest version of a secret, on stdout. Fails, saying why, when it has none;
+# an optional one with no version is 3, which the caller speaks for.
 secret() {
-	local name=$1 out code
+	local name=$1 optional=${2:-} out code
 	out=$(mktemp)
 	code=$(curl -sS --max-time 20 -o "$out" -w '%{http_code}' -H "Authorization: Bearer $token" \
 		"$secrets_url/v1/projects/$project/secrets/$name/versions/latest:access") || code=000
 	if [ "$code" != 200 ]; then
 		rm -f "$out"
+		if [ "$code" = 404 ] && [ -n "$optional" ]; then
+			return 3
+		fi
 		# On stderr: the caller reads this function's stdout as the value.
 		say "secret $name has no value to read (HTTP $code): add one, then run this again" >&2
 		return 1
@@ -80,7 +84,7 @@ secret() {
 }
 
 render_env() {
-	local project token pair var attribute name value missing=0 block
+	local project token pair var attribute optional name value status missing=0 block
 	project=$(meta project/project-id)
 	token=$(meta instance/service-accounts/default/token | jq -er .access_token)
 	block=$(mktemp)
@@ -90,15 +94,23 @@ render_env() {
 		"DATABASE_URL gembo-secret-database-url" \
 		"AUTH_JWT_SECRET gembo-secret-auth-jwt-secret" \
 		"CREDENTIALS_ENCRYPTION_KEY_BASE64 gembo-secret-credentials-encryption-key" \
-		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64 gembo-secret-notifications-encryption-key"; do
-		read -r var attribute <<<"$pair"
+		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64 gembo-secret-notifications-encryption-key" \
+		"TRANSFER_KEYS_PUBLIC_KEY_BASE64 gembo-secret-transfer-keys-public-key optional" \
+		"TRANSFER_KEYS_PRIVATE_KEY_BASE64 gembo-secret-transfer-keys-private-key optional"; do
+		read -r var attribute optional <<<"$pair"
 		name=$(attr "$attribute")
 		if [ -z "$name" ]; then
 			say "the instance has no attribute $attribute"
 			missing=1
 			continue
 		fi
-		if ! value=$(secret "$name"); then
+		status=0
+		value=$(secret "$name" "$optional") || status=$?
+		if [ "$status" = 3 ] && [ -n "$optional" ]; then
+			say "$var is left unset: moves of money stay off"
+			continue
+		fi
+		if [ "$status" != 0 ]; then
 			missing=1
 			continue
 		fi

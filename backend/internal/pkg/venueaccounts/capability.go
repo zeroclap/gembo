@@ -1,13 +1,15 @@
 package venueaccounts
 
 import (
+	"slices"
+
 	"github.com/zeroclap/gembo/internal/domain"
 )
 
 // Capability is one thing that can be done with an account. Available says
 // whether Gembo does it now; KeyAllows whether a stored key could, and is null
-// where the venue does not say or no key was checked. The two differ for
-// everything that moves money, which Gembo does not do yet.
+// where the venue does not say or no key was checked. The two differ for what
+// moves money, which Gembo does inside a venue with a transfer key alone.
 type Capability struct {
 	Name      string `json:"name"`
 	Available bool   `json:"available"`
@@ -36,6 +38,9 @@ type Keys struct {
 	Read    []*domain.KeyCheck
 	// Master are those of the keys of the account's master account.
 	Master []*domain.KeyCheck
+	// Transfer is that of the account's transfer key, the one that moves money
+	// (issue #384), and MasterTransfer that of its master account's.
+	Transfer, MasterTransfer *domain.KeyCheck
 }
 
 // Covered are the venues whose wallets Gembo reads.
@@ -63,9 +68,13 @@ func anyAllows(keys []*domain.KeyCheck, permission func(domain.KeyCheck) *bool) 
 }
 
 const (
-	atVenue = "Gembo does not move money yet: make the move on the venue's own site."
+	atVenue = "Gembo does not move money out of a venue yet: make the move on the venue's own site."
 	later   = "A later phase of issue #344 adds it."
+	byHand  = "Gembo does not move money here: make the move on the venue's own site."
 )
+
+// Movers are the venues Gembo moves money within (exchanges.MoveVenues).
+var Movers = []string{"binance", "bybit", "okx"}
 
 // Capabilities says what can be done with an account that has these keys.
 func Capabilities(a domain.VenueAccount, keys Keys) []Capability {
@@ -103,14 +112,37 @@ func Capabilities(a domain.VenueAccount, keys Keys) []Capability {
 		trading.Reason = "The venue has not said whether the key may trade; Gembo uses it all the same."
 	}
 
-	moves := Capability{Name: MoveWallets, KeyAllows: wallets, Reason: atVenue, Enable: later}
+	// sends says what Gembo does with a transfer key that the venue passed.
+	sends := func(name string, allows *bool, key *domain.KeyCheck, whose string) Capability {
+		c := Capability{Name: name, KeyAllows: allows}
+		switch {
+		case !slices.Contains(Movers, a.ExchangeID):
+			c.Reason = byHand
+		case key == nil:
+			c.Reason, c.Enable = "No transfer key of "+whose+" is stored.", "Add one (gembo accounts transfer-keys add)."
+		default:
+			c.Available = true
+		}
+		return c
+	}
+	moves := sends(MoveWallets, wallets, keys.Transfer, "this account")
 	out := []Capability{sees(SeeBalances), history, trading, moves}
 	if a.Kind == domain.VenueAccountSub {
 		// A sub-account's own key is only ever let send towards the master account.
 		both := append(append([]*domain.KeyCheck{}, own...), keys.Master...)
+		// Binance moves money between accounts by the master's key alone; the
+		// other two let a sub-account's own key send towards the master.
+		to := keys.Transfer
+		if to == nil || a.ExchangeID == "binance" {
+			to = keys.MasterTransfer
+		}
+		whose := "this account or its master account"
+		if a.ExchangeID == "binance" {
+			whose = "its master account"
+		}
 		out = append(out,
-			Capability{Name: MoveToMaster, KeyAllows: anyAllows(both, accounts), Reason: atVenue, Enable: later},
-			Capability{Name: MoveFromMaster, KeyAllows: anyAllows(keys.Master, accounts), Reason: atVenue, Enable: later})
+			sends(MoveToMaster, anyAllows(both, accounts), to, whose),
+			sends(MoveFromMaster, anyAllows(keys.Master, accounts), keys.MasterTransfer, "its master account"))
 	}
 	w := Capability{Name: Withdraw, KeyAllows: anyAllows(append(own, keys.Master...), withdraw), Reason: atVenue, Enable: later}
 	if a.Kind == domain.VenueAccountSub && len(keys.Master) == 0 && not(w.KeyAllows) {

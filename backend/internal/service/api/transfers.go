@@ -18,6 +18,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/marginneed"
 	"github.com/zeroclap/gembo/internal/pkg/moveplan"
+	"github.com/zeroclap/gembo/internal/pkg/moves"
 	"github.com/zeroclap/gembo/internal/pkg/networks"
 	"github.com/zeroclap/gembo/internal/pkg/pnl"
 	"github.com/zeroclap/gembo/internal/pkg/tracking"
@@ -49,6 +50,11 @@ type transferView struct {
 	FromName  string            `json:"from_name"`
 	ToName    string            `json:"to_name"`
 	Movements []domain.Movement `json:"movements"`
+	// Calls are the calls to the venue of a move Gembo sends, with whose key
+	// each is made, and Digest what confirming the rest of it names (issue
+	// #384); none for a move made by hand.
+	Calls  []moveCallView `json:"calls"`
+	Digest string         `json:"digest"`
 }
 
 // transferRequest declares a move the operator is making or has made.
@@ -328,7 +334,11 @@ func viewTransfer(t domain.Transfer, u userAccounts) transferView {
 		}
 		return end.ExchangeID + " (an account that is gone)"
 	}
-	return transferView{Transfer: t, FromName: name(t.From), ToName: name(t.To), Movements: []domain.Movement{}}
+	v := transferView{Transfer: t, FromName: name(t.From), ToName: name(t.To), Movements: []domain.Movement{}, Calls: []moveCallView{}}
+	if t.Send != nil {
+		v.Calls, v.Digest = moveCalls(t.Send.Steps, u), moves.Digest(t.Coin, t.Send.Steps)
+	}
+	return v
 }
 
 // writeTransfer follows the user's transfers and answers with one of them and its
@@ -451,6 +461,9 @@ func (h *Handler) handleConfirmTransfer(w http.ResponseWriter, r *http.Request) 
 		if err := ended(all[i]); err != nil {
 			return nil, err
 		}
+		if err := followingSent(all[i]); err != nil {
+			return nil, err
+		}
 		return []domain.Transfer{tracking.Confirm(all[i], time.Now().UTC())}, nil
 	})
 }
@@ -465,6 +478,13 @@ func (h *Handler) handleCancelTransfer(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		t := all[i]
+		if t.Send != nil {
+			// One that has money on its way is not cancelled: it is followed.
+			if err := moves.Cancel(&t, time.Now().UTC()); err != nil {
+				return nil, moveState(err)
+			}
+			return []domain.Transfer{t}, nil
+		}
 		t.Status, t.Candidates, t.UpdatedAt = domain.TransferCancelled, []string{}, time.Now().UTC()
 		return []domain.Transfer{t}, nil
 	})
@@ -521,6 +541,9 @@ func (h *Handler) handleMatchTransfer(w http.ResponseWriter, r *http.Request) {
 func match(all []domain.Transfer, i int, picked, movements []domain.Movement, now time.Time) ([]domain.Transfer, error) {
 	t := all[i]
 	if err := ended(t); err != nil {
+		return nil, err
+	}
+	if err := followingSent(t); err != nil {
 		return nil, err
 	}
 	for _, o := range all {

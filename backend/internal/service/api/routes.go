@@ -11,6 +11,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/transferkey"
 	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
 	"github.com/zeroclap/gembo/internal/pkg/webhook"
 	"github.com/zeroclap/gembo/internal/store"
@@ -50,6 +51,11 @@ type Handler struct {
 	// transfers are the moves users declared and their rebalance settings (issue
 	// #382); nil when not configured.
 	transfers store.TransferStore
+	// moveStore keeps what sending a move needs (issue #384); nil when not
+	// configured. transferSealer seals a transfer key to wallet-manager; nil
+	// stores none.
+	moveStore      store.MoveStore
+	transferSealer *transferkey.Sealer
 	// notifications is each user's inbox; nil if PostgreSQL is not configured.
 	notifications store.NotificationStore
 	// liquidationLevels are the users' levels of liquidation warnings (issue
@@ -261,6 +267,21 @@ func (h *Handler) routes() []route {
 		auth("POST /v1/transfers/{id}/match", h.handleMatchTransfer),
 		auth("POST /v1/transfers/{id}/confirm", h.handleConfirmTransfer),
 		auth("POST /v1/transfers/{id}/cancel", h.handleCancelTransfer),
+		// Moves that Gembo sends inside a venue (issue #384). The api records
+		// what a user confirmed; wallet-manager alone sends it.
+		auth("GET /v1/moves/plan", h.handlePlanMove),
+		auth("POST /v1/moves", h.handleCreateMove),
+		auth("POST /v1/moves/{id}/continue", h.handleContinueMove),
+		auth("POST /v1/moves/{id}/stop", h.handleStopMove),
+		auth("POST /v1/moves/{id}/resolve", h.handleResolveMove),
+		auth("POST /v1/moves/pause", h.handlePauseMoves),
+		auth("DELETE /v1/moves/pause", h.handleResumeMoves),
+		auth("GET /v1/move-limits", h.handleGetMoveLimits),
+		auth("PUT /v1/move-limits/{coin}", h.handleSetMoveLimits),
+		auth("DELETE /v1/move-limits/{coin}", h.handleDeleteMoveLimits),
+		auth("POST /v1/account/transfer-keys", h.handleCreateTransferKey),
+		auth("DELETE /v1/account/transfer-keys/{id}", h.handleDeleteTransferKey),
+
 		auth("GET /v1/rebalance", h.handleRebalance),
 		auth("PUT /v1/rebalance/settings/{coin}", h.handleSetRebalance),
 		auth("DELETE /v1/rebalance/settings/{coin}", h.handleDeleteRebalance),

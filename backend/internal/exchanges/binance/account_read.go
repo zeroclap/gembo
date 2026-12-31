@@ -43,6 +43,7 @@ func (c *Client) InspectKey(ctx context.Context) (domain.KeyInfo, error) {
 		InternalTransfer *bool     `json:"enableInternalTransfer"`
 		Universal        *bool     `json:"permitsUniversalTransfer"`
 		Futures          *bool     `json:"enableFutures"`
+		Spot             *bool     `json:"enableSpotAndMarginTrading"`
 		Expires          base.Text `json:"tradingAuthorityExpirationTime"`
 	}](res.Value, res.Err)
 	if err == nil && r.Reading == nil {
@@ -67,7 +68,8 @@ func (c *Client) InspectKey(ctx context.Context) (domain.KeyInfo, error) {
 		name string
 		on   *bool
 	}{
-		{"enableReading", r.Reading}, {"enableFutures", r.Futures}, {"permitsUniversalTransfer", r.Universal},
+		{"enableReading", r.Reading}, {"enableFutures", r.Futures}, {"enableSpotAndMarginTrading", r.Spot},
+		{"permitsUniversalTransfer", r.Universal},
 		{"enableInternalTransfer", r.InternalTransfer}, {"enableWithdrawals", r.Withdrawals},
 	} {
 		if p.on != nil && *p.on {

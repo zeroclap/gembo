@@ -69,6 +69,10 @@ const (
 	TopicDealExitEnded  NotificationTopic = "deal.exit_ended"
 	TopicDealRuleClose  NotificationTopic = "deal.rule_close"
 	TopicDealStuck      NotificationTopic = "deal.stuck"
+	// What is said of a move that Gembo sends (issue #384).
+	TopicTransferDone    NotificationTopic = "transfer.done"
+	TopicTransferFailed  NotificationTopic = "transfer.failed"
+	TopicTransferUnknown NotificationTopic = "transfer.unknown"
 )
 
 // Notification is one thing one user should know. Title and Body are written

@@ -7,9 +7,10 @@ import (
 )
 
 // A transfer is a move of money from one of a user's accounts to another, as
-// planned and as followed (issue #382, phase 2 of #344). Gembo sends none: the
-// operator makes each step at the venue, and Gembo matches what the venues list
-// with what was planned. Later phases send through the same records.
+// planned and as followed (issue #382, phase 2 of #344). One made by hand has no
+// Send: the operator makes each step at the venue, and Gembo matches what the
+// venues list with what was planned. One that Gembo sends, within a venue, has a
+// Send (issue #384).
 
 // TransferStatus is where a tracked transfer is.
 type TransferStatus string
@@ -84,6 +85,8 @@ type TransferStep struct {
 	NeedsTag bool   `json:"needs_tag"`
 	// Instruction says what to do.
 	Instruction string `json:"instruction"`
+	// Amount is what the step moves, in the transfer's coin.
+	Amount decimal.Decimal `json:"amount"`
 	// Followed says whether Gembo looks for the step in the venues' records: a
 	// step that crosses no account is not needed to tell that money arrived.
 	Followed bool               `json:"followed"`
@@ -132,6 +135,9 @@ type Transfer struct {
 	ExpiresAt  time.Time  `json:"expires_at"`
 	SentAt     *time.Time `json:"sent_at"`
 	CreditedAt *time.Time `json:"credited_at"`
+	// Send is what Gembo sends of it (issue #384), nil for a move made by hand.
+	// It is stored beside the transfer and not in it.
+	Send *Send `json:"send,omitempty"`
 }
 
 // RebalanceSettings is how a user wants one coin spread over venues (issue #382).

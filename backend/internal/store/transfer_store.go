@@ -20,7 +20,8 @@ type TransferStore interface {
 	// change is returned as it is, and nothing is stored.
 	ChangeTransfers(ctx context.Context, userID string,
 		change func([]domain.Transfer) ([]domain.Transfer, error)) ([]domain.Transfer, error)
-	// UsersWithOpenTransfers returns the users who have a transfer to follow.
+	// UsersWithOpenTransfers returns the users who have a transfer to follow,
+	// and those whose move Gembo sent in the last day.
 	UsersWithOpenTransfers(ctx context.Context) ([]string, error)
 
 	// ListRebalanceSettings returns the user's targets, by coin.

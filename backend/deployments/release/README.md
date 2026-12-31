@@ -2,8 +2,8 @@
 
 A release is one version of everything the production VM runs:
 
-- the image of each service (`notifier` among them, issue #356), plus `migrate`
-  and `backup`;
+- the image of each service (`notifier` among them, issue #356, and
+  `wallet-manager`, issue #384), plus `migrate` and `backup`;
 - `ghcr.io/zeroclap/gembo-release:<version>`, an image holding
   [`compose.yml`](compose.yml), the scripts and `images.env`, which names each of
   those images **by digest**.
@@ -49,6 +49,15 @@ margin; `whitebit` by default, `none` to name no venue), and
 `NOTIFICATIONS_ALLOWED_NETWORKS` (networks a user's webhook may reach although
 they are not public, such as `10.0.0.0/8`; none by default). Compose reads the
 file, so put a value that contains `$` in single quotes.
+
+Moving money (issue #384) takes two more, both optional:
+`TRANSFER_KEYS_PUBLIC_KEY_BASE64` and `TRANSFER_KEYS_PRIVATE_KEY_BASE64`
+(`wallet-manager -generate-key` makes the pair; the API gets the public half
+alone and `wallet-manager` the private one). `TRANSFER_GUARD_MODE` (`off` by
+default, `dry_run`, `live`) and `TRANSFER_GUARD_INTERNAL_MOVES` (`false`) switch
+it on, and `configs/config.yaml` has no ceiling for `prod`, so nothing moves
+there until it has one. A release adds the `gembo-wallet-manager` package, which
+is made public like the others.
 
 ## Deploy a version
 

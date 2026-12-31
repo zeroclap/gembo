@@ -196,21 +196,31 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `credentials check [ID]` | Asks the venue whose account a stored key is of, or every one, and what it may do (`POST /v1/account/credentials/{id}/check`). Warns of a trading key that can withdraw. Exits 1 when a key did not pass. |
 | `credentials remove [-yes] ID` | Asks, then forgets a stored account and its key (`DELETE /v1/account/credentials/{id}`). Its stored ledger rows and equity snapshots are deleted with it. |
 | `accounts list` | The accounts at the venues that your keys belong to: kind, master account, each key's permissions, and what can be done with the account or why not (`GET /v1/account/venue-accounts`) ([Accounts and wallets](#accounts-and-wallets)). |
-| `accounts set [-label L] [-kind K] [-master ID] ID` | Names an account, or says what its venue does not state (`PUT /v1/account/venue-accounts/{id}`). |
+| `accounts set [-label L] [-kind K] [-master ID] [-venue-name N] ID` | Names an account, or says what its venue does not state, such as the name it is moved by (`PUT /v1/account/venue-accounts/{id}`). |
 | `accounts keys add -exchange E -title T [-master-of ID] [-secrets-stdin]` | Stores a key that can only read (`POST /v1/account/venue-keys`), for Binance, Bybit and OKX. Refused when it can do more. |
 | `accounts keys remove [-yes] KEY_ID` | Asks, then forgets a read-only key (`DELETE /v1/account/venue-keys/{id}`). |
+| `accounts transfer-keys add -account ID -title T [-secrets-stdin]` | Stores the key that may move money of an account (`POST /v1/account/transfer-keys`), sealed to the server's wallet-manager ([Moves Gembo sends](#moves-gembo-sends)). |
+| `accounts transfer-keys remove [-yes] KEY_ID` | Asks, then forgets a transfer key (`DELETE /v1/account/transfer-keys/{id}`). |
 | `wallets` | What every wallet of every account holds, and the sum per coin (`GET /v1/wallets`). A wallet that could not be read is unknown, never zero, and makes it exit 1. |
 | `wallets history [-account ID] [-kind K] [-coin C] [-from DAY] [-to DAY] [-limit N]` | Every move of money and each day's trading on each account, and what was not read (`GET /v1/wallets/activity`) ([Activity](#activity)). |
 | `wallets purpose ID TEXT`, `wallets purpose ID -clear` | Says what a move was for, or removes it (`PUT /v1/wallets/activity/{id}/purpose`). |
 | `wallets networks [COIN]` | Every route of a coin (by default USDT and USDC) between Binance, Bybit and OKX: open or why not, fee and minimum (`GET /v1/wallets/networks`). |
 | `wallets addresses [COIN]` | Each account's deposit addresses, by verified network (`GET /v1/wallets/addresses`). |
+| `wallets move -from A[:WALLET] -to A[:WALLET] -coin C -amount N [-purpose TEXT] [-origin O] [-yes] [-wait]` | Has Gembo move a coin inside one venue: shows every call and whose key makes it, asks, then records the confirmation (`GET /v1/moves/plan`, `POST /v1/moves`). **Moves real money** ([Moves Gembo sends](#moves-gembo-sends)). |
+| `wallets limits` | What your moves are held to, what was used today, and whether the server sends (`GET /v1/move-limits`). |
+| `wallets limits set -coin C -per-move N -per-day N -per-account-day N -in-transit N` | Sets your limits of a coin (`PUT /v1/move-limits/{coin}`). |
+| `wallets limits clear -coin C` | Removes them: none of the coin is then moved (`DELETE /v1/move-limits/{coin}`). |
+| `wallets pause`, `wallets resume` | Holds your moves, or lets them go on (`POST` and `DELETE /v1/moves/pause`). |
 | `transfers plan -from A[:WALLET] -to A[:WALLET] -coin C -amount N [-network NAME]` | How to make a move by hand: network, fee, each step, and what every account holds after it against what its positions need (`GET /v1/transfers/plan`). Sends nothing. Exits 1 when it cannot be planned ([Moving money by hand](#moving-money-by-hand)). |
 | `transfers track -from ... -to ... -coin C -amount N [-network NAME] [-purpose TEXT] [-origin O]` | Follows a move you are making until it arrives (`POST /v1/transfers`). Sends nothing. |
 | `transfers list [-all]` | The moves that are followed, and those ended in the last day (`GET /v1/transfers`). |
 | `transfers show ID` | One move: its steps, the fee and time planned and seen, and the venues' records of it (`GET /v1/transfers/{id}`). |
 | `transfers match ID RECORD...` | Says which record is a move's, when more than one fits (`POST /v1/transfers/{id}/match`). |
 | `transfers confirm ID` | Says that a move arrived, where no venue lists an arrival (`POST /v1/transfers/{id}/confirm`). |
-| `transfers cancel ID` | Stops following a move (`POST /v1/transfers/{id}/cancel`). Nothing changes at a venue. |
+| `transfers cancel ID` | Stops following a move (`POST /v1/transfers/{id}/cancel`). Nothing changes at a venue. A move Gembo sends is cancelled only when nothing of it is on its way. |
+| `transfers continue [-yes] [-wait] ID` | Confirms again what is left of a move Gembo sends that stopped (`POST /v1/moves/{id}/continue`). |
+| `transfers stop ID` | Sends nothing more of a move (`POST /v1/moves/{id}/stop`). |
+| `transfers resolve ID -step N -sent\|-not-sent [-yes]` | Says what became of a call whose outcome is not known (`POST /v1/moves/{id}/resolve`). |
 | `rebalance [-coin C]` | How far each venue has drifted from its share of a coin, and the moves that would fix it (`GET /v1/rebalance`). Exits 1 when something is not known ([Rebalance](#rebalance)). |
 | `rebalance set -coin C -target VENUE=PCT... [-buffer N] [-buffer-pct P] [-drift-pct P] [-drift-amount N]` | A coin's share per venue (`PUT /v1/rebalance/settings/{coin}`). |
 | `rebalance clear -coin C` | Forgets a coin's targets (`DELETE /v1/rebalance/settings/{coin}`). |
@@ -304,8 +314,8 @@ every 5, networks every 10, addresses every 30, and each key every hour.
 
 - **Moves** are what the venues list: deposits, withdrawals, transfers between an
   account's own wallets and between accounts, whoever made them. `MADE` says
-  where a move came from; Gembo moves no money, so every one is "on the
-  exchange".
+  where a move came from: "on the exchange", unless it is a step of a transfer,
+  one followed or one Gembo sends, whose origin it then has.
 - **One transfer is one row.** A withdrawal and its deposit are joined by their
   transaction id, or, where one side states none, by the same address, amount and
   day. Where more than one fits, none is joined: each row says `undecided` and
@@ -330,8 +340,8 @@ gembo transfers track -from BINANCE_ID -to BYBIT_ID -coin USDT -amount 500 -purp
 gembo transfers list
 ```
 
-Gembo moves no money (issue #382): a plan lists the steps, you make them at the
-venues, and Gembo follows the move in what the venues list. `ACCOUNT` is the id
+These commands send nothing (issue #382): a plan lists the steps, you make them at
+the venues, and Gembo follows the move in what the venues list. `ACCOUNT` is the id
 of an account (`accounts list`), or `ID:funding`, `ID:spot` or `ID:trading`.
 
 - **A plan** names the network (the cheapest open one that is verified, unless
@@ -348,6 +358,36 @@ of an account (`accounts list`), or `ID:funding`, `ID:spot` or `ID:trading`.
   says which.
 - Where no venue lists an arrival (a wallet's withdrawal to your main wallet),
   `transfers confirm` says that it arrived, on your word, and is shown so.
+
+### Moves Gembo sends
+
+```
+gembo accounts transfer-keys add -account BYBIT_ID -title "moves"
+gembo wallets limits set -coin USDT -per-move 500 -per-day 2000 -per-account-day 1000 -in-transit 1000
+gembo wallets move -from BYBIT_ID:funding -to BYBIT_ID:trading -coin USDT -amount 100 -wait
+```
+
+Gembo moves money between wallets, and between a master account and its
+sub-accounts, inside Binance, Bybit and OKX (issue #384). **This moves real
+money.** Nothing leaves a venue.
+
+- **A move is sent only when** the server's transfer guard is `live` with
+  internal moves on (`wallets limits` says), your user may move money, the coin
+  has your limits and the server's ceiling, and each account that sends has a
+  transfer key. The server's kill switch and `wallets pause` hold it back.
+- **A transfer key** is a key of its own that can move funds and cannot withdraw
+  nor, at Binance and Bybit, trade. Restrict it to the server's address. The
+  server seals it so that only its wallet-manager can open it.
+- **Binance** names a sub-account by its email and **OKX** by its name: give it
+  with `accounts set -venue-name`. Binance moves between accounts with the master
+  account's key; Bybit and OKX also let a sub-account's own key send to the
+  master.
+- **A confirmation lasts 15 minutes.** A move between two sub-accounts is two
+  calls, through the master account. One that stopped says where the money is;
+  `transfers continue` sends what is left.
+- **A call whose outcome is not known is never sent again by itself.** Look at
+  the venue, then `transfers resolve`: `-not-sent` of a call that was made moves
+  the money twice.
 
 ### Rebalance
 

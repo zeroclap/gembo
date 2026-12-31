@@ -34,7 +34,34 @@ type Config struct {
 	Depth           DepthConfig           `yaml:"depth"`
 	ArbitrageWorker ArbitrageWorkerConfig `yaml:"arbitrage_worker"`
 	OrderGuard      OrderGuardConfig      `yaml:"order_guard"`
+	TransferGuard   TransferGuardConfig   `yaml:"transfer_guard"`
 	Notifications   NotificationsConfig   `yaml:"notifications"`
+}
+
+// TransferGuardConfig is what the check before every move of money
+// (internal/pkg/transferguard, issue #384) is set to. wallet-manager reads it,
+// and publishes what it runs with. It is apart from the order guard, whose kill
+// switch stops moves too.
+type TransferGuardConfig struct {
+	// Mode is off (the default, and what empty means), dry_run or live. Env
+	// override: TRANSFER_GUARD_MODE.
+	Mode string `yaml:"mode"`
+	// InternalMoves switches the moves between wallets and accounts of one venue.
+	// Env override: TRANSFER_GUARD_INTERNAL_MOVES.
+	InternalMoves bool `yaml:"internal_moves"`
+	// Ceilings holds one profile per environment, by coin; GEMBO_ENV picks it. A
+	// user's own limits are under it, and a coin with no ceiling is not moved.
+	Ceilings map[Env]map[string]TransferCaps `yaml:"ceilings"`
+}
+
+// TransferCaps are the most of a coin, in that coin, that one move, one UTC day,
+// one destination in one day and what is under way may be. A figure that is zero
+// or missing is not "no limit": nothing of the coin is moved until all are set.
+type TransferCaps struct {
+	PerTransfer          decimal.Decimal `yaml:"per_transfer" json:"per_transfer"`
+	PerDay               decimal.Decimal `yaml:"per_day" json:"per_day"`
+	PerDestinationPerDay decimal.Decimal `yaml:"per_destination_per_day" json:"per_destination_per_day"`
+	InTransit            decimal.Decimal `yaml:"in_transit" json:"in_transit"`
 }
 
 // NotificationsConfig is what the delivery of notifications is set to (issue
@@ -186,6 +213,11 @@ type SecurityConfig struct {
 	// which calls addresses that users typed, never holds the key to exchange
 	// credentials (issue #358).
 	NotificationsEncryptionKeyBase64 string `yaml:"notifications_encryption_key_base64"`
+	// The pair that seals the keys which may move money (issue #384): the api
+	// holds the public one and can only seal, wallet-manager the private one.
+	// `wallet-manager -generate-key` makes a pair.
+	TransferKeysPublicKeyBase64  string `yaml:"transfer_keys_public_key_base64"`
+	TransferKeysPrivateKeyBase64 string `yaml:"transfer_keys_private_key_base64"`
 }
 
 // AuthConfig holds authentication settings.
@@ -367,7 +399,8 @@ func defaults() Config {
 			Level:  "info",
 			Format: "json",
 		},
-		OrderGuard: OrderGuardConfig{Mode: "off"},
+		OrderGuard:    OrderGuardConfig{Mode: "off"},
+		TransferGuard: TransferGuardConfig{Mode: "off"},
 		QuoteQuality: QuoteQualityConfig{
 			MaxTickerAge:  domain.DefaultMaxTickerAge,
 			MaxFundingAge: domain.DefaultMaxFundingAge,
@@ -548,6 +581,18 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("NOTIFICATIONS_ENCRYPTION_KEY_BASE64"); v != "" {
 		cfg.Security.NotificationsEncryptionKeyBase64 = v
+	}
+	if v := os.Getenv("TRANSFER_KEYS_PUBLIC_KEY_BASE64"); v != "" {
+		cfg.Security.TransferKeysPublicKeyBase64 = v
+	}
+	if v := os.Getenv("TRANSFER_KEYS_PRIVATE_KEY_BASE64"); v != "" {
+		cfg.Security.TransferKeysPrivateKeyBase64 = v
+	}
+	if v := os.Getenv("TRANSFER_GUARD_MODE"); v != "" {
+		cfg.TransferGuard.Mode = v
+	}
+	if v := os.Getenv("TRANSFER_GUARD_INTERNAL_MOVES"); v != "" {
+		cfg.TransferGuard.InternalMoves = v == "true" || v == "1"
 	}
 	if v := os.Getenv("NOTIFICATIONS_ALLOWED_NETWORKS"); v != "" {
 		cfg.Notifications.AllowedNetworks = splitCSV(v)

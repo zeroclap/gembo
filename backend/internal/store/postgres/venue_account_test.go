@@ -332,7 +332,8 @@ func TestTheVenueAccountsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, conn := migrationDatabase(t, url)
-	for _, file := range []string{"037_venue_accounts.down.sql", "037_venue_accounts.up.sql"} {
+	// 042 refers to the accounts, so it goes first and comes back after.
+	for _, file := range []string{"042_moves.down.sql", "037_venue_accounts.down.sql", "037_venue_accounts.up.sql", "042_moves.up.sql"} {
 		sql, err := os.ReadFile("migrations/" + file)
 		if err != nil {
 			t.Fatal(err)

@@ -15,10 +15,13 @@ import (
 
 const accountsUsage = `Usage:
   gembo accounts list                                     the accounts at the venues, their keys and what each can do
-  gembo accounts set [-label L] [-kind K] [-master ID] ID name an account, or say what its venue does not
+  gembo accounts set [-label L] [-kind K] [-master ID] [-venue-name N] ID
+                                                          name an account, or say what its venue does not
   gembo accounts keys add -exchange E -title T [-master-of ID]
                                                           store a read-only key
   gembo accounts keys remove KEY_ID                       forget a read-only key
+  gembo accounts transfer-keys add -account ID -title T   store the key that may move money of an account
+  gembo accounts transfer-keys remove KEY_ID              forget a transfer key
 `
 
 const (
@@ -46,6 +49,14 @@ func (a *app) accounts(ctx context.Context, args []string) error {
 			return a.accountsKeysRemove(ctx, rest[1:])
 		}
 		return usagef("accounts keys takes add or remove\n\n%s", accountsUsage)
+	case "transfer-keys":
+		if len(rest) > 0 && rest[0] == "add" {
+			return a.transferKeysAdd(ctx, rest[1:])
+		}
+		if len(rest) > 0 && rest[0] == "remove" {
+			return a.transferKeysRemove(ctx, rest[1:])
+		}
+		return usagef("accounts transfer-keys takes add or remove\n\n%s", accountsUsage)
 	default:
 		return usagef("unknown accounts subcommand %q\n\n%s", sub, accountsUsage)
 	}
@@ -113,7 +124,7 @@ func expiry(c *KeyCheck) string {
 }
 
 func (a *app) accountsList(ctx context.Context, args []string) error {
-	fs := a.flags("accounts list", "gembo accounts list", "List the accounts at the venues that your keys belong to: kind, master account,\neach key with what the venue says it may do, and what can be done with the\naccount, or why not. An account's number at its venue is shown by its last four\ncharacters only. Gembo moves no money.\n")
+	fs := a.flags("accounts list", "gembo accounts list", "List the accounts at the venues that your keys belong to: kind, master account,\neach key with what the venue says it may do, and what can be done with the\naccount, or why not. An account's number at its venue is shown by its last four\ncharacters only.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -163,6 +174,12 @@ func renderAccount(out *bytes.Buffer, acc VenueAccount) {
 	for _, k := range acc.ReadKeys {
 		printKey(out, "read key", k.ID, k.Title, k.Check)
 	}
+	if acc.TransferKey != nil {
+		printKey(out, "transfer key", acc.TransferKey.ID, acc.TransferKey.Title, &acc.TransferKey.Check)
+	}
+	if acc.VenueName != "" {
+		fmt.Fprintf(out, "  the venue calls it %s\n", clean(acc.VenueName))
+	}
 	tw := newTable(out)
 	tw.row("  CAN\tNOW\tKEY ALLOWS\tWHY, AND WHAT WOULD CHANGE IT")
 	for _, c := range acc.Capabilities {
@@ -177,11 +194,16 @@ states cannot be replaced.
 
 -master takes the ID of another of your accounts at the same venue; -master=""
 takes it away.
+
+-venue-name is what the venue calls the account where a transfer goes by name:
+the email of a Binance sub-account, or the name of an OKX one. Gembo needs it to
+move money between a master account and that sub-account.
 `
 
 func (a *app) accountsSet(ctx context.Context, args []string) error {
-	var label, kind, master string
-	fs := a.flags("accounts set", "gembo accounts set [-label L] [-kind master|sub|unknown] [-master ID] ID", accountsSetDescription)
+	var label, kind, master, venueName string
+	fs := a.flags("accounts set", "gembo accounts set [-label L] [-kind master|sub|unknown] [-master ID] [-venue-name N] ID", accountsSetDescription)
+	fs.StringVar(&venueName, "venue-name", "", "what the venue calls the account in a transfer: a sub-account's email at Binance, its name at OKX")
 	fs.StringVar(&label, "label", "", "a name for the account")
 	fs.StringVar(&kind, "kind", "", "master, sub or unknown")
 	fs.StringVar(&master, "master", "", "the ID of the account it is a sub-account of")
@@ -194,12 +216,12 @@ func (a *app) accountsSet(ctx context.Context, args []string) error {
 	}
 	body := map[string]string{}
 	fs.Visit(func(f *flag.Flag) {
-		if name := map[string]string{"label": "label", "kind": "kind", "master": "parent_id"}[f.Name]; name != "" {
+		if name := map[string]string{"label": "label", "kind": "kind", "master": "parent_id", "venue-name": "venue_name"}[f.Name]; name != "" {
 			body[name] = f.Value.String()
 		}
 	})
 	if len(body) == 0 {
-		return usagef("nothing to change: give -label, -kind or -master")
+		return usagef("nothing to change: give -label, -kind, -master or -venue-name")
 	}
 	raw, err := a.call(ctx, http.MethodPut, venueAccountsPath+"/"+url.PathEscape(rest[0]), nil, body)
 	if err != nil {

@@ -23,7 +23,9 @@ world() {
    "gembo-secret-database-url": "gembo-database-url",
    "gembo-secret-auth-jwt-secret": "gembo-auth-jwt-secret",
    "gembo-secret-credentials-encryption-key": "gembo-credentials-encryption-key",
-   "gembo-secret-notifications-encryption-key": "gembo-notifications-encryption-key"},
+   "gembo-secret-notifications-encryption-key": "gembo-notifications-encryption-key",
+   "gembo-secret-transfer-keys-public-key": "gembo-transfer-keys-public-key",
+   "gembo-secret-transfer-keys-private-key": "gembo-transfer-keys-private-key"},
  "secrets": $1}
 JSON
 }
@@ -72,6 +74,17 @@ check "the keys and secret are written" 'grep -qxF "AUTH_JWT_SECRET='"'$jwt'"'" 
 check "the bucket, bind address and venues are written" 'grep -qxF "BACKUP_BUCKET='"'test-backups'"'" "$GEMBO_ENV_FILE" && grep -qxF "GEMBO_API_BIND='"'10.10.0.5'"'" "$GEMBO_ENV_FILE" && grep -qxF "EXCHANGES='"'bybit,binance,okx'"'" "$GEMBO_ENV_FILE"'
 check "only root can read it" '[ "$(stat -c %a "$GEMBO_ENV_FILE")" = 600 ]'
 check "the order guard is not written" '! grep -q ORDER_GUARD "$GEMBO_ENV_FILE"'
+check "the transfer keys, which have no value, are left out and said so" '! grep -q TRANSFER_ "$GEMBO_ENV_FILE" && grep -q "TRANSFER_KEYS_PRIVATE_KEY_BASE64 is left unset" /tmp/out'
+
+# --- the optional transfer keys, when they have a value ----------------------
+world "$(printf '%s' "$everything" | jq '. + {"gembo-transfer-keys-public-key": "pub=", "gembo-transfer-keys-private-key": "priv="}')"
+render_env >/tmp/out 2>&1
+status=$?
+check "transfer keys with a value are written" '[ "$status" = 0 ] && grep -qxF "TRANSFER_KEYS_PUBLIC_KEY_BASE64='"'pub='"'" "$GEMBO_ENV_FILE" && grep -qxF "TRANSFER_KEYS_PRIVATE_KEY_BASE64='"'priv='"'" "$GEMBO_ENV_FILE"'
+check "the transfer guard is not written" '! grep -q TRANSFER_GUARD "$GEMBO_ENV_FILE"'
+rm -f "$GEMBO_ENV_FILE"
+world "$everything"
+render_env >/dev/null 2>&1
 
 # --- what the owner adds by hand survives, and nothing is written twice ------
 {

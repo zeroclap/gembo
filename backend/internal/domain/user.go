@@ -9,9 +9,12 @@ type User struct {
 	PasswordHash string `json:"-"`
 	// CanResume is the right to clear the order guard's kill switch, which any
 	// user may set.
-	CanResume bool      `json:"can_resume"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	CanResume bool `json:"can_resume"`
+	// CanMoveFunds is the right to have Gembo move money between wallets and
+	// accounts (issue #384). Off until given.
+	CanMoveFunds bool      `json:"can_move_funds"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // ArbitrageWorkspace is a saved pair + exchange selection belonging to a user.

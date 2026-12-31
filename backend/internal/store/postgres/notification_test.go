@@ -429,22 +429,25 @@ func TestTheMigrationMarksOldEventsRead(t *testing.T) {
 	if err := ps.RunMigrationsFrom(before); err != nil {
 		t.Fatal(err)
 	}
-	u := domain.User{Email: "old@example.test", PasswordHash: "not-a-hash"}
-	if err := ps.CreateUser(ctx, &u); err != nil {
-		t.Fatal(err)
-	}
 	conn, err := pgx.Connect(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close(ctx) })
+	// By hand: CreateUser writes columns that schema does not have yet.
+	var userID string
+	err = conn.QueryRow(ctx, `INSERT INTO users (email, password_hash) VALUES ('old@example.test', 'not-a-hash')
+		RETURNING id::text`).Scan(&userID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, err = conn.Exec(ctx, `
 		WITH d AS (
 			INSERT INTO deals (user_id, opportunity_key, strategy, origin, state, offer_at_create, request, created_by)
 			VALUES ($1, 'k', 'funding', 'operator', 'closed', '{}', '{}', '{}') RETURNING id, user_id
 		)
 		INSERT INTO deal_events (deal_id, user_id, at, kind, actor, payload)
-		SELECT d.id, d.user_id, NOW(), 'closed', '{}', '{}' FROM d`, u.ID)
+		SELECT d.id, d.user_id, NOW(), 'closed', '{}', '{}' FROM d`, userID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +458,7 @@ func TestTheMigrationMarksOldEventsRead(t *testing.T) {
 	if pass := inboxPass(t, ps); pass.Events != 0 {
 		t.Errorf("read %d events from before", pass.Events)
 	}
-	if got, err := ps.ListNotifications(ctx, u.ID, store.NotificationQuery{Limit: 10}); err != nil || len(got.Notifications) != 0 {
+	if got, err := ps.ListNotifications(ctx, userID, store.NotificationQuery{Limit: 10}); err != nil || len(got.Notifications) != 0 {
 		t.Errorf("inbox %+v: %v", got, err)
 	}
 }

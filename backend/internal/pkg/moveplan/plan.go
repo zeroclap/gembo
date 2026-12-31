@@ -65,7 +65,11 @@ type Input struct {
 	// wants it followed: balances are not asked about, since they may show it
 	// already, and what is wrong with a route is a warning.
 	Declared bool
-	Now      time.Time
+	// Send says that Gembo is to send the move (issue #384): it stays inside one
+	// of SendVenues, and each step is one call that names its wallets. A move
+	// between two sub-accounts goes through their master account.
+	Send bool
+	Now  time.Time
 }
 
 // End is one end of a plan.
@@ -126,6 +130,9 @@ var exitWallet = map[string]string{
 	"bybit":   domain.WalletFunding,
 	"okx":     domain.WalletFunding,
 }
+
+// SendVenues are the venues Gembo moves money within.
+var SendVenues = []string{"binance", "bybit", "okx"}
 
 // walletVenues have no network and no deposit address: money goes in and out by
 // their own bridge from the user's main wallet.
@@ -218,6 +225,12 @@ func (p *planner) make() {
 		p.block("name another account, or two wallets of one")
 		return
 	}
+	if p.in.Send {
+		p.checkSend()
+		if len(p.plan.Blockers) > 0 {
+			return
+		}
+	}
 	p.checkWallets(p.from, p.in.FromWallet)
 	p.checkWallets(p.to, p.in.ToWallet)
 	if p.in.Declared {
@@ -232,7 +245,10 @@ func (p *planner) make() {
 	switch {
 	case p.from.ID == p.to.ID:
 		p.gather(p.in.ToWallet)
+		p.plan.To.Wallet = p.in.ToWallet
 		p.fee(decimal.NewNullDecimal(decimal.Zero))
+	case p.in.Send:
+		p.send()
 	case p.from.ExchangeID == p.to.ExchangeID:
 		p.sameVenue()
 	default:
@@ -336,11 +352,82 @@ func venueName(exchangeID string) string {
 	return strings.ToUpper(exchangeID[:1]) + exchangeID[1:]
 }
 
+// checkSend blocks a move Gembo does not send.
+func (p *planner) checkSend() {
+	switch {
+	case p.from.ExchangeID != p.to.ExchangeID:
+		p.block("Gembo sends money within one venue only: a move to another venue is made on the venues' own sites (gembo transfers plan)")
+	case !slices.Contains(SendVenues, p.from.ExchangeID):
+		p.block("Gembo sends no money at %s", venueName(p.from.ExchangeID))
+	}
+}
+
+// send is a move between two accounts of one venue as Gembo sends it.
+func (p *planner) send() {
+	venue := p.from.ExchangeID
+	var master Account
+	throughMaster := false
+	switch {
+	case p.from.ParentUID != "" && p.from.ParentUID == p.to.VenueUID, p.to.ParentUID != "" && p.to.ParentUID == p.from.VenueUID:
+	case p.from.ParentUID != "" && p.from.ParentUID == p.to.ParentUID:
+		var connected bool
+		if master, connected = p.byUID(venue, p.from.ParentUID); !connected {
+			p.block("a move between two sub-accounts goes through their master account, which is not connected")
+			return
+		}
+		throughMaster = true
+	case relate(p.from, p.to) == unknownRelation:
+		p.block("Gembo does not know whether %s and %s are one master account's: say which is the sub-account of which (gembo accounts set)",
+			p.from.Name, p.to.Name)
+		return
+	default:
+		p.block("%s and %s are not one master account's: Gembo moves money between a master account and its sub-accounts only",
+			p.from.Name, p.to.Name)
+		return
+	}
+	target := p.in.ToWallet
+	if target == "" {
+		target = p.landing(venue)
+	}
+	p.plan.To.Wallet = target
+	// The money leaves an account for another from its exit wallet alone, which
+	// is never the trading wallet: what takes from that one is a transfer within
+	// the account, with its own key, which can read what the account needs.
+	exit := exitWallet[venue]
+	p.gather(exit)
+	p.plan.From.Wallet = exit
+	if len(p.plan.Steps) > 0 {
+		p.plan.From.Wallet = p.plan.Steps[0].From.Wallet
+	}
+	if throughMaster {
+		p.sendBetween(p.from, master, exit)
+		p.sendBetween(master, p.to, target)
+	} else {
+		p.sendBetween(p.from, p.to, target)
+	}
+	p.fee(decimal.NewNullDecimal(decimal.Zero))
+}
+
+// sendBetween is one call from the exit wallet of an account to another, with the
+// wallet step that the venue needs after it.
+func (p *planner) sendBetween(from, to Account, toWallet string) {
+	landing := toWallet
+	// Binance moves nothing between accounts into a funding wallet.
+	if from.ExchangeID == "binance" && toWallet == domain.WalletFunding {
+		landing = domain.WalletSpot
+	}
+	p.account2(from, exitWallet[from.ExchangeID], to, landing, p.in.Amount)
+	if landing != toWallet {
+		p.wallet(to, landing, toWallet, p.in.Amount)
+	}
+}
+
 // wallet is a move between two wallets of one account. It is followed when it is
 // all of the plan.
 func (p *planner) wallet(a Account, from, to string, amount decimal.Decimal) {
 	p.step(domain.TransferStep{
-		Kind: domain.TransferStepWallet, From: endOf(a, from), To: endOf(a, to), Followed: p.from.ID == p.to.ID,
+		Kind: domain.TransferStepWallet, From: endOf(a, from), To: endOf(a, to), Followed: p.from.ID == p.to.ID || p.in.Send,
+		Amount:      amount,
 		Instruction: fmt.Sprintf("At %s, transfer %s %s from the %s wallet to the %s wallet.", a.Name, amount, p.in.Coin, from, to),
 	})
 }
@@ -455,6 +542,7 @@ func (p *planner) account2(from Account, fromWallet string, to Account, toWallet
 	}
 	p.step(domain.TransferStep{
 		Kind: domain.TransferStepAccount, From: endOf(from, fromWallet), To: endOf(to, toWallet), Followed: true,
+		Amount: amount,
 		Instruction: fmt.Sprintf("At %s, transfer %s %s from %s to the %s wallet of %s.",
 			venueName(from.ExchangeID), amount, p.in.Coin, source, toWallet, to.Name),
 	})
@@ -648,6 +736,7 @@ func (p *planner) chain(from, to Account) {
 	s := domain.TransferStep{
 		Kind: domain.TransferStepChain, From: endOf(sender, exitWallet[from.ExchangeID]), To: endOf(to, exitWallet[to.ExchangeID]),
 		Network: r.Network, NetworkName: r.NetworkName, Chain: r.FromChain, Contract: r.Contract, NeedsTag: r.NeedsTag, Followed: true,
+		Amount: p.in.Amount,
 	}
 	where := "the deposit address of " + to.Name + " for " + p.in.Coin + " on " + r.ToChain + ", from its deposit page (Gembo has not read it)"
 	if d, found := p.address(r.ToChain); found {
@@ -690,7 +779,7 @@ func (p *planner) arrive(to Account) {
 		amount = p.plan.Arrives.Decimal
 	}
 	p.step(domain.TransferStep{
-		Kind: domain.TransferStepWallet, From: endOf(to, arrival), To: endOf(to, target),
+		Kind: domain.TransferStepWallet, From: endOf(to, arrival), To: endOf(to, target), Amount: amount,
 		Instruction: fmt.Sprintf("At %s, transfer %s %s from the %s wallet, where it arrives, to the %s wallet.", to.Name, amount, p.in.Coin, arrival, target),
 	})
 }
@@ -772,7 +861,7 @@ func (p *planner) toWalletVenue() {
 	}
 	p.step(domain.TransferStep{
 		Kind: domain.TransferStepChain, From: endOf(sender, exitWallet[p.from.ExchangeID]), To: endOf(p.to, ""),
-		Network: network.ID, NetworkName: network.Name, Chain: n.Chain, Followed: true,
+		Network: network.ID, NetworkName: network.Name, Chain: n.Chain, Followed: true, Amount: p.in.Amount,
 		Instruction: fmt.Sprintf("At %s, withdraw %s over %s (%s's %s) to your main wallet %s. %s",
 			sender.Name, p.in.Coin, network.Name, venueName(p.from.ExchangeID), n.Chain, masked(p.to), p.sending()),
 	})
@@ -782,6 +871,7 @@ func (p *planner) toWalletVenue() {
 	}
 	p.step(domain.TransferStep{
 		Kind: domain.TransferStepBridge, From: endOf(p.to, ""), To: endOf(p.to, ""), Network: network.ID, NetworkName: network.Name, Followed: true,
+		Amount: amount,
 		Instruction: fmt.Sprintf("Deposit %s %s from your main wallet %s into %s over %s, as %s's site says.",
 			amount, p.in.Coin, masked(p.to), venueName(p.to.ExchangeID), network.Name, venueName(p.to.ExchangeID)),
 	})
@@ -806,12 +896,13 @@ func (p *planner) fromWalletVenue() {
 	}
 	p.step(domain.TransferStep{
 		Kind: domain.TransferStepBridge, From: endOf(p.from, ""), To: endOf(p.from, ""), Network: network.ID, NetworkName: network.Name, Followed: true,
+		Amount: p.in.Amount,
 		Instruction: fmt.Sprintf("At %s, withdraw %s %s to your main wallet %s over %s.",
 			venueName(p.from.ExchangeID), p.in.Amount, p.in.Coin, masked(p.from), network.Name),
 	})
 	s := domain.TransferStep{
 		Kind: domain.TransferStepChain, From: endOf(p.from, ""), To: endOf(p.to, exitWallet[p.to.ExchangeID]),
-		Network: network.ID, NetworkName: network.Name, Chain: n.Chain, Followed: true,
+		Network: network.ID, NetworkName: network.Name, Chain: n.Chain, Followed: true, Amount: p.in.Amount,
 	}
 	needsTag := n.NeedsTag || networks.NeedsTag(network.ID)
 	where := "the deposit address of " + p.to.Name + " for " + p.in.Coin + " on " + n.Chain + ", from its deposit page (Gembo has not read it)"

@@ -21,7 +21,7 @@ func Load(ctx context.Context, records Movements, userID string, transfers []dom
 	from := now
 	var named []string
 	for _, t := range transfers {
-		if !t.Status.Open() {
+		if !followed(t, now) {
 			continue
 		}
 		if t.CreatedAt.Before(from) {
@@ -54,6 +54,15 @@ func Load(ctx context.Context, records Movements, userID string, transfers []dom
 	return movements, nil
 }
 
+// sentFollowed is how long after a move Gembo sent its records are looked for.
+const sentFollowed = 24 * time.Hour
+
+// followed says whether there is anything to look for of a transfer: it is open,
+// or Gembo sent it lately, whose records the venue may list after it arrived.
+func followed(t domain.Transfer, now time.Time) bool {
+	return t.Status.Open() || t.Send != nil && now.Sub(t.CreatedAt) < sentFollowed
+}
+
 // Follow brings the user's open transfers up to what is stored of their
 // accounts. It is safe to run from two processes at once.
 func Follow(ctx context.Context, transfers store.TransferStore, records Movements, userID string, now time.Time) error {
@@ -63,7 +72,7 @@ func Follow(ctx context.Context, transfers store.TransferStore, records Movement
 	}
 	open := false
 	for _, t := range all {
-		open = open || t.Status.Open()
+		open = open || followed(t, now)
 	}
 	if !open {
 		return nil

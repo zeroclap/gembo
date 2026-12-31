@@ -13,12 +13,12 @@ import (
 
 // Accounts at the venues, their read keys and their movements (issue #374).
 
-const venueAccountColumns = `id, user_id, exchange_id, venue_uid, kind, kind_source, parent_uid, parent_source, label, created_at, updated_at`
+const venueAccountColumns = `id, user_id, exchange_id, venue_uid, kind, kind_source, parent_uid, parent_source, label, venue_name, created_at, updated_at`
 
 func scanVenueAccount(row pgx.CollectableRow) (domain.VenueAccount, error) {
 	var a domain.VenueAccount
 	err := row.Scan(&a.ID, &a.UserID, &a.ExchangeID, &a.VenueUID, &a.Kind, &a.KindSource, &a.ParentUID, &a.ParentSource,
-		&a.Label, &a.CreatedAt, &a.UpdatedAt)
+		&a.Label, &a.VenueName, &a.CreatedAt, &a.UpdatedAt)
 	return a, err
 }
 
@@ -87,9 +87,10 @@ func (s *Store) SaveVenueAccount(ctx context.Context, a domain.VenueAccount) (*d
 // DescribeVenueAccount sets what a user may say of an account.
 func (s *Store) DescribeVenueAccount(ctx context.Context, a domain.VenueAccount) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE venue_accounts SET label = $3, kind = $4, kind_source = $5, parent_uid = $6, parent_source = $7, updated_at = now()
+		UPDATE venue_accounts SET label = $3, kind = $4, kind_source = $5, parent_uid = $6, parent_source = $7, venue_name = $8,
+			updated_at = now()
 		WHERE user_id = $1 AND id = $2`,
-		a.UserID, a.ID, a.Label, a.Kind, a.KindSource, a.ParentUID, a.ParentSource)
+		a.UserID, a.ID, a.Label, a.Kind, a.KindSource, a.ParentUID, a.ParentSource, a.VenueName)
 	if err != nil {
 		return false, fmt.Errorf("describe venue account: %w", err)
 	}

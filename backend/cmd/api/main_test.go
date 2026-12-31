@@ -36,6 +36,8 @@ func TestRefusesToStart(t *testing.T) {
 		{"unusable credential key", map[string]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64": "c2hvcnQ="}, "CREDENTIALS_ENCRYPTION_KEY_BASE64"},
 		{"no notifications key", map[string]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": ""}, "NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
 		{"the notifications key is the credential key", map[string]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": startuptest.CredentialKey}, "NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
+		{"a private transfer key in the api", map[string]string{"TRANSFER_KEYS_PRIVATE_KEY_BASE64": startuptest.CredentialKey}, "TRANSFER_KEYS_PRIVATE_KEY_BASE64"},
+		{"unusable public transfer key", map[string]string{"TRANSFER_KEYS_PUBLIC_KEY_BASE64": "c2hvcnQ="}, "TRANSFER_KEYS_PUBLIC_KEY_BASE64"},
 		{"bad allow-list", map[string]string{"NOTIFICATIONS_ALLOWED_NETWORKS": "everything"}, "NOTIFICATIONS_ALLOWED_NETWORKS"},
 		{"wildcard web origin", map[string]string{"GEMBO_WEB_ORIGINS": "https://*.example.com"}, "GEMBO_WEB_ORIGINS"},
 		{"web origin with a path", map[string]string{"GEMBO_WEB_ORIGINS": "https://gembo.example.com/app"}, "GEMBO_WEB_ORIGINS"},
