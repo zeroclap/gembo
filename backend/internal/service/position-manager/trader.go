@@ -33,6 +33,8 @@ import (
 //   - Fill sync: records venue trades and the P&L of each position (fills.go)
 //   - Risk watcher: tells a user when a leg of theirs is close to liquidation,
 //     and sends nothing (risk_watcher.go)
+//   - Margin top-up: adds margin to a leg of a position that opted in, within
+//     the guard's caps (topup.go)
 type Trader struct {
 	registry      *base.PrivateExchangeRegistry
 	store         store.PositionStore
@@ -97,6 +99,10 @@ type Trader struct {
 	clients   map[string]cachedClient // send orders, through the guard
 	readers   map[string]cachedClient // only read, for the fill sync
 	newClient newClientFunc
+
+	// topUps is the positions that opted into automatic margin top-up (issue
+	// #377). Nil tops up none.
+	topUps store.MarginTopUpStore
 
 	// Margin transfers (issue #352): their store, the clients they go through,
 	// the waits before each look for one at its venue, and a lock per account.
@@ -276,6 +282,12 @@ func (t *Trader) Run(ctx context.Context) error {
 	if t.ledger != nil {
 		g.Go(func() error {
 			return t.runLedgerSync(ctx)
+		})
+	}
+
+	if t.topUps != nil && t.margins != nil {
+		g.Go(func() error {
+			return newTopper(t).run(ctx)
 		})
 	}
 

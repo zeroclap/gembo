@@ -62,6 +62,18 @@ func (g guardPrices) GetTicker(ctx context.Context, exchangeID, symbol string) (
 	return &domain.Ticker{ExchangeID: exchangeID, Symbol: symbol, Price: decimal.NewFromInt(50000)}, nil
 }
 
+// guardSpend reads the trader's top-ups when it is asked, which a test about them
+// sets after the guard.
+type guardSpend struct{ tr *Trader }
+
+func (g guardSpend) AutoMarginSince(ctx context.Context, positionID, leg, credentialID string,
+	since time.Time) (decimal.Decimal, decimal.Decimal, error) {
+	if g.tr.topUps == nil {
+		return decimal.Zero, decimal.Zero, nil
+	}
+	return g.tr.topUps.AutoMarginSince(ctx, positionID, leg, credentialID, since)
+}
+
 // openSettings is a live guard with every automatic path on and caps that no
 // test reaches, so that tests about something else are not refused.
 func openSettings() orderguard.Settings {
@@ -71,11 +83,14 @@ func openSettings() orderguard.Settings {
 		Mode: orderguard.ModeLive,
 		Automatic: config.AutomaticPaths{
 			AutoClose: true, Rebalance: true, SpreadMonitor: true, Reconcile: true, ArmedEntry: true,
-			ExitOrder: true,
+			ExitOrder: true, MarginTopUp: true,
 		},
 		Caps: config.OrderCaps{
 			MaxOrderNotional: high, MaxLegNotional: high, MaxVenueGrossNotional: high,
 			MaxDailyRealizedLoss: high, MaxOpenPositions: 1000, MaxLeverage: 125,
+			MarginTopUp: config.MarginTopUpCaps{
+				MaxTransfer: high, MaxLegDay: high, MaxAccountDay: high, Reserve: decimal.NewFromInt(1),
+			},
 		},
 	}
 }
@@ -83,7 +98,8 @@ func openSettings() orderguard.Settings {
 // setGuard gives the trader a guard enforcing settings and returns its state.
 func setGuard(tr *Trader, settings orderguard.Settings) *guardState {
 	state := &guardState{}
-	tr.guard = orderguard.New(settings, state, tr.store, guardPrices{tr}, orderguard.WithLogger(tr.logger))
+	tr.guard = orderguard.New(settings, state, tr.store, guardPrices{tr}, orderguard.WithLogger(tr.logger),
+		orderguard.WithTopUpSpend(guardSpend{tr}))
 	return state
 }
 

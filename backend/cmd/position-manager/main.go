@@ -125,6 +125,7 @@ func main() {
 	quality := cfg.QuoteQuality.ToDomain()
 	guard := orderguard.New(guardSettings, ps, ps, marketStore,
 		orderguard.WithMaxPriceAge(quality.MaxTickerAge),
+		orderguard.WithTopUpSpend(ps),
 		orderguard.WithLogger(log),
 	)
 	log.Info("order guard", "mode", guardSettings.Mode,
@@ -134,9 +135,14 @@ func main() {
 		"reconcile", guardSettings.Automatic.Reconcile,
 		"armed_entry", guardSettings.Automatic.ArmedEntry,
 		"exit_order", guardSettings.Automatic.ExitOrder,
+		"margin_topup", guardSettings.Automatic.MarginTopUp,
 	)
 	if missing := orderguard.MissingCaps(guardSettings.Caps); len(missing) > 0 {
 		log.Warn("order guard: nothing that opens or increases exposure is allowed, caps are not set",
+			"env", cfg.Env, "missing", missing)
+	}
+	if missing := guardSettings.MissingTopUpCaps(); guardSettings.Automatic.MarginTopUp && len(missing) > 0 {
+		log.Warn("order guard: no margin is added automatically, caps of top-ups are not set",
 			"env", cfg.Env, "missing", missing)
 	}
 
@@ -155,6 +161,7 @@ func main() {
 		positionmanager.WithMarketStore(marketStore),
 		positionmanager.WithUserStore(ps),
 		positionmanager.WithMarginTransferStore(ps),
+		positionmanager.WithMarginTopUps(ps),
 		positionmanager.WithGuard(guard),
 		positionmanager.WithQualityPolicy(quality),
 		positionmanager.WithDepthReaders(depthReaders),
