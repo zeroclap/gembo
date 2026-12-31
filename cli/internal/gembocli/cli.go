@@ -45,6 +45,12 @@ Commands:
                         the routes of USDT and USDC between venues: open or why not, fee, minimum
   wallets addresses [COIN]
                         each account's deposit addresses, by verified network
+  transfers plan        how to move a coin between accounts by hand: network, fee, steps (-from, -to,
+                        -coin, -amount); sends nothing
+  transfers track|list|show|match|confirm|cancel
+                        follow a move you make by hand until it arrives; Gembo moves no money
+  rebalance             how far each venue has drifted from your targets, and what would fix it
+  rebalance set|clear   a coin's share per venue (-coin, -target VENUE=PCT)
   balances              what each account holds, and how old each reading is (-exchange, -all, -watch)
   exchanges             the exchanges the API serves market data for
   markets EXCHANGE      its contracts, or one: contract size, order limits, trading status
@@ -407,6 +413,10 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.accounts(ctx, rest)
 	case "wallets":
 		return a.wallets(ctx, rest)
+	case "transfers":
+		return a.transfers(ctx, rest)
+	case "rebalance":
+		return a.rebalance(ctx, rest)
 	case "balances":
 		return a.balances(ctx, rest)
 	case "positions":

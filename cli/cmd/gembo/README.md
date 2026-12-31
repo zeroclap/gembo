@@ -202,8 +202,18 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `wallets` | What every wallet of every account holds, and the sum per coin (`GET /v1/wallets`). A wallet that could not be read is unknown, never zero, and makes it exit 1. |
 | `wallets history [-account ID] [-kind K] [-coin C] [-from DAY] [-to DAY] [-limit N]` | Every move of money and each day's trading on each account, and what was not read (`GET /v1/wallets/activity`) ([Activity](#activity)). |
 | `wallets purpose ID TEXT`, `wallets purpose ID -clear` | Says what a move was for, or removes it (`PUT /v1/wallets/activity/{id}/purpose`). |
-| `wallets networks [COIN]` | Every route of USDT and USDC between Binance, Bybit and OKX: open or why not, fee and minimum (`GET /v1/wallets/networks`). |
+| `wallets networks [COIN]` | Every route of a coin (by default USDT and USDC) between Binance, Bybit and OKX: open or why not, fee and minimum (`GET /v1/wallets/networks`). |
 | `wallets addresses [COIN]` | Each account's deposit addresses, by verified network (`GET /v1/wallets/addresses`). |
+| `transfers plan -from A[:WALLET] -to A[:WALLET] -coin C -amount N [-network NAME]` | How to make a move by hand: network, fee, each step, and what every account holds after it against what its positions need (`GET /v1/transfers/plan`). Sends nothing. Exits 1 when it cannot be planned ([Moving money by hand](#moving-money-by-hand)). |
+| `transfers track -from ... -to ... -coin C -amount N [-network NAME] [-purpose TEXT] [-origin O]` | Follows a move you are making until it arrives (`POST /v1/transfers`). Sends nothing. |
+| `transfers list [-all]` | The moves that are followed, and those ended in the last day (`GET /v1/transfers`). |
+| `transfers show ID` | One move: its steps, the fee and time planned and seen, and the venues' records of it (`GET /v1/transfers/{id}`). |
+| `transfers match ID RECORD...` | Says which record is a move's, when more than one fits (`POST /v1/transfers/{id}/match`). |
+| `transfers confirm ID` | Says that a move arrived, where no venue lists an arrival (`POST /v1/transfers/{id}/confirm`). |
+| `transfers cancel ID` | Stops following a move (`POST /v1/transfers/{id}/cancel`). Nothing changes at a venue. |
+| `rebalance [-coin C]` | How far each venue has drifted from its share of a coin, and the moves that would fix it (`GET /v1/rebalance`). Exits 1 when something is not known ([Rebalance](#rebalance)). |
+| `rebalance set -coin C -target VENUE=PCT... [-buffer N] [-buffer-pct P] [-drift-pct P] [-drift-amount N]` | A coin's share per venue (`PUT /v1/rebalance/settings/{coin}`). |
+| `rebalance clear -coin C` | Forgets a coin's targets (`DELETE /v1/rebalance/settings/{coin}`). |
 | `balances [-exchange E] [-all] [-stale-after 2m] [-watch]` | What each account holds per currency, and how old each reading is (`GET /v1/balances`). Marks a reading older than `-stale-after` and exits 1 ([Balances](#balances)). |
 | `exchanges` | The exchanges the API serves market data for (`GET /v1/exchanges`). |
 | `markets [-symbol TEXT] [-limit N] EXCHANGE [SYMBOL]` | An exchange's contracts, or one in full: contract size, order limits, trading status and fees (`GET /v1/exchanges/{exchange}/markets`, `.../markets/{symbol}`) ([Market data](#market-data)). |
@@ -309,6 +319,53 @@ every 5, networks every 10, addresses every 30, and each key every hour.
 - `wallets purpose ID "margin for the hedge"` records what a move was for.
 - Below the list is what was not read, by account and period: rows may be missing
   there. Movements are read at most 29 days back from when an account was added.
+- A move that is followed (below) names its transfer, and `MADE` says why it was
+  made.
+
+### Moving money by hand
+
+```
+gembo transfers plan -from BINANCE_ID -to BYBIT_ID -coin USDT -amount 500
+gembo transfers track -from BINANCE_ID -to BYBIT_ID -coin USDT -amount 500 -purpose "margin"
+gembo transfers list
+```
+
+Gembo moves no money (issue #382): a plan lists the steps, you make them at the
+venues, and Gembo follows the move in what the venues list. `ACCOUNT` is the id
+of an account (`accounts list`), or `ID:funding`, `ID:spot` or `ID:trading`.
+
+- **A plan** names the network (the cheapest open one that is verified, unless
+  `-network` says), its fee, what arrives, the deposit address where Gembo has
+  read it, and what each account holds after the move against what its positions,
+  armed deals and entry orders need. A balance that is not known, a wallet read
+  too long ago, or no verified network gives no plan, and says why. A coin that
+  no venue's address was read for is read within half an hour after it was first
+  planned.
+- **Tracking** takes a venue's record of up to 30 minutes before the move was
+  declared. A move nothing is seen of in 7 days is no longer followed.
+- **A record that fits more than one move, or more than one record that fits a
+  move, is taken by none**: `transfers show` lists them, and `transfers match`
+  says which.
+- Where no venue lists an arrival (a wallet's withdrawal to your main wallet),
+  `transfers confirm` says that it arrived, on your word, and is shown so.
+
+### Rebalance
+
+```
+gembo rebalance set -coin USDT -target binance=40 -target bybit=40 -target okx=20 -buffer-pct 20
+gembo rebalance
+```
+
+A venue's target is its share of what the venues you named hold of the coin,
+but never below what it needs: the margin of its positions, armed deals and
+entry orders, with the buffer (the larger of `-buffer` and `-buffer-pct` of the
+margin). A venue has drifted when its gap is over `-drift-pct` of the total
+(default 10) **and** over `-drift-amount` (default 100 for USDT and USDC, none for
+other coins), and one that is short of its need has drifted whatever they are.
+Each suggested move comes with its network and fee, and takes no more than the
+source can let out without going below its own need. Money a followed transfer is
+bringing counts where it goes. Nothing is suggested for a coin when a targeted
+venue's wallet or need is not known.
 
 ### Who may resume
 

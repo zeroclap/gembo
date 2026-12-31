@@ -199,7 +199,8 @@ func (c *Client) unifiedWallet(ctx context.Context) ([]domain.WalletAmount, erro
 	return out, nil
 }
 
-// Networks reads GET /v5/asset/coin/query-info for each coin.
+// Networks reads GET /v5/asset/coin/query-info: once for every coin, or once
+// for each named one.
 func (c *Client) Networks(ctx context.Context, coins []string) ([]domain.CoinNetwork, error) {
 	type chain struct {
 		Chain    string    `json:"chain"`
@@ -217,10 +218,18 @@ func (c *Client) Networks(ctx context.Context, coins []string) ([]domain.CoinNet
 		Chains base.List[chain] `json:"chains"`
 	}
 	var out []domain.CoinNetwork
+	unread := 0
+	requests := make([]map[string]any, 0, len(coins))
 	for _, coin := range coins {
+		requests = append(requests, map[string]any{"coin": coin})
+	}
+	if len(requests) == 0 {
+		requests = []map[string]any{{}}
+	}
+	for _, params := range requests {
 		r, err := ask[struct {
 			Rows base.List[row] `json:"rows"`
-		}](ctx, c.api.PrivateGetV5AssetCoinQueryInfo, map[string]any{"coin": coin})
+		}](ctx, c.api.PrivateGetV5AssetCoinQueryInfo, params)
 		if err != nil {
 			return nil, fmt.Errorf("bybit networks: %w", err)
 		}
@@ -243,11 +252,15 @@ func (c *Client) Networks(ctx context.Context, coins []string) ([]domain.CoinNet
 					base.Figure{Of: ch.Fee, To: &n.WithdrawFee}, base.Figure{Of: ch.FeeRate, To: &n.WithdrawFeeRate},
 					base.Figure{Of: ch.Min, To: &n.WithdrawMin}, base.Figure{Of: ch.Max, To: &n.WithdrawMax},
 					base.Figure{Of: ch.DepMin, To: &n.DepositMin}); err != nil {
-					return nil, fmt.Errorf("bybit networks: %w", err)
+					unread++
+					continue
 				}
 				out = append(out, n)
 			}
 		}
+	}
+	if unread > 0 {
+		c.logger.Warn("networks: chains left out, their figures could not be read", "count", unread)
 	}
 	return out, nil
 }

@@ -28,7 +28,9 @@ type AccountReader interface {
 	// Wallets reads every wallet of the account. One that could not be read has a
 	// Problem, no amounts and no ReadAt.
 	Wallets(ctx context.Context) []domain.Wallet
-	// Networks reads how the venue moves the coins in and out.
+	// Networks reads how the venue moves the coins in and out, and every coin it
+	// moves when none is named. A chain whose figures cannot be read is left out,
+	// so that one odd coin of hundreds does not take every other away.
 	Networks(ctx context.Context, coins []string) ([]domain.CoinNetwork, error)
 	// Movements returns every movement of a kind within a span of at most 30 days,
 	// or an error: never a part of them.

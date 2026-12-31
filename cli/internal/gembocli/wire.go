@@ -1321,8 +1321,163 @@ type Activity struct {
 	Origin          MoveOrigin          `json:"origin,omitempty"`
 	Purpose         string              `json:"purpose,omitempty"`
 	Movements       []Movement          `json:"movements,omitempty"`
+	TransferID      string              `json:"transfer_id,omitempty"`
 	PossibleMatches []string            `json:"possible_matches,omitempty"`
 	Trading         *TradingDay         `json:"trading,omitempty"`
+}
+
+// TransferEnd is an account, and one of its wallets or "" for any, at one end of
+// a transfer or of a step (issue #382).
+type TransferEnd struct {
+	AccountID  string `json:"account_id"`
+	ExchangeID string `json:"exchange_id"`
+	Wallet     string `json:"wallet"`
+}
+
+// TransferStep is one action the operator takes at a venue.
+type TransferStep struct {
+	N           int         `json:"n"`
+	Kind        string      `json:"kind"`
+	From        TransferEnd `json:"from"`
+	To          TransferEnd `json:"to"`
+	NetworkName string      `json:"network_name"`
+	Chain       string      `json:"chain"`
+	Contract    string      `json:"contract"`
+	Address     string      `json:"address"`
+	Tag         string      `json:"tag"`
+	NeedsTag    bool        `json:"needs_tag"`
+	Instruction string      `json:"instruction"`
+	Followed    bool        `json:"followed"`
+	Status      string      `json:"status"`
+	MovementIDs []string    `json:"movement_ids"`
+}
+
+// Transfer is a move the operator told Gembo about, followed until it arrives.
+type Transfer struct {
+	ID             string              `json:"id"`
+	Coin           string              `json:"coin"`
+	Amount         decimal.Decimal     `json:"amount"`
+	Origin         MoveOrigin          `json:"origin"`
+	Purpose        string              `json:"purpose"`
+	Status         string              `json:"status"`
+	PlannedFee     decimal.NullDecimal `json:"planned_fee"`
+	PlannedArrives decimal.NullDecimal `json:"planned_arrives"`
+	ActualFee      decimal.NullDecimal `json:"actual_fee"`
+	Arrived        decimal.NullDecimal `json:"arrived"`
+	Proof          string              `json:"proof"`
+	Notes          []string            `json:"notes"`
+	Candidates     []string            `json:"candidates"`
+	Steps          []TransferStep      `json:"steps"`
+	CreatedAt      time.Time           `json:"created_at"`
+	ExpiresAt      time.Time           `json:"expires_at"`
+	SentAt         *time.Time          `json:"sent_at"`
+	CreditedAt     *time.Time          `json:"credited_at"`
+}
+
+// TransferView is a transfer as the API serves it, from GET /v1/transfers.
+type TransferView struct {
+	Transfer
+	FromName  string     `json:"from_name"`
+	ToName    string     `json:"to_name"`
+	Movements []Movement `json:"movements"`
+}
+
+// PlanEnd is one end of a plan.
+type PlanEnd struct {
+	AccountID string `json:"account_id"`
+	Name      string `json:"name"`
+}
+
+// AccountAfter is what one account holds before and after a planned move.
+type AccountAfter struct {
+	Name      string              `json:"name"`
+	Held      decimal.NullDecimal `json:"held"`
+	After     decimal.NullDecimal `json:"after"`
+	Need      decimal.NullDecimal `json:"need"`
+	InTransit decimal.Decimal     `json:"in_transit"`
+	Short     bool                `json:"short"`
+	Notes     []string            `json:"notes"`
+}
+
+// Plan is how a move is made by hand, or why it cannot be planned, from GET
+// /v1/transfers/plan.
+type Plan struct {
+	Coin        string              `json:"coin"`
+	Amount      decimal.Decimal     `json:"amount"`
+	From        PlanEnd             `json:"from"`
+	To          PlanEnd             `json:"to"`
+	Possible    bool                `json:"possible"`
+	Blockers    []string            `json:"blockers"`
+	Warnings    []string            `json:"warnings"`
+	NetworkName string              `json:"network_name"`
+	Fee         decimal.NullDecimal `json:"fee"`
+	Arrives     decimal.NullDecimal `json:"arrives"`
+	Steps       []TransferStep      `json:"steps"`
+	After       []AccountAfter      `json:"after"`
+}
+
+// RebalanceSettings is how a user wants one coin spread over venues.
+type RebalanceSettings struct {
+	Coin         string                     `json:"coin"`
+	Targets      map[string]decimal.Decimal `json:"targets"`
+	BufferAmount decimal.Decimal            `json:"buffer_amount"`
+	BufferPct    decimal.Decimal            `json:"buffer_pct"`
+	DriftPct     decimal.Decimal            `json:"drift_pct"`
+	DriftAmount  decimal.Decimal            `json:"drift_amount"`
+}
+
+// RebalanceVenue is one targeted venue of a report.
+type RebalanceVenue struct {
+	ExchangeID string              `json:"exchange_id"`
+	TargetPct  decimal.Decimal     `json:"target_pct"`
+	Held       decimal.NullDecimal `json:"held"`
+	Free       decimal.NullDecimal `json:"free"`
+	Need       decimal.NullDecimal `json:"need"`
+	InTransit  decimal.Decimal     `json:"in_transit"`
+	Target     decimal.NullDecimal `json:"target"`
+	Gap        decimal.NullDecimal `json:"gap"`
+	Drifted    bool                `json:"drifted"`
+	Short      bool                `json:"short"`
+}
+
+// Report is one coin's rebalance report.
+type Report struct {
+	Coin     string              `json:"coin"`
+	Total    decimal.NullDecimal `json:"total"`
+	Venues   []RebalanceVenue    `json:"venues"`
+	Complete bool                `json:"complete"`
+	Problems []string            `json:"problems"`
+	Warnings []string            `json:"warnings"`
+}
+
+// RebalanceEnd is one end of a suggested move.
+type RebalanceEnd struct {
+	AccountID string `json:"account_id"`
+	Name      string `json:"name"`
+}
+
+// Move is a move that would close a gap.
+type Move struct {
+	From   RebalanceEnd    `json:"from"`
+	To     RebalanceEnd    `json:"to"`
+	Amount decimal.Decimal `json:"amount"`
+}
+
+// SuggestedMove is a suggested move, and how it would be made now.
+type SuggestedMove struct {
+	Move
+	NetworkName string              `json:"network_name"`
+	Fee         decimal.NullDecimal `json:"fee"`
+	Possible    bool                `json:"possible"`
+	Blockers    []string            `json:"blockers"`
+}
+
+// RebalanceReport is one coin's settings, report and suggested moves, from GET
+// /v1/rebalance.
+type RebalanceReport struct {
+	Settings RebalanceSettings `json:"settings"`
+	Report   Report            `json:"report"`
+	Moves    []SuggestedMove   `json:"moves"`
 }
 
 // ActivityEnd is one side of a move.
@@ -1334,8 +1489,16 @@ type ActivityEnd struct {
 
 // Movement is a venue's own record of one side of a move.
 type Movement struct {
-	Chain string `json:"chain,omitempty"`
-	TxID  string `json:"tx_id,omitempty"`
+	ID         string          `json:"id"`
+	AccountID  string          `json:"account_id"`
+	ExchangeID string          `json:"exchange_id"`
+	Kind       string          `json:"kind"`
+	Coin       string          `json:"coin"`
+	Amount     decimal.Decimal `json:"amount"`
+	Status     string          `json:"status"`
+	At         time.Time       `json:"at"`
+	Chain      string          `json:"chain,omitempty"`
+	TxID       string          `json:"tx_id,omitempty"`
 }
 
 // TradingDay is what one account's ledger says trading did in a coin on a day.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges/base/ccxtutil"
 	"github.com/zeroclap/gembo/internal/pkg/networks"
 	"github.com/zeroclap/gembo/internal/pkg/pacer"
+	"github.com/zeroclap/gembo/internal/pkg/tracking"
 	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
 	"github.com/zeroclap/gembo/internal/store"
 )
@@ -44,6 +46,29 @@ func WithWallets(accounts store.VenueAccountStore, snapshots store.WalletStore) 
 	}
 }
 
+// WithTransfers makes the collector follow the transfers users declared, through
+// the movements it reads (issue #382). It takes effect with WithWallets.
+func WithTransfers(transfers store.TransferStore) Option {
+	return func(c *Collector) { c.transfers = transfers }
+}
+
+// followTransfers matches the open transfers with what was read, every minute.
+func (w *wallets) followTransfers(ctx context.Context, transfers store.TransferStore) {
+	var lastWarn time.Time
+	for sleep(ctx, w.timing.movements/5) {
+		users, err := transfers.UsersWithOpenTransfers(ctx)
+		for _, user := range users {
+			if followed := tracking.Follow(ctx, transfers, w.accounts, user, time.Now().UTC()); followed != nil {
+				err = followed // the others are followed all the same
+			}
+		}
+		if err != nil && ctx.Err() == nil && time.Since(lastWarn) >= reloadWarnEvery {
+			lastWarn = time.Now()
+			w.logger.Warn("follow transfers", "error", err)
+		}
+	}
+}
+
 type walletTiming struct {
 	reload time.Duration // how often the stored keys are read
 	idle   time.Duration // how long a venue with nothing to do waits
@@ -65,6 +90,11 @@ const (
 	movementLookback = 29 * 24 * time.Hour
 	// movementOverlap is read again each time, for a row a venue lists late.
 	movementOverlap = time.Hour
+	// addressCoins is the most coins whose deposit addresses are read for a user.
+	addressCoins = 20
+	// addressChains is about the most chains asked for in one go, so that reading
+	// the addresses of many coins delays no balance for long.
+	addressChains = 12
 )
 
 // walletBudgets space the requests of each venue, far inside its limits, which
@@ -95,6 +125,7 @@ type inventory struct {
 	credentials []domain.ExchangeCredential
 	keys        []domain.VenueAccountKey
 	accounts    map[string]domain.VenueAccount // by id
+	coins       map[string][]string            // whose addresses are read, by user
 }
 
 // run reads wallets until ctx is done. It returns then even if a request is still
@@ -129,7 +160,7 @@ func (w *wallets) follow(ctx context.Context) {
 }
 
 func (w *wallets) load(ctx context.Context) (*inventory, error) {
-	inv := &inventory{accounts: map[string]domain.VenueAccount{}}
+	inv := &inventory{accounts: map[string]domain.VenueAccount{}, coins: map[string][]string{}}
 	var err error
 	if inv.credentials, err = w.credentials(ctx); err != nil {
 		return nil, err
@@ -149,11 +180,53 @@ func (w *wallets) load(ctx context.Context) (*inventory, error) {
 		if err != nil {
 			return nil, err
 		}
+		ids := make([]string, 0, len(accounts))
 		for _, a := range accounts {
 			inv.accounts[a.ID] = a
+			ids = append(ids, a.ID)
+		}
+		if inv.coins[user], err = w.coinsOf(ctx, user, ids); err != nil {
+			return nil, err
 		}
 	}
 	return inv, nil
+}
+
+// coinsOf are the coins whose deposit addresses are read for a user: the
+// reviewed ones, then those a plan or a transfer asked about, then those their
+// accounts hold. A coin is planned to an account that does not hold it yet, so
+// every account is asked for every one.
+func (w *wallets) coinsOf(ctx context.Context, userID string, accountIDs []string) ([]string, error) {
+	coins := slices.Clone(networks.Coins)
+	add := func(more []string) {
+		for _, c := range more {
+			if len(coins) < addressCoins && !slices.Contains(coins, c) {
+				coins = append(coins, c)
+			}
+		}
+	}
+	wanted, err := w.snapshots.WantedCoins(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	add(wanted)
+	read, err := w.snapshots.GetAccountSnapshots(ctx, accountIDs)
+	if err != nil {
+		return nil, err
+	}
+	var held []string
+	for _, snap := range read {
+		for _, wallet := range snap.Wallets {
+			for _, a := range wallet.Amounts {
+				if a.Total.IsPositive() && !slices.Contains(held, a.Coin) {
+					held = append(held, a.Coin)
+				}
+			}
+		}
+	}
+	slices.Sort(held)
+	add(held)
+	return coins, nil
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {
@@ -178,12 +251,23 @@ type venueWallets struct {
 	seen    map[string]domain.AccountSnapshot
 	chains  map[string][]string // of the last networks read
 	turn    int                 // which account's key reads the networks
+	// reading is, by account, the addresses read so far of those asked for.
+	reading map[string]*addressRead
+}
+
+// addressRead is a read of an account's deposit addresses that is under way. It
+// is stored when the last coin of it is read, so that it is stored whole.
+type addressRead struct {
+	task string
+	left []string
+	read []domain.DepositAddress
 }
 
 func (w *wallets) venue(id string) *venueWallets {
 	return &venueWallets{
 		wallets: w, id: id, pace: pacer.New(1, w.budgets[id]), readers: map[domain.CredentialKey]base.AccountReader{},
 		next: map[string]time.Time{}, told: map[string]string{}, seen: map[string]domain.AccountSnapshot{},
+		reading: map[string]*addressRead{},
 	}
 }
 
@@ -349,7 +433,12 @@ func (v *venueWallets) tasks(inv *inventory, now time.Time) []task {
 		add("networks", func(ctx context.Context) (time.Duration, error) { return v.readNetworks(ctx, sources) })
 	}
 	for _, s := range sources {
-		add("addresses of account "+s.account.ID, func(ctx context.Context) (time.Duration, error) { return v.readAddresses(ctx, inv, s) })
+		// The name holds the coins, so that one newly asked about is read at once.
+		coins := inv.coins[s.account.UserID]
+		name := "addresses of account " + s.account.ID + " " + strings.Join(coins, ",")
+		add(name, func(ctx context.Context) (time.Duration, error) {
+			return v.readAddresses(ctx, inv, s, name)
+		})
 	}
 	for _, s := range sources {
 		for _, kind := range domain.MovementKinds {
@@ -440,7 +529,7 @@ func (v *venueWallets) readNetworks(ctx context.Context, sources []source) (time
 	r, err := v.reader(s.key)
 	var read []domain.CoinNetwork
 	if err == nil {
-		read, err = r.Networks(ctx, networks.Coins)
+		read, err = r.Networks(ctx, nil) // every coin
 	}
 	var un base.Unavailable
 	if errors.As(err, &un) {
@@ -459,10 +548,31 @@ func (v *venueWallets) readNetworks(ctx context.Context, sources []source) (time
 	return v.timing.networks, v.snapshots.SetVenueNetworks(ctx, domain.VenueNetworks{ExchangeID: v.id, Networks: read, ReadAt: time.Now().UTC()})
 }
 
-func (v *venueWallets) readAddresses(ctx context.Context, inv *inventory, s source) (time.Duration, error) {
-	q := base.AddressQuery{Chains: v.chains}
-	if len(q.Chains) == 0 {
-		q.Chains = networks.ChainsOf(v.id)
+// readAddresses reads the next coins of an account's deposit addresses, and is
+// due again at once while some are left.
+func (v *venueWallets) readAddresses(ctx context.Context, inv *inventory, s source, task string) (time.Duration, error) {
+	chains := v.chains
+	if len(chains) == 0 {
+		chains = networks.ChainsOf(v.id)
+	}
+	under := v.reading[s.account.ID]
+	if under == nil || under.task != task {
+		under = &addressRead{task: task}
+		for _, coin := range inv.coins[s.account.UserID] {
+			if len(chains[coin]) > 0 {
+				under.left = append(under.left, coin)
+			}
+		}
+		v.reading[s.account.ID] = under
+	}
+	q := base.AddressQuery{Chains: map[string][]string{}}
+	asked, taken := 0, 0
+	for _, coin := range under.left {
+		if taken > 0 && asked+len(chains[coin]) > addressChains {
+			break
+		}
+		q.Chains[coin] = chains[coin]
+		asked, taken = asked+len(chains[coin]), taken+1
 	}
 	// Bybit gives a sub-account's addresses to its master account's key.
 	key := s.key
@@ -481,15 +591,23 @@ func (v *venueWallets) readAddresses(ctx context.Context, inv *inventory, s sour
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
+	if err == nil {
+		under.read, under.left = append(under.read, read...), under.left[taken:]
+		if len(under.left) > 0 {
+			return 0, nil
+		}
+	}
+	delete(v.reading, s.account.ID)
 	snap := v.snapshot(ctx, s.account)
 	snap.AddressesProblem = base.ReadProblem(err)
 	if err == nil {
-		slices.SortFunc(read, func(a, b domain.DepositAddress) int {
+		all := under.read
+		slices.SortFunc(all, func(a, b domain.DepositAddress) int {
 			return cmp.Or(cmp.Compare(a.Coin, b.Coin), cmp.Compare(a.Chain, b.Chain), cmp.Compare(a.Address, b.Address))
 		})
 		now := time.Now().UTC()
-		snap.Addresses, snap.AddressesReadAt = read, &now
-		if read == nil {
+		snap.Addresses, snap.AddressesReadAt = all, &now
+		if all == nil {
 			snap.Addresses = []domain.DepositAddress{}
 		}
 	}

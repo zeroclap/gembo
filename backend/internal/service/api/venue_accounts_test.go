@@ -359,7 +359,11 @@ func TestNetworksAndAddresses(t *testing.T) {
 	if all := read[networksView](w, 200, "GET", "/v1/wallets/networks", ""); len(all.Venues[0].Networks) != 2 || len(all.Routes) != 2 {
 		t.Errorf("every coin = %+v", all)
 	}
-	w.refused(400, "invalid_query", "GET", "/v1/wallets/networks?coin=BTC", "")
+	// Any coin may be asked for, and one that no venue lists has no route.
+	if btc := read[networksView](w, 200, "GET", "/v1/wallets/networks?coin=btc", ""); len(btc.Routes) != 0 {
+		t.Errorf("BTC = %+v", btc)
+	}
+	w.refused(400, "invalid_query", "GET", "/v1/wallets/networks?coin=b%40d", "")
 
 	a, _ := w.stored.SaveVenueAccount(ctx, domain.VenueAccount{UserID: "test-user-id", ExchangeID: "binance", VenueUID: uidA})
 	now := time.Now()

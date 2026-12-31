@@ -63,4 +63,9 @@ type WalletStore interface {
 	SetVenueNetworks(ctx context.Context, n domain.VenueNetworks) error
 	// GetVenueNetworks returns those there are, by exchange id.
 	GetVenueNetworks(ctx context.Context, exchangeIDs []string) (map[string]domain.VenueNetworks, error)
+	// WantCoin remembers, for a day, that the user asked about moving the coin,
+	// so that its deposit addresses are read (issue #382).
+	WantCoin(ctx context.Context, userID, coin string) error
+	// WantedCoins returns those coins, in order.
+	WantedCoins(ctx context.Context, userID string) ([]string, error)
 }

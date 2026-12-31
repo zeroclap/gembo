@@ -49,6 +49,16 @@ var coveredRoutes = map[string]string{
 	"PUT /v1/wallets/activity/{id}/purpose":   "wallets purpose ID",
 	"GET /v1/wallets/networks":                "wallets networks",
 	"GET /v1/wallets/addresses":               "wallets addresses",
+	"GET /v1/transfers/plan":                  "transfers plan",
+	"POST /v1/transfers":                      "transfers track",
+	"GET /v1/transfers":                       "transfers list",
+	"GET /v1/transfers/{id}":                  "transfers show ID",
+	"POST /v1/transfers/{id}/match":           "transfers match ID RECORD",
+	"POST /v1/transfers/{id}/confirm":         "transfers confirm ID",
+	"POST /v1/transfers/{id}/cancel":          "transfers cancel ID",
+	"GET /v1/rebalance":                       "rebalance",
+	"PUT /v1/rebalance/settings/{coin}":       "rebalance set",
+	"DELETE /v1/rebalance/settings/{coin}":    "rebalance clear",
 	"GET /v1/balances":                        "balances",
 	"GET /v1/exchanges/{exchange}/balances":   "balances -exchange E",
 
@@ -291,6 +301,19 @@ var browserPendingRoutes = map[string]int{
 	"PUT /v1/wallets/activity/{id}/purpose":   344,
 	"GET /v1/wallets/networks":                344,
 	"GET /v1/wallets/addresses":               344,
+
+	// Planning and following moves made by hand, and the rebalance (#382): their
+	// screens are task 13 of #344.
+	"GET /v1/transfers/plan":               344,
+	"POST /v1/transfers":                   344,
+	"GET /v1/transfers":                    344,
+	"GET /v1/transfers/{id}":               344,
+	"POST /v1/transfers/{id}/match":        344,
+	"POST /v1/transfers/{id}/confirm":      344,
+	"POST /v1/transfers/{id}/cancel":       344,
+	"GET /v1/rebalance":                    344,
+	"PUT /v1/rebalance/settings/{coin}":    344,
+	"DELETE /v1/rebalance/settings/{coin}": 344,
 }
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not

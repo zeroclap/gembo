@@ -300,6 +300,9 @@ func detail(r Activity) string {
 	if r.Purpose != "" {
 		out = append(out, "for: "+clean(r.Purpose))
 	}
+	if r.TransferID != "" {
+		out = append(out, "transfer "+clean(r.TransferID))
+	}
 	if len(r.PossibleMatches) > 0 {
 		out = append(out, "other side may be "+clean(strings.Join(r.PossibleMatches, " or ")))
 	}

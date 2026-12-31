@@ -56,6 +56,8 @@ type Collector struct {
 	reloadEvery time.Duration
 
 	wallets *wallets // nil: they are not read
+	// transfers are the declared moves that are followed; nil follows none.
+	transfers store.TransferStore
 }
 
 // Option configures a Collector.
@@ -116,6 +118,9 @@ func (c *Collector) Run(ctx context.Context) error {
 	g.Go(func() error { return c.followCredentials(ctx, g, creds) })
 	if c.wallets != nil {
 		g.Go(func() error { return c.wallets.run(ctx) })
+		if c.transfers != nil {
+			g.Go(func() error { c.wallets.followTransfers(ctx, c.transfers); return nil })
+		}
 	}
 
 	err = g.Wait()

@@ -24,6 +24,7 @@ type VenueAccounts struct {
 	spans     []domain.MovementSpan
 	snapshots map[string]domain.AccountSnapshot
 	networks  map[string]domain.VenueNetworks
+	wanted    map[string][]string // by user
 
 	// Checks and Links are what SetCredentialCheck recorded, by credential id.
 	Checks map[string]domain.KeyCheck
@@ -44,6 +45,7 @@ func NewVenueAccounts() *VenueAccounts {
 	return &VenueAccounts{
 		snapshots: map[string]domain.AccountSnapshot{}, networks: map[string]domain.VenueNetworks{},
 		Checks: map[string]domain.KeyCheck{}, Links: map[string]string{}, Positions: map[string]bool{},
+		wanted: map[string][]string{},
 	}
 }
 
@@ -325,4 +327,22 @@ func (s *VenueAccounts) GetVenueNetworks(_ context.Context, ids []string) (map[s
 		}
 	}
 	return out, nil
+}
+
+// WantCoin remembers a coin the user asked about.
+func (s *VenueAccounts) WantCoin(_ context.Context, userID, coin string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Contains(s.wanted[userID], coin) {
+		s.wanted[userID] = append(s.wanted[userID], coin)
+		slices.Sort(s.wanted[userID])
+	}
+	return nil
+}
+
+// WantedCoins returns those coins.
+func (s *VenueAccounts) WantedCoins(_ context.Context, userID string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.wanted[userID]), nil
 }
