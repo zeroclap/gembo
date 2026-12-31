@@ -43,10 +43,12 @@ var wireTypes = map[string]reflect.Type{
 	"WalletView":        reflect.TypeFor[walletView](),
 	"WalletAmount":      reflect.TypeFor[domain.WalletAmount](),
 	"CoinTotal":         reflect.TypeFor[coinTotalView](),
-	"Movements":         reflect.TypeFor[movementsView](),
+	"ActivityList":      reflect.TypeFor[activityView](),
+	"Activity":          reflect.TypeFor[domain.Activity](),
+	"ActivityEnd":       reflect.TypeFor[domain.ActivityEnd](),
+	"ActivityGap":       reflect.TypeFor[domain.ActivityGap](),
+	"TradingDay":        reflect.TypeFor[domain.TradingDay](),
 	"Movement":          reflect.TypeFor[domain.Movement](),
-	"MovementCoverage":  reflect.TypeFor[movementCoverageView](),
-	"TimeSpan":          reflect.TypeFor[timeSpanView](),
 	"Networks":          reflect.TypeFor[networksView](),
 	"Route":             reflect.TypeFor[networks.Route](),
 	"VenueNetworks":     reflect.TypeFor[venueNetworksView](),
@@ -198,6 +200,12 @@ var wireTypes = map[string]reflect.Type{
 
 // wireConstants pairs each constant of wire.go with the value the backend writes.
 var wireConstants = map[string]string{
+	"ActivityDeposit":             string(domain.ActivityDeposit),
+	"ActivityWithdrawal":          string(domain.ActivityWithdrawal),
+	"ActivityWallet":              string(domain.ActivityWallet),
+	"ActivityAccount":             string(domain.ActivityAccount),
+	"ActivityTrading":             string(domain.ActivityTrading),
+	"OriginExchange":              string(domain.OriginExchange),
 	"KeyCheckOK":                  string(domain.KeyCheckOK),
 	"KeyCheckNotStated":           string(domain.KeyCheckNotStated),
 	"FactStated":                  string(domain.FactStated),

@@ -222,6 +222,62 @@ func TestMovements(t *testing.T) {
 	}
 }
 
+// What a user says a movement was for is theirs, and reading the movement again
+// leaves it.
+func TestAMovementsPurpose(t *testing.T) {
+	ps, p := ordersFixture(t)
+	ctx := context.Background()
+	a := saveAccount(t, ps, domain.VenueAccount{UserID: p.UserID, ExchangeID: "bybit", VenueUID: "77"})
+	m := domain.Movement{UserID: p.UserID, AccountID: a.ID, Kind: domain.MovementWithdrawal, VenueID: "w1", Coin: "USDT",
+		Amount: decimal.NewFromInt(5), Status: domain.MovementPending, At: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)}
+	if err := ps.SaveMovements(ctx, []domain.Movement{m}); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := ps.ListMovements(ctx, p.UserID, domain.MovementFilter{})
+	if err != nil || len(listed) != 1 || listed[0].Purpose != "" {
+		t.Fatalf("listed = %+v, %v", listed, err)
+	}
+	id := listed[0].ID
+	get := func() *domain.Movement {
+		t.Helper()
+		got, err := ps.GetMovement(ctx, p.UserID, id)
+		if err != nil || got == nil {
+			t.Fatalf("get = %+v, %v", got, err)
+		}
+		return got
+	}
+	set := func(userID, purpose string) {
+		t.Helper()
+		if err := ps.SetMovementPurpose(ctx, userID, []string{id, "not-an-id"}, purpose); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	set(p.UserID, "margin for the hedge")
+	m.Status = domain.MovementDone
+	if err := ps.SaveMovements(ctx, []domain.Movement{m}); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.Purpose != "margin for the hedge" || got.Status != domain.MovementDone || got.ExchangeID != "bybit" {
+		t.Errorf("after another read = %+v", got)
+	}
+
+	other := otherUser(t, ps)
+	set(other, "theirs")
+	if got := get(); got.Purpose != "margin for the hedge" {
+		t.Errorf("another user set it: %+v", got)
+	}
+	for _, c := range []struct{ user, id string }{{other, id}, {p.UserID, "not-an-id"}, {p.UserID, a.ID}} {
+		if got, err := ps.GetMovement(ctx, c.user, c.id); err != nil || got != nil {
+			t.Errorf("get %v = %+v, %v", c, got, err)
+		}
+	}
+	set(p.UserID, "")
+	if got := get(); got.Purpose != "" {
+		t.Errorf("cleared = %+v", got)
+	}
+}
+
 // Spans that meet are one; two mean that something between them was not read.
 func TestMovementSpans(t *testing.T) {
 	ps, p := ordersFixture(t)

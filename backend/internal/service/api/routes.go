@@ -237,14 +237,15 @@ func (h *Handler) routes() []route {
 		auth("DELETE /v1/account/credentials/{id}", h.handleDeleteExchangeCredential),
 		auth("POST /v1/account/credentials/{id}/check", h.handleCheckExchangeCredential),
 
-		// The accounts behind the keys, their read-only keys, and what they hold and
-		// moved (issue #374). None of these moves money.
+		// The accounts behind the keys, their read-only keys, what they hold, and
+		// what moved and was traded (issues #374, #344). None of these moves money.
 		auth("GET /v1/account/venue-accounts", h.handleListVenueAccounts),
 		auth("PUT /v1/account/venue-accounts/{id}", h.handleDescribeVenueAccount),
 		auth("POST /v1/account/venue-keys", h.handleCreateVenueKey),
 		auth("DELETE /v1/account/venue-keys/{id}", h.handleDeleteVenueKey),
 		auth("GET /v1/wallets", h.handleWallets),
-		auth("GET /v1/wallets/movements", h.handleWalletMovements),
+		auth("GET /v1/wallets/activity", h.handleWalletActivity),
+		auth("PUT /v1/wallets/activity/{id}/purpose", h.handleSetMovementPurpose),
 		auth("GET /v1/wallets/networks", h.handleWalletNetworks),
 		auth("GET /v1/wallets/addresses", h.handleWalletAddresses),
 

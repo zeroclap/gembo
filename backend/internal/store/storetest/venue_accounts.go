@@ -195,7 +195,7 @@ func (s *VenueAccounts) SaveMovements(_ context.Context, movements []domain.Move
 			return o.AccountID == m.AccountID && o.Kind == m.Kind && o.VenueID == m.VenueID
 		})
 		if i >= 0 {
-			m.ID = s.movements[i].ID
+			m.ID, m.Purpose = s.movements[i].ID, s.movements[i].Purpose
 			s.movements[i] = m
 			continue
 		}
@@ -206,6 +206,28 @@ func (s *VenueAccounts) SaveMovements(_ context.Context, movements []domain.Move
 }
 
 // ListMovements returns a user's movements, newest first.
+func (s *VenueAccounts) GetMovement(_ context.Context, userID, id string) (*domain.Movement, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.movements {
+		if m.UserID == userID && m.ID == id {
+			return &m, nil
+		}
+	}
+	return nil, nil
+}
+
+func (s *VenueAccounts) SetMovementPurpose(_ context.Context, userID string, ids []string, purpose string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, m := range s.movements {
+		if m.UserID == userID && slices.Contains(ids, m.ID) {
+			s.movements[i].Purpose = purpose
+		}
+	}
+	return nil
+}
+
 func (s *VenueAccounts) ListMovements(_ context.Context, userID string, f domain.MovementFilter) ([]domain.Movement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

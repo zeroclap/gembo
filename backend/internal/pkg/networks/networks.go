@@ -108,6 +108,25 @@ func Identify(exchangeID string, n domain.CoinNetwork) (Network, string) {
 	return Network{}, "not a network Gembo has verified"
 }
 
+// ByName says which network a venue's name of a chain is, and false when the
+// table has no such name. A name alone is not proof (see Identify): it is for
+// telling two networks apart, never for choosing one to send over.
+func ByName(exchangeID, coin, chain string) (Network, bool) {
+	for _, w := range table {
+		name := w.names[exchangeID]
+		if name == "" {
+			continue
+		}
+		if exchangeID == "okx" {
+			name = coin + "-" + name
+		}
+		if name == chain {
+			return Network{ID: w.id, Name: w.name}, true
+		}
+	}
+	return Network{}, false
+}
+
 // ChainsOf returns the venue's names of the networks in the table, by coin, for
 // asking after their deposit addresses.
 func ChainsOf(exchangeID string) map[string][]string {

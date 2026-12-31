@@ -2,6 +2,7 @@ package gembocli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,7 +16,8 @@ import (
 
 const walletsUsage = `Usage:
   gembo wallets                        what every wallet of every account holds
-  gembo wallets history [flags]        deposits, withdrawals and transfers, and which periods were read
+  gembo wallets history [flags]        every move of money and each day's trading, and what was not read
+  gembo wallets purpose ID TEXT        say what a move was for (-clear removes it)
   gembo wallets networks [COIN]        the routes of a coin between venues: open or why not, fee, minimum
   gembo wallets addresses [COIN]       each account's deposit addresses, by verified network
 `
@@ -25,6 +27,8 @@ func (a *app) wallets(ctx context.Context, args []string) error {
 		switch args[0] {
 		case "history":
 			return a.walletsHistory(ctx, args[1:])
+		case "purpose":
+			return a.walletsPurpose(ctx, args[1:])
 		case "networks":
 			return a.walletsNetworks(ctx, args[1:])
 		case "addresses":
@@ -124,13 +128,20 @@ func renderWallets(out *bytes.Buffer, w Wallets) {
 	}
 }
 
-const walletsHistoryDescription = `List what moved into, out of and around the accounts, as the venues list it,
-newest first: deposits, withdrawals, transfers between an account's own wallets
-("wallet") and to or from another account at the venue ("account"). Whoever made
-the move, it is here: Gembo makes none.
+const walletsHistoryDescription = `List everything that changed the accounts' balances, newest first: each move of
+money, and what each day's trading did to each account.
 
-Below the list it says which periods were read of each account and kind. A
-movement outside them is not known, and a gap between two periods is shown.
+A move is a deposit, a withdrawal, a transfer between an account's own wallets
+("wallet") or between accounts ("account"). A withdrawal and the deposit it
+became are one "account" row. Where more than one fits, none is joined, and each
+row names the others. Whoever made a move, it is here: Gembo makes none.
+
+A trading row is realized price P&L, funding and fees from a venue's ledger, by
+account, coin and UTC day; "partial" is a day that is not over or was not read
+whole. VALUE USD counts USDT and USDC one to one and is unknown for other coins.
+
+The last 30 days are listed unless -from says otherwise. Below the list is what
+was not read, so that rows may be missing there.
 `
 
 func (a *app) walletsHistory(ctx context.Context, args []string) error {
@@ -138,11 +149,11 @@ func (a *app) walletsHistory(ctx context.Context, args []string) error {
 	var limit int
 	fs := a.flags("wallets history", "gembo wallets history [-account ID] [-kind K] [-coin C] [-from DAY] [-to DAY] [-limit N]", walletsHistoryDescription)
 	fs.StringVar(&account, "account", "", "one account's ID (see accounts list)")
-	fs.StringVar(&kind, "kind", "", "deposit, withdrawal, wallet or account")
+	fs.StringVar(&kind, "kind", "", "deposit, withdrawal, wallet, account or trading")
 	fs.StringVar(&coin, "coin", "", "one coin")
-	fs.StringVar(&from, "from", "", "from this UTC day, like 2026-12-01")
-	fs.StringVar(&to, "to", "", "to this UTC day, inclusive")
-	fs.IntVar(&limit, "limit", 0, "how many at most (default 100, at most 1000)")
+	fs.StringVar(&from, "from", "", "from this UTC day, like 2026-12-01 (default 30 days back)")
+	fs.StringVar(&to, "to", "", "to this UTC day, inclusive (default today)")
+	fs.IntVar(&limit, "limit", 0, "how many rows at most (default 100, at most 1000)")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -159,16 +170,16 @@ func (a *app) walletsHistory(ctx context.Context, args []string) error {
 	if limit != 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
-	raw, err := a.call(ctx, http.MethodGet, "/v1/wallets/movements", q, nil)
+	raw, err := a.call(ctx, http.MethodGet, activityPath, q, nil)
 	if err != nil {
 		return err
 	}
 	if a.asJSON {
 		return a.emit(raw)
 	}
-	var m Movements
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return fmt.Errorf("read movements: %w", err)
+	var list ActivityList
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return fmt.Errorf("read activity: %w", err)
 	}
 	accounts, _, err := a.readAccounts(ctx)
 	if err != nil {
@@ -179,53 +190,180 @@ func (a *app) walletsHistory(ctx context.Context, args []string) error {
 		names[acc.ID] = accountName(acc.ExchangeID, acc.Label, acc.VenueUID)
 	}
 	var out bytes.Buffer
-	renderMovements(&out, m, func(id string) string {
-		if n := names[id]; n != "" {
-			return n
+	renderActivity(&out, list, func(accountID, credentialID, exchange string) string {
+		switch {
+		case names[accountID] != "":
+			return names[accountID]
+		case accountID != "":
+			return clean(exchange) + " " + clean(accountID)
 		}
-		return clean(id)
+		return clean(exchange) + " (credential " + clean(credentialID) + ")"
 	})
 	a.write(out.Bytes())
 	return nil
 }
 
-func renderMovements(out *bytes.Buffer, m Movements, name func(string) string) {
-	if len(m.Movements) == 0 {
-		fmt.Fprintln(out, "No movement is stored for what was asked. What was read:")
+const activityPath = "/v1/wallets/activity"
+
+// bookNamer says what an account is called, or, when whose account a ledger is
+// is not known, which key it was read with.
+type bookNamer func(accountID, credentialID, exchange string) string
+
+func renderActivity(out *bytes.Buffer, l ActivityList, name bookNamer) {
+	fmt.Fprintf(out, "From %s to %s (UTC):\n", clean(l.From), clean(l.To))
+	if len(l.Rows) == 0 {
+		fmt.Fprintln(out, "Nothing is listed for what was asked.")
 	} else {
 		tw := newTable(out)
-		tw.row("TIME\tACCOUNT\tKIND\tAMOUNT\tCOIN\tFROM\tTO\tFEE\tNETWORK\tSTATUS\tTX")
-		for _, v := range m.Movements {
-			fee := "not stated"
-			if v.Fee.Valid {
-				fee = v.Fee.Decimal.String() + " " + clean(v.FeeCoin)
+		tw.row("TIME\tKIND\tFROM\tTO\tAMOUNT\tCOIN\tVALUE USD\tFEE\tMADE\tSTATUS\tID\tDETAIL")
+		for _, r := range l.Rows {
+			when, from, to := ts(r.At), moveEnd(r, r.From, name), moveEnd(r, r.To, name)
+			amount, fee, status := r.Amount.String(), "not stated", r.Status
+			if r.Fee.Valid {
+				fee = r.Fee.Decimal.String() + " " + clean(r.FeeCoin)
 			}
-			tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", ts(v.At), name(v.AccountID), clean(v.Kind), v.Amount, clean(v.Coin),
-				orDash(v.FromWallet), orDash(v.ToWallet), strings.TrimSpace(fee), orDash(v.Chain), clean(v.Status), orDash(v.TxID))
+			if t := r.Trading; t != nil {
+				when, from, to = clean(t.Day), name(t.AccountID, t.CredentialID, t.ExchangeID), "-"
+				amount, fee, status = signed(r.Amount), "-", "settled"
+				if !t.Whole {
+					status = "partial"
+				}
+			}
+			made := orDash(string(r.Origin))
+			if r.Origin == OriginExchange {
+				made = "on the exchange"
+			}
+			tw.row("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", when, clean(string(r.Kind)), from, to, amount, clean(r.Coin),
+				figureOr(r.ValueUSD, "unknown"), fee, made, clean(status), orDash(r.ID), orDash(detail(r)))
 		}
 		tw.flush()
-		if m.More {
-			fmt.Fprintln(out, "There are older ones: raise -limit, or narrow with -from and -to.")
-		}
-		fmt.Fprintln(out, "\nWhat was read:")
 	}
-	for _, c := range m.Coverage {
-		periods := make([]string, 0, len(c.Spans))
-		for _, s := range c.Spans {
-			periods = append(periods, ts(s.From)+" to "+ts(s.To))
+	if l.More {
+		fmt.Fprintln(out, "There are older rows: raise -limit, or move -to back.")
+	}
+	if len(l.Gaps) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "\nNot read, so rows may be missing:")
+	for _, g := range l.Gaps {
+		sources := make([]string, len(g.Sources))
+		for i, s := range g.Sources {
+			sources[i] = sourceName(s)
 		}
-		text := strings.Join(periods, ", then NOT READ until ")
-		if text == "" {
-			text = "NOTHING READ"
+		line := fmt.Sprintf("  %s: %s from %s to %s", name(g.AccountID, g.CredentialID, g.ExchangeID), strings.Join(sources, ", "), ts(g.From), ts(g.To))
+		if g.Reason != "" {
+			line += " (" + clean(g.Reason) + ")"
 		}
-		if c.Problem != "" {
-			text += " (last read failed: " + clean(c.Problem) + ")"
-		}
-		fmt.Fprintf(out, "  %s, %s: %s\n", name(c.AccountID), clean(c.Kind), text)
+		fmt.Fprintln(out, line)
 	}
 }
 
-// oneCoin reads the optional coin argument into a query.
+// moveEnd is a side of a move: an account and its wallet, or what is said of a
+// side that is none of the user's or not known.
+func moveEnd(r Activity, end *ActivityEnd, name bookNamer) string {
+	switch {
+	case end != nil && end.Wallet != "":
+		return name(end.AccountID, "", end.ExchangeID) + " " + clean(end.Wallet)
+	case end != nil:
+		return name(end.AccountID, "", end.ExchangeID)
+	case len(r.PossibleMatches) > 0:
+		return "undecided"
+	case r.Kind == ActivityAccount:
+		return "another account"
+	}
+	return "outside"
+}
+
+func sourceName(k ActivityKind) string {
+	switch k {
+	case ActivityDeposit:
+		return "deposits"
+	case ActivityWithdrawal:
+		return "withdrawals"
+	case ActivityWallet:
+		return "moves between wallets"
+	case ActivityAccount:
+		return "moves between accounts"
+	}
+	return clean(string(k))
+}
+
+// detail is what else is known of a row.
+func detail(r Activity) string {
+	var out []string
+	if t := r.Trading; t != nil {
+		out = append(out, fmt.Sprintf("price P&L %s, funding %s, fees %s", signed(t.PricePnL), signed(t.Funding), signed(t.Fee)))
+		if !t.Other.IsZero() {
+			out = append(out, "other "+signed(t.Other)+", which no listed move explains")
+		}
+	}
+	if r.Purpose != "" {
+		out = append(out, "for: "+clean(r.Purpose))
+	}
+	if len(r.PossibleMatches) > 0 {
+		out = append(out, "other side may be "+clean(strings.Join(r.PossibleMatches, " or ")))
+	}
+	var chain, tx string
+	for _, m := range r.Movements {
+		chain, tx = cmp.Or(chain, m.Chain), cmp.Or(tx, m.TxID)
+	}
+	if chain != "" {
+		out = append(out, "network "+clean(chain))
+	}
+	if tx != "" {
+		out = append(out, "tx "+clean(tx))
+	}
+	return strings.Join(out, "; ")
+}
+
+const walletsPurposeDescription = `Say what a move of money was for, so that it can be traced later. ID is the ID
+of a row of wallets history; a withdrawal joined to its deposit keeps it on
+both. It is one line of 200 characters at most, and -clear removes it.
+`
+
+// purposeRequest is the body of PUT /v1/wallets/activity/{id}/purpose.
+type purposeRequest struct {
+	Purpose string `json:"purpose"`
+}
+
+func (a *app) walletsPurpose(ctx context.Context, args []string) error {
+	var remove bool
+	fs := a.flags("wallets purpose", "gembo wallets purpose ID TEXT, or ID -clear", walletsPurposeDescription)
+	fs.BoolVar(&remove, "clear", false, "remove what was said")
+	rest, err := a.parseAnywhere(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) == 0 || strings.TrimSpace(rest[0]) == "" {
+		return usagef("wallets purpose needs the ID of a move (see wallets history)")
+	}
+	purpose := strings.TrimSpace(strings.Join(rest[1:], " "))
+	switch {
+	case remove && len(rest) > 1:
+		return usagef("wallets purpose -clear takes the ID alone")
+	case !remove && purpose == "":
+		return usagef("say what the move was for, or give -clear")
+	}
+	path := activityPath + "/" + url.PathEscape(strings.TrimSpace(rest[0])) + "/purpose"
+	raw, err := a.call(ctx, http.MethodPut, path, nil, purposeRequest{Purpose: purpose})
+	if err != nil {
+		return fmt.Errorf("set the purpose: %w", err)
+	}
+	if a.asJSON {
+		return a.emit(raw)
+	}
+	var row Activity
+	if err := json.Unmarshal(raw, &row); err != nil {
+		return fmt.Errorf("read the move: %w", err)
+	}
+	said := "is for: " + clean(row.Purpose)
+	if row.Purpose == "" {
+		said = "has no purpose now"
+	}
+	a.printf("On %s, the %s of %s %s at %s %s\n", a.target, clean(string(row.Kind)), row.Amount, clean(row.Coin), ts(row.At), said)
+	return nil
+}
+
 func oneCoin(command string, rest []string) (url.Values, error) {
 	switch len(rest) {
 	case 0:

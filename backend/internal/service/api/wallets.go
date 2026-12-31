@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,11 +18,6 @@ import (
 // venues (issue #374). account-data-collector reads it; these routes serve what it
 // stored and ask no venue. What was not read is said to be unknown: it is never
 // zero, and never left out of a sum without saying so.
-
-const (
-	defaultMovements = 100
-	maxMovements     = 1000
-)
 
 // walletView is a wallet. Known is false when it was never read or the last
 // reading is too old: its amounts are then only what was last seen.
@@ -152,123 +146,6 @@ func viewWallets(u userAccounts, snapshots map[string]domain.AccountSnapshot, no
 	slices.SortFunc(out.Totals, func(a, b coinTotalView) int { return strings.Compare(a.Coin, b.Coin) })
 	out.Complete = len(out.Missing) == 0
 	return out
-}
-
-// movementCoverageView is what was read whole of one kind of an account's
-// movements. More than one span means that what lies between them was not read.
-type movementCoverageView struct {
-	AccountID string              `json:"account_id"`
-	Kind      domain.MovementKind `json:"kind"`
-	Spans     []timeSpanView      `json:"spans"`
-	// Problem is why the last read of it failed.
-	Problem string `json:"problem"`
-}
-
-type timeSpanView struct {
-	From time.Time `json:"from"`
-	To   time.Time `json:"to"`
-}
-
-type movementsView struct {
-	Movements []domain.Movement      `json:"movements"`
-	Coverage  []movementCoverageView `json:"coverage"`
-	// More says that there are older ones than the limit let through.
-	More bool `json:"more"`
-}
-
-// movementFilter reads the query of a movement list; to is a day, inclusive.
-func movementFilter(r *http.Request) (domain.MovementFilter, error) {
-	q := r.URL.Query()
-	f := domain.MovementFilter{
-		AccountID: q.Get("account"), Kind: domain.MovementKind(q.Get("kind")), Coin: strings.ToUpper(q.Get("coin")), Limit: defaultMovements,
-	}
-	if f.Kind != "" && !slices.Contains(domain.MovementKinds, f.Kind) {
-		return f, fmt.Errorf("kind must be one of: deposit, withdrawal, wallet, account")
-	}
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > maxMovements {
-			return f, fmt.Errorf("limit must be between 1 and %d", maxMovements)
-		}
-		f.Limit = n
-	}
-	for name, into := range map[string]*time.Time{"from": &f.From, "to": &f.To} {
-		if v := q.Get(name); v != "" {
-			day, err := time.Parse(time.DateOnly, v)
-			if err != nil {
-				return f, fmt.Errorf("%s must be a day like 2006-01-02", name)
-			}
-			*into = day
-		}
-	}
-	if !f.To.IsZero() {
-		f.To = f.To.AddDate(0, 0, 1)
-		if !f.From.Before(f.To) {
-			return f, fmt.Errorf("from is after to")
-		}
-	}
-	return f, nil
-}
-
-func (h *Handler) handleWalletMovements(w http.ResponseWriter, r *http.Request) {
-	au, ok := h.currentAuthUser(w, r)
-	if !ok || !h.requireVenueAccounts(w) {
-		return
-	}
-	ctx := r.Context()
-	f, err := movementFilter(r)
-	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid_query", err.Error())
-		return
-	}
-	accounts, err := h.venueAccounts.ListVenueAccounts(ctx, au.ID)
-	if err != nil {
-		accountsError(w, "list accounts", err)
-		return
-	}
-	if f.AccountID != "" {
-		accounts = slices.DeleteFunc(accounts, func(a domain.VenueAccount) bool { return a.ID != f.AccountID })
-		if len(accounts) == 0 {
-			writeErr(w, http.StatusNotFound, "not_found", "account not found")
-			return
-		}
-	}
-	limit := f.Limit
-	f.Limit++
-	list, err := h.venueAccounts.ListMovements(ctx, au.ID, f)
-	if err != nil {
-		accountsError(w, "list movements", err)
-		return
-	}
-	spans, err := h.venueAccounts.ListMovementSpans(ctx, au.ID)
-	if err != nil {
-		accountsError(w, "list movements", err)
-		return
-	}
-	snapshots, err := h.wallets.GetAccountSnapshots(ctx, accountIDs(accounts))
-	if err != nil {
-		accountsError(w, "read wallets", err)
-		return
-	}
-	out := movementsView{Movements: list, Coverage: []movementCoverageView{}, More: len(list) > limit}
-	if out.More {
-		out.Movements = list[:limit]
-	}
-	for _, a := range accounts {
-		for _, kind := range domain.MovementKinds {
-			if f.Kind != "" && f.Kind != kind {
-				continue
-			}
-			c := movementCoverageView{AccountID: a.ID, Kind: kind, Spans: []timeSpanView{}, Problem: snapshots[a.ID].MovementProblems[kind]}
-			for _, s := range spans {
-				if s.AccountID == a.ID && s.Kind == kind {
-					c.Spans = append(c.Spans, timeSpanView{s.From, s.To})
-				}
-			}
-			out.Coverage = append(out.Coverage, c)
-		}
-	}
-	writeOK(w, out)
 }
 
 // networkView is a network as a venue states it, with the network Gembo knows it

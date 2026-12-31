@@ -200,7 +200,8 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `accounts keys add -exchange E -title T [-master-of ID] [-secrets-stdin]` | Stores a key that can only read (`POST /v1/account/venue-keys`), for Binance, Bybit and OKX. Refused when it can do more. |
 | `accounts keys remove [-yes] KEY_ID` | Asks, then forgets a read-only key (`DELETE /v1/account/venue-keys/{id}`). |
 | `wallets` | What every wallet of every account holds, and the sum per coin (`GET /v1/wallets`). A wallet that could not be read is unknown, never zero, and makes it exit 1. |
-| `wallets history [-account ID] [-kind K] [-coin C] [-from DAY] [-to DAY] [-limit N]` | Deposits, withdrawals and transfers, and which periods were read (`GET /v1/wallets/movements`). |
+| `wallets history [-account ID] [-kind K] [-coin C] [-from DAY] [-to DAY] [-limit N]` | Every move of money and each day's trading on each account, and what was not read (`GET /v1/wallets/activity`) ([Activity](#activity)). |
+| `wallets purpose ID TEXT`, `wallets purpose ID -clear` | Says what a move was for, or removes it (`PUT /v1/wallets/activity/{id}/purpose`). |
 | `wallets networks [COIN]` | Every route of USDT and USDC between Binance, Bybit and OKX: open or why not, fee and minimum (`GET /v1/wallets/networks`). |
 | `wallets addresses [COIN]` | Each account's deposit addresses, by verified network (`GET /v1/wallets/addresses`). |
 | `balances [-exchange E] [-all] [-stale-after 2m] [-watch]` | What each account holds per currency, and how old each reading is (`GET /v1/balances`). Marks a reading older than `-stale-after` and exits 1 ([Balances](#balances)). |
@@ -281,11 +282,33 @@ every 5, networks every 10, addresses every 30, and each key every hour.
   addresses only to the master account's key: add one with `-master-of`.
 - **Unknown is not zero.** A wallet that could not be read, or was read more than
   3 minutes ago, is in no total and is named. A fee the venue does not state is
-  `unknown`. `wallets history` lists the periods it covers, the first at most 29
-  days back, and a gap says `NOT READ`.
+  `unknown`.
 - **Networks.** Only a network known by its name and by its token contract at both
   venues is a route. An address that says `NOT VERIFIED` is not one to send to.
 - WhiteBIT's wallets are not read yet: `wallets` names them as unknown.
+
+### Activity
+
+`wallets history` is one list of everything that changed the accounts' balances
+(issue #344), the last 30 days unless `-from` says otherwise.
+
+- **Moves** are what the venues list: deposits, withdrawals, transfers between an
+  account's own wallets and between accounts, whoever made them. `MADE` says
+  where a move came from; Gembo moves no money, so every one is "on the
+  exchange".
+- **One transfer is one row.** A withdrawal and its deposit are joined by their
+  transaction id, or, where one side states none, by the same address, amount and
+  day. Where more than one fits, none is joined: each row says `undecided` and
+  names the others. Hyperliquid states neither, so a move to or from it is two
+  rows.
+- **Trading** is realized price P&L, funding and fees from each venue's ledger,
+  by account, coin and UTC day. A ledger is read for a key that positions use.
+  `other` in the detail is a balance change that no listed move explains.
+- **VALUE USD** counts USDT and USDC one to one, and is `unknown` for any other
+  coin: Gembo keeps no price of the past.
+- `wallets purpose ID "margin for the hedge"` records what a move was for.
+- Below the list is what was not read, by account and period: rows may be missing
+  there. Movements are read at most 29 days back from when an account was added.
 
 ### Who may resume
 

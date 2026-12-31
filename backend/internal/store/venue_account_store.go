@@ -41,6 +41,11 @@ type VenueAccountStore interface {
 	SaveMovements(ctx context.Context, movements []domain.Movement) error
 	// ListMovements returns a user's movements, newest first.
 	ListMovements(ctx context.Context, userID string, f domain.MovementFilter) ([]domain.Movement, error)
+	// GetMovement returns nil when the user has no such movement.
+	GetMovement(ctx context.Context, userID, id string) (*domain.Movement, error)
+	// SetMovementPurpose records what the user says their movements were for;
+	// empty clears it. SaveMovements never changes it.
+	SetMovementPurpose(ctx context.Context, userID string, ids []string, purpose string) error
 	// ListMovementSpans returns what was read whole of each of the user's
 	// accounts, oldest first.
 	ListMovementSpans(ctx context.Context, userID string) ([]domain.MovementSpan, error)

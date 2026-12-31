@@ -1279,42 +1279,87 @@ type CoinTotal struct {
 	Free  decimal.NullDecimal `json:"free"`
 }
 
-// Movements is what moved, and what was read, from GET /v1/wallets/movements.
-type Movements struct {
-	Movements []Movement         `json:"movements"`
-	Coverage  []MovementCoverage `json:"coverage"`
-	More      bool               `json:"more"`
+// ActivityList is everything that changed the accounts' balances from the first
+// day to the last, from GET /v1/wallets/activity.
+type ActivityList struct {
+	From string        `json:"from"`
+	To   string        `json:"to"`
+	Rows []Activity    `json:"rows"`
+	More bool          `json:"more"`
+	Gaps []ActivityGap `json:"gaps"`
 }
 
-// Movement is one deposit, withdrawal or transfer.
+// ActivityKind is what a row of the activity list is.
+type ActivityKind string
+
+const (
+	ActivityDeposit    ActivityKind = "deposit"
+	ActivityWithdrawal ActivityKind = "withdrawal"
+	ActivityWallet     ActivityKind = "wallet"
+	ActivityAccount    ActivityKind = "account"
+	ActivityTrading    ActivityKind = "trading"
+)
+
+// MoveOrigin is where a move came from.
+type MoveOrigin string
+
+const OriginExchange MoveOrigin = "exchange"
+
+// Activity is one row: a move of money, or a day's trading on an account.
+type Activity struct {
+	ID              string              `json:"id,omitempty"`
+	Kind            ActivityKind        `json:"kind"`
+	At              time.Time           `json:"at"`
+	Coin            string              `json:"coin"`
+	Amount          decimal.Decimal     `json:"amount"`
+	ValueUSD        decimal.NullDecimal `json:"value_usd"`
+	From            *ActivityEnd        `json:"from"`
+	To              *ActivityEnd        `json:"to"`
+	Fee             decimal.NullDecimal `json:"fee"`
+	FeeCoin         string              `json:"fee_coin,omitempty"`
+	Status          string              `json:"status"`
+	Origin          MoveOrigin          `json:"origin,omitempty"`
+	Purpose         string              `json:"purpose,omitempty"`
+	Movements       []Movement          `json:"movements,omitempty"`
+	PossibleMatches []string            `json:"possible_matches,omitempty"`
+	Trading         *TradingDay         `json:"trading,omitempty"`
+}
+
+// ActivityEnd is one side of a move.
+type ActivityEnd struct {
+	AccountID  string `json:"account_id"`
+	ExchangeID string `json:"exchange_id"`
+	Wallet     string `json:"wallet,omitempty"`
+}
+
+// Movement is a venue's own record of one side of a move.
 type Movement struct {
-	AccountID  string              `json:"account_id"`
-	Kind       string              `json:"kind"`
-	Coin       string              `json:"coin"`
-	Amount     decimal.Decimal     `json:"amount"`
-	FromWallet string              `json:"from_wallet,omitempty"`
-	ToWallet   string              `json:"to_wallet,omitempty"`
-	Fee        decimal.NullDecimal `json:"fee"`
-	FeeCoin    string              `json:"fee_coin,omitempty"`
-	Chain      string              `json:"chain,omitempty"`
-	TxID       string              `json:"tx_id,omitempty"`
-	Status     string              `json:"status"`
-	At         time.Time           `json:"at"`
+	Chain string `json:"chain,omitempty"`
+	TxID  string `json:"tx_id,omitempty"`
 }
 
-// MovementCoverage is which periods were read of one kind of an account's
-// movements.
-type MovementCoverage struct {
-	AccountID string     `json:"account_id"`
-	Kind      string     `json:"kind"`
-	Spans     []TimeSpan `json:"spans"`
-	Problem   string     `json:"problem"`
+// TradingDay is what one account's ledger says trading did in a coin on a day.
+type TradingDay struct {
+	AccountID    string          `json:"account_id,omitempty"`
+	CredentialID string          `json:"credential_id,omitempty"`
+	ExchangeID   string          `json:"exchange_id"`
+	Day          string          `json:"day"`
+	PricePnL     decimal.Decimal `json:"price_pnl"`
+	Funding      decimal.Decimal `json:"funding"`
+	Fee          decimal.Decimal `json:"fee"`
+	Other        decimal.Decimal `json:"other"`
+	Whole        bool            `json:"whole"`
 }
 
-// TimeSpan is a period.
-type TimeSpan struct {
-	From time.Time `json:"from"`
-	To   time.Time `json:"to"`
+// ActivityGap is a period that was not read whole.
+type ActivityGap struct {
+	AccountID    string         `json:"account_id,omitempty"`
+	CredentialID string         `json:"credential_id,omitempty"`
+	ExchangeID   string         `json:"exchange_id"`
+	Sources      []ActivityKind `json:"sources"`
+	From         time.Time      `json:"from"`
+	To           time.Time      `json:"to"`
+	Reason       string         `json:"reason,omitempty"`
 }
 
 // Networks is how coins can go between venues, from GET /v1/wallets/networks.

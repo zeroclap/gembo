@@ -233,10 +233,7 @@ func (s *Store) ListMovements(ctx context.Context, userID string, f domain.Movem
 	if f.Limit > 0 {
 		limit = &f.Limit
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT m.id, m.user_id, m.account_id, a.exchange_id, m.kind, m.venue_id, m.coin, m.amount, m.from_wallet, m.to_wallet,
-			m.fee, m.fee_coin, m.chain, m.address, m.tag, m.tx_id, m.status, m.venue_status, m.occurred_at
-		FROM venue_movements m JOIN venue_accounts a ON a.id = m.account_id
+	rows, err := s.pool.Query(ctx, selectMovements+`
 		WHERE m.user_id = $1
 			AND ($2 = '' OR m.account_id::text = $2)
 			AND ($3 = '' OR m.kind = $3)
@@ -248,17 +245,50 @@ func (s *Store) ListMovements(ctx context.Context, userID string, f domain.Movem
 	if err != nil {
 		return nil, fmt.Errorf("list movements: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Movement, error) {
-		var m domain.Movement
-		err := row.Scan(&m.ID, &m.UserID, &m.AccountID, &m.ExchangeID, &m.Kind, &m.VenueID, &m.Coin, &m.Amount, &m.FromWallet, &m.ToWallet,
-			&m.Fee, &m.FeeCoin, &m.Chain, &m.Address, &m.Tag, &m.TxID, &m.Status, &m.VenueStatus, &m.At)
-		m.At = m.At.UTC()
-		return m, err
-	})
+	out, err := pgx.CollectRows(rows, scanMovement)
 	if err != nil {
 		return nil, fmt.Errorf("list movements: %w", err)
 	}
 	return out, nil
+}
+
+const selectMovements = `
+		SELECT m.id, m.user_id, m.account_id, a.exchange_id, m.kind, m.venue_id, m.coin, m.amount, m.from_wallet, m.to_wallet,
+			m.fee, m.fee_coin, m.chain, m.address, m.tag, m.tx_id, m.status, m.venue_status, m.occurred_at, m.purpose
+		FROM venue_movements m JOIN venue_accounts a ON a.id = m.account_id`
+
+func scanMovement(row pgx.CollectableRow) (domain.Movement, error) {
+	var m domain.Movement
+	err := row.Scan(&m.ID, &m.UserID, &m.AccountID, &m.ExchangeID, &m.Kind, &m.VenueID, &m.Coin, &m.Amount, &m.FromWallet, &m.ToWallet,
+		&m.Fee, &m.FeeCoin, &m.Chain, &m.Address, &m.Tag, &m.TxID, &m.Status, &m.VenueStatus, &m.At, &m.Purpose)
+	m.At = m.At.UTC()
+	return m, err
+}
+
+// GetMovement returns nil when the user has no such movement.
+func (s *Store) GetMovement(ctx context.Context, userID, id string) (*domain.Movement, error) {
+	rows, err := s.pool.Query(ctx, selectMovements+` WHERE m.user_id = $1 AND m.id::text = $2`, userID, id)
+	if err != nil {
+		return nil, fmt.Errorf("get movement: %w", err)
+	}
+	m, err := pgx.CollectExactlyOneRow(rows, scanMovement)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get movement: %w", err)
+	}
+	return &m, nil
+}
+
+// SetMovementPurpose records what the user says their movements were for.
+func (s *Store) SetMovementPurpose(ctx context.Context, userID string, ids []string, purpose string) error {
+	if _, err := s.pool.Exec(ctx,
+		`UPDATE venue_movements SET purpose = $3, updated_at = now() WHERE user_id = $1 AND id::text = ANY($2)`,
+		userID, ids, purpose); err != nil {
+		return fmt.Errorf("set movement purpose: %w", err)
+	}
+	return nil
 }
 
 // ListMovementSpans returns what was read whole of the user's accounts.
