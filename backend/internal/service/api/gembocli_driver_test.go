@@ -396,6 +396,42 @@ func TestGemboCLIDriverOfTheE2EOnRules(t *testing.T) {
 	})
 }
 
+// What the topup suite does (issue #377): reads the guard, opts in, reads the
+// transfers and opts out.
+func TestGemboCLIDriverOfTheE2EOnTopUp(t *testing.T) {
+	a := api.NewDriverTopUpAPI(t)
+	g, ctx := driver(a), context.Background()
+	id := api.DriverTopUpPositionID
+	a.Do(func() {
+		v, err := g.Guard(ctx)
+		if err != nil || !v.MarginTopUp || !v.TopUpCaps.MaxTransfer.Equal(decimal.NewFromInt(1)) ||
+			!v.TopUpCaps.MaxAccountDay.Equal(decimal.NewFromInt(4)) {
+			t.Fatalf("guard: %+v, %v", v, err)
+		}
+		req := e2eprivate.AutoMarginRequest{Set: "on", TriggerPct: "70", TargetPct: "75"}
+		var ae *e2eprivate.APIError
+		if _, err := g.AutoMargin(ctx, id, req); !errors.As(err, &ae) || ae.Code != "trigger_met" {
+			t.Fatalf("without -now: %v", err)
+		}
+		req.Now = true
+		set, err := g.AutoMargin(ctx, id, req)
+		if err != nil || !set.Enabled || !set.TriggerPct.Decimal.Equal(decimal.NewFromInt(70)) || len(set.Legs) != 2 ||
+			!set.Legs[0].Covered {
+			t.Fatalf("on: %+v, %v", set, err)
+		}
+		if got, err := g.AutoMargin(ctx, id, e2eprivate.AutoMarginRequest{}); err != nil || !got.Enabled {
+			t.Errorf("show: %+v, %v", got, err)
+		}
+		got, err := g.MarginTransfers(ctx, id)
+		if err != nil || len(got) != 1 || got[0].Source != domain.MarginByAutoTopUp || !got[0].Amount.Equal(decimal.NewFromInt(1)) {
+			t.Errorf("transfers: %+v, %v", got, err)
+		}
+		if set, err = g.AutoMargin(ctx, id, e2eprivate.AutoMarginRequest{Set: "off"}); err != nil || set.Enabled {
+			t.Errorf("off: %+v, %v", set, err)
+		}
+	})
+}
+
 func TestGemboCLIDriverOfTheE2EOnSpreadLimits(t *testing.T) {
 	a := api.NewDriverTradingAPI(t)
 	a.SpreadBooks() // the exit spread is 0.50%

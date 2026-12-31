@@ -28,6 +28,8 @@ const positionsUsage = `Usage:
   gembo positions reduce ID QTY       ask for both legs to shrink by QTY
   gembo positions add-margin -leg long|short ID AMOUNT|-to-distance PCT
                                       ask for isolated margin to be added to a leg
+  gembo positions auto-margin ID [on|off]
+                                      show or set whether margin is added by itself near liquidation
   gembo positions delete ID           remove a pending position, one that never opened
 `
 
@@ -55,6 +57,8 @@ func (a *app) positions(ctx context.Context, args []string) error {
 		return a.resize(ctx, sub, rest)
 	case "add-margin":
 		return a.addMargin(ctx, rest)
+	case "auto-margin":
+		return a.autoMargin(ctx, rest)
 	case "delete":
 		return a.deletePosition(ctx, rest)
 	}
@@ -848,6 +852,9 @@ func renderMarginTransfers(out *bytes.Buffer, transfers []MarginTransfer) {
 	for _, t := range transfers {
 		line := fmt.Sprintf("  %s  %-5s %s %s  %s%s  (%s)",
 			ts(t.RequestedAt), clean(t.Leg), t.Amount, clean(t.Coin), clean(string(t.State)), marginChange(t), clean(t.ID))
+		if t.Source == MarginByAutoTopUp {
+			line += "  by itself"
+		}
 		if t.Error != "" {
 			line += ": " + clean(t.Error)
 		}

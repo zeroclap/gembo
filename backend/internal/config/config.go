@@ -67,6 +67,7 @@ type AutomaticPaths struct {
 	Reconcile     bool `yaml:"reconcile" json:"reconcile"`           // orders sent by startup reconciliation
 	ArmedEntry    bool `yaml:"armed_entry" json:"armed_entry"`       // open an armed deal once its conditions are met
 	ExitOrder     bool `yaml:"exit_order" json:"exit_order"`         // close by the exit rules of a work order
+	MarginTopUp   bool `yaml:"margin_topup" json:"margin_topup"`     // add margin to a leg near liquidation
 }
 
 // OrderCaps are the limits of one environment, in the quote currency (USDT). A
@@ -79,6 +80,20 @@ type OrderCaps struct {
 	MaxOpenPositions      int             `yaml:"max_open_positions" json:"max_open_positions"`
 	MaxLeverage           int             `yaml:"max_leverage" json:"max_leverage"`
 	MaxDailyRealizedLoss  decimal.Decimal `yaml:"max_daily_realized_loss_usd" json:"max_daily_realized_loss_usd"`
+	// MarginTopUp are the limits of automatic margin top-ups (issue #377). A
+	// missing one of these refuses a top-up and nothing else.
+	MarginTopUp MarginTopUpCaps `yaml:"margin_topup" json:"margin_topup"`
+}
+
+// MarginTopUpCaps are the limits of automatic margin top-ups, in USDT: of one
+// transfer, of what a leg and an account are given in a UTC day, and what an
+// account is left with free. A cap that is zero or missing is not "no limit": no
+// top-up is made until all four are set.
+type MarginTopUpCaps struct {
+	MaxTransfer   decimal.Decimal `yaml:"max_transfer_usd" json:"max_transfer_usd"`
+	MaxLegDay     decimal.Decimal `yaml:"max_leg_day_usd" json:"max_leg_day_usd"`
+	MaxAccountDay decimal.Decimal `yaml:"max_account_day_usd" json:"max_account_day_usd"`
+	Reserve       decimal.Decimal `yaml:"reserve_usd" json:"reserve_usd"`
 }
 
 // QuoteQualityConfig holds the thresholds used to validate and flag stale
@@ -562,6 +577,7 @@ func applyEnv(cfg *Config) {
 		"ORDER_GUARD_RECONCILE":      &cfg.OrderGuard.Automatic.Reconcile,
 		"ORDER_GUARD_ARMED_ENTRY":    &cfg.OrderGuard.Automatic.ArmedEntry,
 		"ORDER_GUARD_EXIT_ORDER":     &cfg.OrderGuard.Automatic.ExitOrder,
+		"ORDER_GUARD_MARGIN_TOPUP":   &cfg.OrderGuard.Automatic.MarginTopUp,
 	} {
 		if v := os.Getenv(env); v != "" {
 			*dst = v == "true" || v == "1"

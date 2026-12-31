@@ -48,6 +48,8 @@ const (
 	TopicOrderUnknown        NotificationTopic = "order.unknown"
 	TopicPositionOpenFailed  NotificationTopic = "position.open_failed"
 	TopicMarginFailed        NotificationTopic = "margin.failed"
+	TopicMarginAdded         NotificationTopic = "margin.added"
+	TopicMarginBlocked       NotificationTopic = "margin.blocked"
 	TopicGuardHalted         NotificationTopic = "guard.halted"
 	TopicGuardResumed        NotificationTopic = "guard.resumed"
 	TopicPositionOpened      NotificationTopic = "position.opened"

@@ -376,7 +376,7 @@ The position feed says only that contracts are gone. Whether the venue took them
 
 ### Margin transfers (issue #352)
 
-Adding margin to a leg is a tracked action, sent only by `position-manager` (`internal/service/position-manager/margin_transfer.go`), and only when asked: nothing adds margin by itself.
+Adding margin to a leg is a tracked action, sent only by `position-manager` (`internal/service/position-manager/margin_transfer.go`). It is asked for by an operator, or, for a position that opted in and while its path is on, made by itself (below).
 
 - A transfer is stored (`margin_transfers`) before it is sent, claimed `requested` to `sending` by a conditional update, and sent once. **It is never sent again**: a restart looks for one that was being sent and leaves it `unknown` when the venue does not show it.
 - What the call answered is not taken for what the venue did. `done` is a fresh read of the position showing the margin (`marginrisk.Added`, which never takes a move of the price for a transfer); `failed` is a venue's refusal (`base.IsRefusal`), the guard's, or a call that never left; anything else is `unknown`. A venue's `TransferIsolatedMargin` wraps what fails before the request is sent in `base.ErrNotSent`.
@@ -390,10 +390,26 @@ Adding margin to a leg is a tracked action, sent only by `position-manager` (`in
 
 `position-manager`'s risk watcher (`risk_watcher.go`) judges every held leg of the open and partly open positions every 5 s with `marginrisk.Judge` and puts what is news in the user's inbox. `internal/pkg/riskwatch` decides what is news and has the rules: once per level (warn, urgent, half of urgent), clear after 5 minutes at a tenth above warn, unknown after 2 minutes, levels smaller in proportion above 2x.
 
-- **It only warns.** The watcher holds no exchange client, guard or executor, so it can send no order and move no margin, and nothing waits for it. An automatic action on a distance would be a new order path: its own `Path`, switch and owner's decision.
+- **It only warns.** The watcher holds no exchange client, guard or executor, so it can send no order and move no margin, and nothing waits for it. The one automatic action on a distance is margin top-up (below), which is another goroutine with its own `Path`; any other would be a new path, with its own switch and owner's decision.
 - What was told of a leg (`position_risk_watch`) is stored in one transaction with the notifications (`SaveLegWatch`), so that a restart repeats nothing and a warning that was not stored is not taken as told.
 - A leg that cannot be judged is told as such, never taken for one that is clear. The one exception to telling is a long leg at 1x on its own margin, which has no liquidation price to state.
 - The levels are each user's (`liquidation_levels`, `GET`/`PUT /v1/liquidation-warnings`, `gembo notifications liquidation-warnings`), 30 % and 15 % with none set. Only distances are warned about: no figure predicts a liquidation, since the phase before found such rules right 17 to 51 % of the time (issue #352).
+
+### Automatic margin top-up (issue #377)
+
+`position-manager`'s topper (`topup.go`) adds isolated margin by itself to a leg that is under its position's trigger distance, to put it back to the target. It moves real money, and three things must all say so:
+
+- **Its guard path is `margin_topup` (`ORDER_GUARD_MARGIN_TOPUP`), off by default, and only the owner turns it on.** The position's user opts it in (`margin_topups`, `GET`/`PUT`/`DELETE /v1/positions/{id}/margin/auto`, `gembo positions auto-margin`). And the guard's four top-up caps are set: of one transfer, of a leg and of an account in a UTC day, and the free balance left (`order_guard.caps.<env>.margin_topup`). A missing one refuses a top-up and **nothing else**: they are not in `MissingCaps`. `ci` has small ones and `prod` no profile, so it tops nothing up.
+- A transfer goes only with an approval (`Guard.ApproveTopUp`, spent by `TransferIsolatedMargin` on that path), and through the same store, lane and send as an operator's (`sendTransfer`), marked `source = auto`. **It is never sent again.**
+- The kill switch does not hold it: adding margin lowers the risk of exposure that is there. `dry_run` sends nothing.
+
+What it does:
+
+- A quote and the stored liquidation price only raise a candidate; a fresh read of the venue's position and balance decides the need and the amount, so a stale feed does not hold it. A leg that cannot be judged is given nothing.
+- The amount is the smallest of what the target needs (`marginrisk.Needed`), the transfer cap, what is left of the leg's and account's day, and the free balance less the reserve; `internal/pkg/margintopup` has the arithmetic, the waits (30 s after a done one; 5 minutes doubling to an hour after a failed one) and what is remembered.
+- One at a time per account; a position opening, closing or changing size is left alone, and so is a leg with a transfer in flight. A transfer that may or may not have been made holds its leg until the user opts in again, naming it.
+- A leg that needs margin and gets none is told once per reason per episode (`margin.blocked`), and a transfer that was made is told (`margin.added`); both come from deal events. The day's caps are summed from `margin_transfers` of source `auto` that did not fail, so a restart forgets nothing.
+- Running it on a venue is the owner's (`e2e-private`'s `topup` suite, which runs only when named).
 
 ### Notifications (issue #356)
 

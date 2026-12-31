@@ -94,10 +94,23 @@ func (t *Trader) serveMargin(ctx context.Context, ch <-chan *goredis.Message) er
 // lockAccount serialises the transfers of one account, so that each is looked
 // for without another changing the account at the same time.
 func (t *Trader) lockAccount(credentialID string) (unlock func()) {
-	m, _ := t.accountLocks.LoadOrStore(credentialID, &sync.Mutex{})
-	mu := m.(*sync.Mutex)
+	mu := t.accountLock(credentialID)
 	mu.Lock()
 	return mu.Unlock
+}
+
+// tryLockAccount takes the account's lock when nothing holds it.
+func (t *Trader) tryLockAccount(credentialID string) (unlock func(), ok bool) {
+	mu := t.accountLock(credentialID)
+	if !mu.TryLock() {
+		return nil, false
+	}
+	return mu.Unlock, true
+}
+
+func (t *Trader) accountLock(credentialID string) *sync.Mutex {
+	m, _ := t.accountLocks.LoadOrStore(credentialID, &sync.Mutex{})
+	return m.(*sync.Mutex)
 }
 
 // marginExchange is the client of a leg that transfers go through. It is not the
@@ -160,11 +173,6 @@ func (t *Trader) executeMargin(ctx context.Context, userID string, sig domain.Po
 	if p.Status != domain.PositionStatusOpen && p.Status != domain.PositionStatusPartiallyOpen {
 		return notSent("the position is " + string(p.Status))
 	}
-	side := domain.PositionSideLong
-	if m.Leg == "short" {
-		side = domain.PositionSideShort
-	}
-
 	exch, err := t.marginExchange(ctx, p, m.Leg)
 	if err != nil {
 		return notSent(err.Error())
@@ -182,6 +190,18 @@ func (t *Trader) executeMargin(ctx context.Context, userID string, sig domain.Po
 		return notSent("the venue holds no position on the " + m.Leg + " leg")
 	}
 
+	return t.sendTransfer(ctx, exch, p, m, before, contractSize)
+}
+
+// sendTransfer claims a stored transfer, sends it once and looks for it at the
+// venue. before is the leg as just read. ctx says who sends it, and the caller
+// holds the account's lock. Whoever asked for the transfer, it goes this way.
+func (t *Trader) sendTransfer(ctx context.Context, exch base.PrivateExchange, p *domain.Position,
+	m *domain.MarginTransfer, before *domain.MarginFigures, contractSize decimal.Decimal) error {
+	side := domain.PositionSideLong
+	if m.Leg == "short" {
+		side = domain.PositionSideShort
+	}
 	now := time.Now().UTC()
 	m.Before, m.SentAt = before, &now
 	claimed, err := t.margins.StartMarginTransfer(ctx, m)
@@ -282,6 +302,7 @@ func (t *Trader) endMargin(ctx context.Context, p *domain.Position, m *domain.Ma
 		}
 		events = append(before, dealevent.New(p, kind, actorFrom(ctx), domain.MarginEvent{
 			TransferID: m.ID, Leg: m.Leg, Amount: m.Amount, Error: why, Unknown: state == domain.MarginTransferUnknown,
+			Auto: m.Source == domain.MarginByAutoTopUp,
 		}))
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), appendTimeout)

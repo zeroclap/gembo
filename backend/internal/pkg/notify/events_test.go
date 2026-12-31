@@ -70,6 +70,12 @@ func TestEachEventMakesItsNotification(t *testing.T) {
 			domain.TopicMarginFailed, domain.SeverityWarning, "bybit", "Margin not added: BTC/USDT:USDT long leg on bybit"},
 		{domain.EventMarginUnknown, domain.MarginEvent{TransferID: "t2", Leg: "short", Amount: d("12.5"), Error: secret, Unknown: true},
 			domain.TopicMarginFailed, domain.SeverityWarning, "okx", "Margin transfer unknown: BTC/USDT:USDT short leg on okx"},
+		{domain.EventMarginDone, domain.MarginEvent{TransferID: "t3", Leg: "long", Amount: d("1"), Auto: true},
+			domain.TopicMarginAdded, domain.SeverityInfo, "bybit", "Margin added: BTC/USDT:USDT long leg on bybit"},
+		{domain.EventMarginFailed, domain.MarginEvent{TransferID: "t4", Leg: "long", Amount: d("1"), Error: secret, Auto: true},
+			domain.TopicMarginFailed, domain.SeverityWarning, "bybit", "Margin not added: BTC/USDT:USDT long leg on bybit"},
+		{domain.EventMarginBlocked, domain.MarginBlockedEvent{Leg: "short", Reason: domain.TopUpNoBalance, Detail: secret},
+			domain.TopicMarginBlocked, domain.SeverityWarning, "okx", "No margin added: BTC/USDT:USDT short leg on okx"},
 		{domain.EventOpened, domain.OpenedEvent{Status: domain.PositionStatusOpen},
 			domain.TopicPositionOpened, domain.SeverityInfo, "", "Position opened: BTC/USDT:USDT"},
 		{domain.EventOpened, domain.OpenedEvent{Status: domain.PositionStatusPartiallyOpen},
@@ -147,6 +153,8 @@ func TestEventsThatAreNotNews(t *testing.T) {
 		event(t, 5, domain.EventStep, domain.StepEvent{N: 1}),
 		event(t, 6, domain.EventCloseRequested, domain.CloseRequestedEvent{}),
 		event(t, 7, domain.EventFeedHeld, domain.FeedEvent{}),
+		// Margin an operator asked for is no news to them; automatic margin is.
+		event(t, 8, domain.EventMarginDone, domain.MarginEvent{TransferID: "t1", Leg: "long"}),
 	})
 	if len(got) != 0 {
 		t.Errorf("made %+v", got)

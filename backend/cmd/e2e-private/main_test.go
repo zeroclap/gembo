@@ -35,7 +35,7 @@ func parseEnv(t *testing.T, env map[string]string, args ...string) options {
 
 func TestDefaultsRunEverythingAndNameNothing(t *testing.T) {
 	o := parse(t)
-	if !slices.Equal(o.spec.Suites, e2eprivate.AllSuites) || o.spec.SuitesNamed {
+	if !slices.Equal(o.spec.Suites, e2eprivate.DefaultSuites()) || o.spec.SuitesNamed {
 		t.Errorf("suites %v named=%v, want all, not named", o.spec.Suites, o.spec.SuitesNamed)
 	}
 	if o.spec.Pairs != e2eprivate.PairsAll || o.spec.CloseLeftovers || o.spec.Symbol != "" {
@@ -88,14 +88,14 @@ func TestRunFlagsComeFromTheEnvironment(t *testing.T) {
 
 	// What the workflow sends for a run with no choices made is the default run.
 	o = parseEnv(t, map[string]string{envSuites: "all", envPairs: "all", envCloseLeftovers: "false"})
-	if !slices.Equal(o.spec.Suites, e2eprivate.AllSuites) || o.spec.SuitesNamed || o.spec.Pairs != e2eprivate.PairsAll ||
+	if !slices.Equal(o.spec.Suites, e2eprivate.DefaultSuites()) || o.spec.SuitesNamed || o.spec.Pairs != e2eprivate.PairsAll ||
 		o.spec.Symbol != "" || o.spec.CloseLeftovers {
 		t.Errorf("got %+v", o.spec)
 	}
 
 	// Unset and blank variables change nothing.
 	o = parseEnv(t, map[string]string{envSuites: "  ", envPairs: "", envSymbol: " ", envCloseLeftovers: ""})
-	if !slices.Equal(o.spec.Suites, e2eprivate.AllSuites) || o.spec.SuitesNamed || o.spec.Pairs != e2eprivate.PairsAll ||
+	if !slices.Equal(o.spec.Suites, e2eprivate.DefaultSuites()) || o.spec.SuitesNamed || o.spec.Pairs != e2eprivate.PairsAll ||
 		o.spec.Symbol != "" || o.spec.CloseLeftovers {
 		t.Errorf("blank variables changed the run: %+v", o.spec)
 	}
@@ -110,7 +110,7 @@ func TestFlagsOverrideTheEnvironment(t *testing.T) {
 		t.Errorf("got %+v", o.spec)
 	}
 	// A flag that says "all" is the default run, whatever the variable says.
-	if o := parseEnv(t, map[string]string{envSuites: "negative"}, "-suites", "all"); o.spec.SuitesNamed || len(o.spec.Suites) != len(e2eprivate.AllSuites) {
+	if o := parseEnv(t, map[string]string{envSuites: "negative"}, "-suites", "all"); o.spec.SuitesNamed || len(o.spec.Suites) != len(e2eprivate.DefaultSuites()) {
 		t.Errorf("-suites all did not override: %v named=%v", o.spec.Suites, o.spec.SuitesNamed)
 	}
 }

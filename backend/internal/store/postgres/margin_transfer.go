@@ -17,13 +17,13 @@ var _ store.MarginTransferStore = (*Store)(nil)
 
 const marginTransferColumns = `
 	id, user_id, position_id, leg, exchange_id, credential_id, coin, amount, state,
-	COALESCE(error, ''), requested_at, sent_at, finished_at, before_read, after_read`
+	COALESCE(error, ''), requested_at, sent_at, finished_at, before_read, after_read, source`
 
 func scanMarginTransfer(row interface{ Scan(...any) error }) (*domain.MarginTransfer, error) {
 	var t domain.MarginTransfer
 	if err := row.Scan(&t.ID, &t.UserID, &t.PositionID, &t.Leg, &t.ExchangeID, &t.CredentialID,
 		&t.Coin, &t.Amount, &t.State, &t.Error, &t.RequestedAt, &t.SentAt, &t.FinishedAt,
-		&t.Before, &t.After); err != nil {
+		&t.Before, &t.After, &t.Source); err != nil {
 		return nil, err
 	}
 	return &t, nil
@@ -44,11 +44,14 @@ func figures(f *domain.MarginFigures) (any, error) {
 // CreateMarginTransfer stores a requested transfer.
 func (s *Store) CreateMarginTransfer(ctx context.Context, t *domain.MarginTransfer) error {
 	t.State = domain.MarginTransferRequested
+	if t.Source == "" {
+		t.Source = domain.MarginByOperator
+	}
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO margin_transfers (user_id, position_id, leg, exchange_id, credential_id, coin, amount, state)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO margin_transfers (user_id, position_id, leg, exchange_id, credential_id, coin, amount, state, source)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id, requested_at`,
-		t.UserID, t.PositionID, t.Leg, t.ExchangeID, t.CredentialID, t.Coin, t.Amount, t.State,
+		t.UserID, t.PositionID, t.Leg, t.ExchangeID, t.CredentialID, t.Coin, t.Amount, t.State, t.Source,
 	).Scan(&t.ID, &t.RequestedAt)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "uq_margin_transfers_in_flight" {

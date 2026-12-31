@@ -41,6 +41,30 @@ type guardCaps struct {
 	MaxOpenPositions      int             `json:"max_open_positions"`
 	MaxLeverage           int             `json:"max_leverage"`
 	MaxDailyRealizedLoss  decimal.Decimal `json:"max_daily_realized_loss_usd"`
+	MarginTopUp           guardTopUpCaps  `json:"margin_topup"`
+}
+
+// guardTopUpCaps are the caps of automatic margin top-ups, which refuse nothing
+// else (issue #377).
+type guardTopUpCaps struct {
+	MaxTransfer   decimal.Decimal `json:"max_transfer_usd"`
+	MaxLegDay     decimal.Decimal `json:"max_leg_day_usd"`
+	MaxAccountDay decimal.Decimal `json:"max_account_day_usd"`
+	Reserve       decimal.Decimal `json:"reserve_usd"`
+}
+
+// set reports whether all four are set: with one missing no top-up is made.
+func (c guardTopUpCaps) set() bool {
+	return c.MaxTransfer.IsPositive() && c.MaxLegDay.IsPositive() && c.MaxAccountDay.IsPositive() &&
+		c.Reserve.IsPositive()
+}
+
+func (c guardTopUpCaps) String() string {
+	if !c.set() {
+		return "NOT SET: no margin is added by itself"
+	}
+	return fmt.Sprintf("%s a transfer, %s a leg a day, %s an account a day, %s left free",
+		c.MaxTransfer, c.MaxLegDay, c.MaxAccountDay, c.Reserve)
 }
 
 type killSwitch struct {
@@ -193,6 +217,8 @@ func (g guardState) render(out *bytes.Buffer) {
 	tw.flush()
 	if g.Settings == nil {
 		fmt.Fprintln(out, "  (limits are unknown until position-manager has published its settings)")
+	} else {
+		fmt.Fprintf(out, "  top-up caps   %s\n", c.MarginTopUp)
 	}
 	if len(u.Unpriced) > 0 {
 		fmt.Fprintf(out, "  unpriced      %s: exposure with no usable price is not in the venue totals\n", clean(strings.Join(u.Unpriced, ", ")))

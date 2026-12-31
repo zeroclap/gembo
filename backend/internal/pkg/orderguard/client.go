@@ -2,6 +2,7 @@ package orderguard
 
 import (
 	"context"
+	"slices"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
@@ -64,13 +65,20 @@ func (c *Client) SetMarginMode(ctx context.Context, symbol string, mode string, 
 	return c.ex.SetMarginMode(ctx, symbol, mode, leverage)
 }
 
-// TransferIsolatedMargin adds margin like a close, and never removes it.
+// TransferIsolatedMargin adds margin like a close, and never removes it. An
+// automatic top-up needs an approval too (ApproveTopUp), so that the caps of
+// top-ups hold whatever asks for it.
 func (c *Client) TransferIsolatedMargin(ctx context.Context, symbol string, side domain.PositionSide, amount float64) error {
 	if err := c.guard.sendable(ctx); err != nil {
 		return err
 	}
 	if !(amount > 0) {
 		return refuse(RuleMarginRemoval, "%g would remove margin, which raises the leverage; the guard cannot check that against the cap", amount)
+	}
+	if slices.Contains(pathsFrom(ctx), PathMarginTopUp) {
+		if err := c.guard.takeTopUp(ctx, c.ex.ID(), symbol, side, amount); err != nil {
+			return err
+		}
 	}
 	return c.ex.TransferIsolatedMargin(ctx, symbol, side, amount)
 }

@@ -528,6 +528,9 @@ func heldLines(state DealState, h TraceHeld) []string {
 	}
 	for _, m := range h.Margin {
 		line := fmt.Sprintf("margin %s on the %s leg", signed(m.Amount), clean(m.Leg))
+		if m.Auto {
+			line += " by itself"
+		}
 		if m.Unknown {
 			lines = append(lines, line+" unknown: "+clean(m.Error))
 			continue

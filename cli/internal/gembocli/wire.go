@@ -48,6 +48,28 @@ const (
 	MarginTransferUnknown   MarginTransferState = "unknown"
 )
 
+// MarginSource is who asked for a margin transfer.
+type MarginSource string
+
+// MarginByAutoTopUp is position-manager, by the position's opt-in (issue #377).
+const MarginByAutoTopUp MarginSource = "auto"
+
+// MarginTopUpSettings are a position's opt-in to automatic margin top-up.
+type MarginTopUpSettings struct {
+	Enabled    bool                `json:"enabled"`
+	TriggerPct decimal.NullDecimal `json:"trigger_pct"`
+	TargetPct  decimal.NullDecimal `json:"target_pct"`
+	Legs       []MarginTopUpLeg    `json:"legs"`
+}
+
+// MarginTopUpLeg is what is said of one leg of the position.
+type MarginTopUpLeg struct {
+	Leg        string `json:"leg"`
+	ExchangeID string `json:"exchange_id"`
+	Covered    bool   `json:"covered"`
+	Why        string `json:"why,omitempty"`
+}
+
 // MarginFigures is what the venue stated of a leg when it was read for a
 // transfer.
 type MarginFigures struct {
@@ -64,6 +86,7 @@ type MarginTransfer struct {
 	Amount      decimal.Decimal     `json:"amount"`
 	State       MarginTransferState `json:"state"`
 	Error       string              `json:"error,omitempty"`
+	Source      MarginSource        `json:"source"`
 	RequestedAt time.Time           `json:"requested_at"`
 	Before      *MarginFigures      `json:"before,omitempty"`
 	After       *MarginFigures      `json:"after,omitempty"`
@@ -420,6 +443,8 @@ type MarginEvent struct {
 	Error  string          `json:"error,omitempty"`
 	// Unknown is a transfer that may or may not have been made.
 	Unknown bool `json:"unknown,omitempty"`
+	// Auto is a transfer that was made by itself (issue #377).
+	Auto bool `json:"auto,omitempty"`
 }
 
 // SizeEvent is a size increase or reduction of both legs.

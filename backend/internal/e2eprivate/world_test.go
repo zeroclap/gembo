@@ -43,6 +43,11 @@ type world struct {
 	// resendNext is that position-manager forgot the leg cap when it started.
 	resendNext bool
 
+	// the automatic top-ups asked for and sent
+	topUps       map[string]*topUpOpt
+	transfers    map[string][]domain.MarginTransfer
+	sentAfterOff bool
+
 	positions map[string]*domain.Position
 	deals     map[string]*domain.DealTrace // by deal ID
 	armed     map[string]ArmRequest        // what each armed deal asked for
@@ -141,6 +146,16 @@ type faults struct {
 	logNoEnd         bool
 	traceLosesRules  bool
 
+	// of automatic margin top-up
+	topUpSwitchedOff bool // position-manager has the margin_topup path off
+	topUpNever       bool // an opted-in leg is given nothing
+	topUpNotAtVenue  bool // a transfer is recorded that the venue does not show
+	topUpOverCap     bool // a transfer over the cap of one is sent
+	topUpOverLegDay  bool // a leg is given more than its day's cap
+	topUpIgnoresOff  bool // one more is sent after it is switched off
+	topUpNeverAsks   bool // switching on with a leg under its trigger is not refused
+	topUpNotTold     bool // the deal does not tell the transfer
+
 	// of armed entry
 	armedNeverEnters bool
 	armedIgnoresEdge bool // a deal is entered whatever edge it waits for
@@ -162,6 +177,8 @@ func newWorld() *world {
 		// Two orders of the world's contract, at about $8, fit under it.
 		capLeg:    decimal.NewFromInt(20),
 		positions: map[string]*domain.Position{},
+		topUps:    map[string]*topUpOpt{},
+		transfers: map[string][]domain.MarginTransfer{},
 		deals:     map[string]*domain.DealTrace{},
 		armed:     map[string]ArmRequest{},
 		orders:    map[string][]domain.ExchangeOrder{},
@@ -350,6 +367,7 @@ func (w *world) tick() {
 		case domain.PositionStatusClosing:
 			w.finishClose(p, domain.CloseReasonNormal, true)
 		case domain.PositionStatusOpen:
+			w.topUpTick(p)
 			w.watch(p)
 		}
 	}
@@ -396,6 +414,7 @@ func (w *world) process(p *domain.Position) {
 		}
 	}
 	p.Status, p.LongFilledBaseQty, p.ShortFilledBaseQty = domain.PositionStatusOpen, qty, qty
+	w.marginFigures(p)
 	w.openedAt[p.ID] = w.now
 }
 

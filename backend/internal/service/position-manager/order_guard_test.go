@@ -398,6 +398,20 @@ var orderPaths = []orderPath{
 			_ = tr.executeMargin(context.Background(), p.UserID, askedTransfer(tr, p, "5"))
 		},
 	},
+	{
+		name: "automatic margin top-up", switches: []orderguard.Path{orderguard.PathMarginTopUp},
+		traced: traced{
+			sent:    kinds(domain.EventMarginRequest, domain.EventMarginDone),
+			refused: kinds(domain.EventMarginBlocked),
+		},
+		setup: nearLiquidation,
+		arm:   func(tr *Trader, ps *mockPositionStore, p *domain.Position) { optIn(tr, ps, p, "25", "30") },
+		run: func(_ *testing.T, tr *Trader, _ *domain.Position) {
+			u := newTopper(tr)
+			u.check(context.Background())
+			u.wg.Wait()
+		},
+	},
 }
 
 type outcome struct {
@@ -461,6 +475,9 @@ func runPath(t *testing.T, path orderPath, settings orderguard.Settings, halted 
 	}
 	if out.said == "" && path.waits {
 		out.said = lastNotSent(out.events)
+	}
+	if out.said == "" {
+		out.said = lastBlocked(out.events)
 	}
 	for _, o := range ps.orders {
 		if o.Status == dryRunStatus {

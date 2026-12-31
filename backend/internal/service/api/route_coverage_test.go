@@ -55,6 +55,9 @@ var coveredRoutes = map[string]string{
 	"GET /v1/positions":                       "positions list",
 	"GET /v1/positions/{id}":                  "positions show ID",
 	"GET /v1/positions/{id}/margin/preview":   "positions add-margin -leg long|short ID AMOUNT|-to-distance PCT",
+	"GET /v1/positions/{id}/margin/auto":      "positions auto-margin ID",
+	"PUT /v1/positions/{id}/margin/auto":      "positions auto-margin ID on",
+	"DELETE /v1/positions/{id}/margin/auto":   "positions auto-margin ID off",
 	"GET /v1/positions/{id}/orders":           "positions show ID",
 	"POST /v1/positions/{id}/close":           "positions close ID, flatten",
 	"POST /v1/positions/{id}/size":            "positions increase ID QTY, positions reduce ID QTY",
@@ -222,6 +225,9 @@ var browserPendingRoutes = map[string]int{
 	// What became of a transfer, beside the action that asks for it (#352).
 	"GET /v1/positions/{id}/margin-transfers": 282,
 	"GET /v1/positions/{id}/margin/preview":   282,
+	"GET /v1/positions/{id}/margin/auto":      282,
+	"PUT /v1/positions/{id}/margin/auto":      282,
+	"DELETE /v1/positions/{id}/margin/auto":   282,
 	"DELETE /v1/positions/{id}":               282,
 	// Resume lifts the stop that Halt sets, so it needs the permission the API
 	// checks (users.can_resume), says so, and reads the guard back. Flush shows

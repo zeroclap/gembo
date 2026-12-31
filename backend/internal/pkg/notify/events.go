@@ -170,22 +170,56 @@ func fromEvent(e domain.NotifiableEvent) (domain.Notification, int, bool) {
 		dedupe("open_failed")
 		return n, weightNotSent, true
 
+	case domain.EventMarginDone:
+		p := payload[domain.MarginEvent](e)
+		// An operator's own margin needs no message: an automatic one does.
+		if !p.Auto {
+			return n, 0, false
+		}
+		n.Topic, n.Venue = domain.TopicMarginAdded, venueOf(p.Leg)
+		n.Data = data(domain.MarginEvent{TransferID: p.TransferID, Leg: p.Leg, Amount: p.Amount, Auto: true})
+		n.Title = fmt.Sprintf("Margin added: %s %s leg on %s", e.Symbol, p.Leg, n.Venue)
+		n.Body = fmt.Sprintf("The %s leg of %s came close to liquidation, so %s of margin was added to it.",
+			p.Leg, pair, p.Amount)
+		dedupe("margin", p.TransferID)
+
 	case domain.EventMarginFailed, domain.EventMarginUnknown:
 		p := payload[domain.MarginEvent](e)
 		n.Topic, n.Venue, n.Detail = domain.TopicMarginFailed, venueOf(p.Leg), p.Error
-		n.Data = data(domain.MarginEvent{TransferID: p.TransferID, Leg: p.Leg, Amount: p.Amount, Unknown: p.Unknown})
+		n.Data = data(domain.MarginEvent{TransferID: p.TransferID, Leg: p.Leg, Amount: p.Amount, Unknown: p.Unknown,
+			Auto: p.Auto})
+		by := ""
+		if p.Auto {
+			by = " by itself"
+		}
 		n.Title = fmt.Sprintf("Margin not added: %s %s leg on %s", e.Symbol, p.Leg, n.Venue)
-		n.Body = fmt.Sprintf("Adding %s of margin to the %s leg of %s failed.", p.Amount, p.Leg, pair)
+		n.Body = fmt.Sprintf("Adding %s of margin%s to the %s leg of %s failed.", p.Amount, by, p.Leg, pair)
 		if e.Kind == domain.EventMarginUnknown {
 			n.Title = fmt.Sprintf("Margin transfer unknown: %s %s leg on %s", e.Symbol, p.Leg, n.Venue)
-			n.Body = fmt.Sprintf("%s of margin was sent to the %s leg of %s and the venue does not show whether it was added. "+
-				"Check the leg before adding more.", p.Amount, p.Leg, pair)
+			n.Body = fmt.Sprintf("%s of margin was sent%s to the %s leg of %s and the venue does not show whether it was "+
+				"added. Check the leg before adding more.", p.Amount, by, p.Leg, pair)
+			if p.Auto {
+				n.Body += " Nothing more is added to it by itself until you have."
+			}
 		}
 		if p.TransferID != "" {
 			dedupe("margin", p.TransferID)
 		} else {
 			once("margin")
 		}
+
+	case domain.EventMarginBlocked:
+		p := payload[domain.MarginBlockedEvent](e)
+		n.Topic, n.Venue, n.Detail = domain.TopicMarginBlocked, venueOf(p.Leg), p.Detail
+		n.Data = data(domain.MarginBlockedEvent{Leg: p.Leg, Reason: p.Reason, DistancePct: p.DistancePct,
+			Needed: p.Needed})
+		n.Title = fmt.Sprintf("No margin added: %s %s leg on %s", e.Symbol, p.Leg, n.Venue)
+		n.Body = fmt.Sprintf("The %s leg of %s needs margin and none was added: %s.", p.Leg, pair, p.Reason.Words())
+		if p.DistancePct.Valid {
+			n.Body += fmt.Sprintf(" It was %s%% from liquidation.", p.DistancePct.Decimal)
+		}
+		// Each is written once for a reason of an episode.
+		once("margin_blocked")
 
 	case domain.EventOpened:
 		p := payload[domain.OpenedEvent](e)

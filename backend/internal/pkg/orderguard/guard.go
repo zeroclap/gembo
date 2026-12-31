@@ -30,8 +30,10 @@ type Guard struct {
 	positions   Positions
 	prices      Prices
 	maxPriceAge time.Duration
-	now         func() time.Time
-	logger      *slog.Logger
+	// topUps says what automatic top-ups sent; without it none is approved.
+	topUps TopUpSpend
+	now    func() time.Time
+	logger *slog.Logger
 }
 
 // Option is a functional option for New.
@@ -393,6 +395,7 @@ type permit struct {
 	mu      sync.Mutex
 	orders  []approvedOrder
 	margins []approvedMargin
+	topUps  []approvedTopUp
 }
 
 func (g *Guard) takeOrder(ctx context.Context, venue, symbol string, side domain.OrderSide, amount float64) error {
