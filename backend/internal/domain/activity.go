@@ -28,9 +28,15 @@ var ActivityKinds = []ActivityKind{ActivityDeposit, ActivityWithdrawal, Activity
 // MoveOrigin is where a move came from.
 type MoveOrigin string
 
-// OriginExchange is a move made on the exchange. Gembo sends no money and
-// follows no plan yet, so every move is one.
-const OriginExchange MoveOrigin = "exchange"
+// The origins. A move is made on the exchange unless the operator told Gembo of
+// it as a transfer (issue #382), which says why: planned, or to rebalance.
+// Arbitrage is kept for an automation that decides on a move (#265).
+const (
+	OriginExchange    MoveOrigin = "exchange"
+	OriginPlanned     MoveOrigin = "planned"
+	OriginRebalancing MoveOrigin = "rebalancing"
+	OriginArbitrage   MoveOrigin = "arbitrage"
+)
 
 // Activity is one row of the activity list.
 type Activity struct {
@@ -57,6 +63,8 @@ type Activity struct {
 	Origin  MoveOrigin          `json:"origin,omitempty"`
 	// Purpose is what the operator said the move was for.
 	Purpose string `json:"purpose,omitempty"`
+	// TransferID is the tracked transfer the move is a step of, "" for none.
+	TransferID string `json:"transfer_id,omitempty"`
 	// Movements are the venues' own records of a move: one, or the sending and the
 	// receiving side.
 	Movements []Movement `json:"movements,omitempty"`

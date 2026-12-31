@@ -92,6 +92,18 @@ func TestNetworks(t *testing.T) {
 	if ccy := v.Only(routeCurrencies).Query.Get("ccy"); ccy != "USDT,USDC" {
 		t.Errorf("ccy = %q", ccy)
 	}
+
+	// Named none, it is every coin; a chain whose figures cannot be read is left
+	// out, and does not cost the rest.
+	v.Reply(routeCurrencies, 200, list(`{"ccy":"BTC","chain":"BTC-Bitcoin","fee":"0.0002"}`, `{"ccy":"ODD","chain":"ODD-Odd","fee":"free"}`))
+	all, err := c.Networks(context.Background(), nil)
+	if err != nil || len(all) != 1 || all[0].Coin != "BTC" {
+		t.Fatalf("every coin = %+v, %v", all, err)
+	}
+	sent := v.Sent(routeCurrencies)
+	if q := sent[len(sent)-1].Query; q.Has("ccy") {
+		t.Errorf("asked for every coin with ccy = %q", q.Get("ccy"))
+	}
 }
 
 func TestMovements(t *testing.T) {

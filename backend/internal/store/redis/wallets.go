@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
+
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/pkg/rediskey"
@@ -18,6 +21,34 @@ const walletTTL = 24 * time.Hour
 // SetAccountSnapshot stores what was last read of an account.
 func (s *Store) SetAccountSnapshot(ctx context.Context, snap domain.AccountSnapshot) error {
 	return s.setJSON(ctx, rediskey.AccountSnapshot(snap.AccountID), snap)
+}
+
+// wantedTTL is how long a coin a user asked about is remembered. Each one asked
+// about renews the whole set.
+const wantedTTL = 24 * time.Hour
+
+// WantCoin remembers that the user asked about moving the coin.
+func (s *Store) WantCoin(ctx context.Context, userID, coin string) error {
+	key := rediskey.WantedCoins(userID)
+	_, err := s.client.TxPipelined(ctx, func(p goredis.Pipeliner) error {
+		p.SAdd(ctx, key, coin)
+		p.Expire(ctx, key, wantedTTL)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("remember a wanted coin: %w", err)
+	}
+	return nil
+}
+
+// WantedCoins returns the coins the user asked about, in order.
+func (s *Store) WantedCoins(ctx context.Context, userID string) ([]string, error) {
+	coins, err := s.client.SMembers(ctx, rediskey.WantedCoins(userID)).Result()
+	if err != nil {
+		return nil, fmt.Errorf("read the wanted coins: %w", err)
+	}
+	slices.Sort(coins)
+	return coins, nil
 }
 
 // SetVenueNetworks stores the networks a venue moves coins over.

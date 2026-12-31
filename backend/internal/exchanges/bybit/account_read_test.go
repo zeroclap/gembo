@@ -100,6 +100,18 @@ func TestNetworks(t *testing.T) {
 	if n := got[1]; n.Deposit || n.Withdraw || n.WithdrawFee.Valid {
 		t.Errorf("ETH = %+v", n)
 	}
+	// Named none, it is one request for every coin; a chain whose figures cannot
+	// be read is left out, and does not cost the rest.
+	v.Reply(routeCoinInfo, 200, ok(`{"rows":[{"coin":"BTC","chains":[{"chain":"BTC","withdrawFee":"0.0002"},{"chain":"ODD","withdrawFee":"free"}]},
+		{"coin":"USDT","chains":[{"chain":"TRX","withdrawFee":"1"}]}]}`))
+	before := len(v.Sent(routeCoinInfo))
+	all, err := c.Networks(context.Background(), nil)
+	if err != nil || len(all) != 2 || all[0].Coin != "BTC" {
+		t.Fatalf("every coin = %+v, %v", all, err)
+	}
+	if sent := v.Sent(routeCoinInfo)[before:]; len(sent) != 1 || sent[0].Query.Has("coin") {
+		t.Errorf("asked for every coin with %d requests", len(sent))
+	}
 	v.Reply(routeCoinInfo, 200, ok(`{}`))
 	if _, err := c.Networks(context.Background(), []string{"USDT"}); err == nil {
 		t.Error("a reply with no rows was read as a coin with no networks")

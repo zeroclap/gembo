@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -170,26 +171,39 @@ type networksView struct {
 	Venues []venueNetworksView `json:"venues"`
 }
 
-// followedCoins are the coins a request asks for: one, or every one followed.
-func followedCoins(r *http.Request) ([]string, error) {
-	coin := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("coin")))
-	switch {
-	case coin == "":
-		return networks.Coins, nil
-	case !slices.Contains(networks.Coins, coin):
-		return nil, fmt.Errorf("coin must be one of: %s", strings.Join(networks.Coins, ", "))
+var coinName = regexp.MustCompile(`^[A-Z0-9]{1,20}$`)
+
+// parseCoin is a coin as a request names it, in capitals.
+func parseCoin(value string) (string, error) {
+	coin := strings.ToUpper(strings.TrimSpace(value))
+	if !coinName.MatchString(coin) {
+		return "", fmt.Errorf("coin must be a coin's name, such as USDT")
 	}
-	return []string{coin}, nil
+	return coin, nil
+}
+
+// queryCoin is the coin a request asks for, "" for none.
+func queryCoin(r *http.Request) (string, error) {
+	if value := r.URL.Query().Get("coin"); strings.TrimSpace(value) != "" {
+		return parseCoin(value)
+	}
+	return "", nil
 }
 
 func (h *Handler) handleWalletNetworks(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.currentAuthUser(w, r); !ok || !h.requireVenueAccounts(w) {
 		return
 	}
-	coins, err := followedCoins(r)
+	coin, err := queryCoin(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_query", err.Error())
 		return
+	}
+	// With no coin named, those whose contracts Gembo holds: every coin of every
+	// venue is too long a list to be of use.
+	coins := networks.Coins
+	if coin != "" {
+		coins = []string{coin}
 	}
 	stored, err := h.wallets.GetVenueNetworks(r.Context(), networks.Venues)
 	if err != nil {
@@ -240,7 +254,7 @@ func (h *Handler) handleWalletAddresses(w http.ResponseWriter, r *http.Request) 
 	if !ok || !h.requireVenueAccounts(w) {
 		return
 	}
-	coins, err := followedCoins(r)
+	coin, err := queryCoin(r)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_query", err.Error())
 		return
@@ -268,7 +282,7 @@ func (h *Handler) handleWalletAddresses(w http.ResponseWriter, r *http.Request) 
 			ReadAt: snap.AddressesReadAt, Problem: snap.AddressesProblem,
 		}
 		for _, d := range snap.Addresses {
-			if slices.Contains(coins, d.Coin) {
+			if coin == "" || d.Coin == coin {
 				// Binance names no contract with an address: its list of networks does.
 				if d.Contract == "" {
 					for _, n := range stored[a.ExchangeID].Networks {

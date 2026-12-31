@@ -47,6 +47,9 @@ type Handler struct {
 	venueAccounts store.VenueAccountStore
 	wallets       store.WalletStore
 	inspectKey    venueaccounts.Inspect
+	// transfers are the moves users declared and their rebalance settings (issue
+	// #382); nil when not configured.
+	transfers store.TransferStore
 	// notifications is each user's inbox; nil if PostgreSQL is not configured.
 	notifications store.NotificationStore
 	// liquidationLevels are the users' levels of liquidation warnings (issue
@@ -248,6 +251,19 @@ func (h *Handler) routes() []route {
 		auth("PUT /v1/wallets/activity/{id}/purpose", h.handleSetMovementPurpose),
 		auth("GET /v1/wallets/networks", h.handleWalletNetworks),
 		auth("GET /v1/wallets/addresses", h.handleWalletAddresses),
+
+		// Planning and following the moves an operator makes by hand (issue #382).
+		// None of these moves money either.
+		auth("GET /v1/transfers/plan", h.handlePlanTransfer),
+		auth("GET /v1/transfers", h.handleListTransfers),
+		auth("POST /v1/transfers", h.handleCreateTransfer),
+		auth("GET /v1/transfers/{id}", h.handleGetTransfer),
+		auth("POST /v1/transfers/{id}/match", h.handleMatchTransfer),
+		auth("POST /v1/transfers/{id}/confirm", h.handleConfirmTransfer),
+		auth("POST /v1/transfers/{id}/cancel", h.handleCancelTransfer),
+		auth("GET /v1/rebalance", h.handleRebalance),
+		auth("PUT /v1/rebalance/settings/{coin}", h.handleSetRebalance),
+		auth("DELETE /v1/rebalance/settings/{coin}", h.handleDeleteRebalance),
 
 		auth("GET /v1/account/workspaces", h.handleGetWorkspaces),
 		auth("PUT /v1/account/workspaces", h.handleSaveWorkspaces),

@@ -34,7 +34,7 @@ gembo/
 | `exchange-probe` | Live check of public exchange endpoints and order book depth | none |
 | `e2e-public` | Starts Redis + collector + API and verifies the served public market data (live or replay) | none |
 | `e2e-browser` | Serves the real API handlers over replayed market data, with one in-memory user, for the browser tests of `frontend/`; sends no order | none |
-| `account-data-collector` | Positions, balances, funding payments; each account's keys, wallets, networks and movements | exchange keys (from DB) |
+| `account-data-collector` | Positions, balances, funding payments; each account's keys, wallets, networks and movements; follows the transfers an operator declares | exchange keys (from DB) |
 | `position-manager` | **Places real orders** | exchange keys (from DB) |
 | `notifier` | Fills each user's inbox of notifications from the database and pushes them to their webhooks; calls no venue | DB |
 | `create-user` | Creates an API user in Postgres | DB |

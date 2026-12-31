@@ -23,8 +23,10 @@ import (
 	"testing"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/moveplan"
 	"github.com/zeroclap/gembo/internal/pkg/networks"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
+	"github.com/zeroclap/gembo/internal/pkg/rebalance"
 	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
 )
 
@@ -49,6 +51,21 @@ var wireTypes = map[string]reflect.Type{
 	"ActivityGap":       reflect.TypeFor[domain.ActivityGap](),
 	"TradingDay":        reflect.TypeFor[domain.TradingDay](),
 	"Movement":          reflect.TypeFor[domain.Movement](),
+	// Planning and following moves made by hand, and the rebalance (issue #382).
+	"TransferEnd":       reflect.TypeFor[domain.TransferEnd](),
+	"TransferStep":      reflect.TypeFor[domain.TransferStep](),
+	"Transfer":          reflect.TypeFor[domain.Transfer](),
+	"TransferView":      reflect.TypeFor[transferView](),
+	"PlanEnd":           reflect.TypeFor[moveplan.End](),
+	"AccountAfter":      reflect.TypeFor[moveplan.AccountAfter](),
+	"Plan":              reflect.TypeFor[moveplan.Plan](),
+	"RebalanceSettings": reflect.TypeFor[domain.RebalanceSettings](),
+	"RebalanceVenue":    reflect.TypeFor[rebalance.Venue](),
+	"Report":            reflect.TypeFor[rebalance.Report](),
+	"RebalanceEnd":      reflect.TypeFor[rebalance.End](),
+	"Move":              reflect.TypeFor[rebalance.Move](),
+	"SuggestedMove":     reflect.TypeFor[suggestedMoveView](),
+	"RebalanceReport":   reflect.TypeFor[rebalanceReportView](),
 	"Networks":          reflect.TypeFor[networksView](),
 	"Route":             reflect.TypeFor[networks.Route](),
 	"VenueNetworks":     reflect.TypeFor[venueNetworksView](),

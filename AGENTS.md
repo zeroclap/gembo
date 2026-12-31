@@ -354,13 +354,14 @@ Every order carries a client order ID, and the order is stored with it before it
 
 ### Accounts, keys and wallets (issue #374)
 
-Phase 1 of #344: Gembo shows each account at a venue, what its keys may do, what every wallet holds, by which networks a coin can go, and what moved. **It moves no money**, and nothing here may: a transfer or a withdrawal is a later phase, with a decision of the owner's.
+Phase 1 of #344: Gembo shows each account at a venue, what its keys may do, what every wallet holds, by which networks a coin can go, and what moved. **It moves no money**, and nothing here may: a transfer or a withdrawal is a later phase, with a decision of the owner's. Phase 2 (below) plans and follows the moves the operator makes by hand, under the same rule.
 
 - **An account is not its key.** `venue_accounts` is one row per user, venue and the venue's own id (`venue_uid`), and a credential points to it. The id is account data: never in a log, an error or a check, and the API serves its last four characters. A key of another account is refused in place of a stored one (`checkReplacedKey`, `internal/service/api/venue_accounts.go`), because positions and the ledger refer to the credential. `same_account` is the operator's word for a venue that cannot tell, and never overrides one that does.
 - **A read-only key is in a table of its own** (`venue_account_keys`), which no trading process reads. It is stored only when the venue says it can neither trade, move nor withdraw; a permission the venue does not state refuses it. Never let one reach `NewPrivateExchangeFromCredential`.
 - **Reads go through `exchanges.NewAccountReader`**, which hides the adapter, so that whoever holds one can send nothing. Its interface, `base.AccountReader`, has no call that changes anything at a venue, and must not get one: `Addresses` does not even make the venue create an address.
 - **Unknown is never zero.** A wallet that was not read has a problem and no amounts, is in no total, and the reply says `complete: false` and what is missing. A permission, a fee or a minimum that is not stated is null. A period of movements counts as read only when every page of it came back (`venue_movement_spans`); a gap stays a gap.
-- **A network is known by its name at the venue and its token contract, both** (`internal/pkg/networks`). One that is not in the table is never a route, and its address is marked. A row is added only with the contract from the issuer's own list.
+- **A network is known by its name at the venue, and a coin on it by more than its name** (`internal/pkg/networks`, issue #382): USDT and USDC by the issuer's contract in the table (a row is added only with the contract from the issuer's own list), a network's own coin only when the venue states no contract, and any other coin only when the contracts two venues state are one. One that is not matched is never a route, and its address is marked.
+- **A coin's deposit address is read when it is needed.** `account-data-collector` reads USDT, USDC, the coins an account holds (20 at most) and those a user asked about (`store.WalletStore.WantCoin`), a few networks at a time, so that a long read holds no balance back.
 - What can be done with an account, or why not, is `venueaccounts.Capabilities` alone. A client shows it and works nothing out.
 - `account-data-collector` reads it all (`wallets.go`) with clients, goroutines and a request budget per venue of its own (`walletBudgets`), so that nothing it does can hold up the position feed. Keep it apart.
 - A venue is covered by implementing `base.AccountReader`, with canned replies for each call, and is listed in `venueaccounts.Covered`. `private-smoke` and the private integration tests then read it (`internal/exchanges/base/accountcheck`). WhiteBIT is not covered: its API states neither whose a key is nor what it may do.
@@ -373,9 +374,21 @@ Phase 1 of #344: Gembo shows each account at a venue, what its keys may do, what
 - **A join is never a guess.** A withdrawal and a deposit, or the two sides of a transfer between accounts, are one row only when they fit each other and nothing else. Where more than one fits, none is joined and each names the others. Without a shared transaction id, transfer id or destination address nothing is joined. A new venue whose records fit in another way gets its rule there, with a row in `activity_test.go`.
 - **A ledger row that is a listed move is that move's**, not trading's (`reconcile.SplitMoved`), and two keys of one account read one ledger, whose rows count once. A balance change that no move explains is `other`, apart from the trading result.
 - **Unknown is never zero.** The value counts USDT and USDC one to one and is null for any other coin, a fee no venue states is null, and `gaps` names every account, kind and period that was not read whole.
-- Where a move came from is `origin`, only `exchange` while Gembo moves no money; whatever plans or sends a move adds its own. What it was for (`venue_movements.purpose`) is the one thing a user writes, on every side of the row, and reading a movement again leaves it.
+- Where a move came from is `origin`: `exchange`, unless it is a step of a followed transfer, whose origin and `transfer_id` the row then has; whatever sends a move adds its own. What it was for (`venue_movements.purpose`) is the one thing a user writes, on every side of the row, and reading a movement again leaves it.
 - A list asks for 30 days unless it says from when, and for 366 at most: it reads every ledger row of its days.
 - A ledger row is deleted with its credential (issue #70), so the trading rows of a removed key go with it.
+
+### Transfers and rebalance (issue #382)
+
+Phase 2 of #344. An operator plans a move (`GET /v1/transfers/plan`), makes it at the venues, and Gembo follows it until it arrives; and a user sets what share of a coin each venue should hold, and is told what would fix a drift. **Nothing here sends anything to a venue or asks one anything:** all of it is worked out from what `account-data-collector` stored.
+
+- **A plan is all or nothing** (`internal/pkg/moveplan`). A balance that is not known, a wallet read too long ago, a free amount that is not stated, or no verified network gives no plan and says why. A move the operator declares (`Declared`) is followed whatever the balances say by now, since it may have left already, and what is wrong with its route is a note.
+- **A match is never a guess** (`internal/pkg/tracking`). A venue's record is a transfer's only when account, kind, coin, amount, time and whatever address or transaction id it states fit, and nothing else does; more than one is `candidates`, taken by none until the operator names one (`POST /v1/transfers/{id}/match`). Of two transfers on the same terms the older takes it, since it makes no difference. A record is one transfer's. `confirm` is the operator's word, for a venue that lists no arrival, and is shown as such (`proof`).
+- **One function follows** (`tracking.Follow`), which the API runs when it serves a transfer and `account-data-collector` every minute. It changes transfers under the user's lock (`store.TransferStore.ChangeTransfers`); every change of one goes through it.
+- **A venue's need is one figure** (`internal/pkg/marginneed`): the margin of the positions held, what is left of entry orders and armed deals, and the buffer. A need that cannot be told is unknown, never zero. What a new kind of commitment holds of an account is added there.
+- **A rebalance suggests and never moves** (`internal/pkg/rebalance`; its package doc has the rules). It suggests nothing for a coin while a targeted venue's wallet or need is unknown, and never a move that takes a venue below its need. It opens nothing: each move is one the operator may plan.
+- Transfers and settings are each user's: every read and write names the user.
+- The browser has no screen for them yet (task 13 of #344).
 
 ### Liquidations
 

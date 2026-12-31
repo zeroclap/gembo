@@ -206,6 +206,10 @@ func (c *Client) tradingWallet(ctx context.Context) ([]domain.WalletAmount, erro
 
 // Networks reads GET /api/v5/asset/currencies.
 func (c *Client) Networks(ctx context.Context, coins []string) ([]domain.CoinNetwork, error) {
+	params := map[string]any{}
+	if len(coins) > 0 {
+		params["ccy"] = strings.Join(coins, ",")
+	}
 	rows, err := asset[struct {
 		Coin     string    `json:"ccy"`
 		Chain    string    `json:"chain"`
@@ -219,19 +223,24 @@ func (c *Client) Networks(ctx context.Context, coins []string) ([]domain.CoinNet
 		Max      base.Text `json:"maxWd"`
 		DepMin   base.Text `json:"minDep"`
 		Tag      bool      `json:"needTag"`
-	}](ctx, c.api.PrivateGetAssetCurrencies, map[string]any{"ccy": strings.Join(coins, ",")})
+	}](ctx, c.api.PrivateGetAssetCurrencies, params)
 	if err != nil {
 		return nil, fmt.Errorf("okx networks: %w", err)
 	}
 	out := make([]domain.CoinNetwork, 0, len(rows))
+	unread := 0
 	for _, r := range rows {
 		n := domain.CoinNetwork{Coin: r.Coin, Chain: r.Chain, Contract: r.Contract, Deposit: r.Deposit, Withdraw: r.Withdraw, NeedsTag: r.Tag}
 		if err := base.Figures(base.Figure{Of: base.Text(base.FirstNonEmpty(string(r.Fee), string(r.MinFee))), To: &n.WithdrawFee},
 			base.Figure{Of: r.FeeRate, To: &n.WithdrawFeeRate}, base.Figure{Of: r.Min, To: &n.WithdrawMin},
 			base.Figure{Of: r.Max, To: &n.WithdrawMax}, base.Figure{Of: r.DepMin, To: &n.DepositMin}); err != nil {
-			return nil, fmt.Errorf("okx networks: %w", err)
+			unread++
+			continue
 		}
 		out = append(out, n)
+	}
+	if unread > 0 {
+		c.logger.Warn("networks: chains left out, their figures could not be read", "count", unread)
 	}
 	return out, nil
 }

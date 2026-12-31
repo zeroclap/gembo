@@ -150,6 +150,9 @@ func (h *Handler) listActivity(ctx context.Context, userID string, u userAccount
 		rows = append(rows, activity.Trading(activity.Books{Entries: entries, Movements: movements, AccountOf: accountOf, Coverage: coverage}, now)...)
 	}
 	out.Rows = activity.Select(rows, q)
+	if err := h.tellTransfers(ctx, userID, out.Rows); err != nil {
+		return out, err
+	}
 
 	spans, err := h.venueAccounts.ListMovementSpans(ctx, userID)
 	if err != nil {
@@ -300,4 +303,40 @@ func (h *Handler) handleSetMovementPurpose(w http.ResponseWriter, r *http.Reques
 	}
 	row.Purpose = purpose
 	writeOK(w, row)
+}
+
+// tellTransfers puts on each row the tracked transfer it is a step of, with why
+// the move was made and, where the row has none of its own, what for (issue
+// #382).
+func (h *Handler) tellTransfers(ctx context.Context, userID string, rows []domain.Activity) error {
+	if h.transfers == nil {
+		return nil
+	}
+	transfers, err := h.transfers.ListTransfers(ctx, userID)
+	if err != nil {
+		return err
+	}
+	of := map[string]domain.Transfer{}
+	for _, t := range transfers {
+		if t.Status == domain.TransferCancelled {
+			continue
+		}
+		for _, s := range t.Steps {
+			for _, id := range s.MovementIDs {
+				of[id] = t
+			}
+		}
+	}
+	for i := range rows {
+		for _, m := range rows[i].Movements {
+			if t, ok := of[m.ID]; ok {
+				rows[i].TransferID, rows[i].Origin = t.ID, t.Origin
+				if rows[i].Purpose == "" {
+					rows[i].Purpose = t.Purpose
+				}
+				break
+			}
+		}
+	}
+	return nil
 }

@@ -372,6 +372,15 @@ func AccountSnapshot(accountID string) string {
 	return fmt.Sprintf("%s:users:accounts:%s:snapshot", prefix, accountID)
 }
 
+// WantedCoins returns the key for the coins a user asked about moving, whose
+// deposit addresses are read for a while (issue #382). It is under UserPrefix,
+// which a flush keeps.
+//
+//	gembo:users:<user_id>:wanted_coins
+func WantedCoins(userID string) string {
+	return fmt.Sprintf("%s:users:%s:wanted_coins", prefix, userID)
+}
+
 // CoinNetworks returns the key for the networks a venue moves coins over.
 //
 //	gembo:<exchange>:coin_networks

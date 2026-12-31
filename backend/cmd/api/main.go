@@ -137,6 +137,7 @@ func main() {
 		handlerOpts = append(handlerOpts, serviceapi.WithRuleWarningStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithPnLStore(ps), serviceapi.WithLedgerStore(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithUserStore(ps))
+		handlerOpts = append(handlerOpts, serviceapi.WithTransfers(ps))
 		handlerOpts = append(handlerOpts, serviceapi.WithVenueAccounts(ps, st),
 			serviceapi.WithKeyInspector(func(ctx context.Context, key domain.CredentialKey) (domain.KeyInfo, error) {
 				// The reader can send nothing: no order, transfer or withdrawal.

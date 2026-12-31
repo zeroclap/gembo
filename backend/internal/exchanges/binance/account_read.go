@@ -229,8 +229,9 @@ func (c *Client) Networks(ctx context.Context, coins []string) ([]domain.CoinNet
 		wanted[coin] = true
 	}
 	var out []domain.CoinNetwork
+	unread := 0
 	for _, row := range rows {
-		if !wanted[row.Coin] {
+		if len(coins) > 0 && !wanted[row.Coin] {
 			continue
 		}
 		networks, err := row.Networks.All()
@@ -243,10 +244,14 @@ func (c *Client) Networks(ctx context.Context, coins []string) ([]domain.CoinNet
 			}
 			if err := base.Figures(base.Figure{Of: w.Fee, To: &n.WithdrawFee}, base.Figure{Of: w.Min, To: &n.WithdrawMin},
 				base.Figure{Of: w.Max, To: &n.WithdrawMax}, base.Figure{Of: w.DepMin, To: &n.DepositMin}); err != nil {
-				return nil, fmt.Errorf("binance networks: %w", err)
+				unread++
+				continue
 			}
 			out = append(out, n)
 		}
+	}
+	if unread > 0 {
+		c.logger.Warn("networks: chains left out, their figures could not be read", "count", unread)
 	}
 	return out, nil
 }

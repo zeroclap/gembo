@@ -76,6 +76,15 @@ func TestNetworks(t *testing.T) {
 	if n := got[0]; n.Coin != "USDT" || n.Chain != "TRX" || !n.Deposit || n.Withdraw || n.WithdrawFee.Decimal.String() != "1" || n.Contract != "TR7N" {
 		t.Errorf("network = %+v", n)
 	}
+
+	// Named none, it is every coin; a chain whose figures cannot be read is left
+	// out, and does not cost the rest.
+	v.Reply(routeCoins, 200, `[{"coin":"BTC","networkList":[{"network":"BTC","withdrawFee":"0.0002"},{"network":"ODD","withdrawFee":"free"}]},
+		{"coin":"USDT","networkList":[{"network":"TRX","withdrawFee":"1"}]}]`)
+	all, err := c.Networks(context.Background(), nil)
+	if err != nil || len(all) != 2 || all[0].Coin != "BTC" || all[0].Chain != "BTC" {
+		t.Fatalf("every coin = %+v, %v", all, err)
+	}
 }
 
 func TestMovements(t *testing.T) {

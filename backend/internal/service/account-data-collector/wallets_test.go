@@ -3,7 +3,9 @@ package accountdatacollector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,7 +61,14 @@ func (r *reader) Addresses(_ context.Context, q base.AddressQuery) ([]domain.Dep
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.addressed = append(r.addressed, q)
-	return []domain.DepositAddress{{Coin: "USDT", Chain: "TRX", Address: "T" + q.SubUID}}, nil
+	// An address of each coin asked for, and none of USDC.
+	var out []domain.DepositAddress
+	for coin := range q.Chains {
+		if coin != "USDC" {
+			out = append(out, domain.DepositAddress{Coin: coin, Chain: "TRX", Address: "T" + q.SubUID})
+		}
+	}
+	return out, nil
 }
 
 // follower is the wallet reading of one venue over readers, by API key.
@@ -359,5 +368,82 @@ func TestAStuckWalletReadHoldsNothingUp(t *testing.T) {
 		}
 	case <-time.After(waitMax):
 		t.Fatal("Run waited for the wallet read")
+	}
+}
+
+// The addresses of many coins are asked for a few chains at a time, so that a
+// balance waits for none of it, and are stored when all are read. A coin that a
+// plan asked about is one of them.
+func TestAddressesOfManyCoinsAreReadAFewAtATime(t *testing.T) {
+	read := []domain.CoinNetwork{{Coin: "BTC", Chain: "BTC"}, {Coin: "XRP", Chain: "XRP"}}
+	for _, chain := range []string{"ETH", "TRX", "SOL", "APTOS", "TON", "CAVAX", "ARBI", "OP", "MATIC", "BASE", "BSC"} {
+		read = append(read, domain.CoinNetwork{Coin: "LINK", Chain: chain, Contract: "0x514910771af9ca656af840dff83e8264ecf986ca"})
+	}
+	var held []domain.WalletAmount
+	for _, coin := range []string{"LINK", "XRP"} {
+		held = append(held, domain.WalletAmount{Coin: coin, Total: decimal.NewFromInt(1)})
+	}
+	r := &reader{info: sub(), networks: read, wallets: []domain.Wallet{base.ReadWallet("funding", held, nil)}}
+	f := newFollower(t, map[string]*reader{"a": r}, domain.ExchangeCredential{ID: "1", UserID: "u", ExchangeID: "bybit", APIKey: "a"})
+	if err := f.stored.WantCoin(context.Background(), "u", "BTC"); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t, time.Now())
+	r.addressed = nil
+	// Once the account is read, the coins it holds are asked for too.
+	f.settle(t, time.Now().Add(time.Hour))
+
+	var asked []string
+	for _, q := range r.addressed {
+		var coins []string
+		for coin, chains := range q.Chains {
+			coins = append(coins, fmt.Sprintf("%s:%d", coin, len(chains)))
+		}
+		slices.Sort(coins)
+		asked = append(asked, strings.Join(coins, " "))
+	}
+	if got := strings.Join(asked, " | "); got != "BTC:1 LINK:11 | XRP:1" {
+		t.Errorf("asked for %s", got)
+	}
+	accounts, _ := f.stored.ListVenueAccounts(context.Background(), "u")
+	if snap := f.snapshotOf(t, accounts[0].ID); len(snap.Addresses) != 3 {
+		t.Errorf("addresses = %+v, want those of both requests", snap.Addresses)
+	}
+}
+
+func TestDeclaredTransfersAreFollowed(t *testing.T) {
+	f := newFollower(t, nil)
+	f.timing.movements = 5 * time.Millisecond
+	transfers := storetest.NewTransfers()
+	now := time.Now().UTC()
+	move := domain.Transfer{
+		Coin: "USDT", Amount: decimal.NewFromInt(500), Status: domain.TransferWaiting, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		Steps: []domain.TransferStep{{N: 1, Kind: domain.TransferStepChain, From: domain.TransferEnd{AccountID: "from", ExchangeID: "binance"},
+			To: domain.TransferEnd{AccountID: "to", ExchangeID: "bybit"}, Followed: true, Status: domain.StepPlanned}},
+	}
+	if _, err := transfers.ChangeTransfers(context.Background(), "u", func([]domain.Transfer) ([]domain.Transfer, error) {
+		return []domain.Transfer{move}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.stored.SaveMovements(context.Background(), []domain.Movement{{UserID: "u", AccountID: "to", ExchangeID: "bybit",
+		Kind: domain.MovementDeposit, VenueID: "d", Coin: "USDT", Amount: decimal.NewFromInt(499), Status: domain.MovementDone, At: now}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); f.followTransfers(ctx, transfers) }()
+	defer func() { cancel(); <-done }()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		got, err := transfers.ListTransfers(context.Background(), "u")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[0].Status == domain.TransferCredited {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not followed: %+v", got[0])
+		}
 	}
 }
