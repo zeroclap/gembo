@@ -15,6 +15,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi/books"
 )
 
 // limitHandler is newSizedHandler at a price of 100, with these books.
@@ -252,8 +253,8 @@ func TestPreflightWithAMaxImpact(t *testing.T) {
 func TestCreatePositionWithAMaxImpactOverTheReadBudget(t *testing.T) {
 	bybit, okx := walkedBooks()
 	h, ps := limitHandler(bybit, okx)
-	for range depthBudgets["okx"].burst {
-		h.bookLimit.take("okx")
+	for range books.Burst("okx") {
+		h.bookLimit.Take("okx")
 	}
 
 	rec := createWith(t, h, "2", `"max_impact_pct":"1"`)

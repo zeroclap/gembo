@@ -11,6 +11,8 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi/books"
 	"github.com/zeroclap/gembo/internal/pkg/transferkey"
 	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
 	"github.com/zeroclap/gembo/internal/pkg/webhook"
@@ -93,7 +95,7 @@ type Handler struct {
 	// books; bookLimit is the budget those reads are under, and depthWarnImpact
 	// the impact above which a preflight warns (issue #176).
 	depthReaders    map[string]base.DepthReader
-	bookLimit       bookLimiter
+	bookLimit       books.Budget
 	depthWarnImpact decimal.Decimal
 }
 
@@ -204,7 +206,8 @@ type route struct {
 }
 
 // routes is every endpoint the API serves: NewHandler builds its mux from this
-// table and nothing else. A new route also needs its gembo command and its
+// table and nothing else. The market routes, onMarket, are served by the handlers
+// of internal/pkg/marketapi (market.go). A new route also needs its gembo command and its
 // browser entry point (the app in frontend/), or another place on the lists of
 // each in route_coverage_test.go (issues #141 and #272).
 func (h *Handler) routes() []route {
@@ -225,20 +228,20 @@ func (h *Handler) routes() []route {
 		auth("GET /v1/auth/session", h.handleGetSession),
 		auth("POST /v1/auth/logout", h.handleLogout),
 		auth("POST /v1/auth/logout-all", h.handleLogoutAll),
-		auth("GET /v1/exchanges", h.handleExchanges),
+		auth("GET /v1/exchanges", h.onMarket((*marketapi.Handlers).ListExchanges)),
 		auth("GET /v1/balances", h.handleListAllBalances),
-		auth("GET /v1/tickers", h.handleListAllTickers),
-		auth("GET /v1/exchanges/{exchange}/markets", h.handleListMarkets),
-		auth("GET /v1/exchanges/{exchange}/markets/{symbol}", h.handleGetMarket),
+		auth("GET /v1/tickers", h.onMarket((*marketapi.Handlers).ListAllTickers)),
+		auth("GET /v1/exchanges/{exchange}/markets", h.onMarket((*marketapi.Handlers).ListMarkets)),
+		auth("GET /v1/exchanges/{exchange}/markets/{symbol}", h.onMarket((*marketapi.Handlers).GetMarket)),
 		auth("GET /v1/exchanges/{exchange}/balances", h.handleListBalances),
-		auth("GET /v1/exchanges/{exchange}/tickers", h.handleListTickers),
-		auth("GET /v1/exchanges/{exchange}/tickers/{symbol}", h.handleGetTicker),
-		auth("GET /v1/exchanges/{exchange}/funding-rates", h.handleListFundingRates),
-		auth("GET /v1/exchanges/{exchange}/funding-rates/{symbol}", h.handleGetFundingRate),
-		auth("GET /v1/arbitrage/funding", h.handleListFundingArbitrage),
-		auth("POST /v1/arbitrage/funding/simulate", h.handleSimulateFundingArbitrage),
-		auth("GET /v1/arbitrage/spread", h.handleListSpreadArbitrage),
-		auth("POST /v1/arbitrage/spread/simulate", h.handleSimulateSpreadArbitrage),
+		auth("GET /v1/exchanges/{exchange}/tickers", h.onMarket((*marketapi.Handlers).ListTickers)),
+		auth("GET /v1/exchanges/{exchange}/tickers/{symbol}", h.onMarket((*marketapi.Handlers).GetTicker)),
+		auth("GET /v1/exchanges/{exchange}/funding-rates", h.onMarket((*marketapi.Handlers).ListFundingRates)),
+		auth("GET /v1/exchanges/{exchange}/funding-rates/{symbol}", h.onMarket((*marketapi.Handlers).GetFundingRate)),
+		auth("GET /v1/arbitrage/funding", h.onMarket((*marketapi.Handlers).ListFundingArbitrage)),
+		auth("POST /v1/arbitrage/funding/simulate", h.onMarket((*marketapi.Handlers).SimulateFundingArbitrage)),
+		auth("GET /v1/arbitrage/spread", h.onMarket((*marketapi.Handlers).ListSpreadArbitrage)),
+		auth("POST /v1/arbitrage/spread/simulate", h.onMarket((*marketapi.Handlers).SimulateSpreadArbitrage)),
 		auth("GET /v1/account", h.handleGetAccount),
 		auth("GET /v1/account/credentials", h.handleListExchangeCredentials),
 		auth("POST /v1/account/credentials", h.handleCreateExchangeCredential),
@@ -364,8 +367,8 @@ func (h *Handler) routes() []route {
 
 		// WebSocket: authenticated by requireAuth before the upgrade, with a bearer
 		// token or the browser's session cookie and its origin (issue #275); the
-		// handler closes the socket when the session ends.
-		auth("/v1/arbitrage/ws", h.handleArbitrageWS),
+		// socket is closed when the session ends (watchSocket).
+		auth("/v1/arbitrage/ws", h.onMarket((*marketapi.Handlers).ArbitrageFeed)),
 
 		// Admin
 		auth("DELETE /v1/flush", h.handleFlushAll),

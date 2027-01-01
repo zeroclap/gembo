@@ -106,6 +106,9 @@ type SpreadSimulationResult struct {
 
 	Depth       *PairDepth   `json:"depth"`
 	DepthIssues []DepthIssue `json:"depth_issues"`
+	// BestPricesOnly says that no order book was read, so that nothing beyond the
+	// best prices is in the costs (issue #393). Left out when the books were read.
+	BestPricesOnly bool `json:"best_prices_only,omitempty"`
 
 	GrossPnl  decimal.Decimal     `json:"gross_pnl"`   // spread capture in USD
 	NetPnl    decimal.NullDecimal `json:"net_pnl"`     // gross - total cost

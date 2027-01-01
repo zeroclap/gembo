@@ -13,6 +13,7 @@ import (
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
 	"github.com/zeroclap/gembo/internal/pkg/fundingtiming"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 	"github.com/zeroclap/gembo/internal/pkg/rulefigures"
 )
@@ -108,9 +109,9 @@ func (h *Handler) handlePreflightOpenPosition(w http.ResponseWriter, r *http.Req
 	}
 
 	out, err := h.buildOpenPreflight(r.Context(), req)
-	var refused *depthRefused
+	var refused *marketapi.Busy
 	if errors.As(err, &refused) {
-		writeDepthRefused(w, refused)
+		marketapi.WriteBusy(w, refused)
 		return
 	}
 	if err != nil {

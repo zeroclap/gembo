@@ -70,6 +70,8 @@ jobs:
               - 'backend/internal/e2ebrowser/**'
               - 'backend/internal/e2epublic/**'
               - 'backend/internal/service/api/**'
+              - 'backend/internal/pkg/marketapi/**'
+              - 'backend/internal/pkg/envelope/**'
               - 'backend/internal/exchanges/*/testdata/**'
 
   # This job is main's required check, and GitHub counts a skipped job as

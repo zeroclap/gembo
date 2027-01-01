@@ -17,6 +17,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi/books"
 )
 
 // fakeBook is one venue's order book, served for any market, as read age ago.
@@ -405,7 +406,7 @@ func TestSimulateRefusesReadsOverTheBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bybit, okx := walkedBooks()
 		h := depthHandler(bybit, okx)
-		burst := depthBudgets["okx"].burst
+		burst := books.Burst("okx")
 		for i := range burst {
 			if rec := post(t, h, fundingPath, fundingRequest("2", "0")); rec.Code != http.StatusOK {
 				t.Fatalf("request %d: status %d", i, rec.Code)
@@ -433,41 +434,6 @@ func TestSimulateRefusesReadsOverTheBudget(t *testing.T) {
 		time.Sleep(time.Second) // two more of okx's
 		if rec := post(t, h, fundingPath, fundingRequest("2", "0")); rec.Code != http.StatusOK {
 			t.Errorf("after a second: status %d", rec.Code)
-		}
-	})
-}
-
-// A read takes from both venues' budgets or from neither.
-func TestBookLimiterTakesFromAllOrNone(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var l bookLimiter
-		for range depthBudgets["okx"].burst {
-			if venue, _ := l.take("okx"); venue != "" {
-				t.Fatalf("refused %s within the burst", venue)
-			}
-		}
-		venue, wait := l.take("bybit", "okx")
-		if venue != "okx" || wait != 500*time.Millisecond {
-			t.Fatalf("take = %q, %s; want okx in 500ms", venue, wait)
-		}
-		// bybit's budget was not spent by the refusal.
-		for i := range depthBudgets["bybit"].burst {
-			if venue, _ := l.take("bybit"); venue != "" {
-				t.Fatalf("read %d of bybit refused", i)
-			}
-		}
-		if venue, _ := l.take("bybit"); venue != "bybit" {
-			t.Error("bybit's burst was not the limit")
-		}
-		// A venue named twice is read twice.
-		time.Sleep(time.Hour)
-		for range defaultBookBudget.burst / 2 {
-			if venue, _ := l.take("elsewhere", "elsewhere"); venue != "" {
-				t.Fatal("refused within the burst")
-			}
-		}
-		if venue, _ := l.take("elsewhere", "elsewhere"); venue != "elsewhere" {
-			t.Error("a venue named twice was counted once")
 		}
 	})
 }
@@ -568,7 +534,7 @@ func TestPreflightRefusesReadsOverTheBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bybit, okx := walkedBooks()
 		h := depthHandler(bybit, okx)
-		for range depthBudgets["okx"].burst {
+		for range books.Burst("okx") {
 			reply[openPreflightResponse](t, post(t, h, preflightPath, preflightRequestOf("2", "")))
 		}
 		rec := post(t, h, preflightPath, preflightRequestOf("2", ""))

@@ -12,7 +12,6 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/fundinghistory"
-	"github.com/zeroclap/gembo/internal/store"
 )
 
 var (
@@ -23,9 +22,19 @@ var (
 	dec2   = decimal.NewFromInt(2)
 )
 
+// Store is what a recompute reads the inputs from and writes the opportunities
+// to. The calculators name only that, so that a program that only simulates
+// (internal/pkg/marketapi) links none of the stores (issue #393).
+type Store interface {
+	ListFundingRates(ctx context.Context, exchangeID string) ([]domain.FundingRate, error)
+	ListTickers(ctx context.Context, exchangeID string) ([]domain.Ticker, error)
+	ListMarkets(ctx context.Context, exchangeID string) ([]domain.Market, error)
+	SetArbitrage(ctx context.Context, a domain.Arbitrage) error
+}
+
 // Calculator recomputes arbitrage opportunities from funding rates and tickers.
 type Calculator struct {
-	store    store.Store
+	store    Store
 	logger   *slog.Logger
 	policy   domain.QualityPolicy
 	identity IdentityRules
@@ -34,7 +43,7 @@ type Calculator struct {
 }
 
 // NewCalculator creates a new arbitrage calculator.
-func NewCalculator(st store.Store, logger *slog.Logger, opts ...Option) *Calculator {
+func NewCalculator(st Store, logger *slog.Logger, opts ...Option) *Calculator {
 	s := applyOptions(opts)
 	return &Calculator{
 		store:    st,

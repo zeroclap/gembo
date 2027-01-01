@@ -4,23 +4,20 @@ package api
 // read when a simulation, an open preflight or an open with a max impact asks,
 // walked with internal/pkg/depth, and thrown away. Nothing here sends an order or
 // uses a credential. internal/pkg/pairbooks reads them, and position-manager
-// reads them the same way before each order.
+// reads them the same way before each order. The read under the API's budget,
+// and the simulation's walk, are internal/pkg/marketapi/books.
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
-	"net/http"
-	"strconv"
-	"sync"
-	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi/books"
 	"github.com/zeroclap/gembo/internal/pkg/pairbooks"
 )
 
@@ -49,100 +46,6 @@ func parseMaxImpact(maxImpact, slippage string) (decimal.Decimal, error) {
 		return decimal.Zero, fmt.Errorf("%s must be a positive number; leave it out for no limit", name)
 	}
 	return limit, nil
-}
-
-// bookBudget is how often the API reads one venue's books: so many a second,
-// with a burst of so many.
-type bookBudget struct {
-	perSecond float64
-	burst     int
-}
-
-// depthBudgets keeps the API's book reads to about a tenth of each venue's
-// documented IP limit (#162 §4), which the collectors on the same address also
-// spend: a script looping over pairs is refused here, and they are not starved.
-var depthBudgets = map[string]bookBudget{
-	"bybit":   {10, 20}, // ~600 requests in 5 s, shared by the market endpoints
-	"aster":   {2, 10},  // 2,400 weight a minute, and a 50-level book weighs 2 (measured 2026-12-18)
-	"binance": {2, 10},  // 2,400 weight a minute, and a 50-level book weighs 2
-	"bitget":  {2, 10},  // 20 requests a second (documented, issue #247)
-	"okx":     {2, 10},  // 40 requests in 2 s
-	"gate":    {2, 10},  // 200 requests in 10 s
-	"htx":     {10, 20}, // 800 market data requests a second documented, not measured (issue #244)
-	// 2,000 weight in 30 s, shared by every public call, and a book of up to
-	// 100 levels weighs 10.
-	"kucoin": {0.5, 5},
-	// 1,200 weight a minute, and a book weighs 2: the venue's published figures,
-	// not measured (issue #246).
-	"hyperliquid": {1, 5},
-	// 600 requests of the order book in 10 s, documented (issue #337).
-	"whitebit": {6, 10},
-}
-
-// defaultBookBudget is for a venue that has no budget of its own.
-var defaultBookBudget = bookBudget{1, 5}
-
-// bookLimiter is a token bucket per venue. It never waits: a read over budget is
-// refused, and whoever asked is told to come back.
-type bookLimiter struct {
-	mu      sync.Mutex
-	buckets map[string]*bookBucket
-}
-
-type bookBucket struct {
-	tokens float64
-	at     time.Time // when tokens was last brought up to date
-}
-
-// take takes one read from each venue's budget, from all of them or from none.
-// When one has none left it is returned, with how long until it has.
-func (l *bookLimiter) take(venues ...string) (refused string, wait time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.buckets == nil {
-		l.buckets = map[string]*bookBucket{}
-	}
-	now := time.Now()
-	want := map[string]float64{}
-	for _, v := range venues {
-		want[v]++
-	}
-	for _, v := range venues {
-		budget, ok := depthBudgets[v]
-		if !ok {
-			budget = defaultBookBudget
-		}
-		b := l.buckets[v]
-		if b == nil {
-			b = &bookBucket{tokens: float64(budget.burst), at: now}
-			l.buckets[v] = b
-		}
-		b.tokens = math.Min(float64(budget.burst), b.tokens+now.Sub(b.at).Seconds()*budget.perSecond)
-		b.at = now
-		if missing := want[v] - b.tokens; missing > 0 {
-			return v, time.Duration(missing / budget.perSecond * float64(time.Second))
-		}
-	}
-	for v, n := range want {
-		l.buckets[v].tokens -= n
-	}
-	return "", 0
-}
-
-// depthRefused is a read the API's own budget refused.
-type depthRefused struct {
-	venue string
-	wait  time.Duration
-}
-
-func (e *depthRefused) Error() string {
-	return fmt.Sprintf("too many order book reads of %s; try again in %s", e.venue, e.wait.Round(100*time.Millisecond))
-}
-
-// writeDepthRefused answers a request whose books the budget refused.
-func writeDepthRefused(w http.ResponseWriter, e *depthRefused) {
-	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(e.wait.Seconds()))))
-	writeErr(w, http.StatusTooManyRequests, "depth_rate_limited", e.Error())
 }
 
 // WithDepthReaders sets the order book reader of each venue, in place of the
@@ -199,60 +102,17 @@ func (h *Handler) WarmDepth() {
 	}
 }
 
-// readPairBooks reads both legs' books for a request, against the API's own
-// budget. The error is a *depthRefused when the budget refuses the read, and
-// otherwise the store's.
-func (h *Handler) readPairBooks(ctx context.Context, symbol, longID, shortID string) (*pairbooks.Books, []domain.DepthIssue, error) {
-	return pairbooks.Source{
-		Markets: h.store,
-		Reader:  h.depthReader,
-		Quality: h.quality,
-		Allow: func(longID, shortID string) error {
-			if venue, wait := h.bookLimit.take(longID, shortID); venue != "" {
-				return &depthRefused{venue: venue, wait: wait}
-			}
-			return nil
-		},
-	}.Read(ctx, symbol, longID, shortID)
+// books reads the books of a pair under this API's own budget: for the market
+// handlers' simulations, and for the preflight and the create of a position.
+func (h *Handler) books() books.Reader {
+	return books.Reader{Markets: h.store, Venue: h.depthReader, Quality: h.quality, Budget: &h.bookLimit}
 }
 
-// simulationDepth is the depth of one simulated size. A size of zero buys
-// nothing, so nothing is read. The issues say why the costs that need the books
-// cannot be given: that they could not be used, or that a leg's levels do not
-// hold the size.
-func (h *Handler) simulationDepth(
-	ctx context.Context, symbol, longID, shortID string, qty decimal.Decimal,
-) (*domain.PairDepth, []domain.DepthIssue, error) {
-	if !qty.IsPositive() {
-		return nil, []domain.DepthIssue{}, nil
-	}
-	books, issues, err := h.readPairBooks(ctx, symbol, longID, shortID)
-	if err != nil || books == nil {
-		return nil, issues, err
-	}
-	d, err := books.Walk(qty)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, leg := range []struct {
-		side  domain.PositionSide
-		depth domain.LegDepth
-	}{{domain.PositionSideLong, d.Long}, {domain.PositionSideShort, d.Short}} {
-		for _, way := range []struct {
-			name string
-			fill domain.DepthFill
-		}{{"going in", leg.depth.In}, {"coming out", leg.depth.Out}} {
-			if !way.fill.Exhausted {
-				continue
-			}
-			issues = append(issues, domain.DepthIssue{
-				ExchangeID: leg.depth.ExchangeID, Side: leg.side, Reason: domain.DepthNotEnoughDepth,
-				Message: fmt.Sprintf("%s, the %d levels read hold less than %s: the impact is %s",
-					way.name, pairbooks.Levels, qty.Round(8), pairbooks.ImpactText(way.fill)),
-			})
-		}
-	}
-	return d, issues, nil
+// readPairBooks reads both legs' books for a request, against the API's own
+// budget. The error is a *marketapi.Busy when the budget refuses the read, and
+// otherwise the store's.
+func (h *Handler) readPairBooks(ctx context.Context, symbol, longID, shortID string) (*pairbooks.Books, []domain.DepthIssue, error) {
+	return h.books().Read(ctx, symbol, longID, shortID)
 }
 
 // preflightDepth is what the books say of an open: of the whole size and, when
