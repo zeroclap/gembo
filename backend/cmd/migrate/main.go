@@ -13,6 +13,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
+	"github.com/zeroclap/gembo/internal/pkg/startup"
 	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
 )
 
@@ -33,7 +34,7 @@ func main() {
 	log := logger.New(cfg.Log)
 	slog.SetDefault(log) // the store says through it why it did not migrate
 
-	if err := cfg.CheckStartup(config.Needs{Database: true}); err != nil {
+	if err := startup.Check(cfg, startup.Needs{Database: true}); err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}

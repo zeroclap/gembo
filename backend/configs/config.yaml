@@ -114,6 +114,20 @@ exchanges:
     markets_poll_interval: 60s
     funding_poll_interval: 60s
 
+# public-api (issue #393) serves the market data to anyone, with no account, to
+# its own limits. A zero or a missing figure is the default, never no limit.
+public_api:
+  # Units one client address may ask for in a minute, and at once: one thing
+  # costs 1, one venue's list 3, every opportunity or every ticker 10.
+  requests_per_minute: 300 # PUBLIC_API_REQUESTS_PER_MINUTE
+  burst: 60                # PUBLIC_API_BURST
+  # Live feeds open at once, of one address and in all.
+  sockets_per_address: 10  # PUBLIC_API_SOCKETS_PER_ADDRESS
+  max_sockets: 2000        # PUBLIC_API_MAX_SOCKETS
+  # Reverse proxies whose X-Forwarded-For names the client, such as 10.0.0.0/8.
+  # With none the client is whoever connected. PUBLIC_API_TRUSTED_PROXIES
+  trusted_proxies: []
+
 # Market filter — controls which markets enter the data pipeline.
 # Leave a field empty (or remove it) to include all values for that dimension.
 # An exchange may set any of these itself (market_filter in its entry above),

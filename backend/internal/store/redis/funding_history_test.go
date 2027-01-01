@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/store/redismarket"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
@@ -356,7 +357,7 @@ func TestFundingHistoriesAreWhatWasStored(t *testing.T) {
 	// only ever failed, and one that was never written.
 	week := historyNow.Add(-168 * time.Hour)
 	var symbols []string
-	for i := range historyBatch + 1 {
+	for i := range redismarket.HistoryBatch + 1 {
 		span := historySpan(week, historyNow, 8, "0.0001", 0, "-0.0002")
 		span.Symbol = fmt.Sprintf("C%03d/USDT:USDT", i)
 		if err := s.SetFundingHistory(ctx, span); err != nil {

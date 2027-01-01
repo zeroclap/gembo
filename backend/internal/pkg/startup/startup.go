@@ -1,4 +1,8 @@
-package config
+// Package startup holds what a binary is refused to start with: missing,
+// published or unusable secrets. It is apart from internal/config so that a
+// program that holds no secret, as public-api does, reads the configuration
+// without linking the database, cipher and transfer key code these checks need.
+package startup
 
 import (
 	"context"
@@ -9,17 +13,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/pkg/security"
 	"github.com/zeroclap/gembo/internal/pkg/transferkey"
-)
-
-// Env says where a binary runs. Only GEMBO_ENV sets it.
-type Env string
-
-const (
-	EnvDev  Env = "dev"  // local development: development values are accepted
-	EnvCI   Env = "ci"   // automated runs, held to the same checks as prod
-	EnvProd Env = "prod" // production, and what an unset GEMBO_ENV means
 )
 
 // Values this repository has published, so anyone knows them. Only EnvDev
@@ -50,16 +46,16 @@ type Needs struct {
 	OpensTransferKeys bool
 }
 
-// CheckStartup returns why a binary with these needs must not start, naming
-// every setting at fault and never its value. Call it before connecting to
-// anything.
-func (c *Config) CheckStartup(needs Needs) error {
+// Check returns why a binary with these needs must not start, naming every
+// setting at fault and never its value. Call it before connecting to anything.
+func Check(c *config.Config, needs Needs) error {
 	switch c.Env {
-	case EnvDev:
+	case config.EnvDev:
 		return nil
-	case EnvCI, EnvProd:
+	case config.EnvCI, config.EnvProd:
 	default:
-		return fmt.Errorf("GEMBO_ENV must be %s, %s or %s, not %q", EnvDev, EnvCI, EnvProd, c.Env)
+		return fmt.Errorf("GEMBO_ENV must be %s, %s or %s, not %q",
+			config.EnvDev, config.EnvCI, config.EnvProd, c.Env)
 	}
 
 	var errs []error
@@ -85,16 +81,16 @@ func (c *Config) CheckStartup(needs Needs) error {
 			c.TransferGuard.Mode != "" && c.TransferGuard.Mode != "off"))
 	}
 	if err := errors.Join(errs...); err != nil {
-		return c.refusal(err)
+		return refusal(c, err)
 	}
 	return nil
 }
 
-// SetEphemeralJWTSecret gives an EnvDev configuration without a JWT secret a
-// random one, which lasts as long as the process, and reports whether it did.
-// Elsewhere a missing secret stays missing, for CheckStartup to refuse.
-func (c *Config) SetEphemeralJWTSecret() bool {
-	if c.Env != EnvDev || c.Auth.JWTSecret != "" {
+// SetEphemeralJWTSecret gives a config.EnvDev configuration without a JWT
+// secret a random one, which lasts as long as the process, and reports whether
+// it did. Elsewhere a missing secret stays missing, for Check to refuse.
+func SetEphemeralJWTSecret(c *config.Config) bool {
+	if c.Env != config.EnvDev || c.Auth.JWTSecret != "" {
 		return false
 	}
 	secret := make([]byte, minJWTSecretBytes)
@@ -108,11 +104,11 @@ type storedCredentials interface {
 	CountUnencryptedExchangeCredentials(ctx context.Context) (int, error)
 }
 
-// CheckStoredCredentials returns an error when, outside EnvDev, the database
-// holds an exchange credential that is not encrypted, or cannot be asked. Call
-// it after the migrations.
-func (c *Config) CheckStoredCredentials(ctx context.Context, db storedCredentials) error {
-	if c.Env == EnvDev {
+// CheckStoredCredentials returns an error when, outside config.EnvDev, the
+// database holds an exchange credential that is not encrypted, or cannot be
+// asked. Call it after the migrations.
+func CheckStoredCredentials(ctx context.Context, c *config.Config, db storedCredentials) error {
+	if c.Env == config.EnvDev {
 		return nil
 	}
 	n, err := db.CountUnencryptedExchangeCredentials(ctx)
@@ -120,7 +116,7 @@ func (c *Config) CheckStoredCredentials(ctx context.Context, db storedCredential
 		return fmt.Errorf("check stored exchange credentials: %w", err)
 	}
 	if n > 0 {
-		return c.refusal(fmt.Errorf("exchange_credentials has %d row(s) not encrypted (%s): "+
+		return refusal(c, fmt.Errorf("exchange_credentials has %d row(s) not encrypted (%s): "+
 			"delete them, or save them again through a dev api that has CREDENTIALS_ENCRYPTION_KEY_BASE64",
 			n, security.EncryptedPrefix))
 	}
@@ -128,8 +124,8 @@ func (c *Config) CheckStoredCredentials(ctx context.Context, db storedCredential
 }
 
 // refusal says which environment an unsafe setting was found in.
-func (c *Config) refusal(err error) error {
-	return fmt.Errorf("unsafe with GEMBO_ENV=%s (%s is for local development only): %w", c.Env, EnvDev, err)
+func refusal(c *config.Config, err error) error {
+	return fmt.Errorf("unsafe with GEMBO_ENV=%s (%s is for local development only): %w", c.Env, config.EnvDev, err)
 }
 
 func checkJWTSecret(secret string) error {

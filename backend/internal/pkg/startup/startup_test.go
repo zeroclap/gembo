@@ -1,13 +1,12 @@
-package config
+package startup
 
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/pkg/security"
 )
 
@@ -20,9 +19,8 @@ const (
 var allNeeds = Needs{JWTSecret: true, Database: true, CredentialKey: true, NotificationKey: true}
 
 // secured is a configuration that passes every check.
-func secured(env Env) Config {
-	cfg := defaults()
-	cfg.Env = env
+func secured(env config.Env) config.Config {
+	cfg := config.Config{Env: env}
 	cfg.Auth.JWTSecret = testJWTSecret
 	cfg.Security.CredentialsEncryptionKeyBase64 = testCredentialKey
 	cfg.Security.NotificationsEncryptionKeyBase64 = testNotifyKey
@@ -33,59 +31,59 @@ func secured(env Env) Config {
 func TestCheckStartup(t *testing.T) {
 	tests := []struct {
 		name   string
-		change func(*Config)
+		change func(*config.Config)
 		want   []string // settings named; none means it starts
 	}{
-		{"complete", func(*Config) {}, nil},
-		{"no database configured", func(c *Config) { c.Database.URL = "" }, nil},
-		{"no JWT secret", func(c *Config) { c.Auth.JWTSecret = "" }, []string{"AUTH_JWT_SECRET"}},
-		{"published JWT secret", func(c *Config) { c.Auth.JWTSecret = publishedJWTSecret }, []string{"AUTH_JWT_SECRET"}},
-		{"31-byte JWT secret", func(c *Config) { c.Auth.JWTSecret = strings.Repeat("k", 31) }, []string{"AUTH_JWT_SECRET"}},
-		{"32-byte JWT secret", func(c *Config) { c.Auth.JWTSecret = strings.Repeat("k", 32) }, nil},
+		{"complete", func(*config.Config) {}, nil},
+		{"no database configured", func(c *config.Config) { c.Database.URL = "" }, nil},
+		{"no JWT secret", func(c *config.Config) { c.Auth.JWTSecret = "" }, []string{"AUTH_JWT_SECRET"}},
+		{"published JWT secret", func(c *config.Config) { c.Auth.JWTSecret = publishedJWTSecret }, []string{"AUTH_JWT_SECRET"}},
+		{"31-byte JWT secret", func(c *config.Config) { c.Auth.JWTSecret = strings.Repeat("k", 31) }, []string{"AUTH_JWT_SECRET"}},
+		{"32-byte JWT secret", func(c *config.Config) { c.Auth.JWTSecret = strings.Repeat("k", 32) }, nil},
 		{
 			"no credential key",
-			func(c *Config) { c.Security.CredentialsEncryptionKeyBase64 = "" },
+			func(c *config.Config) { c.Security.CredentialsEncryptionKeyBase64 = "" },
 			[]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64"},
 		},
 		{
 			"credential key of the wrong size",
-			func(c *Config) { c.Security.CredentialsEncryptionKeyBase64 = "c2hvcnQ=" },
+			func(c *config.Config) { c.Security.CredentialsEncryptionKeyBase64 = "c2hvcnQ=" },
 			[]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64"},
 		},
 		{
 			"credential key not base64",
-			func(c *Config) { c.Security.CredentialsEncryptionKeyBase64 = "!!!" },
+			func(c *config.Config) { c.Security.CredentialsEncryptionKeyBase64 = "!!!" },
 			[]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64"},
 		},
 		{
 			"no notifications key",
-			func(c *Config) { c.Security.NotificationsEncryptionKeyBase64 = "" },
+			func(c *config.Config) { c.Security.NotificationsEncryptionKeyBase64 = "" },
 			[]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
 		},
 		{
 			"notifications key of the wrong size",
-			func(c *Config) { c.Security.NotificationsEncryptionKeyBase64 = "c2hvcnQ=" },
+			func(c *config.Config) { c.Security.NotificationsEncryptionKeyBase64 = "c2hvcnQ=" },
 			[]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
 		},
 		{
 			"the notifications key is the credential key",
-			func(c *Config) { c.Security.NotificationsEncryptionKeyBase64 = testCredentialKey },
+			func(c *config.Config) { c.Security.NotificationsEncryptionKeyBase64 = testCredentialKey },
 			[]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
 		},
 		{
 			"development database password, as a URL",
-			func(c *Config) { c.Database.URL = "postgres://gembo:gembo@localhost:5432/gembo?sslmode=disable" },
+			func(c *config.Config) { c.Database.URL = "postgres://gembo:gembo@localhost:5432/gembo?sslmode=disable" },
 			[]string{"DATABASE_URL"},
 		},
 		{
 			"development database password, as keywords",
-			func(c *Config) { c.Database.URL = "host=localhost user=gembo password=gembo dbname=gembo" },
+			func(c *config.Config) { c.Database.URL = "host=localhost user=gembo password=gembo dbname=gembo" },
 			[]string{"DATABASE_URL"},
 		},
-		{"unparseable database URL", func(c *Config) { c.Database.URL = "postgres://%zz" }, []string{"DATABASE_URL"}},
+		{"unparseable database URL", func(c *config.Config) { c.Database.URL = "postgres://%zz" }, []string{"DATABASE_URL"}},
 		{
 			"every fault is named at once",
-			func(c *Config) {
+			func(c *config.Config) {
 				c.Auth.JWTSecret = ""
 				c.Security.CredentialsEncryptionKeyBase64 = ""
 				c.Database.URL = "postgres://gembo:gembo@localhost/gembo"
@@ -93,12 +91,12 @@ func TestCheckStartup(t *testing.T) {
 			[]string{"AUTH_JWT_SECRET", "CREDENTIALS_ENCRYPTION_KEY_BASE64", "DATABASE_URL"},
 		},
 	}
-	for _, env := range []Env{EnvCI, EnvProd} {
+	for _, env := range []config.Env{config.EnvCI, config.EnvProd} {
 		for _, tt := range tests {
 			t.Run(string(env)+"/"+tt.name, func(t *testing.T) {
 				cfg := secured(env)
 				tt.change(&cfg)
-				err := cfg.CheckStartup(allNeeds)
+				err := Check(&cfg, allNeeds)
 				if len(tt.want) == 0 {
 					if err != nil {
 						t.Fatalf("CheckStartup = %v, want nil", err)
@@ -120,10 +118,10 @@ func TestCheckStartup(t *testing.T) {
 
 func TestCheckStartupHoldsABinaryOnlyToWhatItUses(t *testing.T) {
 	// No secret is configured, and the database password is the published one.
-	cfg := defaults()
+	cfg := config.Config{Env: config.EnvProd}
 	cfg.Database.URL = "postgres://gembo:gembo@localhost/gembo"
 
-	if err := cfg.CheckStartup(Needs{}); err != nil {
+	if err := Check(&cfg, Needs{}); err != nil {
 		t.Errorf("a binary using no secret: %v", err)
 	}
 	for name, needs := range map[string]Needs{
@@ -132,7 +130,7 @@ func TestCheckStartupHoldsABinaryOnlyToWhatItUses(t *testing.T) {
 		"CREDENTIALS_ENCRYPTION_KEY_BASE64":   {CredentialKey: true},
 		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": {NotificationKey: true},
 	} {
-		err := cfg.CheckStartup(needs)
+		err := Check(&cfg, needs)
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("needs %+v: error = %v, want it to name %s", needs, err, name)
 		}
@@ -140,18 +138,17 @@ func TestCheckStartupHoldsABinaryOnlyToWhatItUses(t *testing.T) {
 }
 
 func TestCheckStartupDevAcceptsDevelopmentValues(t *testing.T) {
-	cfg := defaults()
-	cfg.Env = EnvDev
+	cfg := config.Config{Env: config.EnvDev}
 	cfg.Database.URL = "postgres://gembo:gembo@localhost/gembo"
-	if err := cfg.CheckStartup(allNeeds); err != nil {
+	if err := Check(&cfg, allNeeds); err != nil {
 		t.Fatalf("CheckStartup = %v, want nil in dev", err)
 	}
 }
 
 func TestCheckStartupRejectsUnknownEnvironment(t *testing.T) {
-	for _, env := range []Env{"", "staging", "Dev", "dev "} {
+	for _, env := range []config.Env{"", "staging", "Dev", "dev "} {
 		cfg := secured(env)
-		err := cfg.CheckStartup(Needs{})
+		err := Check(&cfg, Needs{})
 		if err == nil || !strings.Contains(err.Error(), "GEMBO_ENV") {
 			t.Errorf("GEMBO_ENV=%q: error = %v, want it to name GEMBO_ENV", env, err)
 		}
@@ -164,11 +161,11 @@ func TestCheckStartupErrorsQuoteNoSecret(t *testing.T) {
 		"postgres://gembo:Zq8-private@%zz/gembo",
 		"postgres://gembo:Zq8-private@localhost:notaport/gembo",
 	} {
-		cfg := secured(EnvProd)
+		cfg := secured(config.EnvProd)
 		cfg.Auth.JWTSecret = secrets[0]
 		cfg.Security.CredentialsEncryptionKeyBase64 = secrets[1]
 		cfg.Database.URL = dbURL
-		err := cfg.CheckStartup(allNeeds)
+		err := Check(&cfg, allNeeds)
 		if err == nil {
 			t.Fatal("want an error")
 		}
@@ -180,41 +177,10 @@ func TestCheckStartupErrorsQuoteNoSecret(t *testing.T) {
 	}
 }
 
-func TestLoadEnvironment(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("env: dev\nEnv: dev\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for set, want := range map[string]Env{"": EnvProd, "dev": EnvDev, "ci": EnvCI, "prod": EnvProd} {
-		t.Setenv("GEMBO_ENV", set)
-		cfg, err := Load(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.Env != want {
-			t.Errorf("GEMBO_ENV=%q: Env = %q, want %q (the file must not set it)", set, cfg.Env, want)
-		}
-	}
-}
-
-func TestLoadHasNoDefaultJWTSecret(t *testing.T) {
-	t.Setenv("AUTH_JWT_SECRET", "")
-	for _, env := range []string{"", "dev", "ci", "prod"} {
-		t.Setenv("GEMBO_ENV", env)
-		cfg, err := Load("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.Auth.JWTSecret != "" {
-			t.Errorf("GEMBO_ENV=%q: JWT secret = %q, want none", env, cfg.Auth.JWTSecret)
-		}
-	}
-}
-
 func TestSetEphemeralJWTSecret(t *testing.T) {
 	t.Run("dev without one gets its own", func(t *testing.T) {
-		first, second := Config{Env: EnvDev}, Config{Env: EnvDev}
-		if !first.SetEphemeralJWTSecret() || !second.SetEphemeralJWTSecret() {
+		first, second := config.Config{Env: config.EnvDev}, config.Config{Env: config.EnvDev}
+		if !SetEphemeralJWTSecret(&first) || !SetEphemeralJWTSecret(&second) {
 			t.Fatal("SetEphemeralJWTSecret = false, want true")
 		}
 		if n := len(first.Auth.JWTSecret); n < minJWTSecretBytes {
@@ -226,16 +192,16 @@ func TestSetEphemeralJWTSecret(t *testing.T) {
 	})
 
 	t.Run("a configured one is kept", func(t *testing.T) {
-		cfg := Config{Env: EnvDev, Auth: AuthConfig{JWTSecret: testJWTSecret}}
-		if cfg.SetEphemeralJWTSecret() || cfg.Auth.JWTSecret != testJWTSecret {
+		cfg := config.Config{Env: config.EnvDev, Auth: config.AuthConfig{JWTSecret: testJWTSecret}}
+		if SetEphemeralJWTSecret(&cfg) || cfg.Auth.JWTSecret != testJWTSecret {
 			t.Errorf("secret = %q, want it unchanged", cfg.Auth.JWTSecret)
 		}
 	})
 
 	t.Run("only dev gets one", func(t *testing.T) {
-		for _, env := range []Env{EnvCI, EnvProd, "", "staging"} {
-			cfg := Config{Env: env}
-			if cfg.SetEphemeralJWTSecret() || cfg.Auth.JWTSecret != "" {
+		for _, env := range []config.Env{config.EnvCI, config.EnvProd, "", "staging"} {
+			cfg := config.Config{Env: env}
+			if SetEphemeralJWTSecret(&cfg) || cfg.Auth.JWTSecret != "" {
 				t.Errorf("GEMBO_ENV=%q got a secret", env)
 			}
 		}
@@ -253,24 +219,24 @@ func (f fakeCredentials) CountUnencryptedExchangeCredentials(context.Context) (i
 
 func TestCheckStoredCredentials(t *testing.T) {
 	ctx := context.Background()
-	for _, env := range []Env{EnvCI, EnvProd} {
+	for _, env := range []config.Env{config.EnvCI, config.EnvProd} {
 		cfg := secured(env)
-		if err := cfg.CheckStoredCredentials(ctx, fakeCredentials{}); err != nil {
+		if err := CheckStoredCredentials(ctx, &cfg, fakeCredentials{}); err != nil {
 			t.Errorf("%s, all encrypted: %v", env, err)
 		}
-		err := cfg.CheckStoredCredentials(ctx, fakeCredentials{unencrypted: 2})
+		err := CheckStoredCredentials(ctx, &cfg, fakeCredentials{unencrypted: 2})
 		if err == nil || !strings.Contains(err.Error(), security.EncryptedPrefix) || !strings.Contains(err.Error(), "2 row(s)") {
 			t.Errorf("%s, 2 not encrypted: error = %v", env, err)
 		}
 		// Unknown is not safe: a failed query refuses too.
 		broken := errors.New("connection reset")
-		if err := cfg.CheckStoredCredentials(ctx, fakeCredentials{err: broken}); !errors.Is(err, broken) {
+		if err := CheckStoredCredentials(ctx, &cfg, fakeCredentials{err: broken}); !errors.Is(err, broken) {
 			t.Errorf("%s, failed query: error = %v", env, err)
 		}
 	}
 
-	dev := secured(EnvDev)
-	if err := dev.CheckStoredCredentials(ctx, fakeCredentials{unencrypted: 2}); err != nil {
+	dev := secured(config.EnvDev)
+	if err := CheckStoredCredentials(ctx, &dev, fakeCredentials{unencrypted: 2}); err != nil {
 		t.Errorf("dev: %v", err)
 	}
 }

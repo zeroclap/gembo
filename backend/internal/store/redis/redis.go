@@ -12,19 +12,22 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/store"
+	"github.com/zeroclap/gembo/internal/store/redismarket"
 	"github.com/zeroclap/gembo/pkg/rediskey"
 )
 
 const tickerTTL = 60 * time.Second
 
-// Store implements store.Store using Redis.
+// Store implements store.Store using Redis. Its reads of market data are those
+// of redismarket, which a program that serves the public links without the rest.
 type Store struct {
+	*redismarket.Reader
 	client *goredis.Client
 }
 
 // New creates a new Redis-backed Store.
 func New(client *goredis.Client) *Store {
-	return &Store{client: client}
+	return &Store{Reader: redismarket.New(client), client: client}
 }
 
 // --- Markets ---
@@ -44,61 +47,6 @@ func (s *Store) SetMarket(ctx context.Context, m domain.Market) error {
 		return fmt.Errorf("store market %s/%s: %w", m.ExchangeID, m.Symbol, err)
 	}
 	return nil
-}
-
-// GetMarket retrieves a Market by exchange and symbol.
-func (s *Store) GetMarket(ctx context.Context, exchangeID, symbol string) (*domain.Market, error) {
-	data, err := s.client.Get(ctx, rediskey.Market(exchangeID, symbol)).Bytes()
-	if err == goredis.Nil {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get market %s/%s: %w", exchangeID, symbol, err)
-	}
-
-	var m domain.Market
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("unmarshal market %s/%s: %w", exchangeID, symbol, err)
-	}
-	return &m, nil
-}
-
-// ListMarkets returns all markets for an exchange.
-func (s *Store) ListMarkets(ctx context.Context, exchangeID string) ([]domain.Market, error) {
-	symbols, err := s.client.SMembers(ctx, rediskey.Markets(exchangeID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("list market symbols for %s: %w", exchangeID, err)
-	}
-	if len(symbols) == 0 {
-		return nil, nil
-	}
-
-	keys := make([]string, len(symbols))
-	for i, sym := range symbols {
-		keys[i] = rediskey.Market(exchangeID, sym)
-	}
-
-	vals, err := s.client.MGet(ctx, keys...).Result()
-	if err != nil {
-		return nil, fmt.Errorf("mget markets for %s: %w", exchangeID, err)
-	}
-
-	markets := make([]domain.Market, 0, len(vals))
-	for i, v := range vals {
-		if v == nil {
-			continue
-		}
-		raw, ok := v.(string)
-		if !ok {
-			continue
-		}
-		var m domain.Market
-		if err := json.Unmarshal([]byte(raw), &m); err != nil {
-			return nil, fmt.Errorf("unmarshal market %s/%s: %w", exchangeID, symbols[i], err)
-		}
-		markets = append(markets, m)
-	}
-	return markets, nil
 }
 
 // --- Tickers ---
@@ -145,63 +93,6 @@ func (s *Store) SetTickers(ctx context.Context, tickers []domain.Ticker) error {
 	return errors.Join(errs...)
 }
 
-// GetTicker retrieves a Ticker by exchange and symbol.
-func (s *Store) GetTicker(ctx context.Context, exchangeID, symbol string) (*domain.Ticker, error) {
-	data, err := s.client.Get(ctx, rediskey.Ticker(exchangeID, symbol)).Bytes()
-	if err == goredis.Nil {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get ticker %s/%s: %w", exchangeID, symbol, err)
-	}
-
-	var t domain.Ticker
-	if err := json.Unmarshal(data, &t); err != nil {
-		return nil, fmt.Errorf("unmarshal ticker %s/%s: %w", exchangeID, symbol, err)
-	}
-	return &t, nil
-}
-
-// ListTickers returns all tickers for an exchange.
-func (s *Store) ListTickers(ctx context.Context, exchangeID string) ([]domain.Ticker, error) {
-	symbols, err := s.client.SMembers(ctx, rediskey.Tickers(exchangeID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("list ticker symbols for %s: %w", exchangeID, err)
-	}
-	if len(symbols) == 0 {
-		return nil, nil
-	}
-
-	keys := make([]string, len(symbols))
-	for i, sym := range symbols {
-		keys[i] = rediskey.Ticker(exchangeID, sym)
-	}
-
-	vals, err := s.client.MGet(ctx, keys...).Result()
-	if err != nil {
-		return nil, fmt.Errorf("mget tickers for %s: %w", exchangeID, err)
-	}
-
-	tickers := make([]domain.Ticker, 0, len(vals))
-	for i, v := range vals {
-		if v == nil {
-			// Ticker expired (TTL), remove stale symbol from the set.
-			s.client.SRem(ctx, rediskey.Tickers(exchangeID), symbols[i])
-			continue
-		}
-		raw, ok := v.(string)
-		if !ok {
-			continue
-		}
-		var t domain.Ticker
-		if err := json.Unmarshal([]byte(raw), &t); err != nil {
-			return nil, fmt.Errorf("unmarshal ticker %s/%s: %w", exchangeID, symbols[i], err)
-		}
-		tickers = append(tickers, t)
-	}
-	return tickers, nil
-}
-
 // --- Funding Rates ---
 
 // SetFundingRate stores a FundingRate and adds its symbol to the exchange's funding set.
@@ -237,61 +128,6 @@ func (s *Store) SetFundingRates(ctx context.Context, rates []domain.FundingRate)
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// GetFundingRate retrieves a FundingRate by exchange and symbol.
-func (s *Store) GetFundingRate(ctx context.Context, exchangeID, symbol string) (*domain.FundingRate, error) {
-	data, err := s.client.Get(ctx, rediskey.FundingRate(exchangeID, symbol)).Bytes()
-	if err == goredis.Nil {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get funding rate %s/%s: %w", exchangeID, symbol, err)
-	}
-
-	var fr domain.FundingRate
-	if err := json.Unmarshal(data, &fr); err != nil {
-		return nil, fmt.Errorf("unmarshal funding rate %s/%s: %w", exchangeID, symbol, err)
-	}
-	return &fr, nil
-}
-
-// ListFundingRates returns all funding rates for an exchange.
-func (s *Store) ListFundingRates(ctx context.Context, exchangeID string) ([]domain.FundingRate, error) {
-	symbols, err := s.client.SMembers(ctx, rediskey.FundingRates(exchangeID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("list funding rate symbols for %s: %w", exchangeID, err)
-	}
-	if len(symbols) == 0 {
-		return nil, nil
-	}
-
-	keys := make([]string, len(symbols))
-	for i, sym := range symbols {
-		keys[i] = rediskey.FundingRate(exchangeID, sym)
-	}
-
-	vals, err := s.client.MGet(ctx, keys...).Result()
-	if err != nil {
-		return nil, fmt.Errorf("mget funding rates for %s: %w", exchangeID, err)
-	}
-
-	rates := make([]domain.FundingRate, 0, len(vals))
-	for i, v := range vals {
-		if v == nil {
-			continue
-		}
-		raw, ok := v.(string)
-		if !ok {
-			continue
-		}
-		var fr domain.FundingRate
-		if err := json.Unmarshal([]byte(raw), &fr); err != nil {
-			return nil, fmt.Errorf("unmarshal funding rate %s/%s: %w", exchangeID, symbols[i], err)
-		}
-		rates = append(rates, fr)
-	}
-	return rates, nil
 }
 
 // --- Balances ---
@@ -353,15 +189,6 @@ func (s *Store) ListBalances(ctx context.Context, userID, exchangeID string) ([]
 
 // --- Arbitrage (unified) ---
 
-// sortedExchangeIDs returns the two exchange IDs in alphabetical order.
-// This ensures a canonical key regardless of which exchange is long vs short.
-func sortedExchangeIDs(a, b string) (string, string) {
-	if a <= b {
-		return a, b
-	}
-	return b, a
-}
-
 // ttlForArbitrageType returns the TTL for an arbitrage entry based on strategy.
 // Spread opportunities expire faster because price spreads are more volatile.
 func ttlForArbitrageType(t domain.ArbitrageType) time.Duration {
@@ -403,7 +230,7 @@ func (s *Store) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) erro
 	}
 	removed := make([][]byte, len(b.Remove))
 	for i, r := range b.Remove {
-		exA, exB := sortedExchangeIDs(r.ExchangeA, r.ExchangeB)
+		exA, exB := domain.SortedExchanges(r.ExchangeA, r.ExchangeB)
 		data, err := json.Marshal(domain.ArbitrageRemoval{
 			Removed: true, Type: r.Type, Symbol: r.Symbol, ExchangeA: exA, ExchangeB: exB, RemovedAt: b.At,
 		})
@@ -415,7 +242,7 @@ func (s *Store) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) erro
 
 	pipe := s.client.Pipeline()
 	for i, a := range b.Set {
-		exA, exB := sortedExchangeIDs(a.ExchangeA, a.ExchangeB)
+		exA, exB := domain.SortedExchanges(a.ExchangeA, a.ExchangeB)
 		// Clean up any stale contra-pair member that used the opposite ordering.
 		if a.ExchangeA != exA {
 			pipe.Del(ctx, rediskey.ArbitragePair(string(a.Type), a.Symbol, a.ExchangeA, a.ExchangeB))
@@ -426,7 +253,7 @@ func (s *Store) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) erro
 		pipe.Publish(ctx, rediskey.ArbitragePairPubSub(string(a.Type), a.Symbol, exA, exB), payloads[i])
 	}
 	for i, r := range b.Remove {
-		exA, exB := sortedExchangeIDs(r.ExchangeA, r.ExchangeB)
+		exA, exB := domain.SortedExchanges(r.ExchangeA, r.ExchangeB)
 		pipe.SRem(ctx, rediskey.ArbitragePairs(), store.ArbitrageMember(r.Type, r.Symbol, exA, exB))
 		pipe.Del(ctx, rediskey.ArbitragePair(string(r.Type), r.Symbol, exA, exB))
 		pipe.Publish(ctx, rediskey.ArbitragePairPubSub(string(r.Type), r.Symbol, exA, exB), removed[i])
@@ -435,75 +262,6 @@ func (s *Store) WriteArbitrage(ctx context.Context, b store.ArbitrageBatch) erro
 		return fmt.Errorf("store %d arbitrage rows and remove %d: %w", len(b.Set), len(b.Remove), err)
 	}
 	return nil
-}
-
-// GetArbitrage retrieves a single arbitrage opportunity by type, symbol and exchange pair.
-// Exchange IDs are sorted alphabetically to match the canonical key.
-// Returns nil if not found.
-func (s *Store) GetArbitrage(ctx context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) (*domain.Arbitrage, error) {
-	exA, exB := sortedExchangeIDs(exchangeA, exchangeB)
-	key := rediskey.ArbitragePair(string(arbType), symbol, exA, exB)
-
-	data, err := s.client.Get(ctx, key).Bytes()
-	if err == goredis.Nil {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get arbitrage %s|%s|%s|%s: %w", arbType, symbol, exA, exB, err)
-	}
-
-	var a domain.Arbitrage
-	if err := json.Unmarshal(data, &a); err != nil {
-		return nil, fmt.Errorf("unmarshal arbitrage %s|%s|%s|%s: %w", arbType, symbol, exA, exB, err)
-	}
-	return &a, nil
-}
-
-// ListArbitrage returns the stored opportunities of one strategy that the query
-// reads (store.ArbitrageQuery). The set of pairs names every row (symbol, type
-// and exchanges), so the query chooses its members first and only their keys are
-// read and unmarshalled: a symbol's six rows or a page of them, not the store.
-func (s *Store) ListArbitrage(ctx context.Context, q store.ArbitrageQuery) (store.ArbitragePage, error) {
-	var page store.ArbitragePage
-	members, err := s.client.SMembers(ctx, rediskey.ArbitragePairs()).Result()
-	if err != nil {
-		return page, fmt.Errorf("list arbitrage pairs: %w", err)
-	}
-	members, page.Next = q.Pick(members)
-	if len(members) == 0 {
-		return page, nil
-	}
-
-	keys := make([]string, len(members))
-	for i, m := range members {
-		// m is "symbol|type|exchangeA|exchangeB", which Pick has checked.
-		parts := strings.SplitN(m, "|", 4)
-		keys[i] = rediskey.ArbitragePair(parts[1], parts[0], parts[2], parts[3])
-	}
-
-	vals, err := s.client.MGet(ctx, keys...).Result()
-	if err != nil {
-		return page, fmt.Errorf("mget arbitrage: %w", err)
-	}
-
-	page.Rows = make([]domain.Arbitrage, 0, len(vals))
-	for i, v := range vals {
-		if v == nil {
-			// Expired, clean up stale member.
-			s.client.SRem(ctx, rediskey.ArbitragePairs(), members[i])
-			continue
-		}
-		raw, ok := v.(string)
-		if !ok {
-			continue
-		}
-		var a domain.Arbitrage
-		if err := json.Unmarshal([]byte(raw), &a); err != nil {
-			return page, fmt.Errorf("unmarshal arbitrage %s: %w", members[i], err)
-		}
-		page.Rows = append(page.Rows, a)
-	}
-	return page, nil
 }
 
 // RemoveArbitrage removes a specific arbitrage pair by type, symbol and exchanges
