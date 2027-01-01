@@ -1,18 +1,16 @@
-package store
+package domain
 
 import (
 	"slices"
 	"testing"
-
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 func TestArbitrageMemberNamesThePairWhicheverWayRound(t *testing.T) {
-	got := ArbitrageMember(domain.ArbitrageTypeFunding, "BTC/USDT:USDT", "okx", "bybit")
+	got := ArbitrageMember(ArbitrageTypeFunding, "BTC/USDT:USDT", "okx", "bybit")
 	if want := "BTC/USDT:USDT|funding|bybit|okx"; got != want {
 		t.Errorf("member = %q, want %q", got, want)
 	}
-	if other := ArbitrageMember(domain.ArbitrageTypeFunding, "BTC/USDT:USDT", "bybit", "okx"); other != got {
+	if other := ArbitrageMember(ArbitrageTypeFunding, "BTC/USDT:USDT", "bybit", "okx"); other != got {
 		t.Errorf("the other way round = %q, want %q", other, got)
 	}
 }
@@ -40,18 +38,18 @@ func TestPickChoosesTheMembersOfAQueryInOrder(t *testing.T) {
 		want     []string
 		wantNext string
 	}{
-		"every row of a strategy, in order": {ArbitrageQuery{Type: domain.ArbitrageTypeFunding}, funding, ""},
-		"the other strategy":                {ArbitrageQuery{Type: domain.ArbitrageTypeSpread}, []string{"BTC/USDT:USDT|spread|bybit|okx"}, ""},
+		"every row of a strategy, in order": {ArbitrageQuery{Type: ArbitrageTypeFunding}, funding, ""},
+		"the other strategy":                {ArbitrageQuery{Type: ArbitrageTypeSpread}, []string{"BTC/USDT:USDT|spread|bybit|okx"}, ""},
 		"no strategy":                       {ArbitrageQuery{}, nil, ""},
-		"a symbol": {ArbitrageQuery{Type: domain.ArbitrageTypeFunding, Symbol: "BTC/USDT:USDT"},
+		"a symbol": {ArbitrageQuery{Type: ArbitrageTypeFunding, Symbol: "BTC/USDT:USDT"},
 			[]string{"BTC/USDT:USDT|funding|bybit|okx", "BTC/USDT:USDT|funding|gate|okx"}, ""},
-		"a symbol that is the end of another": {ArbitrageQuery{Type: domain.ArbitrageTypeFunding, Symbol: "BTC"}, nil, ""},
-		"a first page":                        {ArbitrageQuery{Type: domain.ArbitrageTypeFunding, Limit: 3}, funding[:3], funding[2]},
-		"the page after it":                   {ArbitrageQuery{Type: domain.ArbitrageTypeFunding, Limit: 3, After: funding[2]}, funding[3:], ""},
-		"a page that ends at the last":        {ArbitrageQuery{Type: domain.ArbitrageTypeFunding, Limit: 4}, funding, ""},
-		"after a pair that is not stored":     {ArbitrageQuery{Type: domain.ArbitrageTypeFunding, After: "C"}, funding[2:], ""},
-		"after the last":                      {ArbitrageQuery{Type: domain.ArbitrageTypeFunding, After: funding[3]}, nil, ""},
-		"a symbol's page": {ArbitrageQuery{Type: domain.ArbitrageTypeFunding, Symbol: "BTC/USDT:USDT", Limit: 1},
+		"a symbol that is the end of another": {ArbitrageQuery{Type: ArbitrageTypeFunding, Symbol: "BTC"}, nil, ""},
+		"a first page":                        {ArbitrageQuery{Type: ArbitrageTypeFunding, Limit: 3}, funding[:3], funding[2]},
+		"the page after it":                   {ArbitrageQuery{Type: ArbitrageTypeFunding, Limit: 3, After: funding[2]}, funding[3:], ""},
+		"a page that ends at the last":        {ArbitrageQuery{Type: ArbitrageTypeFunding, Limit: 4}, funding, ""},
+		"after a pair that is not stored":     {ArbitrageQuery{Type: ArbitrageTypeFunding, After: "C"}, funding[2:], ""},
+		"after the last":                      {ArbitrageQuery{Type: ArbitrageTypeFunding, After: funding[3]}, nil, ""},
+		"a symbol's page": {ArbitrageQuery{Type: ArbitrageTypeFunding, Symbol: "BTC/USDT:USDT", Limit: 1},
 			funding[:1], funding[0]},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -73,14 +71,14 @@ func TestPickPagesCoverEveryMemberOnce(t *testing.T) {
 	var members []string
 	for _, symbol := range []string{"Z/USDT:USDT", "A/USDT:USDT", "M/USDT:USDT", "1000X/USDT:USDT"} {
 		for _, ex := range [][2]string{{"bybit", "okx"}, {"binance", "gate"}, {"gate", "okx"}} {
-			members = append(members, ArbitrageMember(domain.ArbitrageTypeFunding, symbol, ex[0], ex[1]))
+			members = append(members, ArbitrageMember(ArbitrageTypeFunding, symbol, ex[0], ex[1]))
 		}
 	}
 	want := slices.Clone(members)
 	slices.Sort(want)
 	for limit := 1; limit <= len(members)+1; limit++ {
 		var got []string
-		q := ArbitrageQuery{Type: domain.ArbitrageTypeFunding, Limit: limit}
+		q := ArbitrageQuery{Type: ArbitrageTypeFunding, Limit: limit}
 		for pages := 0; ; pages++ {
 			if pages > len(members) {
 				t.Fatalf("limit %d: no last page", limit)

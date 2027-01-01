@@ -54,6 +54,8 @@ on:
       - "backend/internal/exchanges/**"
       - "backend/internal/service/market-data-collector/**"
       - "backend/internal/service/api/**"
+      - "backend/internal/pkg/marketapi/**"
+      - "backend/internal/pkg/envelope/**"
       - "backend/internal/store/**"
       - "backend/internal/domain/**"
       - "backend/internal/config/**"

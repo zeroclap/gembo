@@ -39,6 +39,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi"
 )
 
 // ---- what wire.ts is paired with ------------------------------------------------
@@ -78,8 +79,8 @@ func defaultWirePairs() wirePairs {
 			"ApiError":    reflect.TypeFor[errorPayload](),
 			"ApiResponse": reflect.TypeFor[response](),
 
-			"Ticker":      reflect.TypeFor[tickerView](),
-			"FundingRate": reflect.TypeFor[fundingView](),
+			"Ticker":      reflect.TypeFor[marketapi.TickerView](),
+			"FundingRate": reflect.TypeFor[marketapi.FundingView](),
 
 			"Arbitrage":        reflect.TypeFor[domain.Arbitrage](),
 			"ArbitrageLeg":     reflect.TypeFor[domain.ArbitrageLeg](),
@@ -126,7 +127,7 @@ func defaultWirePairs() wirePairs {
 		},
 		requests: map[string]reflect.Type{
 			"LoginRequest":                    reflect.TypeFor[loginRequest](),
-			"SimulationRequest":               reflect.TypeFor[simulateRequest](),
+			"SimulationRequest":               reflect.TypeFor[marketapi.SimulateRequest](),
 			"CreatePositionRequest":           reflect.TypeFor[createPositionRequest](),
 			"PreflightOpenRequest":            reflect.TypeFor[preflightOpenRequest](),
 			"TransferMarginRequest":           reflect.TypeFor[transferMarginRequest](),

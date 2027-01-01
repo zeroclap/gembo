@@ -20,6 +20,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi"
 	redistore "github.com/zeroclap/gembo/internal/store/redis"
 )
 
@@ -201,7 +202,7 @@ func TestOpportunityPageRequestsAreChecked(t *testing.T) {
 	for name, query := range map[string]string{
 		"no rows":                      "limit=0",
 		"a negative limit":             "limit=-1",
-		"more than a page may hold":    fmt.Sprintf("limit=%d", maxOpportunityPage+1),
+		"more than a page may hold":    fmt.Sprintf("limit=%d", marketapi.MaxOpportunityPage+1),
 		"a limit that is not a number": "limit=many",
 		"an empty limit":               "limit=",
 		"a fraction":                   "limit=1.5",
@@ -223,22 +224,22 @@ func TestOpportunityPageRequestsAreChecked(t *testing.T) {
 	}
 
 	// The largest page is allowed.
-	if _, code := getPage(t, h, fmt.Sprintf("/v1/arbitrage/funding?limit=%d", maxOpportunityPage)); code != http.StatusOK {
-		t.Errorf("a page of %d rows: status %d, want 200", maxOpportunityPage, code)
+	if _, code := getPage(t, h, fmt.Sprintf("/v1/arbitrage/funding?limit=%d", marketapi.MaxOpportunityPage)); code != http.StatusOK {
+		t.Errorf("a page of %d rows: status %d, want 200", marketapi.MaxOpportunityPage, code)
 	}
 }
 
 // A page is far smaller than what a client reads of a reply: with the most rows
 // a request may ask for, of the size of a live row.
 func TestAPageOfTheMostRowsIsSmall(t *testing.T) {
-	rows := make([]domain.Arbitrage, 0, maxOpportunityPage+10)
-	for i := 0; i < maxOpportunityPage+10; i++ {
+	rows := make([]domain.Arbitrage, 0, marketapi.MaxOpportunityPage+10)
+	for i := 0; i < marketapi.MaxOpportunityPage+10; i++ {
 		rows = append(rows, contractFundingOpp(fmt.Sprintf("C%05d/USDT:USDT", i), "bybit", "okx", "10", "9", "0.01", time.Second))
 	}
 	h := newTestHandler(newMockPositionStore(), &mockStore{arbitrages: rows})
-	n := replyLength(h, fmt.Sprintf("/v1/arbitrage/funding?limit=%d", maxOpportunityPage))
+	n := replyLength(h, fmt.Sprintf("/v1/arbitrage/funding?limit=%d", marketapi.MaxOpportunityPage))
 	if n <= 0 || n > gemboReplyLimit/2 {
-		t.Errorf("a page of %d rows is %d bytes, want well under the %d that gembo reads of a reply", maxOpportunityPage, n, gemboReplyLimit)
+		t.Errorf("a page of %d rows is %d bytes, want well under the %d that gembo reads of a reply", marketapi.MaxOpportunityPage, n, gemboReplyLimit)
 	}
 }
 

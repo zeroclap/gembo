@@ -16,6 +16,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi/books"
 )
 
 // keptDeals are the deals of ps.
@@ -173,8 +174,8 @@ func TestOnlyARefusalOfTheTradeIsKept(t *testing.T) {
 		"a request too large to keep":   {more: map[string]any{"symbol": strings.Repeat("X", maxRefusedRequestBytes)}},
 		"over the book read budget": {more: map[string]any{"max_impact_pct": "1"},
 			arrange: func(h *Handler, _ *mockStore, _ *offerStore) {
-				for range depthBudgets["okx"].burst {
-					h.bookLimit.take("okx")
+				for range books.Burst("okx") {
+					h.bookLimit.Take("okx")
 				}
 			}},
 	} {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/pkg/dealevent"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 	"github.com/zeroclap/gembo/internal/store"
 	"github.com/zeroclap/gembo/pkg/rediskey"
@@ -381,7 +382,7 @@ func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au auth
 // must not be created, nil when it may be.
 func (h *Handler) checkMaxImpact(ctx context.Context, req createPositionRequest, limit decimal.Decimal, orders []decimal.Decimal) *openRefusal {
 	books, issues, err := h.readPairBooks(ctx, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
-	var budget *depthRefused
+	var budget *marketapi.Busy
 	if errors.As(err, &budget) {
 		return &openRefusal{budget: budget} // a refusal of the request, not of the trade
 	}

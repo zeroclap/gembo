@@ -24,6 +24,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi"
 	"github.com/zeroclap/gembo/internal/pkg/moveplan"
 	"github.com/zeroclap/gembo/internal/pkg/networks"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
@@ -225,9 +226,9 @@ var wireTypes = map[string]reflect.Type{
 	"DestinationReply": reflect.TypeFor[destinationReply](),
 	"TestReply":        reflect.TypeFor[testReply](),
 	// The market data routes serve views that add the API's judgement of a reading.
-	"TickerView":      reflect.TypeFor[tickerView](),
-	"TickerRow":       reflect.TypeFor[tickerRow](),
-	"FundingRateView": reflect.TypeFor[fundingView](),
+	"TickerView":      reflect.TypeFor[marketapi.TickerView](),
+	"TickerRow":       reflect.TypeFor[marketapi.TickerRow](),
+	"FundingRateView": reflect.TypeFor[marketapi.FundingView](),
 }
 
 // wireConstants pairs each constant of wire.go with the value the backend writes.

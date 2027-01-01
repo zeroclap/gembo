@@ -16,6 +16,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi"
 )
 
 const (
@@ -58,12 +59,12 @@ type openRefusal struct {
 	// refused deal; "" of a request that was refused for anything else.
 	rule domain.NotSentRule
 	// budget is set when the books could not be asked for: the reply says when.
-	budget *depthRefused
+	budget *marketapi.Busy
 }
 
 func (r *openRefusal) write(w http.ResponseWriter) {
 	if r.budget != nil {
-		writeDepthRefused(w, r.budget)
+		marketapi.WriteBusy(w, r.budget)
 		return
 	}
 	writeErrDetails(w, r.status, r.code, r.message, r.details)

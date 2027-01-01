@@ -232,6 +232,10 @@ type SimulationResult struct {
 	// Depth is what the two books say, null when they could not be used.
 	Depth       *PairDepth   `json:"depth"`
 	DepthIssues []DepthIssue `json:"depth_issues"` // empty when the costs are complete
+	// BestPricesOnly says that no order book was read (issue #393): the costs
+	// are those of filling the whole size at the best prices, and what it takes
+	// beyond them is in none of them. Left out when the books were read.
+	BestPricesOnly bool `json:"best_prices_only,omitempty"`
 
 	Funding8h   decimal.Decimal `json:"funding_8h"`   // $ funding P&L per 8h period
 	FundingHold decimal.Decimal `json:"funding_hold"` // $ funding P&L over the hold period

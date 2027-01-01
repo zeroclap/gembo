@@ -8,14 +8,13 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
-	"github.com/zeroclap/gembo/internal/store"
 )
 
 // SpreadCalculator recomputes cross-exchange spread arbitrage opportunities
 // from ticker data. It finds symbols traded on 2+ exchanges where the bid
 // on one exchange exceeds the ask on another, indicating a price spread.
 type SpreadCalculator struct {
-	store    store.Store
+	store    Store
 	logger   *slog.Logger
 	policy   domain.QualityPolicy
 	identity IdentityRules
@@ -23,7 +22,7 @@ type SpreadCalculator struct {
 }
 
 // NewSpreadCalculator creates a new spread arbitrage calculator.
-func NewSpreadCalculator(st store.Store, logger *slog.Logger, opts ...Option) *SpreadCalculator {
+func NewSpreadCalculator(st Store, logger *slog.Logger, opts ...Option) *SpreadCalculator {
 	s := applyOptions(opts)
 	return &SpreadCalculator{
 		store:    st,

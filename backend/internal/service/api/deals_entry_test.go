@@ -16,6 +16,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/marketapi/books"
 )
 
 // openCase is one open, to be asked for on both routes.
@@ -141,8 +142,8 @@ func TestEnterNowAnswersAsAPositionCreateDoes(t *testing.T) {
 		"over the book read budget": {
 			more: map[string]any{"max_impact_pct": "1"},
 			arrange: func(h *Handler, _ *mockStore, _ *offerStore) {
-				for range depthBudgets["okx"].burst {
-					h.bookLimit.take("okx")
+				for range books.Burst("okx") {
+					h.bookLimit.Take("okx")
 				}
 			},
 			status: http.StatusTooManyRequests, code: "depth_rate_limited",
