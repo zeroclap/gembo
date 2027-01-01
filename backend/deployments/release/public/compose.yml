@@ -1,0 +1,112 @@
+# The public stack of one release (issue #393): the market data for anyone, with
+# no account, on a host of its own. Nothing here connects to the trading host,
+# reads a database or holds a secret. A release carries this file with its
+# Caddyfile and with images.env, which names every image of ours by digest.
+# Settings come from the VM's env file. Run it through compose.sh, which passes
+# both.
+
+name: gembo-public
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  redis:
+    <<: *service
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    user: redis
+    # Nothing is kept: every value in it is read from the venues again.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--dir", "/tmp"]
+    tmpfs: ["/tmp"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  market-data-collector:
+    <<: *service
+    image: ${GEMBO_IMAGE_MARKET_DATA_COLLECTOR:?}
+    user: "65532:65532"
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      # Empty: every venue the configuration enables.
+      EXCHANGES: ${EXCHANGES:-}
+    depends_on: &after-redis
+      redis:
+        condition: service_healthy
+
+  arbitrage-worker:
+    <<: *service
+    image: ${GEMBO_IMAGE_ARBITRAGE_WORKER:?}
+    user: "65532:65532"
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      EXCHANGES: ${EXCHANGES:-}
+    depends_on: *after-redis
+
+  public-api:
+    <<: *service
+    image: ${GEMBO_IMAGE_PUBLIC_API:?}
+    user: "65532:65532"
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      # The same venues as the collector: what it does not run is not served.
+      EXCHANGES: ${EXCHANGES:-}
+      # The edge alone, at its fixed address below: it says who each visitor is,
+      # and the limits of public-api are per visitor.
+      PUBLIC_API_TRUSTED_PROXIES: 10.203.0.10/32
+      PUBLIC_API_REQUESTS_PER_MINUTE: ${PUBLIC_API_REQUESTS_PER_MINUTE:-}
+      PUBLIC_API_BURST: ${PUBLIC_API_BURST:-}
+      PUBLIC_API_SOCKETS_PER_ADDRESS: ${PUBLIC_API_SOCKETS_PER_ADDRESS:-}
+      PUBLIC_API_MAX_SOCKETS: ${PUBLIC_API_MAX_SOCKETS:-}
+    ports:
+      # This machine only, for deploy.sh's health check and the owner: visitors
+      # come through the edge.
+      - "127.0.0.1:${GEMBO_API_PORT:-8080}:8080"
+    depends_on: *after-redis
+
+  # The one thing the internet reaches. It gets the certificate of PUBLIC_DOMAIN
+  # and passes /api/ on to public-api.
+  edge:
+    <<: *service
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # The certificates, so that a restart does not ask for new ones.
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "${GEMBO_HTTP_PORT:-80}:80"
+      - "${GEMBO_HTTPS_PORT:-443}:443"
+    depends_on:
+      public-api:
+        condition: service_started
+    networks:
+      default:
+        ipv4_address: 10.203.0.10
+
+# A subnet of its own, so that the edge has an address public-api can trust.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.203.0.0/24
+
+volumes:
+  caddy-data:
+  caddy-config:

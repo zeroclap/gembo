@@ -1,9 +1,12 @@
 #!/bin/sh
 # Runs releases on this machine as the VM does (issue #76): builds them into a
 # local registry, deploys one, deploys a newer one with a new migration, rolls
-# back, fails a migration, backs the database up and restores it.
+# back, fails a migration, backs the database up and restores it. Then the same
+# releases' public stack (issue #393), as its own VM does: deployed, reached
+# through its edge, deployed again and rolled back.
 #
-# Needs Docker with Compose, curl and openssl, and takes ports 5055 and 18080.
+# Needs Docker with Compose, curl and openssl, and takes ports 5055, 18080 to
+# 18082 and 18443, and the subnet of the public stack.
 # The stack runs in GEMBO_ENV=prod with random secrets, the order guard off and
 # a throwaway Postgres; the market data collector reads Gate's public API.
 # CI runs it (.github/workflows/release.yml).
@@ -12,6 +15,8 @@ release=$(cd "$(dirname "$0")" && pwd)
 backend=$(cd "$release/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/gembo-release-test.XXXXXX")
 vm=$work/vm
+publicvm=$work/public-vm
+public_project=gembo-release-test-public
 prefix=localhost:5055/gembo
 registry=gembo-release-test-registry
 password=$(openssl rand -hex 16)
@@ -30,11 +35,20 @@ cleanup() {
 		"$dir/compose.sh" down --volumes --remove-orphans >/dev/null 2>&1 || true
 		break
 	done
+	for dir in "$publicvm"/releases/*; do
+		[ -d "$dir" ] || continue
+		[ "$status" = 0 ] || public "$dir/compose.sh" logs --tail 40 || true
+		public "$dir/compose.sh" down --volumes --remove-orphans >/dev/null 2>&1 || true
+		break
+	done
 	docker rm --force --volumes "$registry" >/dev/null 2>&1 || true
 	rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+
+# Runs a command as on the public VM: its settings and its stack.
+public() { GEMBO_ENV_FILE="$work/public.env" COMPOSE_PROJECT_NAME="$public_project" "$@"; }
 
 step() { printf '\n=== %s\n' "$*"; }
 die() {
@@ -192,4 +206,48 @@ if current run --rm --volume "$work/bucket:/restore:ro" backup restore "/restore
 	die "restored over a database that was not empty"
 fi
 
-step "PASS: releases deploy, roll back from schema 900 to a build that stops at $first_schema, and restore"
+step "the public stack of test-1"
+# It has no secret: its settings are these.
+cat >"$work/public.env" <<ENV
+PUBLIC_DOMAIN=:80
+EXCHANGES=gate
+GEMBO_API_PORT=18081
+GEMBO_HTTP_PORT=18082
+GEMBO_HTTPS_PORT=18443
+ENV
+mkdir -p "$publicvm"
+unpack() { docker run --rm --user "$(id -u):$(id -g)" -v "$publicvm:/opt/gembo" "$prefix-public-release:$1"; }
+unpack test-1
+public "$publicvm/releases/test-1/deploy.sh"
+public_current() { public "$publicvm/current/compose.sh" "$@"; }
+expect "the public stack's services" "$(public_current config --services | sort | tr '\n' ' ')" \
+	"arbitrage-worker edge market-data-collector public-api redis "
+expect "public-api's address" "$(public_current port public-api 8080)" 127.0.0.1:18081
+
+step "what a visitor reaches, through the edge"
+edge=http://127.0.0.1:18082
+get() { curl -fsS --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors "$@"; }
+code() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$@"; }
+get "$edge/api/v1/health" | grep -q '"environment":"prod"' || die "the edge does not reach public-api"
+get "$edge/api/v1/exchanges" | grep -q '"gate"' || die "public-api does not serve the venue of the stack"
+expect "what is not under /api/" "$(code "$edge/v1/health")" 404
+expect "a private route" "$(code "$edge/api/v1/positions")" 404
+expect "a private write" "$(code -X POST "$edge/api/v1/auth/login")" 404
+# The limit is per visitor, and a visitor cannot name itself: the edge says who
+# connected. Every ticker costs 10 of a burst of 60.
+limited=no
+for i in $(seq 1 12); do
+	[ "$(code -H "X-Forwarded-For: 198.51.100.$i" "$edge/api/v1/tickers")" != 429 ] || limited=yes
+done
+expect "the limit on a visitor who claims to be another each time" "$limited" yes
+
+step "deploy the public stack of test-2, and roll back"
+unpack test-2
+public "$publicvm/releases/test-2/deploy.sh"
+expect "the public current" "$(basename "$(cd -P "$publicvm/current" && pwd)")" test-2
+public "$publicvm/previous/deploy.sh"
+expect "the public current" "$(basename "$(cd -P "$publicvm/current" && pwd)")" test-1
+expect "public-api's image" "$(docker inspect --format '{{.Config.Image}}' "$(public_current ps --quiet public-api)")" \
+	"$(sed -n 's/^GEMBO_IMAGE_PUBLIC_API=//p' "$publicvm/releases/test-1/images.env")"
+
+step "PASS: releases deploy, roll back from schema 900 to a build that stops at $first_schema, and restore; the public stack serves through its edge"

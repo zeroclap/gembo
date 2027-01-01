@@ -1,7 +1,9 @@
 #!/bin/sh
 # Checks how build.sh pushes (issue #76), with a stand-in for docker: it signs in
 # before every push and again for a retry, tries a push that fails three times,
-# and stops at the image that cannot be pushed. Needs no Docker and no network.
+# and stops at the image that cannot be pushed. And what goes into each release:
+# the public one names its own images alone (issue #393). Needs no Docker and no
+# network.
 # shellcheck disable=SC2034 # status is read by the checks, through eval
 set -u
 release=$(cd "$(dirname "$0")" && pwd)
@@ -34,6 +36,17 @@ push)
 image)
 	echo "${5%:*}@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	;;
+build)
+	# Keeps what a release image is built from, under its name.
+	case "$*" in
+	*/release/Dockerfile*)
+		for arg; do dir=$arg; done
+		tag=$(echo "$*" | sed 's|.*--tag example.test/gembo-\([a-z-]*\):v1 .*|\1|')
+		rm -rf "$WORK/context-$tag"
+		cp -R "$dir" "$WORK/context-$tag"
+		;;
+	esac
+	;;
 esac
 exit 0
 STUB
@@ -63,14 +76,26 @@ login='echo login >>"$WORK/calls"'
 
 run 0 "$login"
 status=$?
-check "a release is built and pushed" '[ "$status" = 0 ] && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 10 ]'
-check "every push is preceded by a sign-in" '[ "$(count login)" = 10 ] && awk "/^docker push/ && prev != \"login\" {bad = 1} {prev = \$0} END {exit bad}" "$work/calls"'
-check "the digests of all nine images of services are printed" '[ "$(grep -c "@sha256:" "$work/out")" = 9 ]'
+check "a release is built and pushed" '[ "$status" = 0 ] && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 12 ]'
+check "every push is preceded by a sign-in" '[ "$(count login)" = 12 ] && awk "/^docker push/ && prev != \"login\" {bad = 1} {prev = \$0} END {exit bad}" "$work/calls"'
+check "the digests of all ten images of services are printed" '[ "$(grep -c "@sha256:" "$work/out")" = 10 ]'
+check "the trading release is pushed last" 'tail -1 "$work/pushed" | grep -q "gembo-release:v1"'
+
+# Every image a release's compose file names is in its images.env, and nothing
+# else is.
+named() { grep -o "GEMBO_IMAGE_[A-Z_]*" "$work/context-$1/compose.yml" | sort -u; }
+listed() { sed "s/=.*//" "$work/context-$1/images.env" | sort; }
+for name in release public-release; do
+	check "$name names the images of its compose file and no other" '[ -n "$(listed $name)" ] && [ "$(named $name)" = "$(listed $name)" ]'
+	check "$name carries its scripts" '[ -x "$work/context-$name/deploy.sh" ] && [ -x "$work/context-$name/compose.sh" ] && [ -x "$work/context-$name/install.sh" ] && [ "$(cat "$work/context-$name/VERSION")" = v1 ]'
+done
+check "the public release has three images and its Caddyfile" '[ "$(listed public-release | wc -l | tr -d " ")" = 3 ] && [ -f "$work/context-public-release/Caddyfile" ]'
+check "the trading release does not run public-api" '! grep -q public-api "$work/context-release/compose.yml" "$work/context-release/images.env"'
 
 run 2 "$login"
 status=$?
-check "a push that fails twice is tried again and the release goes on" '[ "$status" = 0 ] && grep -q "attempt 2 of 3" "$work/out" && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 12 ]'
-check "each attempt signs in again" '[ "$(count login)" = 12 ]'
+check "a push that fails twice is tried again and the release goes on" '[ "$status" = 0 ] && grep -q "attempt 2 of 3" "$work/out" && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 14 ]'
+check "each attempt signs in again" '[ "$(count login)" = 14 ]'
 
 run always "$login"
 status=$?

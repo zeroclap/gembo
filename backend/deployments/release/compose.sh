@@ -1,6 +1,6 @@
 #!/bin/sh
 # docker compose for the release this file is in, with its images and the VM's
-# settings and secrets. For example: compose.sh ps, compose.sh stop api.
+# settings and secrets. For example: compose.sh ps, compose.sh logs edge.
 set -eu
 dir=$(cd -P "$(dirname "$0")" && pwd)
 env_file=${GEMBO_ENV_FILE:-/etc/gembo/gembo.env}

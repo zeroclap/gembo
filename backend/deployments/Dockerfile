@@ -45,6 +45,11 @@ FROM deps AS build-api
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
 
+# public-api (issue #393) serves the market data to anyone, on a host of its own.
+FROM deps AS build-public-api
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/public-api ./cmd/public-api
+
 FROM deps AS build-arbitrage-worker
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/arbitrage-worker ./cmd/arbitrage-worker
@@ -155,6 +160,12 @@ COPY --from=build-api /out/api /api
 COPY configs/config.yaml /configs/config.yaml
 EXPOSE 8080
 ENTRYPOINT ["/api"]
+
+FROM gcr.io/distroless/static-debian12:nonroot AS public-api
+COPY --from=build-public-api /out/public-api /public-api
+COPY configs/config.yaml /configs/config.yaml
+EXPOSE 8080
+ENTRYPOINT ["/public-api"]
 
 FROM gcr.io/distroless/static-debian12 AS arbitrage-worker
 COPY --from=build-arbitrage-worker /out/arbitrage-worker /arbitrage-worker

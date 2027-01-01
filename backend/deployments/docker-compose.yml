@@ -259,6 +259,33 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The market data for anyone (issue #393), on :8081 here; in production it has
+  # a host of its own (deployments/release/public). No env_file: it holds no
+  # secret.
+  public-api:
+    image: golang:1.26-alpine
+    networks: [gembo]
+    working_dir: /src
+    volumes:
+      - ..:/src
+      - gomodcache:/root/go/pkg/mod
+      - gobuildcache:/root/.cache/go-build
+    environment:
+      GEMBO_ENV: dev
+      REDIS_ADDR: redis:6379
+      SERVER_HOST: "0.0.0.0"
+      GOMODCACHE: /root/go/pkg/mod
+      GOCACHE: /root/.cache/go-build
+    ports:
+      - "8081:8080"
+    command: go run ./cmd/public-api
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   arbitrage-worker:
     image: golang:1.26-alpine
     networks: [gembo]

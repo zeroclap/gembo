@@ -1,12 +1,16 @@
 # Releases (issue #76)
 
-A release is one version of everything the production VM runs:
+A release is one version of everything the production VM runs, and of the
+[public host](#the-public-stack-issue-393):
 
 - the image of each service (`notifier` among them, issue #356, and
   `wallet-manager`, issue #384), plus `migrate` and `backup`;
 - `ghcr.io/zeroclap/gembo-release:<version>`, an image holding
   [`compose.yml`](compose.yml), the scripts and `images.env`, which names each of
-  those images **by digest**.
+  those images **by digest**;
+- `ghcr.io/zeroclap/gembo-public-release:<version>`, the same for the public
+  stack, with [its own compose file](public/compose.yml) and `Caddyfile`, and the
+  `public-api` image.
 
 [`release.yml`](../../../.github/workflows/release.yml) makes them:
 
@@ -59,6 +63,26 @@ it on, and `configs/config.yaml` has no ceiling for `prod`, so nothing moves
 there until it has one. A release adds the `gembo-wallet-manager` package, which
 is made public like the others.
 
+## The public stack (issue #393)
+
+The public host ([`infra/public`](../../../infra/public/README.md)) runs the
+stack in [`public/`](public/compose.yml): the collector, the worker,
+`public-api`, a Redis that keeps nothing, and a Caddy edge. It has no database
+and no secret, so there is nothing to migrate or back up. It is unpacked and
+deployed as the trading one is, from `gembo-public-release`, and rolled back the
+same way.
+
+Its settings, in `/etc/gembo/gembo.env`:
+
+| Variable | Value |
+|---|---|
+| `PUBLIC_DOMAIN` | the name of the host, for which the edge gets a certificate (`:80` serves plain HTTP, for a test) |
+| `EXCHANGES` | optional: the venues read and shown; every configured one by default |
+| `PUBLIC_API_REQUESTS_PER_MINUTE`, `PUBLIC_API_BURST`, `PUBLIC_API_SOCKETS_PER_ADDRESS`, `PUBLIC_API_MAX_SOCKETS` | optional: the limits of `public-api`; see `configs/config.yaml` |
+
+`GEMBO_HTTP_PORT`, `GEMBO_HTTPS_PORT` (80 and 443) and `GEMBO_API_PORT` (8080, on
+this machine only) move the published ports.
+
 ## Deploy a version
 
 A deploy restarts the trading services, so first check that nothing is open:
@@ -79,8 +103,8 @@ and deploy it:
 sudo /opt/gembo/releases/v0.1.0/deploy.sh
 ```
 
-`deploy.sh` pulls the images, runs the migration, starts the services, watches
-them for 15 seconds and asks the API for its health. `/opt/gembo/current` then
+`deploy.sh` pulls the images, runs the migration (if the stack has one), starts
+the services, watches them for 15 seconds and asks the API for its health. `/opt/gembo/current` then
 points at this release and `/opt/gembo/previous` at the one before.
 
 To act on the running release, use its `compose.sh` where you would type
@@ -187,12 +211,15 @@ one, put its URL in the VM's env file and deploy.
 [`test.sh`](test.sh) (`make release-test` from `backend/`) plays the VM on your
 machine: it builds releases into a local registry, deploys one, deploys a newer
 one with a new migration, rolls back, deploys one whose migration fails, backs up
-to a stand-in for Cloud Storage and restores into a scratch database. CI runs it
-before publishing, and on pull requests that change any of this.
+to a stand-in for Cloud Storage and restores into a scratch database. Then it
+plays the public VM: it deploys the public stack, reaches it through the edge,
+and deploys and rolls back again. CI runs it before publishing, and on pull
+requests that change any of this.
 
 [`build_test.sh`](build_test.sh) runs first and needs no Docker: it checks, with a
 stand-in for `docker`, that `build.sh` signs in to the registry before every push
-and again for a retry, and stops at the image it cannot push.
+and again for a retry, stops at the image it cannot push, and puts into each
+release the images of its own compose file.
 
 It does not cover the real VM, Neon or Cloud Storage, or the registry itself:
 that a push is accepted is shown only by a release on `main`.
