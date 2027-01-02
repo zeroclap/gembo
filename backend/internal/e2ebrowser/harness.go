@@ -270,7 +270,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("e2e browser listen: %w", err)
 	}
 	served := make(chan error, 2)
-	ctl, err := startControl(cfg.ControlListen, users, guard, st, st, adminSecret, trading, served)
+	ctl, err := startControl(cfg.ControlListen, users, guard, st, st, st, adminSecret, trading, served)
 	if err != nil {
 		_ = ln.Close()
 		return err

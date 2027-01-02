@@ -50,7 +50,7 @@ func totalsData() map[string]any {
 func TestGuardTotalsShowWhatIsInUseOverAllUsers(t *testing.T) {
 	f := newFakeAPI(t)
 	f.onData("GET /v1/order-guard", http.StatusOK, totalsData())
-	r := f.run("", "guard", "totals")
+	r := f.runAdmin("", "guard", "totals")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout,
 		"over all users", "mode          live; env ci",
@@ -60,7 +60,7 @@ func TestGuardTotalsShowWhatIsInUseOverAllUsers(t *testing.T) {
 		"unpriced      okx BTC/USDT:USDT",
 		"fees and funding are not in it")
 
-	r = f.run("", "-json", "guard", "totals")
+	r = f.runAdmin("", "-json", "guard", "totals")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, `"open_positions"`)
 }
@@ -71,7 +71,7 @@ func TestGuardTotalsOfAnAPIThatIsNotTheAdminAPI(t *testing.T) {
 	f := newFakeAPI(t)
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
 	for _, args := range [][]string{{"guard", "totals"}, {"-json", "guard", "totals"}} {
-		r := f.run("", args...)
+		r := f.runAdmin("", args...)
 		wantCode(t, r, 1)
 		mustContain(t, "output", r.stdout+r.stderr, "that is the admin API's")
 		mustNotContain(t, "stdout", r.stdout, "IN USE")

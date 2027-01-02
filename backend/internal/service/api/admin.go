@@ -2,14 +2,11 @@ package api
 
 import "net/http"
 
-// handleFlushAll deletes the stored market data (markets, tickers, funding rates)
-// from Redis and returns the number of keys removed.
-func (h *Handler) handleFlushAll(w http.ResponseWriter, r *http.Request) {
-	deleted, err := h.store.FlushAll(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
+// Deleting the market data is staff's, through the admin API (issue #401): it is
+// everybody's, and any signed-in user could ask it here. This API still serves
+// the route, to refuse it and say what to do instead.
+const msgFlushMoved = "only staff delete the market data, through the admin API, with gembo-admin flush"
 
-	writeOK(w, map[string]int64{"deleted_keys": deleted})
+func (h *Handler) handleFlushAll(w http.ResponseWriter, _ *http.Request) {
+	writeErr(w, http.StatusForbidden, codeStaffOnly, msgFlushMoved)
 }

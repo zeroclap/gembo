@@ -14,10 +14,12 @@ import (
 // The config file holds the APIs the operator has named, and which of them is
 // the current one (issue #113). It sits beside the sessions file. It holds no
 // secret, but it decides where a command that names no API goes, an order
-// included, so it is a privateFile too.
+// included, so it is a privateFile too. gembo-admin keeps one of its own, so
+// that no setting of gembo's, nor of an older gembo, points it anywhere.
 const (
-	configFileName = "config.json"
-	configVersion  = 1
+	configFileName      = "config.json"
+	adminConfigFileName = "admin-config.json"
+	configVersion       = 1
 )
 
 // namedAPI is one API the operator named.
@@ -29,11 +31,8 @@ type namedAPI struct {
 type configFile struct {
 	Version int `json:"version"`
 	// Current is the name of the current API, "" when there is none.
-	Current string `json:"current,omitempty"`
-	// CurrentAdmin is the name of the current admin API, which staff's commands
-	// go to (issue #398), "" when there is none.
-	CurrentAdmin string              `json:"current_admin,omitempty"`
-	APIs         map[string]namedAPI `json:"apis"`
+	Current string              `json:"current,omitempty"`
+	APIs    map[string]namedAPI `json:"apis"`
 }
 
 func newConfigFile() *configFile {
@@ -49,18 +48,21 @@ var apiNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 const apiNameRule = "up to 32 lower case letters, digits, - and _, starting with a letter or a digit"
 
-// configStore is the directory holding the config file.
-type configStore struct{ dir string }
+// configStore is the directory holding the config file of a program.
+type configStore struct {
+	dir  string
+	prog *program
+}
 
 func (s *configStore) file() privateFile {
-	return privateFile{dir: s.dir, name: configFileName, what: "config file",
+	return privateFile{dir: s.dir, name: s.prog.config, what: "config file",
 		ifRead: "check its addresses if others may have changed them"}
 }
 
 func (s *configStore) path() string { return s.file().path() }
 
 // load reads the file. A file that does not exist is an empty one. A file that
-// is unreadable, too open, corrupt or from a newer gembo is an error, and
+// is unreadable, too open, corrupt or from a newer build is an error, and
 // nothing replaces it.
 func (s *configStore) load() (*configFile, error) {
 	raw, err := s.file().read()
@@ -75,17 +77,15 @@ func (s *configStore) load() (*configFile, error) {
 		return nil, fmt.Errorf("config file %s is not valid JSON (%v): fix it, or remove it and add your APIs again", s.path(), err)
 	}
 	if file.Version != configVersion {
-		return nil, fmt.Errorf("config file %s is version %d, this gembo reads version %d: use the gembo that wrote it, or remove the file", s.path(), file.Version, configVersion)
+		return nil, fmt.Errorf("config file %s is version %d, this %[4]s reads version %[3]d: use the %[4]s that wrote it, or remove the file", s.path(), file.Version, configVersion, s.prog.name)
 	}
 	if file.APIs == nil {
 		file.APIs = map[string]namedAPI{}
 	}
 	// A current API that is not there must not read as "none": that would send
 	// the next command to the default instead.
-	for what, name := range map[string]string{"current API": file.Current, "current admin API": file.CurrentAdmin} {
-		if _, ok := file.APIs[name]; name != "" && !ok {
-			return nil, fmt.Errorf("config file %s says the %s is %q, which it does not name: fix it, or remove it and add your APIs again", s.path(), what, clean(name))
-		}
+	if _, ok := file.APIs[file.Current]; file.Current != "" && !ok {
+		return nil, fmt.Errorf("config file %s says the current API is %q, which it does not name: fix it, or remove it and add your APIs again", s.path(), clean(file.Current))
 	}
 	return &file, nil
 }

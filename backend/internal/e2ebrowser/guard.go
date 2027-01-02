@@ -67,9 +67,10 @@ type control struct {
 }
 
 func startControl(listen string, users *Users, guard *e2eprivate.GuardRecords, prices guardusage.Prices,
-	denylist store.TokenDenylist, secret string, trading *switchable, served chan<- error) (*control, error) {
+	market adminapi.MarketData, denylist store.TokenDenylist, secret string, trading *switchable,
+	served chan<- error) (*control, error) {
 	totals := adminapi.Totals{Records: guard, Positions: guard, Prices: prices}
-	admin, err := adminapi.New(users, guard, totals, denylist,
+	admin, err := adminapi.New(users, guard, totals, denylist, market,
 		adminapi.WithJWTSecret(secret), adminapi.WithEnvironment(Environment))
 	if err != nil {
 		return nil, fmt.Errorf("e2e browser admin api: %w", err)

@@ -29,6 +29,11 @@ type noPrices struct{}
 
 func (noPrices) GetTicker(context.Context, string, string) (*domain.Ticker, error) { return nil, nil }
 
+// noMarket is market data with nothing in it.
+type noMarket struct{}
+
+func (noMarket) FlushAll(context.Context) (int64, error) { return 0, nil }
+
 // send asks the control listener and gives the status back.
 func send(t *testing.T, method, url, body string) int {
 	t.Helper()
@@ -54,7 +59,7 @@ func TestControlSwitchesBrowserTradingAndServesTheAdminAPI(t *testing.T) {
 	trading := &switchable{off: answer(http.StatusForbidden), onTrade: answer(http.StatusOK)}
 	served := make(chan error, 1)
 	c, err := startControl("", NewUsers(), e2eprivate.NewGuardRecords("operator"), noPrices{},
-		noDenylist{},
+		noMarket{}, noDenylist{},
 		strings.Repeat("s", 40), trading, served)
 	if err != nil {
 		t.Fatal(err)

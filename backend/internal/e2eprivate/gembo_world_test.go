@@ -19,14 +19,19 @@ import (
 	"github.com/zeroclap/gembo/internal/e2epublic"
 )
 
-// fakeAdminURL is where the world's admin API is said to be.
-const fakeAdminURL = "http://127.0.0.1:2"
+// fakeAdminURL is where the world's admin API is said to be, and fakeAdminBinary
+// the command that asks it.
+const (
+	fakeAdminURL    = "http://127.0.0.1:2"
+	fakeAdminBinary = "gembo-admin"
+)
 
-// gembo is the world's gembo binary: it takes the command lines GemboCLI runs and
-// prints and exits as the real one does, from what the world holds. That GemboCLI
-// and the real binary agree is checked against the API's real handlers, in
-// internal/service/api (TestGemboCLIDriverOfTheE2E...).
-func (w *world) gembo(ctx context.Context, _, args []string, _ string) (GemboResult, error) {
+// gembo is the world's gembo and gembo-admin binaries: it takes the command
+// lines GemboCLI runs and prints and exits as the real ones do, from what the
+// world holds. That GemboCLI and the real binaries agree is checked against the
+// API's real handlers, in internal/service/api
+// (TestGemboCLIDriverOfTheE2E...).
+func (w *world) gembo(ctx context.Context, binary string, _, args []string, _ string) (GemboResult, error) {
 	if err := ctx.Err(); err != nil {
 		return GemboResult{}, err
 	}
@@ -34,8 +39,10 @@ func (w *world) gembo(ctx context.Context, _, args []string, _ string) (GemboRes
 		return gemboSays(2, nil, "gembo: want -api, -json and a command"), nil
 	}
 	name, rest := args[3], args[4:]
-	// Halting and resuming are the admin API's, and nothing else is.
-	if (args[1] == fakeAdminURL) != (name == "halt" || name == "resume") {
+	// Halting and resuming are the admin API's, asked with gembo-admin, and
+	// nothing else is.
+	staff := name == "halt" || name == "resume"
+	if (args[1] == fakeAdminURL) != staff || (binary == fakeAdminBinary) != staff {
 		return gemboAPIError(&APIError{Status: 404, Code: "not_found"}), nil
 	}
 	if (name == "positions" || name == "pnl" || name == "deals" || name == "opportunities" || name == "rules") && len(rest) > 0 {

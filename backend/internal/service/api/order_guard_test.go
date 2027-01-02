@@ -353,24 +353,27 @@ func TestOrderGuardSaysWhetherPositionManagerListens(t *testing.T) {
 	}
 }
 
-// Halting and resuming the platform are staff's, through the admin API (issue
-// #398): this API does neither for anyone, staff included, from a token or from
-// a browser session, and says what to do instead.
-func TestThePrivateAPIHaltsAndResumesForNobody(t *testing.T) {
+// Halting and resuming the platform, and deleting the market data, are staff's,
+// through the admin API (issues #398, #401): this API does none of it for anyone,
+// staff included, from a token or from a browser session, and says what to do
+// instead.
+func TestThePrivateAPIHaltsResumesAndFlushesForNobody(t *testing.T) {
 	f := newSessionFixture(t)
 	cookie, token := f.signIn(t), f.login(t)
-	instead := map[string]string{
-		"/v1/order-guard/halt":   "gembo trading pause",
-		"/v1/order-guard/resume": "gembo trading resume",
+	instead := map[string]struct{ method, command string }{
+		"/v1/order-guard/halt":   {http.MethodPost, "gembo trading pause"},
+		"/v1/order-guard/resume": {http.MethodPost, "gembo trading resume"},
+		"/v1/flush":              {http.MethodDelete, "gembo-admin flush"},
 	}
 	for _, staff := range []bool{false, true} {
 		f.users.usersByID["operator-1"].IsStaff = staff
 		for _, halted := range []bool{false, true} {
 			f.guard.kill = domain.KillSwitch{Halted: halted}
-			for path, command := range instead {
+			for path, want := range instead {
+				command := want.command
 				for from, rec := range map[string]*httptest.ResponseRecorder{
-					"a token":           f.do(http.MethodPost, path, token, `{"reason":"x"}`),
-					"a browser session": f.request(http.MethodPost, path, cookie, appOrigin, `{"reason":"x"}`),
+					"a token":           f.do(want.method, path, token, `{"reason":"x"}`),
+					"a browser session": f.request(want.method, path, cookie, appOrigin, `{"reason":"x"}`),
 				} {
 					if rec.Code != http.StatusForbidden || errorCode(t, rec) != "staff_only" ||
 						!strings.Contains(rec.Body.String(), command) {

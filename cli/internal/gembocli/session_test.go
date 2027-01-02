@@ -103,7 +103,7 @@ func TestASessionEndsAtItsExpiryAndNotBefore(t *testing.T) {
 
 func newStore(t *testing.T) *sessionStore {
 	t.Helper()
-	return &sessionStore{dir: filepath.Join(t.TempDir(), "gembo")}
+	return &sessionStore{dir: filepath.Join(t.TempDir(), "gembo"), prog: gemboProgram()}
 }
 
 func TestSaveAndLoadRoundTripAndLeaveNothingElseBehind(t *testing.T) {

@@ -64,9 +64,6 @@ type browserWorkflow struct {
 	routes []string
 }
 
-// staffOnly is why the browser has no command of the admin API (issue #398).
-const staffOnly = "CLI only: staff, through the admin API, which the browser does not speak to (issue #398)"
-
 // gemboWorkflows is every workflow of gembo and its place in the browser.
 var gemboWorkflows = []browserWorkflow{
 	// ---- Access and accounts
@@ -245,18 +242,6 @@ var gemboWorkflows = []browserWorkflow{
 	// ---- Risk and operations
 	{name: "guard", kind: commandWorkflow, task: 279, routes: []string{"GET /v1/order-guard"},
 		what: "whether position-manager is listening, the platform's halt, the operator's own pause, and the guard's mode, automatic paths and caps"},
-	{name: "guard totals", kind: commandWorkflow, cliOnly: staffOnly,
-		what: "for staff: what is in use of the order guard's caps, counted over all users"},
-	{name: "halt", kind: commandWorkflow, cliOnly: staffOnly,
-		what: "for staff: set the kill switch, with the message users are told: nothing that opens or increases exposure is sent, and nothing is closed"},
-	{name: "halt change", kind: commandWorkflow, cliOnly: staffOnly,
-		what: "for staff: change the message, the time trading is expected back or the note of the halt that holds"},
-	{name: "halt show", kind: commandWorkflow, cliOnly: staffOnly,
-		what: "for staff: the halt that holds, with its note, and what can open once trading resumes"},
-	{name: "halt history", kind: commandWorkflow, cliOnly: staffOnly,
-		what: "for staff: every earlier halt, and who started and ended it"},
-	{name: "resume", kind: commandWorkflow, cliOnly: staffOnly,
-		what: "for staff: clear the kill switch, after seeing how many waiting trades can then open"},
 	{name: "trading status", kind: commandWorkflow, task: 398, routes: []string{"GET /v1/trading/pause"},
 		what: "whether the user paused their own trading, and what can open once they resume"},
 	{name: "trading pause", kind: commandWorkflow, task: 398, routes: []string{"POST /v1/trading/pause"},
@@ -265,8 +250,6 @@ var gemboWorkflows = []browserWorkflow{
 		what: "end the pause, which can let waiting trades open"},
 	{name: "health", kind: commandWorkflow, task: 279, routes: []string{"GET /v1/health"},
 		what: "whether the API answers, and how much funding history is stored per venue, shown apart from position-manager's availability"},
-	{name: "flush", kind: commandWorkflow, task: 282, routes: []string{"DELETE /v1/flush"},
-		what: "ask, then delete the market data the API keeps in Redis: the browser shows the returned deletion count and the data's recovery"},
 
 	// ---- Notifications
 	{name: "notifications list", kind: commandWorkflow, task: 355, routes: []string{"GET /v1/notifications"},

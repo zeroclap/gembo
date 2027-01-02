@@ -63,11 +63,14 @@ The [web app](#the-web-app-issue-396) takes three more, all optional:
 `GEMBO_WEB_PORT` (8088) and `GEMBO_WEB_ORIGINS` (the address it is opened at,
 `http://127.0.0.1:18088` by default).
 
-The admin API (`admin-api`, issue #398) halts and resumes the platform and
-serves the order guard's totals over all users, for staff alone. It is published on `127.0.0.1:8082` (`GEMBO_ADMIN_API_BIND`,
+The admin API (`admin-api`, issue #398) halts and resumes the platform,
+deletes its market data and serves the order guard's totals over all users, for
+staff alone. It is published on `127.0.0.1:8082` (`GEMBO_ADMIN_API_BIND`,
 `GEMBO_ADMIN_API_PORT`), so staff reach it through a tunnel to the VM, with
-`gembo api add` and `gembo api use -admin`. A release adds the
-`gembo-admin-api` package, which is made public like the others.
+`gembo-admin api add` and `gembo-admin api use` (the
+[admin command line](../../../cli/cmd/gembo-admin/README.md), issue #401). A
+release adds the `gembo-admin-api` package, which is made public like the
+others.
 
 Moving money (issue #384) takes two more, both optional:
 `TRANSFER_KEYS_PUBLIC_KEY_BASE64` and `TRANSFER_KEYS_PRIVATE_KEY_BASE64`

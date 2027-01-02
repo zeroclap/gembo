@@ -124,9 +124,10 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api && \
     go build -trimpath -ldflags="-s -w" -o /out/position-manager ./cmd/position-manager && \
     go build -trimpath -ldflags="-s -w -X main.commit=${COMMIT}" -o /out/e2e-private ./cmd/e2e-private
 
-# gembo, the operator CLI that the private e2e drives (issue #119). It is a module
-# of its own, outside this build context, so a build that needs this stage names
-# it: --build-context cli=../cli (make docker-build-e2e-private does).
+# gembo, the operator CLI that the private e2e drives (issue #119), and
+# gembo-admin, staff's, which it halts and resumes with (issue #401). They are a
+# module of their own, outside this build context, so a build that needs this
+# stage names it: --build-context cli=../cli (make docker-build-e2e-private does).
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build-gembo
 WORKDIR /src
 COPY --from=cli go.mod go.sum ./
@@ -135,7 +136,8 @@ COPY --from=cli cmd ./cmd
 COPY --from=cli internal ./internal
 ARG TARGETOS
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/gembo ./cmd/gembo
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/gembo ./cmd/gembo && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/gembo-admin ./cmd/gembo-admin
 
 # e2e-public (issue #7) runs the real collector and API with a throwaway Redis
 # against the live exchange, so it needs those and its own binary. A run of several
@@ -261,7 +263,7 @@ ENTRYPOINT ["/usr/local/bin/private-integration"]
 FROM alpine:3.24 AS e2e-private
 RUN apk add --no-cache redis postgresql17 ca-certificates && adduser -D -u 10001 e2e
 COPY --from=build-e2e-private /out/ /usr/local/bin/
-COPY --from=build-gembo /out/gembo /usr/local/bin/gembo
+COPY --from=build-gembo /out/gembo /out/gembo-admin /usr/local/bin/
 COPY configs/config.yaml /configs/config.yaml
 USER e2e
 WORKDIR /home/e2e

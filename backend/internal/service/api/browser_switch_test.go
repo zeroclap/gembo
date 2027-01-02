@@ -74,7 +74,7 @@ var writesOutsideTheSwitch = func() map[string]string {
 		"POST /v1/notification-destinations", "PUT /v1/notification-destinations/{id}",
 		"DELETE /v1/notification-destinations/{id}", "POST /v1/notification-destinations/{id}/test")
 	add("works figures out again from stored fills", "POST /v1/pnl/recompute")
-	add("clears cached market data", "DELETE /v1/flush")
+	add("refuses every user: staff delete the market data through the admin API", "DELETE /v1/flush")
 	add("a feed that only reads", "/v1/arbitrage/ws")
 	return out
 }()

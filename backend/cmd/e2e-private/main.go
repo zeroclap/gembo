@@ -151,7 +151,7 @@ func parseFlags(args []string, getenv func(string) string, stderr io.Writer) (op
 	deadline := fs.Duration("deadline", 0, "how long the suites may take; 0 allows for the suites chosen. The cleanup runs after it")
 	minFree := fs.Int("min-free-usdt", e2eprivate.DefaultSpec().MinFreeUSD, "free USDT each derivatives wallet needs to start; the balance is never printed")
 	o := options{}
-	fs.StringVar(&o.binDir, "bin-dir", "bin/e2e-private-bin", "directory with the five service binaries and gembo")
+	fs.StringVar(&o.binDir, "bin-dir", "bin/e2e-private-bin", "directory with the service binaries, admin-api, gembo and gembo-admin")
 	fs.StringVar(&o.configPath, "config", "configs/config.yaml", "gembo config.yaml; its ci caps are the ones the run is held to")
 	fs.StringVar(&o.redisServer, "redis-server", "redis-server", "redis-server executable")
 	fs.StringVar(&o.postgresURL, "postgres-url", "", "a Postgres server the run may create and drop a database on; empty starts a server of its own")

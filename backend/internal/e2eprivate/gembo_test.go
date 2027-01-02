@@ -27,18 +27,22 @@ const askedAdmin = "-api " + fakeAdminURL + " -json "
 func answering(code int, stdout, stderr string) (*GemboCLI, *[]string) {
 	var lines []string
 	g := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(
-		func(_ context.Context, _, args []string, _ string) (GemboResult, error) {
+		func(_ context.Context, binary string, _, args []string, _ string) (GemboResult, error) {
 			line, ok := strings.CutPrefix(strings.Join(args, " "), asked)
+			staff := false
 			if !ok {
 				if line, ok = strings.CutPrefix(strings.Join(args, " "), askedAdmin); ok {
-					line = "admin: " + line
+					line, staff = "admin: "+line, true
 				} else {
 					line = "WRONG START: " + line
 				}
 			}
+			if (binary == fakeAdminBinary) != staff {
+				line = "WRONG BINARY " + binary + ": " + line
+			}
 			lines = append(lines, line)
 			return GemboResult{Code: code, Stdout: []byte(stdout), Stderr: []byte(stderr)}, nil
-		}), WithAdminAPI(fakeAdminURL))
+		}), WithAdminCLI(fakeAdminBinary, fakeAdminURL))
 	return g, &lines
 }
 
@@ -110,7 +114,7 @@ func TestSetUpSignsInAndStoresTheKeys(t *testing.T) {
 	type run struct{ line, stdin string }
 	var runs []run
 	g := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(
-		func(_ context.Context, _, args []string, stdin string) (GemboResult, error) {
+		func(_ context.Context, _ string, _, args []string, stdin string) (GemboResult, error) {
 			line := strings.TrimPrefix(strings.Join(args, " "), asked)
 			if rest, ok := strings.CutPrefix(line, askedAdmin); ok {
 				line = "admin: " + rest
@@ -122,7 +126,7 @@ func TestSetUpSignsInAndStoresTheKeys(t *testing.T) {
 				out = `{"id":"cred-` + venue + `","exchange_id":"` + venue + `"}`
 			}
 			return GemboResult{Stdout: []byte(out)}, nil
-		}), WithAdminAPI(fakeAdminURL))
+		}), WithAdminCLI(fakeAdminBinary, fakeAdminURL))
 	f, srv := newFakeAPI(t)
 	f.answers["POST /v1/auth/login"] = `{"token":"tok"}`
 	admin, adminSrv := newFakeAPI(t)
@@ -159,7 +163,7 @@ func TestSetUpSignsInAndStoresTheKeys(t *testing.T) {
 // the error holds none of it.
 func TestSetUpFailsOnAKeyThatWasNotStored(t *testing.T) {
 	g := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(
-		func(_ context.Context, _, args []string, _ string) (GemboResult, error) {
+		func(_ context.Context, _ string, _, args []string, _ string) (GemboResult, error) {
 			if strings.Contains(strings.Join(args, " "), "credentials add") {
 				return GemboResult{Code: 1, Stdout: []byte(`{"error":{"message":"the key looks masked","code":"invalid_credential","status":400}}`)}, nil
 			}
@@ -310,7 +314,9 @@ func TestGemboBinaryGetsOnlyItsConfigDir(t *testing.T) {
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	run := execGembo(path)
+	run := func(ctx context.Context, env, args []string, stdin string) (GemboResult, error) {
+		return execGembo(ctx, path, env, args, stdin)
+	}
 	g := NewGemboCLI(path, "http://127.0.0.1:1", "/gembo-config")
 	list := []string{"-api", "http://127.0.0.1:1", "-json", "positions", "list"}
 	res, err := run(context.Background(), g.env, list, "from-stdin\n")
@@ -343,7 +349,7 @@ func TestGemboBinaryGetsOnlyItsConfigDir(t *testing.T) {
 	if _, err := run(ctx, g.env, []string{"-api", "x", "-json", "guard"}, ""); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a command that did not end: got %v", err)
 	}
-	if _, err := execGembo(filepath.Join(t.TempDir(), "missing"))(context.Background(), g.env, nil, ""); err == nil {
+	if _, err := execGembo(context.Background(), filepath.Join(t.TempDir(), "missing"), g.env, nil, ""); err == nil {
 		t.Error("a missing binary ran")
 	}
 }

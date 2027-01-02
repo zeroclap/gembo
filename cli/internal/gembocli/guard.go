@@ -182,18 +182,19 @@ func (a *app) readGuard(ctx context.Context) (guardState, json.RawMessage, error
 }
 
 func (a *app) guard(ctx context.Context, args []string) error {
+	// Staff's, which is gembo-admin's.
 	if len(args) > 0 && args[0] == "totals" {
-		return a.guardTotals(ctx, args[1:])
+		return movedToAdmin("guard totals")(a, ctx, args[1:])
 	}
 	var w watchFlags
-	fs := a.flags("guard", "gembo guard [-watch] [-interval 2s]", "Show whether position-manager takes requests now, then the order guard: its mode\nand caps, whether the platform is halted and whether you paused your own trading.\nThe mode and caps are what position-manager enforces, as it published them when it\nstarted. What is in use of the caps is counted over all users, and is staff's\n(gembo guard totals).\n"+watchDescription)
+	fs := a.flags("guard", "gembo guard [-watch] [-interval 2s]", "Show whether position-manager takes requests now, then the order guard: its mode\nand caps, whether the platform is halted and whether you paused your own trading.\nThe mode and caps are what position-manager enforces, as it published them when it\nstarted. What is in use of the caps is counted over all users, and is staff's\n(gembo-admin guard totals).\n"+watchDescription)
 	w.register(fs)
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(rest) > 0 {
-		return usagef("guard takes no argument but totals, not %q", rest[0])
+		return usagef("guard takes no arguments, not %q", rest[0])
 	}
 	if err := w.check(fs); err != nil {
 		return err
@@ -291,11 +292,10 @@ func capValue(set bool, v any) string {
 
 const guardTotalsDescription = `For staff: what is in use of the order guard's caps, counted over all users: the
 open positions, the notional on each venue and today's realized loss. No user is
-shown these. It goes to -api, or to the current admin API
-("gembo api use -admin NAME").
+shown these.
 `
 
-var errNoTotals = errors.New(`this API serves no totals over all users: that is the admin API's (name it with -api, or "gembo api use -admin NAME")`)
+var errNoTotals = errors.New(`this API serves no totals over all users: that is the admin API's (name it with -api, or "gembo-admin api use NAME")`)
 
 func (a *app) readTotals(ctx context.Context) (guardTotals, json.RawMessage, error) {
 	var t guardTotals
@@ -317,10 +317,18 @@ func (a *app) readTotals(ctx context.Context) (guardTotals, json.RawMessage, err
 	return t, raw, nil
 }
 
+// adminGuard is gembo-admin's "guard", which has the totals alone: the mode, the
+// caps and a user's own pause are what gembo's "guard" shows.
+func (a *app) adminGuard(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "totals" {
+		return usagef("guard has one subcommand here: gembo-admin guard totals")
+	}
+	return a.guardTotals(ctx, args[1:])
+}
+
 func (a *app) guardTotals(ctx context.Context, args []string) error {
-	a.admin = true
 	var w watchFlags
-	fs := a.flags("guard totals", "gembo guard totals [-watch] [-interval 2s]", guardTotalsDescription+watchDescription)
+	fs := a.flags("guard totals", "gembo-admin guard totals [-watch] [-interval 2s]", guardTotalsDescription+watchDescription)
 	w.register(fs)
 	rest, err := a.parse(fs, args)
 	if err != nil {

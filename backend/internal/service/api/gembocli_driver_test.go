@@ -20,7 +20,7 @@ import (
 )
 
 func driver(a *api.DriverAPI) *e2eprivate.GemboCLI {
-	return e2eprivate.NewGemboCLI(a.Binary, a.URL, a.ConfigDir, e2eprivate.WithAdminAPI(a.AdminURL))
+	return e2eprivate.NewGemboCLI(a.Binary, a.URL, a.ConfigDir, e2eprivate.WithAdminCLI(a.AdminBinary, a.AdminURL))
 }
 
 // What a run does before it can send anything: the API answers, both clients
@@ -54,10 +54,10 @@ func TestGemboCLIDriverOfTheE2EOnSetUp(t *testing.T) {
 		}
 		// Both signed in to the admin API too, the direct one with its own token.
 		if err := g.Halt(ctx, "e2e-private"); err != nil {
-			t.Errorf("gembo halt: %v", err)
+			t.Errorf("gembo-admin halt: %v", err)
 		}
 		if err := g.Resume(ctx); err != nil {
-			t.Errorf("gembo resume: %v", err)
+			t.Errorf("gembo-admin resume: %v", err)
 		}
 		if err := direct.Halt(ctx, "e2e-private cleanup"); err != nil {
 			t.Errorf("the direct halt: %v", err)

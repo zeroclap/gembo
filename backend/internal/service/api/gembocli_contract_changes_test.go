@@ -7,7 +7,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -330,34 +329,8 @@ func TestGemboCLIDeletesAPendingPosition(t *testing.T) {
 	cli("", "positions", "delete", "-yes", "p1").want(t, 1, "not_found")
 }
 
-// flushCounter is a store that says how often it was flushed.
-type flushCounter struct {
-	*mockStore
-	flushes *int
-}
-
-func (s flushCounter) FlushAll(context.Context) (int64, error) {
-	*s.flushes++
-	return 17, nil
-}
-
-func TestGemboCLIHealthAndFlush(t *testing.T) {
-	flushes := 0
+func TestGemboCLIHealth(t *testing.T) {
 	h := newTestHandler(newMockPositionStore(), &mockStore{})
-	h.store = flushCounter{&mockStore{}, &flushes}
-	cli := gemboWithInput(t, h)
-
-	t.Run("flush asks, then says how many keys went", func(t *testing.T) {
-		cli("n\n", "flush").want(t, 1, "not confirmed")
-		if flushes != 0 {
-			t.Fatalf("flushed %d times without a yes", flushes)
-		}
-		cli("y\n", "flush").want(t, 0, "Deleted 17 key(s)")
-		got := oneJSON[map[string]int](t, cli("", "-json", "flush", "-yes"))
-		if want := map[string]int{"deleted_keys": 17}; !maps.Equal(got, want) {
-			t.Errorf("flush -json = %v, want %v", got, want)
-		}
-	})
 
 	t.Run("health needs no sign-in", func(t *testing.T) {
 		srv := gemboServer(t, h)

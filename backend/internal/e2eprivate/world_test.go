@@ -833,7 +833,7 @@ func (b worldBooks) FetchOrderBook(_ context.Context, symbol string, _ int) (bas
 // through gembo and PublicData, as in a real run.
 func (w *world) env() Env {
 	w.snap = w.snapshot()
-	gembo := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(w.gembo), WithAdminAPI(fakeAdminURL))
+	gembo := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(w.gembo), WithAdminCLI(fakeAdminBinary, fakeAdminURL))
 	books := map[string]base.DepthReader{}
 	for _, v := range worldVenues {
 		books[v] = worldBooks{w, v}

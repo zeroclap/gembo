@@ -187,7 +187,7 @@ type accountView struct {
 	Email string `json:"email"`
 }
 
-// handleAccount says who is signed in, which "gembo auth status" asks.
+// handleAccount says who is signed in, which "gembo-admin auth status" asks.
 func (h *Handler) handleAccount(w http.ResponseWriter, r *http.Request) {
 	au := staffFrom(r.Context())
 	envelope.OK(w, accountView{ID: au.ID, Email: au.Email})

@@ -32,10 +32,11 @@ or closed in time, only when it is opted in, which only those two suites do.
   and they are encrypted in the throwaway database.
 - The run signs in as an operator it created, who is staff (`users.is_staff`, so
   that it can set and clear the kill switch), at the stack's API and at its admin
-  API, which the run starts too. It drives `gembo` as a script does: `-api` names
-  the API, every command takes `-json`, and the password and the keys go in on
-  stdin. `GEMBO_CONFIG_DIR`, a directory that goes away with the run, is `gembo`'s
-  whole environment, so no test account's key reaches it that way.
+  API, which the run starts too. It drives `gembo`, and for staff's halt and
+  resume `gembo-admin`, as a script does: `-api` names the API, every command
+  takes `-json`, and the password and the keys go in on stdin.
+  `GEMBO_CONFIG_DIR`, a directory that goes away with the run, is the whole
+  environment of both, so no test account's key reaches them that way.
 - Every read and every close the run makes at a venue itself uses a close-only
   order guard (`orderguard.NewCloseOnly`): it cannot open or increase exposure
   whatever it is asked.
@@ -51,11 +52,12 @@ e2e-private [-suites all|open_close,armed,rules,auto_paths,topup,margin_close,ne
             [-postgres-url URL | -postgres-bin DIR]
 ```
 
-From `backend/`: `make e2e-private` builds the five services, `gembo` (from
-`../cli`) and the command and runs it;
+From `backend/`: `make e2e-private` builds the services, `gembo` and
+`gembo-admin` (from `../cli`) and the command and runs it;
 `E2E_PRIVATE_ARGS="-suites open_close -pairs one"` narrows it. The image is
 `make docker-build-e2e-private`, which gives Docker `../cli` as a second build
-context. `-bin-dir` holds the five services and `gembo`.
+context. `-bin-dir` holds the five services, `admin-api`, `gembo` and
+`gembo-admin`.
 
 Keys come from the environment, the variables `private-smoke` reads
 (`CI_<VENUE>_API_KEY`, `_API_SECRET`, and `_API_PASSPHRASE` for OKX). Only the CI
@@ -120,8 +122,8 @@ so set `job_timeout_seconds` to 4200 for such a run.
 
 ## What goes through gembo
 
-Everything the run asks of Gembo it asks with the binary, and reads its JSON and
-its exit status. A command that exits non-zero, prints something else than it
+Everything the run asks of Gembo it asks with the binary (`gembo`, and
+`gembo-admin` for what is staff's), and reads its JSON and its exit status. A command that exits non-zero, prints something else than it
 should, or says something its exit status contradicts fails the step, and is not
 tried again. (`pnl` and `positions preflight` exit 1 to answer "no"; the run
 reads that answer.) When the API refuses a request, `gembo -json` prints the
@@ -149,7 +151,7 @@ error with the API's code, which is how the run knows to ask again on
 | switches closing in time on and off (`margin_close`) | `gembo positions margin-close ID on -yes`, `gembo positions margin-close ID off` |
 | closes it | `gembo positions close` |
 | reads the deal of a position it opened and closed (`open_close`, `armed`, `rules`, `topup`, `margin_close`) | `gembo deals show` |
-| sets and clears the kill switch | `gembo halt`, `gembo resume`, at the admin API |
+| sets and clears the kill switch | `gembo-admin halt`, `gembo-admin resume` |
 | reads the P&L and the ledger verdict | `gembo pnl show`, `gembo pnl reconcile` |
 | compares each account's equity | `gembo pnl equity` |
 
@@ -402,9 +404,9 @@ Verified, with no key and no order:
 - the suites, selection, cleanup and exit paths, against fakes that play the API,
   `gembo`, the venues and the clock and break one thing at a time
   (`internal/e2eprivate`'s tests, under the race detector);
-- that the run's driver and the built `gembo` agree on flags, exit statuses and
-  JSON, against the API's real handlers (`TestGemboCLIDriverOfTheE2E...` in
-  `internal/service/api`);
+- that the run's driver and the built `gembo` and `gembo-admin` agree on flags,
+  exit statuses and JSON, against the APIs' real handlers
+  (`TestGemboCLIDriverOfTheE2E...` in `internal/service/api`);
 - the venues' **public** order book calls, live (`make test-integration`);
 - that the real stack starts under the `ci` profile in the `e2e-private` image:
   Redis, Postgres, all five services, `gembo` finding the API healthy, signing in

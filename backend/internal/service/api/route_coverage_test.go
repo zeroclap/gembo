@@ -138,8 +138,7 @@ var coveredRoutes = map[string]string{
 	"GET /v1/rule-warnings": "notifications rule-warnings",
 	"PUT /v1/rule-warnings": "notifications rule-warnings -funding PCT -spread PCT",
 
-	"GET /v1/health":   "health",
-	"DELETE /v1/flush": "flush",
+	"GET /v1/health": "health",
 }
 
 // pendingRoutes are the routes that have no command yet, each with the number of
@@ -152,11 +151,12 @@ var notCountedRoutes = map[string]string{
 	"GET /v1/account/workspaces": "web UI only: the layout of its workspaces",
 	"PUT /v1/account/workspaces": "web UI only: the layout of its workspaces",
 	"/v1/arbitrage/ws":           `the web UI's live feed of one pair; "gembo opportunities ... -watch" shows the same data by polling`,
-	// Halting and resuming the platform are staff's (issue #398): "gembo halt"
-	// and "gembo resume" ask the admin API, whose routes
-	// TestTheAdminRouteList covers.
+	// Halting and resuming the platform, and deleting its market data, are
+	// staff's (issues #398, #401): "gembo-admin" does them at the admin API,
+	// whose routes adminapi's TestTheRouteList covers, each with its command.
 	"POST /v1/order-guard/halt":   refusesEveryUser,
 	"POST /v1/order-guard/resume": refusesEveryUser,
+	"DELETE /v1/flush":            refusesEveryUser,
 	"POST /v1/auth/session":       `web UI only: signs the browser in with a cookie that no script can read (issue #275); gembo signs in with POST /v1/auth/login and keeps the token`,
 	"GET /v1/auth/session":        `web UI only: who the browser's session is for, in which environment and until when; "gembo auth status" reads the same from its own token and GET /v1/account`,
 }
@@ -272,8 +272,6 @@ var browserPendingRoutes = map[string]int{
 	"PUT /v1/positions/{id}/margin/close":     282,
 	"DELETE /v1/positions/{id}/margin/close":  282,
 	"DELETE /v1/positions/{id}":               282,
-	// Flush shows the returned deletion count and the data's recovery.
-	"DELETE /v1/flush": 282,
 
 	// Task 12, #283: deals, P&L and reconciliation views.
 	"GET /v1/deals":                         283,
@@ -353,16 +351,18 @@ var browserPendingRoutes = map[string]int{
 	"DELETE /v1/account/transfer-keys/{id}": 344,
 }
 
-// refusesEveryUser is the reason neither client has halt or resume of the
+// refusesEveryUser is the reason neither client has halt, resume or flush of the
 // private API: they are staff's, and the admin API is where they are done.
-const refusesEveryUser = "refuses every user and says what to do instead: staff halt and resume through the admin API, which the browser does not speak to (issue #398)"
+const refusesEveryUser = "refuses every user and says what to do instead: it is staff's, done with gembo-admin through the admin API, which the browser does not speak to (issues #398, #401)"
 
 // proposedCLIOnly starts the reason of a route that the browser is proposed not
 // to have: the owner confirms it on #270, and a route the owner wants in the
 // browser stays on browserPendingRoutes with the task that builds it. Four were
 // proposed in #272 (credential entry, P&L recompute, flush, and resuming the
-// order guard) and the owner kept them in the browser, so each is pending under
-// the task that builds it and nothing is proposed now.
+// order guard) and the owner kept them in the browser. Resuming (#398) and flush
+// (#401) have since become staff's, and credential entry and P&L recompute are
+// covered or pending under the task that builds each, so nothing is proposed
+// now.
 const proposedCLIOnly = "CLI only, proposed for the owner to confirm on #270: "
 
 // browserNotCountedRoutes are the routes the browser does not have, each with
@@ -371,9 +371,11 @@ const proposedCLIOnly = "CLI only, proposed for the owner to confirm on #270: "
 // hold, an operator's repair that is not a step of a trade), and the owner
 // confirms it on #270 before it does.
 var browserNotCountedRoutes = map[string]string{
-	// The owner's decision on #398: the staff routes are not for the browser.
+	// The owner's decision on #398: the staff routes are not for the browser. Flush
+	// became one of them with #401.
 	"POST /v1/order-guard/halt":   refusesEveryUser,
 	"POST /v1/order-guard/resume": refusesEveryUser,
+	"DELETE /v1/flush":            refusesEveryUser,
 	// The owner's decision on #275: no API token in the browser's JavaScript or
 	// storage. Login hands the token to its caller, which is what gembo and
 	// scripts need and what a page must not hold.

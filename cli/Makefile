@@ -1,14 +1,19 @@
-.PHONY: build gembo tidy vet lint vulncheck test clean
+.PHONY: build gembo gembo-admin tidy vet lint vulncheck test clean
 
 BIN_DIR := bin
 
 # ---- local build -------------------------------------------------------
 
-build: gembo
+build: gembo gembo-admin
 
 gembo:
 	@mkdir -p $(BIN_DIR)
 	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/gembo ./cmd/gembo
+
+# Staff's command line, a client of the admin API alone (issue #401).
+gembo-admin:
+	@mkdir -p $(BIN_DIR)
+	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/gembo-admin ./cmd/gembo-admin
 
 # ---- quality -----------------------------------------------------------
 # The same checks as ../backend/Makefile, for this module (issue #114). CI's

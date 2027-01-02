@@ -144,7 +144,7 @@ func (e *authEnv) login() {
 	wantCode(e.t, r, 0)
 }
 
-func (e *authEnv) store() *sessionStore { return &sessionStore{dir: e.dir} }
+func (e *authEnv) store() *sessionStore { return &sessionStore{dir: e.dir, prog: gemboProgram()} }
 
 // key is how the fake API is keyed in the sessions file.
 func (e *authEnv) key() string { return mustParseURL(e.t, e.f.srv.URL) }

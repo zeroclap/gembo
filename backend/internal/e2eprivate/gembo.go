@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/url"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,22 +38,26 @@ type GemboResult struct {
 	Stdout, Stderr []byte
 }
 
-// GemboExec runs gembo with these arguments, this environment and this standard
-// input, and nothing else of the run's. An error is a command that did not run to
-// its end; one that exited with any status is not an error.
-type GemboExec func(ctx context.Context, env, args []string, stdin string) (GemboResult, error)
+// GemboExec runs a command of the CLI, the binary at that path, with these
+// arguments, this environment and this standard input, and nothing else of the
+// run's. An error is a command that did not run to its end; one that exited with
+// any status is not an error.
+type GemboExec func(ctx context.Context, binary string, env, args []string, stdin string) (GemboResult, error)
 
 // GemboCLI drives the gembo binary the way a script does (issue #119): -api
 // names the API, -json is on stdout, the exit status is the verdict, a password
 // or a key goes in on stdin, and the session is kept in a directory of its own.
 // It sends no order: what it asks for goes through the API and then the order
-// guard, as anything an operator asks for does.
+// guard, as anything an operator asks for does. Halting and resuming it asks of
+// gembo-admin (WithAdminCLI).
 type GemboCLI struct {
 	exec GemboExec
-	api  string
-	// admin is the admin API's address, where halt and resume go.
-	admin string
-	env   []string
+	// binary is the program run, and api the address it goes to.
+	binary, api string
+	// adminBinary is gembo-admin, and admin the admin API's address, where halt
+	// and resume go.
+	adminBinary, admin string
+	env                []string
 
 	mu   sync.Mutex
 	sent map[string]string // position ID -> the offer version that was sent
@@ -61,18 +66,23 @@ type GemboCLI struct {
 // GemboOption changes how a GemboCLI runs.
 type GemboOption func(*GemboCLI)
 
-// WithAdminAPI names the admin API, where halt and resume go (issue #398).
-func WithAdminAPI(url string) GemboOption {
-	return func(g *GemboCLI) { g.admin = url }
+// WithAdminCLI names the gembo-admin binary and the admin API, which halt and
+// resume go to (issues #398, #401).
+func WithAdminCLI(binary, url string) GemboOption {
+	return func(g *GemboCLI) { g.adminBinary, g.admin = binary, url }
 }
 
-// staff is gembo going to the admin API, with the same sessions.
+// staff is gembo-admin going to the admin API. It keeps its session in the same
+// directory, in a file of its own.
 func (g *GemboCLI) staff() (*GemboCLI, error) {
 	if g.admin == "" {
 		return nil, errors.New("this run has no admin API to halt or resume through")
 	}
-	return &GemboCLI{exec: g.exec, api: g.admin, env: g.env}, nil
+	return &GemboCLI{exec: g.exec, binary: g.adminBinary, api: g.admin, env: g.env}, nil
 }
+
+// program is what the binary is called, for an error to name.
+func (g *GemboCLI) program() string { return filepath.Base(g.binary) }
 
 // WithGemboExec replaces the running of the binary, for a test.
 func WithGemboExec(e GemboExec) GemboOption {
@@ -83,43 +93,42 @@ func WithGemboExec(e GemboExec) GemboOption {
 // keeping its session in configDir, an absolute path. That variable is the whole
 // environment it gets: the keys of the test accounts are not in it.
 func NewGemboCLI(path, apiURL, configDir string, opts ...GemboOption) *GemboCLI {
-	g := &GemboCLI{exec: execGembo(path), api: apiURL, env: []string{"GEMBO_CONFIG_DIR=" + configDir}}
+	g := &GemboCLI{exec: execGembo, binary: path, api: apiURL, env: []string{"GEMBO_CONFIG_DIR=" + configDir}}
 	for _, o := range opts {
 		o(g)
 	}
 	return g
 }
 
-func execGembo(path string) GemboExec {
-	return func(ctx context.Context, env, args []string, stdin string) (GemboResult, error) {
-		cmd := exec.CommandContext(ctx, path, args...)
-		// Never nil, which would hand the child this process's environment.
-		cmd.Env = append([]string{}, env...)
-		cmd.Stdin = strings.NewReader(stdin)
-		cmd.WaitDelay = 5 * time.Second
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err := cmd.Run()
-		res := GemboResult{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
-		var exit *exec.ExitError
-		switch {
-		case ctx.Err() != nil:
-			return res, ctx.Err()
-		case errors.As(err, &exit) && exit.ExitCode() >= 0:
-			res.Code = exit.ExitCode()
-		case err != nil:
-			return res, err
-		}
-		return res, nil
+func execGembo(ctx context.Context, binary string, env, args []string, stdin string) (GemboResult, error) {
+	cmd := exec.CommandContext(ctx, binary, args...)
+	// Never nil, which would hand the child this process's environment.
+	cmd.Env = append([]string{}, env...)
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.WaitDelay = 5 * time.Second
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	res := GemboResult{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return res, ctx.Err()
+	case errors.As(err, &exit) && exit.ExitCode() >= 0:
+		res.Code = exit.ExitCode()
+	case err != nil:
+		return res, err
 	}
+	return res, nil
 }
 
 // ---- running a command -------------------------------------------------------
 
 // invocation is one command and how it ended.
 type invocation struct {
-	// name is the command without its flags and arguments, like "positions show".
-	name string
+	// program is the binary that ran, and name the command without its flags and
+	// arguments, like "positions show".
+	program, name string
 	GemboResult
 }
 
@@ -127,10 +136,10 @@ func (g *GemboCLI) run(ctx context.Context, timeout time.Duration, stdin, name s
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	line := append([]string{"-api", g.api, "-json"}, strings.Fields(name)...)
-	res, err := g.exec(ctx, g.env, append(line, args...), stdin)
-	inv := invocation{name: name, GemboResult: res}
+	res, err := g.exec(ctx, g.binary, g.env, append(line, args...), stdin)
+	inv := invocation{program: g.program(), name: name, GemboResult: res}
 	if err != nil {
-		return inv, fmt.Errorf("run gembo %s: %w", name, err)
+		return inv, fmt.Errorf("run %s %s: %w", inv.program, name, err)
 	}
 	return inv, nil
 }
@@ -161,23 +170,23 @@ func (i invocation) printedError() *printedError {
 // *APIError.
 func (i invocation) failure() error {
 	if p := i.printedError(); p != nil && p.Status != 0 {
-		return fmt.Errorf("gembo %s exited %d: %w", i.name, i.Code, &APIError{Status: p.Status, Code: p.Code, Message: clip(p.Message)})
+		return fmt.Errorf("%s %s exited %d: %w", i.program, i.name, i.Code, &APIError{Status: p.Status, Code: p.Code, Message: clip(p.Message)})
 	}
 	said := clip(string(i.Stderr))
 	if said == "" {
 		said = "it said nothing on stderr"
 	}
-	return fmt.Errorf("gembo %s exited %d: %s", i.name, i.Code, said)
+	return fmt.Errorf("%s %s exited %d: %s", i.program, i.name, i.Code, said)
 }
 
 // read decodes stdout, which -json makes exactly one JSON value.
 func (i invocation) read(out any) error {
 	dec := json.NewDecoder(bytes.NewReader(i.Stdout))
 	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("gembo %s exited %d and did not print the JSON expected: %w: %q", i.name, i.Code, err, clip(string(i.Stdout)))
+		return fmt.Errorf("%s %s exited %d and did not print the JSON expected: %w: %q", i.program, i.name, i.Code, err, clip(string(i.Stdout)))
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return fmt.Errorf("gembo %s printed more than one JSON value: %q", i.name, clip(string(i.Stdout)))
+		return fmt.Errorf("%s %s printed more than one JSON value: %q", i.program, i.name, clip(string(i.Stdout)))
 	}
 	return nil
 }
@@ -215,14 +224,14 @@ func (g *GemboCLI) ask(ctx context.Context, out any, yes func() bool, name strin
 		return err
 	}
 	if said := yes(); said != (inv.Code == 0) {
-		return fmt.Errorf("gembo %s exited %d, which what it printed contradicts: %s", name, inv.Code, clip(string(inv.Stdout)))
+		return fmt.Errorf("%s %s exited %d, which what it printed contradicts: %s", inv.program, name, inv.Code, clip(string(inv.Stdout)))
 	}
 	return nil
 }
 
 // ---- the API, the sign-in and the keys ----------------------------------------
 
-// Health is `gembo health`.
+// Health is `gembo health`, or `gembo-admin health` of the admin API.
 func (g *GemboCLI) Health(ctx context.Context) error {
 	var out struct {
 		Status string `json:"status"`
@@ -231,7 +240,7 @@ func (g *GemboCLI) Health(ctx context.Context) error {
 		return err
 	}
 	if out.Status != "ok" {
-		return fmt.Errorf("gembo health exited 0 and printed status %q", out.Status)
+		return fmt.Errorf("%s health exited 0 and printed status %q", g.program(), out.Status)
 	}
 	return nil
 }
@@ -245,12 +254,12 @@ func (g *GemboCLI) SignIn(ctx context.Context, email, password string) error {
 		return err
 	}
 	if out.Email != email {
-		return fmt.Errorf("gembo auth login exited 0 and signed in %q", out.Email)
+		return fmt.Errorf("%s auth login exited 0 and signed in %q", g.program(), out.Email)
 	}
 	return nil
 }
 
-// SignInStaff is `gembo auth login` at the admin API, which has a sign-in of
+// SignInStaff is `gembo-admin auth login` at the admin API, which has a sign-in of
 // its own. Without an admin API there is nothing to sign in to.
 func (g *GemboCLI) SignInStaff(ctx context.Context, email, password string) error {
 	if g.admin == "" {
@@ -771,7 +780,7 @@ func (g *GemboCLI) Guard(ctx context.Context) (GuardView, error) {
 	return v, nil
 }
 
-// Halt is `gembo halt`, at the admin API.
+// Halt is `gembo-admin halt`.
 func (g *GemboCLI) Halt(ctx context.Context, reason string) error {
 	staff, err := g.staff()
 	if err != nil {
@@ -784,12 +793,12 @@ func (g *GemboCLI) Halt(ctx context.Context, reason string) error {
 		return err
 	}
 	if !out.Halted {
-		return errors.New("gembo halt exited 0 and printed a kill switch that is off")
+		return errors.New("gembo-admin halt exited 0 and printed a kill switch that is off")
 	}
 	return nil
 }
 
-// Resume is `gembo resume`, at the admin API.
+// Resume is `gembo-admin resume`.
 func (g *GemboCLI) Resume(ctx context.Context) error {
 	staff, err := g.staff()
 	if err != nil {
@@ -803,7 +812,7 @@ func (g *GemboCLI) Resume(ctx context.Context) error {
 		return err
 	}
 	if out.Halted {
-		return errors.New("gembo resume exited 0 and printed a kill switch that is still on")
+		return errors.New("gembo-admin resume exited 0 and printed a kill switch that is still on")
 	}
 	return nil
 }

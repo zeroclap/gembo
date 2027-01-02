@@ -38,9 +38,11 @@ const (
 	binAccount   = "account-data-collector"
 	binWorker    = "arbitrage-worker"
 	binPositions = "position-manager"
-	// binGembo is the operator CLI, built from ../cli. It is not a service: the
-	// run drives it.
-	binGembo = "gembo"
+	// binGembo is the operator CLI, and binGemboAdmin staff's, both built from
+	// ../cli. They are not services: the run drives them. The second is needed
+	// where the admin API is started.
+	binGembo      = "gembo"
+	binGemboAdmin = "gembo-admin"
 )
 
 var stackBinaries = []string{binAPI, binMarket, binAccount, binWorker, binPositions, binGembo}
@@ -59,8 +61,8 @@ var passthroughEnv = []string{
 
 // StackConfig says what to start.
 type StackConfig struct {
-	// BinDir holds the five service binaries and gembo, and admin-api when it is
-	// started.
+	// BinDir holds the five service binaries and gembo, and admin-api and
+	// gembo-admin when the admin API is started.
 	BinDir string
 	// AdminAPI also starts the admin API, which halting goes through.
 	AdminAPI bool
@@ -223,7 +225,7 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	}
 	binaries := stackBinaries
 	if cfg.AdminAPI {
-		binaries = append(slices.Clone(binaries), binAdmin)
+		binaries = append(slices.Clone(binaries), binAdmin, binGemboAdmin)
 	}
 	for _, b := range binaries {
 		if _, err := os.Stat(filepath.Join(binDir, b)); err != nil {
@@ -334,7 +336,7 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		}
 		s.add(binAdmin, p)
 		s.AdminURL = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(adminPort))
-		staff := NewGemboCLI(filepath.Join(s.bin, binGembo), s.AdminURL, filepath.Join(s.dir, "gembo"))
+		staff := NewGemboCLI(filepath.Join(s.bin, binGemboAdmin), s.AdminURL, filepath.Join(s.dir, "gembo"))
 		if err := procrun.WaitFor(ctx, cfg.StartTimeout, func() error {
 			if err := s.Alive(); err != nil {
 				return &procrun.StopWaiting{Err: err}
@@ -356,10 +358,12 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	return s, nil
 }
 
-// Gembo is the gembo binary the run drives, going to this stack's API. It keeps
-// its session in the stack's own directory, which Stop removes.
+// Gembo is the gembo binary the run drives, going to this stack's API, with
+// gembo-admin beside it for its admin API. They keep their sessions in the
+// stack's own directory, which Stop removes.
 func (s *Stack) Gembo() *GemboCLI {
-	return NewGemboCLI(filepath.Join(s.bin, binGembo), s.APIURL, filepath.Join(s.dir, "gembo"), WithAdminAPI(s.AdminURL))
+	return NewGemboCLI(filepath.Join(s.bin, binGembo), s.APIURL, filepath.Join(s.dir, "gembo"),
+		WithAdminCLI(filepath.Join(s.bin, binGemboAdmin), s.AdminURL))
 }
 
 // StartOrderServices starts the two processes that read the stored credentials,
