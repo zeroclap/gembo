@@ -1,8 +1,8 @@
-package redis
+package domain
 
 import "testing"
 
-func TestSortedExchangeIDs(t *testing.T) {
+func TestSortedExchanges(t *testing.T) {
 	tests := []struct {
 		a, b  string
 		wantA string
@@ -17,9 +17,9 @@ func TestSortedExchangeIDs(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		gotA, gotB := sortedExchangeIDs(tt.a, tt.b)
+		gotA, gotB := SortedExchanges(tt.a, tt.b)
 		if gotA != tt.wantA || gotB != tt.wantB {
-			t.Errorf("sortedExchangeIDs(%q, %q) = (%q, %q), want (%q, %q)",
+			t.Errorf("SortedExchanges(%q, %q) = (%q, %q), want (%q, %q)",
 				tt.a, tt.b, gotA, gotB, tt.wantA, tt.wantB)
 		}
 	}

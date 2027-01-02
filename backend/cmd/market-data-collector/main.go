@@ -20,6 +20,7 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/hook/bullmq"
 	"github.com/zeroclap/gembo/internal/pkg/latency"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
+	"github.com/zeroclap/gembo/internal/pkg/startup"
 	marketdatacollector "github.com/zeroclap/gembo/internal/service/market-data-collector"
 	redistore "github.com/zeroclap/gembo/internal/store/redis"
 )
@@ -40,7 +41,7 @@ func main() {
 
 	log := logger.New(cfg.Log)
 
-	if err := cfg.CheckStartup(config.Needs{}); err != nil {
+	if err := startup.Check(cfg, startup.Needs{}); err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}

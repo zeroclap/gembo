@@ -1,0 +1,23 @@
+{
+	admin off
+	# Only TCP 80 and 443 are open, so no HTTP/3.
+	servers {
+		protocols h1 h2
+	}
+}
+
+# PUBLIC_DOMAIN is the host's name, for which Caddy gets and renews a
+# certificate. A bare port such as :80 serves plain HTTP, which a test does.
+{$PUBLIC_DOMAIN} {
+	encode zstd gzip
+
+	handle_path /api/* {
+		# public-api limits each visitor by this header. Caddy sets it to who
+		# connected and drops what a client sent.
+		reverse_proxy public-api:8080
+	}
+
+	handle {
+		respond "not found" 404
+	}
+}

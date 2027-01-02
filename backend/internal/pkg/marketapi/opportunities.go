@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -100,6 +101,9 @@ func (h *Handlers) listOpportunities(w http.ResponseWriter, r *http.Request, arb
 		return read, false
 	}
 	read.rows, read.next = page.Rows, page.Next
+	if h.listedOnly {
+		read.rows = slices.DeleteFunc(read.rows, func(a domain.Arbitrage) bool { return !h.serves(a.ExchangeA, a.ExchangeB) })
+	}
 	if read.rows == nil {
 		read.rows = []domain.Arbitrage{}
 	}

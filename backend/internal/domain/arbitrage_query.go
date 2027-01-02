@@ -40,10 +40,17 @@ type ArbitragePage struct {
 // pairs holds, and the position of a row in a read by pages: the pair is the
 // same whichever way round its opportunity goes.
 func ArbitrageMember(arbType ArbitrageType, symbol, exchangeA, exchangeB string) string {
-	if exchangeB < exchangeA {
-		exchangeA, exchangeB = exchangeB, exchangeA
-	}
+	exchangeA, exchangeB = SortedExchanges(exchangeA, exchangeB)
 	return symbol + "|" + string(arbType) + "|" + exchangeA + "|" + exchangeB
+}
+
+// SortedExchanges returns the two exchange IDs of a pair in alphabetical order,
+// as they are in the key of its opportunity whichever is long.
+func SortedExchanges(a, b string) (string, string) {
+	if a <= b {
+		return a, b
+	}
+	return b, a
 }
 
 // Pick chooses from the members of every stored pair those that the query

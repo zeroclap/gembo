@@ -123,10 +123,13 @@ func (h *Handlers) SimulateFundingArbitrage(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Look up the arbitrage opportunity.
-	arb, err := ArbitrageFor(r.Context(), h.store, domain.ArbitrageTypeFunding, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
-	if err != nil {
-		fail(w, err)
-		return
+	var arb *domain.Arbitrage
+	if h.serves(req.LongExchangeID, req.ShortExchangeID) {
+		arb, err = ArbitrageFor(r.Context(), h.store, domain.ArbitrageTypeFunding, req.Symbol, req.LongExchangeID, req.ShortExchangeID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 	}
 	if arb == nil {
 		envelope.Fail(w, http.StatusNotFound, "not_found", "arbitrage opportunity not found")
@@ -201,11 +204,14 @@ func (h *Handlers) SimulateSpreadArbitrage(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Look up the spread arbitrage opportunity.
-	arb, err := ArbitrageFor(r.Context(), h.store,
-		domain.ArbitrageTypeSpread, req.Symbol, req.BuyExchangeID, req.SellExchangeID)
-	if err != nil {
-		fail(w, err)
-		return
+	var arb *domain.Arbitrage
+	if h.serves(req.BuyExchangeID, req.SellExchangeID) {
+		arb, err = ArbitrageFor(r.Context(), h.store,
+			domain.ArbitrageTypeSpread, req.Symbol, req.BuyExchangeID, req.SellExchangeID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
 	}
 	if arb == nil {
 		envelope.Fail(w, http.StatusNotFound, "not_found", "spread arbitrage opportunity not found")

@@ -1,11 +1,14 @@
 #!/bin/sh
 # Builds a release and pushes it to a registry: the image of every service, then
-# the release image, which holds the compose file and the digest of each.
+# the two release images, each holding a compose file and the digest of every
+# image it names. One is the trading stack's, one the public stack's (issue
+# #393, public/).
 #
 #   build.sh VERSION PREFIX      e.g. build.sh v0.1.0 ghcr.io/zeroclap/gembo
 #
-# The images are PREFIX-<service>:VERSION and PREFIX-release:VERSION. PLATFORM
-# (default linux/amd64, the VM's) and BACKEND (the source to build) can be set.
+# The images are PREFIX-<service>:VERSION, PREFIX-public-release:VERSION and
+# PREFIX-release:VERSION. PLATFORM (default linux/amd64, the VM's) and BACKEND
+# (the source to build) can be set.
 #
 # GEMBO_REGISTRY_LOGIN, when set, is a shell command that signs in to the
 # registry. It runs before every push, and before each new attempt of one. CI
@@ -34,9 +37,17 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp "$release/compose.yml" "$release/compose.sh" "$release/deploy.sh" "$release/install.sh" "$work/"
-echo "$version" >"$work/VERSION"
-: >"$work/images.env"
+# What goes into each release image.
+private=$work/private
+public=$work/public
+mkdir "$private" "$public"
+cp "$release/compose.yml" "$private/"
+cp "$release/public/compose.yml" "$release/public/Caddyfile" "$public/"
+for dir in "$private" "$public"; do
+	cp "$release/compose.sh" "$release/deploy.sh" "$release/install.sh" "$dir/"
+	echo "$version" >"$dir/VERSION"
+done
+: >"$work/all.env"
 
 # Pushes an image. A sign-in made once, before the build, was not enough on CI:
 # a build takes about 35 s an image, and ghcr denied ("error from registry:
@@ -65,17 +76,27 @@ label() {
 	printf '%s' "--label org.opencontainers.image.source=https://github.com/zeroclap/gembo --label org.opencontainers.image.revision=$revision --label org.opencontainers.image.version=$version"
 }
 
-for service in migrate market-data-collector account-data-collector api arbitrage-worker position-manager notifier wallet-manager backup; do
+for service in migrate market-data-collector account-data-collector api public-api arbitrage-worker position-manager notifier wallet-manager backup; do
 	image=$prefix-$service:$version
 	# shellcheck disable=SC2046 # the labels are separate words
 	docker build --platform "$platform" -f "$backend/deployments/Dockerfile" --target "$service" $(label) --tag "$image" "$backend"
 	push "$image"
 	digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -m1 "^$prefix-$service@sha256:")
-	echo "GEMBO_IMAGE_$(echo "$service" | tr 'a-z-' 'A-Z_')=$digest" >>"$work/images.env"
+	echo "GEMBO_IMAGE_$(echo "$service" | tr 'a-z-' 'A-Z_')=$digest" >>"$work/all.env"
 done
 
-# shellcheck disable=SC2046
-docker build --platform "$platform" -f "$release/Dockerfile" $(label) --tag "$prefix-release:$version" "$work"
-push "$prefix-release:$version"
+# Each release names the images of its own stack.
+grep -v '^GEMBO_IMAGE_PUBLIC_API=' "$work/all.env" >"$private/images.env"
+grep -E '^GEMBO_IMAGE_(MARKET_DATA_COLLECTOR|ARBITRAGE_WORKER|PUBLIC_API)=' "$work/all.env" >"$public/images.env"
+
+# The trading stack's release goes last: its presence is what says the version is
+# released.
+for name in public-release release; do
+	dir=$private
+	[ "$name" = release ] || dir=$public
+	# shellcheck disable=SC2046
+	docker build --platform "$platform" -f "$release/Dockerfile" $(label) --tag "$prefix-$name:$version" "$dir"
+	push "$prefix-$name:$version"
+done
 echo "released $version:"
-cat "$work/images.env"
+cat "$work/all.env"

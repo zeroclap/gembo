@@ -36,6 +36,29 @@ type Config struct {
 	OrderGuard      OrderGuardConfig      `yaml:"order_guard"`
 	TransferGuard   TransferGuardConfig   `yaml:"transfer_guard"`
 	Notifications   NotificationsConfig   `yaml:"notifications"`
+	PublicAPI       PublicAPIConfig       `yaml:"public_api"`
+}
+
+// PublicAPIConfig is what public-api (issue #393), which serves the market data
+// to anyone, is limited to. A zero is its default (internal/service/publicapi),
+// never no limit.
+type PublicAPIConfig struct {
+	// RequestsPerMinute is what one client address may ask for, counted in units:
+	// a read of a whole list costs more than a read of one thing. Burst is the
+	// most units at once. Env overrides: PUBLIC_API_REQUESTS_PER_MINUTE,
+	// PUBLIC_API_BURST.
+	RequestsPerMinute int `yaml:"requests_per_minute"`
+	Burst             int `yaml:"burst"`
+	// SocketsPerAddress and MaxSockets are the most live feeds open at once, of
+	// one client address and in all. Env overrides:
+	// PUBLIC_API_SOCKETS_PER_ADDRESS, PUBLIC_API_MAX_SOCKETS.
+	SocketsPerAddress int `yaml:"sockets_per_address"`
+	MaxSockets        int `yaml:"max_sockets"`
+	// TrustedProxies are the addresses or networks of the reverse proxies whose
+	// X-Forwarded-For names the client. With none, which is the default, the
+	// client is whoever connected. Env override: PUBLIC_API_TRUSTED_PROXIES
+	// (comma-separated).
+	TrustedProxies []string `yaml:"trusted_proxies"`
 }
 
 // TransferGuardConfig is what the check before every move of money
@@ -596,6 +619,23 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("NOTIFICATIONS_ALLOWED_NETWORKS"); v != "" {
 		cfg.Notifications.AllowedNetworks = splitCSV(v)
+	}
+
+	// The limits of public-api (issue #393).
+	for env, dst := range map[string]*int{
+		"PUBLIC_API_REQUESTS_PER_MINUTE": &cfg.PublicAPI.RequestsPerMinute,
+		"PUBLIC_API_BURST":               &cfg.PublicAPI.Burst,
+		"PUBLIC_API_SOCKETS_PER_ADDRESS": &cfg.PublicAPI.SocketsPerAddress,
+		"PUBLIC_API_MAX_SOCKETS":         &cfg.PublicAPI.MaxSockets,
+	} {
+		if v := os.Getenv(env); v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				*dst = n
+			}
+		}
+	}
+	if v := os.Getenv("PUBLIC_API_TRUSTED_PROXIES"); v != "" {
+		cfg.PublicAPI.TrustedProxies = splitCSV(v)
 	}
 
 	// Exchange credential overrides: <EXCHANGE_ID>_API_KEY, <EXCHANGE_ID>_SECRET, <EXCHANGE_ID>_PASSPHRASE.

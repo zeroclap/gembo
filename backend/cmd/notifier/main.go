@@ -17,6 +17,7 @@ import (
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
 	"github.com/zeroclap/gembo/internal/pkg/security"
+	"github.com/zeroclap/gembo/internal/pkg/startup"
 	"github.com/zeroclap/gembo/internal/pkg/webhook"
 	"github.com/zeroclap/gembo/internal/service/notifier"
 	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
@@ -39,11 +40,11 @@ func main() {
 	log := logger.New(cfg.Log)
 	slog.SetDefault(log)
 
-	if err := cfg.CheckStartup(config.Needs{Database: true, NotificationKey: true}); err != nil {
+	if err := startup.Check(cfg, startup.Needs{Database: true, NotificationKey: true}); err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}
-	policy, err := cfg.WebhookPolicy()
+	policy, err := startup.WebhookPolicy(cfg)
 	if err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
@@ -77,7 +78,7 @@ func main() {
 		log.Error("postgres migrations", "error", err)
 		os.Exit(1)
 	}
-	if err := cfg.CheckStoredCredentials(ctx, ps); err != nil {
+	if err := startup.CheckStoredCredentials(ctx, cfg, ps); err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}

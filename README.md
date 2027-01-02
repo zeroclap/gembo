@@ -15,7 +15,7 @@ gembo/
 │   ├── cmd/            Entrypoints (one main.go each, see below)
 │   ├── internal/       Domain, exchange adapters, services, store, API
 │   ├── configs/        config.yaml (no secrets)
-│   ├── deployments/    Dockerfile & docker-compose
+│   ├── deployments/    Dockerfile, docker-compose and releases
 │   └── Makefile
 ├── cli/                The gembo operator CLI, a Go module of its own: a client of the API
 │   ├── cmd/gembo/      Entrypoint and README
@@ -31,6 +31,7 @@ gembo/
 | `market-data-collector` | Public markets, tickers, funding rates → Redis | none |
 | `arbitrage-worker` | Computes spread and funding opportunities from Redis | none |
 | `api` | REST + WebSocket API (JWT auth; Postgres optional for read-only data) | API secret |
+| `public-api` | The market data and opportunities for anyone, read-only and rate-limited, from a host of its own ([#393](https://github.com/zeroclap/gembo/issues/393)) | none |
 | `exchange-probe` | Live check of public exchange endpoints and order book depth | none |
 | `e2e-public` | Starts Redis + collector + API and verifies the served public market data (live or replay) | none |
 | `e2e-browser` | Serves the real API handlers over replayed market data, with one in-memory user, for the browser tests of `frontend/`; sends no order | none |
@@ -48,7 +49,7 @@ gembo/
 | `e2e-private` | The whole path through `gembo` with **real orders** on the CI test accounts, ending with every account flat | CI keys |
 | `private-flatten` | Closes whatever the CI test accounts hold; the emergency command after a failed private run | CI keys |
 
-`market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager`, `notifier` and `wallet-manager` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
+`market-data-collector`, `account-data-collector`, `api`, `public-api`, `arbitrage-worker`, `position-manager`, `notifier` and `wallet-manager` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
 
 The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, the order guard's halt and resume, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
 

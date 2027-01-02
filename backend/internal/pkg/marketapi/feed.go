@@ -28,6 +28,11 @@ type Feed struct {
 	// It may only write control messages, which may run beside the feed's own
 	// writes, and then call end. It returns when ctx ends.
 	Watch func(ctx context.Context, conn *websocket.Conn, end context.CancelFunc)
+	// MinResubscribe is the least time between two subscriptions of one socket,
+	// each of which costs Redis a subscription and two reads. A client that asks
+	// sooner is moved to the newest pair it asked for when the time has passed;
+	// updates of the pair it has go on meanwhile. Zero is no wait.
+	MinResubscribe time.Duration
 }
 
 // wsMessage is the envelope for all WebSocket messages (both directions).
@@ -45,6 +50,10 @@ type wsSubscribePayload struct {
 
 // arbitrageTypes are the strategies a pair has an opportunity of.
 var arbitrageTypes = []domain.ArbitrageType{domain.ArbitrageTypeFunding, domain.ArbitrageTypeSpread}
+
+// maxFeedMessage is the longest message a client may send: a subscription is a
+// symbol and two venues.
+const maxFeedMessage = 4 << 10
 
 // confirmWait is how long a subscription to a pair's channels has to be confirmed
 // by Redis.
@@ -79,6 +88,7 @@ func (h *Handlers) ArbitrageFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.Close() }()
+	conn.SetReadLimit(maxFeedMessage)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -105,7 +115,8 @@ func (h *Handlers) ArbitrageFeed(w http.ResponseWriter, r *http.Request) {
 			if err := json.Unmarshal(message.Data, &payload); err != nil {
 				continue
 			}
-			if payload.Symbol == "" || payload.ExchangeA == "" || payload.ExchangeB == "" {
+			if payload.Symbol == "" || payload.ExchangeA == "" || payload.ExchangeB == "" ||
+				!h.serves(payload.ExchangeA, payload.ExchangeB) {
 				continue
 			}
 			select {
@@ -118,6 +129,11 @@ func (h *Handlers) ArbitrageFeed(w http.ResponseWriter, r *http.Request) {
 
 	var feed *pairFeed
 	defer func() { feed.close() }()
+	var (
+		pending  wsSubscribePayload // the newest pair asked for and not yet followed
+		due      <-chan time.Time   // when to follow it; nil when there is none
+		earliest time.Time          // before which no other subscription is made
+	)
 	for {
 		var updates <-chan *goredis.Message
 		if feed != nil {
@@ -127,15 +143,22 @@ func (h *Handlers) ArbitrageFeed(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 
-		case sub := <-subs:
+		case pending = <-subs:
+			if due == nil {
+				due = time.After(time.Until(earliest))
+			}
+
+		case <-due:
+			due = nil
 			feed.close()
-			feed, err = h.follow(ctx, conn, sub)
+			feed, err = h.follow(ctx, conn, pending)
 			if err != nil {
 				if ctx.Err() == nil { // not a client that left meanwhile
-					slog.Warn("websocket subscribe", "symbol", sub.Symbol, "error", err)
+					slog.Warn("websocket subscribe", "symbol", pending.Symbol, "error", err)
 				}
 				return
 			}
+			earliest = time.Now().Add(h.feed.MinResubscribe)
 
 		case msg, ok := <-updates:
 			if !ok {

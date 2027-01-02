@@ -321,3 +321,34 @@ func TestCrossMarginExchangesConfig(t *testing.T) {
 		t.Errorf("committed file names %q", got)
 	}
 }
+
+func TestLoadEnvironment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("env: dev\nEnv: dev\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for set, want := range map[string]Env{"": EnvProd, "dev": EnvDev, "ci": EnvCI, "prod": EnvProd} {
+		t.Setenv("GEMBO_ENV", set)
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Env != want {
+			t.Errorf("GEMBO_ENV=%q: Env = %q, want %q (the file must not set it)", set, cfg.Env, want)
+		}
+	}
+}
+
+func TestLoadHasNoDefaultJWTSecret(t *testing.T) {
+	t.Setenv("AUTH_JWT_SECRET", "")
+	for _, env := range []string{"", "dev", "ci", "prod"} {
+		t.Setenv("GEMBO_ENV", env)
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Auth.JWTSecret != "" {
+			t.Errorf("GEMBO_ENV=%q: JWT secret = %q, want none", env, cfg.Auth.JWTSecret)
+		}
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/zeroclap/gembo/internal/exchanges"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
 	"github.com/zeroclap/gembo/internal/pkg/security"
+	"github.com/zeroclap/gembo/internal/pkg/startup"
 	"github.com/zeroclap/gembo/internal/pkg/transferkey"
 	serviceapi "github.com/zeroclap/gembo/internal/service/api"
 	pgstore "github.com/zeroclap/gembo/internal/store/postgres"
@@ -40,13 +41,13 @@ func main() {
 
 	log := logger.New(cfg.Log)
 
-	needs := config.Needs{JWTSecret: true, Database: true, CredentialKey: true, NotificationKey: true, SealsTransferKeys: true}
-	if err := cfg.CheckStartup(needs); err != nil {
+	needs := startup.Needs{JWTSecret: true, Database: true, CredentialKey: true, NotificationKey: true, SealsTransferKeys: true}
+	if err := startup.Check(cfg, needs); err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}
 	// What the webhooks that users add may reach (issue #358).
-	webhookPolicy, err := cfg.WebhookPolicy()
+	webhookPolicy, err := startup.WebhookPolicy(cfg)
 	if err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
@@ -61,7 +62,7 @@ func main() {
 	if len(webOrigins) == 0 {
 		log.Info("no web origins: the browser app cannot sign in (set GEMBO_WEB_ORIGINS)")
 	}
-	if cfg.SetEphemeralJWTSecret() {
+	if startup.SetEphemeralJWTSecret(cfg) {
 		log.Warn("AUTH_JWT_SECRET is not set: using a random secret, so logins end when the api stops")
 	}
 
@@ -135,7 +136,7 @@ func main() {
 			log.Error("postgres migrations", "error", err)
 			os.Exit(1)
 		}
-		if err := cfg.CheckStoredCredentials(ctx, ps); err != nil {
+		if err := startup.CheckStoredCredentials(ctx, cfg, ps); err != nil {
 			log.Error("refusing to start", "error", err)
 			os.Exit(1)
 		}

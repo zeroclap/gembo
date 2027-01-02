@@ -16,6 +16,7 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/arbitrage"
 	"github.com/zeroclap/gembo/internal/pkg/latency"
 	"github.com/zeroclap/gembo/internal/pkg/logger"
+	"github.com/zeroclap/gembo/internal/pkg/startup"
 	arbitrageworker "github.com/zeroclap/gembo/internal/service/arbitrage-worker"
 	redistore "github.com/zeroclap/gembo/internal/store/redis"
 )
@@ -36,7 +37,7 @@ func main() {
 
 	log := logger.New(cfg.Log)
 
-	if err := cfg.CheckStartup(config.Needs{}); err != nil {
+	if err := startup.Check(cfg, startup.Needs{}); err != nil {
 		log.Error("refusing to start", "error", err)
 		os.Exit(1)
 	}

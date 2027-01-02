@@ -84,14 +84,19 @@ type Handlers struct {
 	books   Books          // nil: simulations use the best prices only
 	history FundingHistory // nil reads as nothing stored
 	feed    Feed
+	// listedOnly keeps the opportunities, the simulations and the feed to the
+	// venues of these handlers too.
+	listedOnly bool
 }
 
 // Option sets one thing of Handlers.
 type Option func(*Handlers)
 
-// New makes the handlers of the venues named: a request about any other venue
-// is answered as not found. Which venues there are is the caller's to say, so
-// that this package builds no adapter.
+// New makes the handlers of the venues named: a request about the markets,
+// tickers or funding rates of any other venue is answered as not found. The
+// opportunities, simulations and feed answer with what the store holds, unless
+// WithListedVenuesOnly keeps them to these venues too. Which venues there are is
+// the caller's to say, so that this package builds no adapter.
 func New(venues []string, st Store, opts ...Option) *Handlers {
 	if venues == nil {
 		venues = []string{}
@@ -122,6 +127,20 @@ func WithFundingHistory(r FundingHistory) Option {
 // WithFeed sets what the live feed of a pair needs. Without it there is none.
 func WithFeed(f Feed) Option {
 	return func(h *Handlers) { h.feed = f }
+}
+
+// WithListedVenuesOnly keeps the opportunities, the simulations and the live
+// feed to the venues of these handlers, as the other routes are: an opportunity
+// with a leg elsewhere is left out of the lists (a page may then hold fewer rows
+// than its limit), is not found by a simulation, and its pair cannot be
+// subscribed to. It is for a program that may show some venues and not others.
+func WithListedVenuesOnly() Option {
+	return func(h *Handlers) { h.listedOnly = true }
+}
+
+// serves says whether a pair of venues may be answered about.
+func (h *Handlers) serves(a, b string) bool {
+	return !h.listedOnly || (slices.Contains(h.venues, a) && slices.Contains(h.venues, b))
 }
 
 // venue is the venue the request's path names. ok is false when it is not one of
