@@ -1486,6 +1486,7 @@ var _ base.PrivateExchange = (*mockZeroFillExchange)(nil)
 func TestSynchronousReaction_NoCascadeOnRebalance(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-cascade",
 		Symbol:            "BTC/USDT:USDT",
 		Status:            domain.PositionStatusOpen,
@@ -1581,6 +1582,7 @@ func TestSynchronousReaction_NoCascadeOnRebalance(t *testing.T) {
 func TestSynchronousReaction_PriceUpdateAfterRebalance(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-price",
 		Symbol:            "BTC/USDT:USDT",
 		Status:            domain.PositionStatusOpen,
@@ -1650,6 +1652,7 @@ func TestSynchronousReaction_PriceUpdateAfterRebalance(t *testing.T) {
 func TestSynchronousReaction_NoCascadeOnAutoClose(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-autoclose",
 		Symbol:            "BTC/USDT:USDT",
 		Status:            domain.PositionStatusOpen,
@@ -1737,6 +1740,7 @@ func TestSynchronousReaction_NoCascadeOnAutoClose(t *testing.T) {
 func TestZeroFillExchange_NoCascadeOnRebalance(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-zerofill",
 		Symbol:            "BTC/USDT:USDT",
 		Status:            domain.PositionStatusOpen,
@@ -1830,6 +1834,7 @@ func TestZeroFillExchange_NoCascadeOnRebalance(t *testing.T) {
 func TestZeroFillExchange_MultiStepNoCascade(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-multi-zerofill",
 		Symbol:            "BTC/USDT:USDT",
 		Status:            domain.PositionStatusOpen,
@@ -2238,6 +2243,7 @@ var _ base.PrivateExchange = (*mockFailingCreateExchange)(nil)
 func TestExecuteOpen_LongFailsShortSucceeds_RollsBackShort(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-open-rollback",
 		Symbol:            "SOPH/USDT:USDT",
 		Status:            domain.PositionStatusPending,
@@ -2290,6 +2296,7 @@ func TestExecuteOpen_LongFailsShortSucceeds_RollsBackShort(t *testing.T) {
 func TestExecuteOpen_ShortFailsLongSucceeds_RollsBackLong(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-open-rollback-2",
 		Symbol:            "SOPH/USDT:USDT",
 		Status:            domain.PositionStatusPending,
@@ -2342,6 +2349,7 @@ func TestExecuteOpen_ShortFailsLongSucceeds_RollsBackLong(t *testing.T) {
 func TestExecuteOpen_BothFail_NoRollback(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-open-both-fail",
 		Symbol:            "SOPH/USDT:USDT",
 		Status:            domain.PositionStatusPending,
@@ -2401,6 +2409,7 @@ func TestExecuteOpen_BothFail_NoRollback(t *testing.T) {
 func TestExecuteOpen_OrphanedLegDetectedViaFetchPosition(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:            "test-user-id",
 		ID:                "pos-open-orphan",
 		Symbol:            "SOPH/USDT:USDT",
 		Status:            domain.PositionStatusPending,

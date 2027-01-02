@@ -593,6 +593,49 @@ func TestKillSwitchStopsIncreasesAndLetsClosesThroughOnEveryPath(t *testing.T) {
 	}
 }
 
+// paused has the user pause their own trading before the path runs.
+func paused(userID string) func(*Trader) {
+	return func(tr *Trader) { setGuard(tr, openSettings()).pause(userID) }
+}
+
+// A user's pause of their own trading holds every path that opens or increases
+// their exposure, and none that closes or adds margin (issue #398).
+func TestAPausedUserOpensNothingOnAnyPathAndStillCloses(t *testing.T) {
+	for _, path := range orderPaths {
+		t.Run(path.name, func(t *testing.T) {
+			got := runPath(t, path, openSettings(), false, paused("test-user-id"))
+			if !path.increases {
+				if len(got.received) == 0 {
+					t.Errorf("nothing sent; position says %q", got.position.ErrorMessage)
+				}
+				return
+			}
+			if len(got.received) != 0 {
+				t.Errorf("the venues received %v", got.received)
+			}
+			if !strings.Contains(got.said, string(orderguard.RuleTradingPaused)) {
+				t.Errorf("it says %q, want the user's pause", got.said)
+			}
+			if path.waits && got.deal.State != domain.DealStateArmed {
+				t.Errorf("the deal is %s: a pause cancels nothing", got.deal.State)
+			}
+		})
+	}
+}
+
+// One user's pause changes nothing for another, on any path.
+func TestAnotherUsersPauseChangesNothingOnAnyPath(t *testing.T) {
+	for _, path := range orderPaths {
+		t.Run(path.name, func(t *testing.T) {
+			want := runPath(t, path, openSettings(), false).received
+			got := runPath(t, path, openSettings(), false, paused("someone-else"))
+			if len(got.received) == 0 || !slices.Equal(got.received, want) {
+				t.Errorf("the venues received %v, want %v; it says %q", got.received, want, got.said)
+			}
+		})
+	}
+}
+
 func TestEachAutomaticSwitchStopsItsPath(t *testing.T) {
 	for _, path := range orderPaths {
 		for _, off := range path.switches {
@@ -878,6 +921,33 @@ func TestSteppedOpenAsksAgainBeforeEachPortion(t *testing.T) {
 		t.Errorf("status %s, steps %d, stop reason %s", got.Status, got.StepsCompleted, got.StopReason)
 	}
 	if !strings.Contains(got.ErrorMessage, string(orderguard.RuleKillSwitch)) {
+		t.Errorf("position says %q", got.ErrorMessage)
+	}
+}
+
+func TestSteppedOpenStopsAtAPauseMidway(t *testing.T) {
+	ps, v := newMockPositionStore(), newVenues()
+	p := pendingPosition("paused-midway", domain.SizeTypeQuantity, "0.02", "0.01", 2)
+	ps.positions[p.ID] = p
+	var state *guardState
+	long := beforeOrderExchange{v.bybit, func() error {
+		state.pause(p.UserID)
+		return nil
+	}}
+	tr := newTestTrader(ps, long, v.okx)
+	state = setGuard(tr, openSettings())
+
+	if err := tr.executeOpen(context.Background(), p.UserID, p.ID); err != nil {
+		t.Fatalf("executeOpen: %v", err)
+	}
+
+	wantAmounts(t, "bybit", v.bybit.orderAmounts(), 0.01)
+	wantAmounts(t, "okx", v.okx.orderAmounts(), 0.01)
+	got := ps.positions[p.ID]
+	if got.Status != domain.PositionStatusOpen || got.StepsCompleted != 1 || got.StopReason != domain.StopReasonOrderGuard {
+		t.Errorf("status %s, steps %d, stop reason %s", got.Status, got.StepsCompleted, got.StopReason)
+	}
+	if !strings.Contains(got.ErrorMessage, string(orderguard.RuleTradingPaused)) {
 		t.Errorf("position says %q", got.ErrorMessage)
 	}
 }

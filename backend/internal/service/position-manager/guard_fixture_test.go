@@ -17,12 +17,32 @@ type guardState struct {
 	mu       sync.Mutex
 	kill     domain.KillSwitch
 	realized []domain.RealizedPnL
+	paused   map[string]time.Time
 }
 
 func (s *guardState) KillSwitch(context.Context) (domain.KillSwitch, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.kill, nil
+}
+
+func (s *guardState) TradingPause(_ context.Context, userID string) (*time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at, ok := s.paused[userID]; ok {
+		return &at, nil
+	}
+	return nil, nil
+}
+
+// pause pauses the user's trading.
+func (s *guardState) pause(userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.paused == nil {
+		s.paused = map[string]time.Time{}
+	}
+	s.paused[userID] = time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
 }
 
 func (s *guardState) SetKillSwitch(_ context.Context, halted bool, reason string) error {

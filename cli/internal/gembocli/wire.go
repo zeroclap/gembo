@@ -143,6 +143,14 @@ const (
 	ArbitrageTypeSpread  ArbitrageType = "spread"
 )
 
+// TradingPause is your own pause of trading (issue #398), and what can open
+// once it is over.
+type TradingPause struct {
+	PausedAt       *time.Time `json:"paused_at"`
+	WaitingTrades  int        `json:"waiting_trades"`
+	WaitingEntries int        `json:"waiting_entries"`
+}
+
 // Health is what GET /v1/health serves.
 type Health struct {
 	Status              string                 `json:"status"`

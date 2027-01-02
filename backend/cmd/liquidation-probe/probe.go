@@ -288,6 +288,12 @@ func checkAccount(ctx context.Context, id string, v venue, maxWallet, margin dec
 // every order still passes the guard.
 type memState struct{}
 
+// probeUser stands for whoever runs the probe, which has no users, so that it
+// has no pause of theirs to read.
+const probeUser = "liquidation-probe"
+
+func (memState) TradingPause(context.Context, string) (*time.Time, error) { return nil, nil }
+
 func (memState) KillSwitch(context.Context) (domain.KillSwitch, error) {
 	return domain.KillSwitch{}, nil
 }
@@ -430,7 +436,7 @@ func (a *app) run(ctx context.Context, creds map[string]domain.ExchangeCredentia
 
 func (a *app) openLegs(ctx context.Context, guard *orderguard.Guard, runID string, legs []*legState) error {
 	req := orderguard.Request{
-		PositionID: runID, Symbol: a.o.symbol, Leverage: a.o.leverage, NewPosition: true, Margin: true,
+		UserID: probeUser, PositionID: runID, Symbol: a.o.symbol, Leverage: a.o.leverage, NewPosition: true, Margin: true,
 	}
 	for _, leg := range legs {
 		p := leg.plan

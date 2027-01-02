@@ -283,6 +283,9 @@ func (h *Handler) parseOpen(w http.ResponseWriter, r *http.Request, au authUser,
 // position, so that they cannot answer differently. keepRefused is the one thing
 // they do not share: POST /v1/deals keeps a refused open (issue #215).
 func (h *Handler) createPosition(w http.ResponseWriter, r *http.Request, au authUser, req createPositionRequest, keepRefused bool) {
+	if h.refusePaused(w, r, au.ID) {
+		return
+	}
 	p, bounds, ok := h.parseOpen(w, r, au, req)
 	if !ok {
 		return
@@ -735,6 +738,11 @@ func (h *Handler) handleAdjustPositionSize(w http.ResponseWriter, r *http.Reques
 	deltaBaseQty, err := decimal.NewFromString(req.DeltaBaseQty)
 	if err != nil || deltaBaseQty.LessThanOrEqual(decimal.Zero) {
 		writeErr(w, http.StatusBadRequest, "invalid_delta_base_qty", "delta_base_qty must be a positive decimal number")
+		return
+	}
+
+	// A pause holds an increase and never a reduction (issue #398).
+	if req.Action == "increase" && h.refusePaused(w, r, au.ID) {
 		return
 	}
 

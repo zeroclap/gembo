@@ -20,6 +20,7 @@ import (
 
 func TestIsStepped_True(t *testing.T) {
 	p := &domain.Position{
+		UserID:      "test-user-id",
 		PortionSize: dec("100"),
 		StepsTotal:  10,
 	}
@@ -30,6 +31,7 @@ func TestIsStepped_True(t *testing.T) {
 
 func TestIsStepped_FalseZeroPortionSize(t *testing.T) {
 	p := &domain.Position{
+		UserID:      "test-user-id",
 		PortionSize: decimal.Zero,
 		StepsTotal:  0,
 	}
@@ -40,6 +42,7 @@ func TestIsStepped_FalseZeroPortionSize(t *testing.T) {
 
 func TestIsStepped_FalseOneStep(t *testing.T) {
 	p := &domain.Position{
+		UserID:      "test-user-id",
 		PortionSize: dec("1000"),
 		StepsTotal:  1,
 	}
@@ -133,6 +136,7 @@ func TestResolveLeverage_GlobalFallback(t *testing.T) {
 func TestExecuteSteppedOpen_AllStepsComplete(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stepped-1",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -207,6 +211,7 @@ func TestExecuteSteppedOpen_AllStepsComplete(t *testing.T) {
 func TestExecuteSteppedOpen_StepFails_PartialFill(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stepped-fail",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -255,6 +260,7 @@ func TestExecuteSteppedOpen_StepFails_PartialFill(t *testing.T) {
 func TestExecuteSteppedOpen_NoStepsCompleted_Fails(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stepped-allfail",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -296,6 +302,7 @@ func TestExecuteSteppedOpen_NoStepsCompleted_Fails(t *testing.T) {
 func TestExecuteSteppedOpen_MarginCapitalCheck(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stepped-margin",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -342,6 +349,7 @@ func TestExecuteSteppedOpen_MarginCapitalCheck(t *testing.T) {
 func TestExecuteSteppedOpen_PriceRange_StopsExecution(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stepped-price",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -386,6 +394,7 @@ func TestExecuteSteppedOpen_PriceRange_StopsExecution(t *testing.T) {
 func TestCheckPriceRange_NoBounds_AlwaysPass(t *testing.T) {
 	tr := newTestTrader(newMockPositionStore())
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		LongExchangeID:  "bybit",
 		ShortExchangeID: "okx",
 		PriceMin:        decimal.Zero,
@@ -429,6 +438,7 @@ func TestCheckPriceRangeReadsTheQuoteAndItsAge(t *testing.T) {
 			tr := newTestTrader(newMockPositionStore())
 			tr.marketStore = tt.quotes
 			p := &domain.Position{
+				UserID: "test-user-id",
 				Symbol: "BTC/USDT:USDT", LongExchangeID: "bybit", ShortExchangeID: "okx",
 				PriceMin: dec("49000"), PriceMax: dec("51000"),
 			}
@@ -447,6 +457,7 @@ func TestCheckPriceRangeReadsTheQuoteAndItsAge(t *testing.T) {
 func TestCheckMarginCapital_Sufficient(t *testing.T) {
 	tr := newTestTrader(newMockPositionStore())
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-margin-ok",
 		Symbol:          "BTC/USDT:USDT",
 		MarginCapital:   dec("10000"), // half = 5000 per side
@@ -476,6 +487,7 @@ func TestCheckMarginCapital_Sufficient(t *testing.T) {
 func TestCheckMarginCapital_InsufficientLong(t *testing.T) {
 	tr := newTestTrader(newMockPositionStore())
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-margin-fail-long",
 		Symbol:          "BTC/USDT:USDT",
 		MarginCapital:   dec("10000"),
@@ -507,7 +519,8 @@ func TestCheckMarginCapital_InsufficientLong(t *testing.T) {
 func TestCheckMarginCapital_TwoSettleCoins(t *testing.T) {
 	tr := newTestTrader(newMockPositionStore())
 	p := &domain.Position{
-		ID: "pos-margin-two-coins", Symbol: "BTC/USDT:USDT", MarginCapital: dec("10000"),
+		UserID: "test-user-id",
+		ID:     "pos-margin-two-coins", Symbol: "BTC/USDT:USDT", MarginCapital: dec("10000"),
 		LongExchangeID: "hyperliquid", ShortExchangeID: "okx",
 	}
 	exch := func(id, coin string) *mockBalanceExchange {
@@ -600,6 +613,7 @@ func TestReferencePrice_NoSource(t *testing.T) {
 func TestResolvePortionBaseQty_Base(t *testing.T) {
 	tr := newTestTrader(newMockPositionStore())
 	p := &domain.Position{
+		UserID:      "test-user-id",
 		SizeType:    domain.SizeTypeQuantity,
 		PortionSize: dec("0.5"),
 	}
@@ -615,6 +629,7 @@ func TestResolvePortionBaseQty_Base(t *testing.T) {
 func TestResolvePortionBaseQty_USD(t *testing.T) {
 	tr := newTestTrader(newMockPositionStore())
 	p := &domain.Position{
+		UserID:      "test-user-id",
 		SizeType:    domain.SizeTypePrice,
 		PortionSize: dec("1000"),
 	}
@@ -707,6 +722,7 @@ func TestConfigureExchangeWithLeverage_CrossMarginByVenue(t *testing.T) {
 func TestExecuteOpen_DelegatesToStepped(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stepped-delegated",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusPending,
@@ -744,6 +760,7 @@ func TestExecuteOpen_DelegatesToStepped(t *testing.T) {
 func TestExecuteOpen_NonSteppedStillWorks(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-single-shot",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusPending,
@@ -784,6 +801,7 @@ func TestExecuteOpen_NonSteppedStillWorks(t *testing.T) {
 func TestExecuteSteppedOpen_UsesPerPositionLeverage(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stepped-leverage",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,

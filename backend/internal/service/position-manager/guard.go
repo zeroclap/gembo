@@ -43,6 +43,7 @@ func (t *Trader) openRequest(p *domain.Position, margin bool, baseQtys ...decima
 		return orderguard.Leg{Name: name, Venue: venue, Side: side, ContractSize: cs, Orders: orders}
 	}
 	return orderguard.Request{
+		UserID:      p.UserID,
 		PositionID:  p.ID,
 		Symbol:      p.Symbol,
 		Leverage:    t.resolveLeverage(p),

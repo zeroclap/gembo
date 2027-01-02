@@ -132,6 +132,8 @@ Commands:
   guard                 the order guard: mode, kill switch, caps and what is in use (-watch)
   halt                  set the kill switch: nothing that opens or increases exposure is sent
   resume                clear the kill switch
+  trading status|pause|resume
+                        your own trading: pause what opens or adds to your positions, or let it go on
   flatten               cancel waiting deals and ask for every open position to be closed (-wait to see it done)
   health                whether the API answers; needs no sign-in
   flush                 delete the market data the API keeps in Redis
@@ -448,6 +450,8 @@ func (a *app) dispatch(ctx context.Context, args []string) error {
 		return a.halt(ctx, rest)
 	case "resume":
 		return a.resume(ctx, rest)
+	case "trading":
+		return a.trading(ctx, rest)
 	case "flatten":
 		return a.flatten(ctx, rest)
 	case "health":
