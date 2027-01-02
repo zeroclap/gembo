@@ -2,7 +2,6 @@ package orderguard_test
 
 import (
 	"bytes"
-	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -104,34 +103,11 @@ func TestARefusalQuotesNoFigureOverAllUsers(t *testing.T) {
 	}
 }
 
-// Issue #398: which of the two stopped an order is said, and a pause that holds
-// beside the halt is named, since it still will once the halt ends.
-func TestARefusalSaysWhetherThePlatformIsHaltedOrTheUserPaused(t *testing.T) {
-	paused := map[string]time.Time{"user-1": now}
-	halted := domain.KillSwitch{Halted: true, Reason: "Back soon.", Since: now}
-	for name, tt := range map[string]struct {
-		kill    domain.KillSwitch
-		paused  map[string]time.Time
-		rule    orderguard.Rule
-		says    string
-		saysNot string
-	}{
-		"halted": {kill: halted, rule: orderguard.RuleKillSwitch,
-			says: "the platform is halted since 2026-03-05T12:00:00Z: Back soon.", saysNot: "paused"},
-		"paused": {paused: paused, rule: orderguard.RuleTradingPaused,
-			says: "you paused your own trading at 2026-03-05T12:00:00Z", saysNot: "halted"},
-		"both": {kill: halted, paused: paused, rule: orderguard.RuleKillSwitch,
-			says: "Back soon. (your own trading is paused too)"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture()
-			f.state.kill, f.state.paused = tt.kill, tt.paused
-			err := f.guard().Precheck(context.WithoutCancel(operator()), request("0.1"))
-			wantRule(t, err, tt.rule, tt.says)
-			refusal, _ := orderguard.AsRefusal(err)
-			if tt.saysNot != "" && strings.Contains(refusal.Detail, tt.saysNot) {
-				t.Errorf("%q mentions %q", refusal.Detail, tt.saysNot)
-			}
-		})
-	}
+// Issue #398: an order that the halt stopped says so, since when, and with the
+// message users are told.
+func TestARefusalSaysThatThePlatformIsHalted(t *testing.T) {
+	f := newFixture()
+	f.state.kill = domain.KillSwitch{Halted: true, Reason: "Back soon.", Since: now}
+	err := f.guard().Precheck(operator(), request("0.1"))
+	wantRule(t, err, orderguard.RuleKillSwitch, "the platform is halted since 2026-03-05T12:00:00Z: Back soon.")
 }

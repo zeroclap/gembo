@@ -13,7 +13,6 @@ import { Figure, type FigureFormat, type FigureValue } from "@/components/ui/fig
 import { Notice } from "@/components/ui/notice";
 import { Segmented } from "@/components/ui/segmented";
 import { EnvironmentTag } from "@/components/frame/env-tag";
-import { PauseButtonView } from "@/components/frame/pause-button";
 import { ErrorScreen } from "@/components/frame/error-screen";
 import { CannotCheckSession, CheckingSession } from "@/components/frame/session-states";
 import { SignInView } from "@/components/frame/sign-in-view";
@@ -151,8 +150,6 @@ export default function GalleryPage() {
               Off
             </Button>
             <Button variant="link">A link</Button>
-            <PauseButtonView paused={false} onClick={() => {}} />
-            <PauseButtonView paused onClick={() => {}} />
           </div>
           <Segmented
             label="A choice"
@@ -169,7 +166,8 @@ export default function GalleryPage() {
 
         <Section title="Messages">
           <Notice>
-            <strong>Not sent.</strong> Gembo refused this: your trading is paused. Nothing changed.
+            <strong>Not sent.</strong> Gembo refused this: trading from the browser is switched off on this server; use
+            gembo. Nothing changed.
           </Notice>
           <Notice tone="plain">Your session expired. Sign in again to continue.</Notice>
         </Section>

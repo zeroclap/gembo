@@ -286,9 +286,9 @@ type ServerConfig struct {
 	// (comma-separated). WebOriginList checks them.
 	WebOrigins []string `yaml:"web_origins"`
 	// BrowserTrading is the browser order switch (issue #396). Off, the default,
-	// the API refuses from a browser session whatever sends or arms an order,
-	// switches a protection on or ends a pause of trading; a bearer token, which
-	// is what gembo signs in with, is not held to it, and pausing always works.
+	// the API refuses from a browser session whatever sends or arms an order or
+	// switches a protection on; a bearer token, which is what gembo signs in
+	// with, is not held to it.
 	// Env override: GEMBO_BROWSER_TRADING ("true" or "1" is on).
 	BrowserTrading bool `yaml:"browser_trading"`
 }

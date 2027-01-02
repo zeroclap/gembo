@@ -16,7 +16,6 @@ const (
 	RulePathUnknown      Rule = "path_unknown"
 	RulePathOff          Rule = "path_off"
 	RuleKillSwitch       Rule = "kill_switch"
-	RuleTradingPaused    Rule = "trading_paused"
 	RuleCapNotSet        Rule = "cap_not_set"
 	RuleOrderNotional    Rule = "max_order_notional_usd"
 	RuleLegNotional      Rule = "max_leg_notional_usd"

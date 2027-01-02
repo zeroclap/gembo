@@ -11,7 +11,7 @@ import { apiPort, apiURL, appPort, appURL, sessionFile } from "./e2e/support/sta
 // by its path. Left unset, Playwright uses its own.
 const chromium = process.env.E2E_CHROMIUM_PATH;
 
-const FRAME_TESTS = /(frame|gallery|trading-pause)\.spec\.ts/;
+const FRAME_TESTS = /(frame|gallery|platform-halt)\.spec\.ts/;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -31,8 +31,8 @@ export default defineConfig({
     trace: "off",
     launchOptions: chromium ? { executablePath: chromium } : {},
   },
-  // The whole of the app on a desktop; the frame, the pause, the halt and the
-  // shared components also on a phone's size and in the dark theme.
+  // The whole of the app on a desktop; the frame, the halt and the shared
+  // components also on a phone's size and in the dark theme.
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     { name: "phone", testMatch: FRAME_TESTS, use: { ...devices["Pixel 7"] } },

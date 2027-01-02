@@ -5,6 +5,7 @@ package postgres_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -156,4 +157,80 @@ func TestAHaltWithNoRecordIsRecordedWhenItChanges(t *testing.T) {
 	if all, err := ps.Halts(ctx, 10); err != nil || len(all) != 1 {
 		t.Errorf("history %+v: %v", all, err)
 	}
+}
+
+// What a halt keeps waiting: a user is told their own, and staff everyone's.
+func TestWaitingOpensCountsArmedDealsAndEntries(t *testing.T) {
+	ps, p, db := ordersFixtureAt(t)
+	ctx := context.Background()
+	want := func(userID string, trades, entries int) {
+		t.Helper()
+		got, err := ps.WaitingOpens(ctx, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != (domain.WaitingOpens{Trades: trades, Entries: entries}) {
+			t.Errorf("waiting %+v, want %d trades and %d entries", got, trades, entries)
+		}
+	}
+	all := func(trades, entries int) {
+		t.Helper()
+		got, err := ps.AllWaitingOpens(ctx)
+		if err != nil || got != (domain.WaitingOpens{Trades: trades, Entries: entries}) {
+			t.Errorf("all waiting %+v (%v), want %d trades and %d entries", got, err, trades, entries)
+		}
+	}
+	want(p.UserID, 0, 0)
+	all(0, 0)
+
+	arm := func(symbol string, in time.Duration) {
+		t.Helper()
+		expires := time.Now().UTC().Add(in)
+		actor := domain.Actor{Kind: domain.ActorOperator, UserID: p.UserID}
+		key := domain.OpportunityKey(p.ArbitrageType, symbol, p.LongExchangeID, p.ShortExchangeID)
+		d := &domain.Deal{
+			UserID: p.UserID, OpportunityKey: key, Strategy: p.ArbitrageType, Origin: domain.DealOriginOperator,
+			CreatedBy: actor, OfferAtCreate: domain.Offer{Schema: domain.OfferSchemaV1, Key: key, Absent: domain.OfferGone},
+			Request: json.RawMessage(`{"symbol":"` + symbol + `"}`), ExpiresAt: &expires,
+		}
+		stored, err := ps.CreateArmedDeal(ctx, d, domain.DealEvent{
+			Kind: domain.EventArmed, At: time.Now().UTC(), Actor: actor, V: domain.DealEventVersion,
+			Payload: json.RawMessage(`{}`),
+		}, 10)
+		if err != nil || !stored {
+			t.Fatalf("stored %v, %v", stored, err)
+		}
+	}
+	arm("ETH/USDT:USDT", time.Hour)
+	arm("SOL/USDT:USDT", -time.Minute) // its time ran out
+	want(p.UserID, 1, 0)
+
+	// A rules deal is an entry, not a trade, before and after its first chunk.
+	d, w := armedWithRules(t, ps, p, true)
+	want(p.UserID, 1, 1)
+	if _, claimed := enterWith(t, ps, p, d, w); !claimed {
+		t.Fatal("not entered")
+	}
+	want(p.UserID, 1, 1)
+	all(1, 1)
+
+	other := &domain.User{Email: "other@example.test", PasswordHash: "unused"}
+	if err := ps.CreateUser(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	want(other.ID, 0, 0)
+
+	// An earlier release let a user pause their own trading, and its table is
+	// still there (issue #406). Nothing reads it: what waits of a user with a row
+	// in it can open, so it is counted.
+	conn, err := pgx.Connect(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(ctx) })
+	if _, err := conn.Exec(ctx, `INSERT INTO trading_pauses (user_id) VALUES ($1::uuid)`, p.UserID); err != nil {
+		t.Fatal(err)
+	}
+	want(p.UserID, 1, 1)
+	all(1, 1)
 }

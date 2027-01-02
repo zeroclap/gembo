@@ -17,22 +17,11 @@ func TestGuardShowsModeHaltAndCaps(t *testing.T) {
 		"auto_close on, rebalance off",
 		"platform      HALTED since 2026-12-06T09:30:00Z (maintenance, expected back 2026-12-06T11:00:00Z): Back soon.",
 		"closes are not held back",
-		"your trading  not paused",
 		"max_order_notional_usd", "20",
 		"max_venue_gross_notional_usd", "100",
 		"max_open_positions", "2")
 	// What is in use is counted over all users, and no user is shown it.
 	mustNotContain(t, "stdout", r.stdout, "IN USE", "realized P&L")
-}
-
-func TestGuardSaysWhenYouPausedYourTrading(t *testing.T) {
-	f := newFakeAPI(t)
-	f.onData("GET /v1/order-guard", http.StatusOK, pausedGuard("live", false))
-	r := f.run("", "guard")
-	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "platform      not halted",
-		"your trading  PAUSED since 2026-12-06T09:15:00Z (gembo trading resume ends it)",
-		"nothing that opens or adds to your positions is sent")
 }
 
 // totalsData is what the admin API serves of the order guard's totals.

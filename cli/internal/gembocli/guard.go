@@ -24,9 +24,8 @@ type guardState struct {
 	MissingCaps []string       `json:"missing_caps"`
 	KillSwitch  killSwitch     `json:"kill_switch"`
 	// Halt is what users are told of the platform's halt, nil while trading is
-	// on, and PausedAt when the user signed in paused their own trading.
-	Halt     *HaltNotice `json:"halt"`
-	PausedAt *time.Time  `json:"trading_paused_at"`
+	// on.
+	Halt *HaltNotice `json:"halt"`
 	// Listening is whether position-manager takes requests now; nil is unknown.
 	Listening *bool `json:"position_manager_listening"`
 }
@@ -116,25 +115,6 @@ func (g guardState) haltSince() string {
 	return fmt.Sprintf("since %s%s: %s", ts(since), detail, orDash(message))
 }
 
-// paused says that the user paused their own trading, and "" when they have not.
-func (g guardState) paused() string {
-	if g.PausedAt == nil {
-		return ""
-	}
-	return "you paused your own trading at " + ts(*g.PausedAt)
-}
-
-// stopped says which of the two keeps what opens or adds from being sent, the
-// platform's halt or the user's own pause: both when both do, and "" when
-// neither does.
-func (g guardState) stopped() string {
-	halted, paused := g.halted(), g.paused()
-	if halted != "" && paused != "" {
-		return paused + ", and " + halted
-	}
-	return halted + paused
-}
-
 // The guard's modes that matter here; any other sends nothing, like "off".
 const (
 	modeLive   = "live"
@@ -187,7 +167,7 @@ func (a *app) guard(ctx context.Context, args []string) error {
 		return movedToAdmin("guard totals")(a, ctx, args[1:])
 	}
 	var w watchFlags
-	fs := a.flags("guard", "gembo guard [-watch] [-interval 2s]", "Show whether position-manager takes requests now, then the order guard: its mode\nand caps, whether the platform is halted and whether you paused your own trading.\nThe mode and caps are what position-manager enforces, as it published them when it\nstarted. What is in use of the caps is counted over all users, and is staff's\n(gembo-admin guard totals).\n"+watchDescription)
+	fs := a.flags("guard", "gembo guard [-watch] [-interval 2s]", "Show whether position-manager takes requests now, then the order guard: its mode\nand caps, and whether the platform is halted.\nThe mode and caps are what position-manager enforces, as it published them when it\nstarted. What is in use of the caps is counted over all users, and is staff's\n(gembo-admin guard totals).\n"+watchDescription)
 	w.register(fs)
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -233,12 +213,6 @@ func (g guardState) render(out *bytes.Buffer) {
 		fmt.Fprintln(out, "                nothing that opens or increases exposure is sent; closes are not held back")
 	} else {
 		fmt.Fprintln(out, "  platform      not halted")
-	}
-	if g.PausedAt != nil {
-		fmt.Fprintf(out, "  your trading  PAUSED since %s (gembo trading resume ends it)\n", ts(*g.PausedAt))
-		fmt.Fprintln(out, "                nothing that opens or adds to your positions is sent; closes are not held back")
-	} else {
-		fmt.Fprintln(out, "  your trading  not paused")
 	}
 	if len(g.MissingCaps) > 0 {
 		fmt.Fprintf(out, "  missing caps  %s: while any is unset, nothing that opens or increases exposure is approved\n",
@@ -317,8 +291,8 @@ func (a *app) readTotals(ctx context.Context) (guardTotals, json.RawMessage, err
 	return t, raw, nil
 }
 
-// adminGuard is gembo-admin's "guard", which has the totals alone: the mode, the
-// caps and a user's own pause are what gembo's "guard" shows.
+// adminGuard is gembo-admin's "guard", which has the totals alone: the mode and
+// the caps are what gembo's "guard" shows.
 func (a *app) adminGuard(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] != "totals" {
 		return usagef("guard has one subcommand here: gembo-admin guard totals")
@@ -409,7 +383,7 @@ type flattenResult struct {
 func (a *app) flatten(ctx context.Context, args []string) error {
 	var yes bool
 	var staleAfter, wait time.Duration
-	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m] [-wait 5m]", "Cancel every deal that is still waiting to enter, naming it, then ask\nposition-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1. With -wait it then waits for\nthe closes, and exits 1 for any that is not done in that time.\nflatten does not pause: run trading pause first to stop new opens.\n")
+	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m] [-wait 5m]", "Cancel every deal that is still waiting to enter, naming it, then ask\nposition-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1. With -wait it then waits for\nthe closes, and exits 1 for any that is not done in that time.\n\nflatten does not keep you from opening again. It cancels the waiting deals, and\neach close it asks for ends that position's entry rules, but a position still\npending or opening goes on being opened (run flatten again once it is open), and\nan open or a deal asked for afterwards goes ahead.\n")
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	fs.DurationVar(&staleAfter, "stale-after", staleAfterDefault, "how long a position may be closing before it is reported as stuck")
 	fs.DurationVar(&wait, "wait", 0, "then wait up to this long, like 5m, for the closes to finish; 0 does not wait")

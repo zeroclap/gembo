@@ -21,7 +21,7 @@ import (
 
 const (
 	codeStaffOnly = "staff_only"
-	msgStaffOnly  = "only staff use this API. To stop your own trading, pause it: gembo trading pause, against your own API"
+	msgStaffOnly  = "only staff use this API"
 	msgAuthUnread = "token check is unavailable: try again"
 )
 

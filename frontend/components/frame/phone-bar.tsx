@@ -1,7 +1,7 @@
 "use client";
 
-// The frame of a phone (issue #396, part 3): the page's name, who and where, and
-// the pause, at the top; the pages at the bottom; and everything else in a menu.
+// The frame of a phone (issue #396, part 3): the page's name, who and where at
+// the top; the pages at the bottom; and everything else in a menu.
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -14,16 +14,11 @@ import { cn } from "@/lib/utils";
 import { AccountMenuContent } from "./account-menu";
 import { EnvironmentTag } from "./env-tag";
 import { NAV, isUnder, pageTitle } from "./nav";
-import { PauseButton } from "./pause-button";
 
-export function PhoneHeader({ onPause, onResume }: { onPause: () => void; onResume: () => void }) {
+export function PhoneHeader() {
   const pathname = usePathname();
   const session = useSession((s) => s.session);
   const [menu, setMenu] = useState(false);
-  const leaveMenu = (then: () => void) => () => {
-    setMenu(false);
-    then();
-  };
 
   return (
     <header className="sticky top-0 z-40 flex shrink-0 items-center gap-3 border-b border-line bg-background px-4 py-2.5">
@@ -36,7 +31,6 @@ export function PhoneHeader({ onPause, onResume }: { onPause: () => void; onResu
           </span>
         </div>
       </div>
-      <PauseButton compact onPause={onPause} onResume={onResume} />
       <Dialog open={menu} onOpenChange={setMenu}>
         <DialogTrigger asChild>
           <Button type="button" variant="ghost" size="icon-lg" aria-label="Menu">
@@ -50,7 +44,6 @@ export function PhoneHeader({ onPause, onResume }: { onPause: () => void; onResu
         >
           <div className="flex items-center gap-3">
             <DialogTitle className="flex-1 text-[19px] font-bold">Menu</DialogTitle>
-            <PauseButton compact onPause={leaveMenu(onPause)} onResume={leaveMenu(onResume)} />
             <DialogClose asChild>
               <Button type="button" variant="ghost" size="icon-lg" aria-label="Close menu">
                 <X className="size-5" />

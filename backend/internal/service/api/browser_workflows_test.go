@@ -241,13 +241,7 @@ var gemboWorkflows = []browserWorkflow{
 
 	// ---- Risk and operations
 	{name: "guard", kind: commandWorkflow, task: 279, routes: []string{"GET /v1/order-guard"},
-		what: "whether position-manager is listening, the platform's halt, the operator's own pause, and the guard's mode, automatic paths and caps"},
-	{name: "trading status", kind: commandWorkflow, task: 398, routes: []string{"GET /v1/trading/pause"},
-		what: "whether the user paused their own trading, and what can open once they resume"},
-	{name: "trading pause", kind: commandWorkflow, task: 398, routes: []string{"POST /v1/trading/pause"},
-		what: "stop what opens or adds to the user's positions, which touches nobody else"},
-	{name: "trading resume", kind: commandWorkflow, task: 398, routes: []string{"DELETE /v1/trading/pause"},
-		what: "end the pause, which can let waiting trades open"},
+		what: "whether position-manager is listening, the platform's halt, and the guard's mode, automatic paths and caps"},
 	{name: "health", kind: commandWorkflow, task: 279, routes: []string{"GET /v1/health"},
 		what: "whether the API answers, and how much funding history is stored per venue, shown apart from position-manager's availability"},
 

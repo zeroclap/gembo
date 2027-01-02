@@ -36,8 +36,8 @@ the position's error, printed as it is, says whether they are.
 
 // sizeGuard is what the order guard says of a size change: its mode, for the
 // question, and why the change would be refused, "" when it would not be or that
-// cannot be told. Only the mode holds a reduction back; a platform halt, the
-// user's own pause and a cap that is not set hold back an increase too.
+// cannot be told. Only the mode holds a reduction back; a platform halt and a
+// cap that is not set hold back an increase too.
 func (a *app) sizeGuard(ctx context.Context, action string) (state, held string) {
 	g, _, err := a.readGuard(ctx)
 	if err != nil {
@@ -50,15 +50,12 @@ func (a *app) sizeGuard(ctx context.Context, action string) (state, held string)
 	if g.KillSwitch.Halted {
 		state += ", the platform HALTED"
 	}
-	if g.PausedAt != nil {
-		state += ", your trading PAUSED"
-	}
 	increase := action == sizeIncrease
 	switch {
 	case g.Settings != nil && g.Settings.Mode != modeLive:
 		held = modeHolds(g.Settings.Mode)
-	case increase && g.stopped() != "":
-		held = "this increase will be refused: " + g.stopped()
+	case increase && g.halted() != "":
+		held = "this increase will be refused: " + g.halted()
 	case increase && len(g.MissingCaps) > 0:
 		held = "caps are not set (" + clean(strings.Join(g.MissingCaps, ", ")) + "), so position-manager will refuse an increase"
 	}

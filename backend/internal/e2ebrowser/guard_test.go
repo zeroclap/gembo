@@ -68,7 +68,7 @@ func TestControlSwitchesBrowserTradingAndServesTheAdminAPI(t *testing.T) {
 
 	status := func() int {
 		rec := httptest.NewRecorder()
-		trading.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/v1/trading/pause", nil))
+		trading.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/positions", nil))
 		return rec.Code
 	}
 	if got := status(); got != http.StatusForbidden {

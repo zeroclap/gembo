@@ -401,10 +401,10 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 		}
 
 		cli("", "guard").want(t, 0,
-			"mode          live; env ci", "auto_close on", "platform      not halted", "your trading  not paused",
+			"mode          live; env ci", "auto_close on", "platform      not halted",
 			"max_order_notional_usd", "20", "max_leg_notional_usd", "50",
 			"max_venue_gross_notional_usd", "100", "max_open_positions", "2", "max_leverage")
-		cli("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "mode live, not halted, your trading not paused")
+		cli("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "mode live, not halted")
 	})
 
 	// The kill switch is set at the admin API (gembocli_admin_test.go); what it
@@ -492,7 +492,6 @@ func TestGemboCLIWithATokenTheAPIRefuses(t *testing.T) {
 			{"positions", "wait", "p1"},
 			openHalfBTC,
 			{"guard"},
-			{"trading", "pause"},
 			{"flatten", "-yes"},
 		} {
 			r := runGemboWithToken(t, srv.URL, token, "", args...)
@@ -624,8 +623,8 @@ func TestGemboCLIJSONOfEveryCommand(t *testing.T) {
 	ps.positions["p1"].Status = domain.PositionStatusClosed
 	hasKeys(t, "wait", run(0, "positions", "wait", "p1"), position...)
 
-	state := hasKeys(t, "guard", run(0, "guard"), "settings", "settings_at", "kill_switch", "halt", "trading_paused_at",
-		"position_manager_listening")
+	state := hasKeys(t, "guard", run(0, "guard"), "settings", "settings_at", "kill_switch", "halt",
+		"open_positions", "waiting_trades", "waiting_entries", "position_manager_listening")
 	hasKeys(t, "guard.settings", state["settings"], "env", "mode", "automatic", "caps")
 	if _, served := state["usage"]; served {
 		t.Errorf("guard: the private API serves a user the totals over all users: %v", state["usage"])
@@ -739,14 +738,26 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	user := &domain.User{ID: "operator-1", Email: email, PasswordHash: string(hash)}
 	users.usersByID[user.ID], users.usersByEmail[email] = user, user
 
+	// The write these steps try: deleting the user's pending position, which
+	// needs a session and nothing else.
+	deletePending := []string{"positions", "delete", "-yes", "p1"}
 	build := func(secret string) *Handler {
-		h, _ := newGuardHandler(&fakeGuardStore{})
+		h, ps := newGuardHandler(&fakeGuardStore{})
+		p := openPositionFor(ps)
+		p.UserID, p.Status = user.ID, domain.PositionStatusPending
 		h.userStore, h.jwtSecret, h.tokenTTL = users, secret, 24*time.Hour
 		return h
 	}
 	var current atomic.Pointer[Handler]
 	current.Store(build(testJWTSecret))
 	srv := gemboServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { current.Load().ServeHTTP(w, r) }))
+	stillPending := func() bool {
+		ps := current.Load().positionStore.(*mockPositionStore)
+		ps.mu.Lock()
+		defer ps.mu.Unlock()
+		p := ps.positions["p1"]
+		return p != nil && p.Status == domain.PositionStatusPending
+	}
 
 	// A machine is a config directory: its own sessions file.
 	dir := t.TempDir()
@@ -776,17 +787,17 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	cli("", "positions", "list").want(t, 1, "unauthorized", "stored session", "auth login")
 
 	// The user is deleted while the session is stored. Every route notices, not
-	// only the account one: a read (positions) and a write (a pause, which is
-	// also refused and sets nothing) both fail, with the operator told to sign in
-	// again, and the API says why.
+	// only the account one: a read (positions) and a write (a close, which is
+	// also refused and asks for nothing) both fail, with the operator told to
+	// sign in again, and the API says why.
 	current.Store(build(testJWTSecret))
 	cli("", "positions", "list").want(t, 0)
 	delete(users.usersByID, user.ID)
 	cli("", "auth", "status").want(t, 1, "NO: the API does not accept the stored session (account no longer exists)")
 	cli("", "positions", "list").want(t, 1, "unauthorized", "account no longer exists", "stored session", "auth login")
-	cli("", "trading", "pause").want(t, 1, "unauthorized", "account no longer exists", "auth login")
-	if at, _ := current.Load().guardStore.(*fakeGuardStore).TradingPause(context.Background(), user.ID); at != nil {
-		t.Fatal("a deleted user's session paused their trading")
+	cli("", deletePending...).want(t, 1, "unauthorized", "account no longer exists", "auth login")
+	if !stillPending() {
+		t.Fatal("a deleted user's session deleted a position")
 	}
 	// The account is back (restored from a backup, say) and so is the session:
 	// the token was never ended, its user was missing.
@@ -830,12 +841,12 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	}
 	cli("", "positions", "list").want(t, 1, "not signed in")
 	// The other machine's session and the copied token are both refused, and the
-	// pause is not made: the write route does not get past the middleware.
+	// position is not deleted: the write route does not get past the middleware.
 	cliAt(laptop2, "", "positions", "list").want(t, 1, "unauthorized", "every token of this user was ended", "auth login")
-	cliAt(laptop2, "", "trading", "pause").want(t, 1, "unauthorized", "every token of this user was ended")
+	cliAt(laptop2, "", deletePending...).want(t, 1, "unauthorized", "every token of this user was ended")
 	runGemboWithToken(t, srv.URL, leaked, "", "positions", "list").want(t, 1, "unauthorized", "every token of this user was ended")
-	if at, _ := current.Load().guardStore.(*fakeGuardStore).TradingPause(context.Background(), user.ID); at != nil {
-		t.Fatal("a token that was ended by logging out everywhere paused trading")
+	if !stillPending() {
+		t.Fatal("a token that was ended by logging out everywhere deleted a position")
 	}
 	// What the second machine is told to do works the second after: a sign-in
 	// made in the cutoff's own second would be ended with the rest.

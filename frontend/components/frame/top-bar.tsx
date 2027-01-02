@@ -7,7 +7,6 @@ import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { EnvironmentTag } from "./env-tag";
 import { ASSETS, TRADE, isUnder } from "./nav";
-import { PauseButton } from "./pause-button";
 
 function NavLink({ page, pathname, className }: { page: typeof TRADE; pathname: string; className?: string }) {
   const current = isUnder(pathname, page.under);
@@ -22,7 +21,7 @@ function NavLink({ page, pathname, className }: { page: typeof TRADE; pathname: 
   );
 }
 
-export function TopBar({ onPause, onResume }: { onPause: () => void; onResume: () => void }) {
+export function TopBar() {
   const pathname = usePathname();
   const env = useSession((s) => s.session?.environment ?? null);
   return (
@@ -33,7 +32,6 @@ export function TopBar({ onPause, onResume }: { onPause: () => void; onResume: (
         <NavLink page={ASSETS} pathname={pathname} />
       </nav>
       <div className="flex min-w-0 items-center gap-6">
-        <PauseButton onPause={onPause} onResume={onResume} />
         <EnvironmentTag env={env} />
         <AccountMenu />
       </div>

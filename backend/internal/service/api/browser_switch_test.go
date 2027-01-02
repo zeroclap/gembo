@@ -1,8 +1,8 @@
 package api
 
 // The browser order switch (issue #396, browser_switch.go): with it off, a
-// browser session is refused whatever sends or arms an order, switches a
-// protection on or ends a pause of trading; gembo's token and pausing are not.
+// browser session is refused whatever sends or arms an order or switches a
+// protection on; gembo's token is not.
 
 import (
 	"context"
@@ -30,8 +30,6 @@ var behindTheSwitch = []string{
 	"PUT /v1/work-orders/{id}",
 	"PUT /v1/positions/{id}/margin/auto",
 	"PUT /v1/positions/{id}/margin/close",
-	// Resuming one's own pause can let what waits open (issue #398).
-	"DELETE /v1/trading/pause",
 }
 
 // writesOutsideTheSwitch are the other routes that are not plain reads, which a
@@ -48,7 +46,6 @@ var writesOutsideTheSwitch = func() map[string]string {
 		"POST /v1/auth/logout-all")
 	add("refuses everyone: halting and resuming are the admin API's",
 		"POST /v1/order-guard/halt", "POST /v1/order-guard/resume")
-	add("pausing your own trading always works", "POST /v1/trading/pause")
 	add("a preview or a simulation", "POST /v1/positions/preflight-open",
 		"POST /v1/arbitrage/funding/simulate", "POST /v1/arbitrage/spread/simulate")
 	add("cancels a deal or rules", "POST /v1/deals/{id}/cancel", "DELETE /v1/work-orders/{id}")
@@ -222,12 +219,6 @@ var tradingCases = map[string]func(t *testing.T) switchCase{
 				return err != nil || m != nil
 			}}
 	},
-	"DELETE /v1/trading/pause": func(t *testing.T) switchCase {
-		gs := &fakeGuardStore{paused: map[string]time.Time{"test-user-id": time.Now()}}
-		h, _ := newGuardHandler(gs)
-		return switchCase{h: h, method: "DELETE", path: "/v1/trading/pause", status: http.StatusOK,
-			done: func() bool { return len(gs.paused) == 0 }}
-	},
 }
 
 // Issue #396, "Done when": with the switch off, each route listed is refused for
@@ -260,13 +251,9 @@ func TestTheSwitchRefusesABrowserSessionEveryTradingRoute(t *testing.T) {
 					}
 					return
 				}
-				want := msgBrowserTradingOff
-				if pattern == "DELETE /v1/trading/pause" {
-					want = msgBrowserResumeTradingOff // it names the command
-				}
 				resp := decodeResponse(t, rec)
 				if rec.Code != http.StatusForbidden || resp.Error == nil ||
-					resp.Error.Code != codeBrowserTradingOff || resp.Error.Message != want {
+					resp.Error.Code != codeBrowserTradingOff || resp.Error.Message != msgBrowserTradingOff {
 					t.Errorf("status %d, error %+v: want 403 %s with the reason", rec.Code, resp.Error,
 						codeBrowserTradingOff)
 				}
@@ -279,14 +266,8 @@ func TestTheSwitchRefusesABrowserSessionEveryTradingRoute(t *testing.T) {
 }
 
 // What only stops or lowers something stays with the switch off.
-func TestABrowserSessionKeepsPausingAndCancellingWithTheSwitchOff(t *testing.T) {
+func TestABrowserSessionKeepsPreviewingAndCancellingWithTheSwitchOff(t *testing.T) {
 	kept := map[string]func(t *testing.T) switchCase{
-		"pause": func(t *testing.T) switchCase {
-			gs := &fakeGuardStore{}
-			h, _ := newGuardHandler(gs)
-			return switchCase{h: h, method: "POST", path: "/v1/trading/pause", status: http.StatusOK,
-				done: func() bool { return len(gs.paused) == 1 }}
-		},
 		"preflight": func(t *testing.T) switchCase {
 			h, _, _, _ := armHandler(t)
 			return switchCase{h: h, method: "POST", path: "/v1/positions/preflight-open",
@@ -301,12 +282,6 @@ func TestABrowserSessionKeepsPausingAndCancellingWithTheSwitchOff(t *testing.T) 
 		"spread simulation": func(t *testing.T) switchCase {
 			return simulationCase("spread", `"buy_exchange_id":"bybit","sell_exchange_id":"okx",
 				"position_size":"1000","target_spread_pct":"0.05","slippage_pct":"0"`)
-		},
-		"pause your own trading": func(t *testing.T) switchCase {
-			gs := &fakeGuardStore{}
-			h, _ := newGuardHandler(gs)
-			return switchCase{h: h, method: "POST", path: "/v1/trading/pause", status: http.StatusOK,
-				done: func() bool { return len(gs.paused) == 1 }}
 		},
 		"cancel a deal": func(t *testing.T) switchCase {
 			ps := newMockPositionStore()

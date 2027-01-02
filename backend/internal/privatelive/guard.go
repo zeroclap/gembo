@@ -28,7 +28,6 @@ func (*guardState) KillSwitch(context.Context) (domain.KillSwitch, error) {
 	return domain.KillSwitch{}, nil
 }
 func (*guardState) HaltByGuard(context.Context, string) error                { return nil }
-func (*guardState) TradingPause(context.Context, string) (*time.Time, error) { return nil, nil }
 func (*guardState) AddRealizedPnL(context.Context, domain.RealizedPnL) error { return nil }
 func (*guardState) RealizedPnLSince(context.Context, time.Time) (decimal.Decimal, error) {
 	return decimal.Zero, nil
@@ -76,10 +75,6 @@ func (s *guardState) hold(id string, baseQty decimal.Decimal) {
 	}
 }
 
-// testUser stands for whoever runs the tests, which have no users, so that they
-// have no pause of theirs to read.
-const testUser = "private-integration"
-
 // tickerFunc reads a venue's current price.
 type tickerFunc func(ctx context.Context, symbol string) (*domain.Ticker, error)
 
@@ -102,7 +97,7 @@ func newGuard(cfg *config.Config, venue string, ticker tickerFunc) (*orderguard.
 	approve := func(ctx context.Context, m Market, orders ...decimal.Decimal) (context.Context, error) {
 		id, added := state.position(m.Symbol)
 		approved, err := g.Approve(ctx, orderguard.Request{
-			UserID: testUser, PositionID: id, Symbol: m.Symbol, Leverage: leverage, NewPosition: true, Margin: true,
+			PositionID: id, Symbol: m.Symbol, Leverage: leverage, NewPosition: true, Margin: true,
 			Legs: []orderguard.Leg{{
 				Name: "long", Venue: venue, Side: domain.OrderSideBuy,
 				ContractSize: m.ContractSize, Orders: orders,

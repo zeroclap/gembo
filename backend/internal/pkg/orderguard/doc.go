@@ -9,13 +9,12 @@
 //     came from is switched on. The caller names its path with WithPath; a call
 //     that names none is refused.
 //   - A reduce-only close, or an addition of margin, on that alone. The kill
-//     switch, a user's pause and the caps never hold back a close.
+//     switch and the caps never hold back a close.
 //   - An order that opens or increases exposure, and the margin mode and
 //     leverage that go with it, only if Guard.Approve approved it. Approve
-//     checks the kill switch, the pause of the user whose request it is (issue
-//     #398) and the caps for all the calls of one request before any of them is
-//     sent, so that a pair is approved whole or not at all. Each approval is
-//     used once.
+//     checks the kill switch and the caps for all the calls of one request
+//     before any of them is sent, so that a pair is approved whole or not at
+//     all. Each approval is used once.
 //
 // Removal of margin is always refused: it raises a leg's leverage, and the
 // guard cannot check that against the leverage cap.
@@ -48,8 +47,8 @@
 //   - An approval reserves nothing against the caps. position-manager decides
 //     and sends one request at a time, on one goroutine; a second sender would
 //     need reservations.
-//   - The kill switch and the pause are read when a request is approved, not
-//     again when each call of it is sent.
+//   - The kill switch is read when a request is approved, not again when each
+//     call of it is sent.
 //   - The leverage cap bounds the leverage Gembo asks for. It does not read back
 //     what the venue applied.
 package orderguard

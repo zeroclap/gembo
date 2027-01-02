@@ -37,6 +37,21 @@ type authFixture struct {
 	deny  *fakeDenylist
 	users *mockUserStore
 	spy   *spyUsers
+	// positions holds the one position these tests try to write: pendingRoute
+	// deletes it, which a browser session may do with the order switch off.
+	positions *mockPositionStore
+}
+
+// pendingRoute deletes the operator's pending position "x", the name routesOf
+// puts for a route's parameter.
+const pendingRoute = "/v1/positions/x"
+
+// deleted says whether the write these tests try ran.
+func (f *authFixture) deleted() bool {
+	f.positions.mu.Lock()
+	defer f.positions.mu.Unlock()
+	_, held := f.positions.positions["x"]
+	return !held
 }
 
 // spyUsers counts the lookups of a user by id, which is what requireAuth makes,
@@ -68,7 +83,8 @@ func (s *spyUsers) lookups() int {
 func newAuthFixture(t *testing.T) *authFixture {
 	t.Helper()
 	gs := &fakeGuardStore{}
-	h, _ := newGuardHandler(gs)
+	h, ps := newGuardHandler(gs)
+	ps.positions["x"] = &domain.Position{ID: "x", UserID: "operator-1", Symbol: sizedBTC, Status: domain.PositionStatusPending}
 	hash, err := bcrypt.GenerateFromPassword([]byte(authTestPassword), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +101,7 @@ func newAuthFixture(t *testing.T) *authFixture {
 	}
 	spy := &spyUsers{UserStore: users}
 	h.userStore = spy
-	return &authFixture{h: h, guard: gs, deny: deny, users: users, spy: spy}
+	return &authFixture{h: h, guard: gs, deny: deny, users: users, spy: spy, positions: ps}
 }
 
 // do sends a request with the token, or none when token is empty.
@@ -193,7 +209,7 @@ func routesOf(h *Handler) (protected, public []routeRequest) {
 // and wants 401 from each, with the message the API gives for that reason. The
 // routes are the ones the handler serves (see routesOf), so one added without
 // auth, or one that skips a check, fails here. A write route that ran would show
-// in the kill switch.
+// in the pending position, which one of them deletes.
 func assertEveryAuthenticatedRouteRefuses(t *testing.T, f *authFixture, token, wantMessage string) {
 	t.Helper()
 	protected, public := routesOf(f.h)
@@ -219,8 +235,8 @@ func assertEveryAuthenticatedRouteRefuses(t *testing.T, f *authFixture, token, w
 			}
 		})
 	}
-	if len(f.guard.paused) != 0 {
-		t.Error("a refused token paused the user's trading")
+	if f.deleted() {
+		t.Error("a refused token deleted a position")
 	}
 
 	// Public routes do not look at the token.
@@ -382,7 +398,7 @@ func TestWhenTheDenylistCannotBeReadNoTokenIsAccepted(t *testing.T) {
 
 	for _, r := range []routeRequest{
 		{http.MethodGet, "/v1/positions"},
-		{http.MethodPost, "/v1/trading/pause"},
+		{http.MethodDelete, pendingRoute},
 		{http.MethodGet, "/v1/account"},
 	} {
 		rec := f.do(r.method, r.path, token, "")
@@ -397,8 +413,8 @@ func TestWhenTheDenylistCannotBeReadNoTokenIsAccepted(t *testing.T) {
 			t.Errorf("%s %s: the reply leaks the store's address: %s", r.method, r.path, rec.Body.String())
 		}
 	}
-	if len(f.guard.paused) != 0 {
-		t.Error("the pause ran while the token could not be checked")
+	if f.deleted() {
+		t.Error("the deletion ran while the token could not be checked")
 	}
 
 	// Back up, the same token works: nothing was recorded against it.
@@ -475,10 +491,10 @@ func TestADeletedUsersTokenIsRefusedOnEveryAuthenticatedRoute(t *testing.T) {
 	if rec := f.do(http.MethodGet, "/v1/positions", token, ""); rec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/positions before the deletion: status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if rec := f.do(http.MethodPost, "/v1/trading/pause", token, ""); rec.Code != http.StatusOK {
-		t.Fatalf("pause before the deletion: status = %d: %s", rec.Code, rec.Body.String())
+	if rec := f.do(http.MethodDelete, pendingRoute, token, ""); rec.Code != http.StatusNoContent || !f.deleted() {
+		t.Fatalf("a write before the deletion: status = %d: %s", rec.Code, rec.Body.String())
 	}
-	clear(f.guard.paused)
+	f.positions.positions["x"] = &domain.Position{ID: "x", UserID: "operator-1", Symbol: sizedBTC, Status: domain.PositionStatusPending}
 
 	delete(f.users.usersByID, "operator-1")
 	delete(f.users.usersByEmail, authTestEmail)
@@ -527,7 +543,7 @@ func TestWhenTheUserCannotBeLookedUpNoTokenIsAccepted(t *testing.T) {
 
 	for _, r := range []routeRequest{
 		{http.MethodGet, "/v1/positions"},
-		{http.MethodPost, "/v1/trading/pause"},
+		{http.MethodDelete, pendingRoute},
 		{http.MethodGet, "/v1/exchanges"},
 	} {
 		rec := f.do(r.method, r.path, token, "")
@@ -542,8 +558,8 @@ func TestWhenTheUserCannotBeLookedUpNoTokenIsAccepted(t *testing.T) {
 			t.Errorf("%s %s: the reply leaks the database's address: %s", r.method, r.path, rec.Body.String())
 		}
 	}
-	if len(f.guard.paused) != 0 {
-		t.Error("the pause ran while the user could not be looked up")
+	if f.deleted() {
+		t.Error("the deletion ran while the user could not be looked up")
 	}
 
 	f.spy.err = nil

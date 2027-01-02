@@ -9,24 +9,15 @@ import (
 
 // A halt staff start through the admin API is the kill switch the private API
 // reads, and a reset leaves nothing for the next browser test (issue #396).
-func TestGuardRecordsHaltPauseAndReset(t *testing.T) {
+func TestGuardRecordsHaltAndReset(t *testing.T) {
 	ctx := context.Background()
 	g := NewGuardRecords("operator")
 
 	if _, _, err := g.StartHalt(ctx, domain.NewHalt{Kind: domain.HaltIncident, Message: "stopped"}, "staff"); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.PauseTrading(ctx, "operator"); err != nil {
-		t.Fatal(err)
-	}
 	if ks, _ := g.KillSwitch(ctx); !ks.Halted {
 		t.Error("a halt did not set the kill switch")
-	}
-	if at, _ := g.TradingPause(ctx, "operator"); at == nil {
-		t.Error("a pause was not kept")
-	}
-	if at, _ := g.TradingPause(ctx, "second"); at != nil {
-		t.Error("a pause reached another user")
 	}
 	if w, _ := g.WaitingOpens(ctx, "operator"); w != OperatorWaiting {
 		t.Errorf("the operator's waiting opens = %+v", w)
@@ -40,9 +31,6 @@ func TestGuardRecordsHaltPauseAndReset(t *testing.T) {
 	}
 	if ks, _ := g.KillSwitch(ctx); ks.Halted {
 		t.Error("a reset left the platform halted")
-	}
-	if at, _ := g.TradingPause(ctx, "operator"); at != nil {
-		t.Error("a reset left a pause")
 	}
 }
 

@@ -112,11 +112,6 @@ var coveredRoutes = map[string]string{
 
 	"GET /v1/order-guard": "guard",
 
-	// A user's pause of their own trading (#398).
-	"GET /v1/trading/pause":    "trading status",
-	"POST /v1/trading/pause":   "trading pause",
-	"DELETE /v1/trading/pause": "trading resume",
-
 	"POST /v1/auth/login":      "auth login",
 	"POST /v1/auth/logout":     "auth logout",
 	"POST /v1/auth/logout-all": "auth logout -everywhere",
@@ -212,12 +207,8 @@ var browserCoveredRoutes = map[string]browserEntry{
 	"GET /v1/deals/{id}":                    {Screen: "/deals/{id}", Test: "e2e/detail-links.spec.ts"},
 
 	// #396, part 3: on every signed-in page, the platform's halt as users are
-	// told it and the user's own pause. The guard's settings and caps have no
-	// screen yet: they are #279's.
-	"GET /v1/order-guard":      {Screen: "/dashboard", Test: "e2e/trading-pause.spec.ts"},
-	"GET /v1/trading/pause":    {Screen: "/dashboard", Test: "e2e/trading-pause.spec.ts"},
-	"POST /v1/trading/pause":   {Screen: "/dashboard", Test: "e2e/trading-pause.spec.ts"},
-	"DELETE /v1/trading/pause": {Screen: "/dashboard", Test: "e2e/trading-pause.spec.ts"},
+	// told it. The guard's settings and caps have no screen yet: they are #279's.
+	"GET /v1/order-guard": {Screen: "/dashboard", Test: "e2e/platform-halt.spec.ts"},
 }
 
 // browserPendingRoutes are the routes that have no browser entry point yet, each

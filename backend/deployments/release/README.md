@@ -100,7 +100,7 @@ does not).
 
 Sign in with a Gembo user, as `gembo` does. The browser order switch is off
 unless `GEMBO_BROWSER_TRADING` says otherwise, so a browser session sends and
-arms no order; pausing your own trading works.
+arms no order.
 
 A release from before the web app has none: rolling back to one removes `web` and
 `edge`, and the API stops taking browser sessions.

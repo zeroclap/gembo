@@ -73,7 +73,8 @@ func (h *Handler) signalPositionManager(w http.ResponseWriter, r *http.Request, 
 
 // orderGuardState is what any signed-in user is told of the order guard. It
 // holds nothing counted over all users, no note of a halt and nothing of who
-// halted: those are staff's, through the admin API (issue #398).
+// halted: those are staff's, through the admin API (issue #398). What it counts
+// is the asking user's own.
 type orderGuardState struct {
 	// Settings is what position-manager enforces; null until it has started once.
 	Settings   *orderguard.Settings `json:"settings"`
@@ -85,9 +86,14 @@ type orderGuardState struct {
 	// Halt is what users are told of the platform's halt, null while trading is
 	// on.
 	Halt *domain.HaltNotice `json:"halt"`
-	// TradingPausedAt is when the user asking paused their own trading, null
-	// when they have not.
-	TradingPausedAt *time.Time `json:"trading_paused_at"`
+	// What the user asking has while the platform is halted, each null while it
+	// is not and when it cannot be counted (issue #406). OpenPositions are their
+	// positions that hold contracts, which a halt leaves open. WaitingTrades are
+	// their armed deals that have not expired, and WaitingEntries their entries
+	// by rules that have not ended or expired, which a halt holds.
+	OpenPositions  *int `json:"open_positions"`
+	WaitingTrades  *int `json:"waiting_trades"`
+	WaitingEntries *int `json:"waiting_entries"`
 	// PositionManagerListening is whether position-manager takes requests now,
 	// which SettingsAt, the time it started, does not say. Null when Redis
 	// cannot tell.
@@ -143,12 +149,45 @@ func (h *Handler) orderGuardState(ctx context.Context, userID string) (orderGuar
 		notice := halt.Notice()
 		state.Halt = &notice
 	}
-	state.TradingPausedAt, err = h.guardStore.TradingPause(ctx, userID)
-	return state, err
+	if state.KillSwitch.Halted {
+		h.countUnderHalt(ctx, userID, &state)
+	}
+	return state, nil
 }
 
-// handleGetOrderGuard shows the mode and the caps, the platform's halt and the
-// user's own pause.
+// countUnderHalt fills in what the user has while the platform is halted. A
+// count that cannot be made is left null and fails nothing, since this read is
+// how a user learns of the halt.
+func (h *Handler) countUnderHalt(ctx context.Context, userID string, state *orderGuardState) {
+	state.OpenPositions = h.openPositions(ctx, userID)
+	waiting, err := h.guardStore.WaitingOpens(ctx, userID)
+	if err != nil {
+		slog.Warn("count waiting opens", "user_id", userID, "error", err)
+		return
+	}
+	state.WaitingTrades, state.WaitingEntries = &waiting.Trades, &waiting.Entries
+}
+
+// openPositions counts the user's positions that hold contracts, or nil when
+// that cannot be told. It says nothing about what may be opened or closed.
+func (h *Handler) openPositions(ctx context.Context, userID string) *int {
+	if h.positionStore == nil {
+		return nil
+	}
+	held, err := h.positionStore.ListPositions(ctx, domain.PositionFilter{
+		UserID: userID,
+		Status: []domain.PositionStatus{domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen},
+	})
+	if err != nil {
+		slog.Warn("count open positions", "user_id", userID, "error", err)
+		return nil
+	}
+	n := len(held)
+	return &n
+}
+
+// handleGetOrderGuard shows the mode and the caps and the platform's halt, with
+// what the user has while it holds.
 func (h *Handler) handleGetOrderGuard(w http.ResponseWriter, r *http.Request) {
 	if !h.requireOrderGuard(w) {
 		return
@@ -166,12 +205,12 @@ func (h *Handler) handleGetOrderGuard(w http.ResponseWriter, r *http.Request) {
 }
 
 // Halting and resuming the whole platform are staff's, through the admin API
-// (issue #398). This API still serves both routes, to refuse them and say what
-// to do instead.
+// (issue #398). This API still serves both routes, to refuse them and say whose
+// they are.
 const (
 	codeStaffOnly  = "staff_only"
-	msgHaltMoved   = "only staff halt the platform, through the admin API. To stop your own trading, pause it: gembo trading pause"
-	msgResumeMoved = "only staff resume the platform, through the admin API. A pause of your own trading ends with: gembo trading resume"
+	msgHaltMoved   = "only staff halt the platform, through the admin API, with gembo-admin halt"
+	msgResumeMoved = "only staff resume the platform, through the admin API, with gembo-admin resume"
 )
 
 func (h *Handler) handleHaltOrderGuard(w http.ResponseWriter, _ *http.Request) {

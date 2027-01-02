@@ -48,7 +48,6 @@ func gemboProgram() *program {
 			"rebalance":     (*app).rebalance,
 			"rules":         (*app).rules,
 			"tickers":       (*app).tickers,
-			"trading":       (*app).trading,
 			"transfers":     (*app).transfers,
 			"wallets":       (*app).wallets,
 

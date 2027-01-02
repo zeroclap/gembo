@@ -142,10 +142,9 @@ type fakeGuardStore struct {
 	pnl      decimal.Decimal
 	settings json.RawMessage
 	at       time.Time
-	// paused holds the pause of each user, waiting what is said to wait for any.
-	paused   map[string]time.Time
-	waiting  domain.WaitingOpens
-	pauseErr error
+	// waiting is what waits of each user, and waitingErr fails their count.
+	waiting    map[string]domain.WaitingOpens
+	waitingErr error
 	// halt is the record of the halt that holds, when a test states one, and
 	// record reads the one the admin API served beside this keeps.
 	halt   *domain.PlatformHalt
@@ -169,39 +168,11 @@ func (f *fakeGuardStore) CurrentHalt(ctx context.Context) (*domain.PlatformHalt,
 	}, nil
 }
 
-func (f *fakeGuardStore) TradingPause(_ context.Context, userID string) (*time.Time, error) {
-	if f.pauseErr != nil {
-		return nil, f.pauseErr
+func (f *fakeGuardStore) WaitingOpens(_ context.Context, userID string) (domain.WaitingOpens, error) {
+	if f.waitingErr != nil {
+		return domain.WaitingOpens{}, f.waitingErr
 	}
-	if at, ok := f.paused[userID]; ok {
-		return &at, nil
-	}
-	return nil, nil
-}
-
-func (f *fakeGuardStore) PauseTrading(_ context.Context, userID string) error {
-	if f.pauseErr != nil {
-		return f.pauseErr
-	}
-	if f.paused == nil {
-		f.paused = map[string]time.Time{}
-	}
-	if _, ok := f.paused[userID]; !ok {
-		f.paused[userID] = time.Now().UTC()
-	}
-	return nil
-}
-
-func (f *fakeGuardStore) ResumeTrading(_ context.Context, userID string) error {
-	if f.pauseErr != nil {
-		return f.pauseErr
-	}
-	delete(f.paused, userID)
-	return nil
-}
-
-func (f *fakeGuardStore) WaitingOpens(context.Context, string) (domain.WaitingOpens, error) {
-	return f.waiting, f.pauseErr
+	return f.waiting[userID], nil
 }
 
 func (f *fakeGuardStore) KillSwitch(context.Context) (domain.KillSwitch, error) { return f.kill, nil }
@@ -282,17 +253,56 @@ func TestOrderGuardState(t *testing.T) {
 	if len(got.MissingCaps) != 4 {
 		t.Errorf("missing caps %v, want the four not set", got.MissingCaps)
 	}
-	if got.Halt != nil || got.TradingPausedAt != nil {
-		t.Errorf("halt %+v, paused at %v, want neither", got.Halt, got.TradingPausedAt)
+	if got.Halt != nil {
+		t.Errorf("halt %+v, want none", got.Halt)
 	}
 }
 
-// Issue #398: a user is told the halt's kind, message and times and their own
-// pause, and no note, nobody's name, no loss figure and nothing counted over all
-// users.
-func TestOrderGuardTellsAUserTheHaltAndTheirPauseAlone(t *testing.T) {
+// heldByAll gives the fake world positions and waiting opens of two users. The
+// one asking holds two positions that have contracts and has 2 waiting trades
+// and 1 entry by rules.
+func heldByAll(gs *fakeGuardStore, ps *mockPositionStore) {
+	openPositionFor(ps)
+	for id, p := range map[string]domain.Position{
+		"partly":  {UserID: "test-user-id", Status: domain.PositionStatusPartiallyOpen},
+		"closed":  {UserID: "test-user-id", Status: domain.PositionStatusClosed},
+		"pending": {UserID: "test-user-id", Status: domain.PositionStatusPending},
+		"other-1": {UserID: "someone-else", Status: domain.PositionStatusOpen},
+		"other-2": {UserID: "someone-else", Status: domain.PositionStatusOpen},
+		"other-3": {UserID: "someone-else", Status: domain.PositionStatusPartiallyOpen},
+	} {
+		p.ID = id
+		ps.positions[id] = &p
+	}
+	gs.waiting = map[string]domain.WaitingOpens{
+		"test-user-id": {Trades: 2, Entries: 1},
+		"someone-else": {Trades: 7, Entries: 9},
+	}
+}
+
+// counts is the part of the reply that holds what the user has under a halt, as
+// it is written.
+func counts(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	got := data[map[string]json.RawMessage](t, rec)
+	out := make([]string, 0, 3)
+	for _, field := range []string{"open_positions", "waiting_trades", "waiting_entries"} {
+		v, ok := got[field]
+		if !ok {
+			t.Fatalf("the reply has no %s: %s", field, rec.Body.String())
+		}
+		out = append(out, string(v))
+	}
+	return strings.Join(out, " ")
+}
+
+// Issue #398: a user is told the halt's kind, message and times, and no note,
+// nobody's name, no loss figure and nothing counted over all users. With it,
+// they are told what of their own the halt leaves open and keeps waiting (issue
+// #406), and nothing of another user's.
+func TestOrderGuardTellsAUserTheHaltAndWhatTheyHaveAlone(t *testing.T) {
 	since := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
-	back, paused := since.Add(2*time.Hour), since.Add(-time.Hour)
+	back := since.Add(2 * time.Hour)
 	gs := &fakeGuardStore{
 		pnl:  dec("-4.321"),
 		kill: domain.KillSwitch{Halted: true, Reason: "Back soon.", Since: since},
@@ -301,10 +311,9 @@ func TestOrderGuardTellsAUserTheHaltAndTheirPauseAlone(t *testing.T) {
 			Note: "the database is moving", ExpectedBack: &back, StartedAt: since, StartedBy: "boss@example.test",
 			UpdatedAt: since, UpdatedBy: "boss@example.test",
 		},
-		paused: map[string]time.Time{"test-user-id": paused, "someone-else": since},
 	}
 	h, ps := newGuardHandler(gs)
-	openPositionFor(ps)
+	heldByAll(gs, ps)
 
 	rec := callGuard(h, "GET", "/v1/order-guard", "")
 	got := data[orderGuardState](t, rec)
@@ -313,18 +322,65 @@ func TestOrderGuardTellsAUserTheHaltAndTheirPauseAlone(t *testing.T) {
 		got.Halt.ExpectedBack == nil || !got.Halt.ExpectedBack.Equal(back) {
 		t.Errorf("halt = %+v, want %+v", got.Halt, want)
 	}
-	if got.TradingPausedAt == nil || !got.TradingPausedAt.Equal(paused) {
-		t.Errorf("paused at %v, want the user's own %v", got.TradingPausedAt, paused)
+	if c := counts(t, rec); c != "2 2 1" {
+		t.Errorf("open positions, waiting trades, waiting entries = %s, want the user's own 2 2 1", c)
 	}
-	for _, hidden := range []string{"the database is moving", "boss@example.test", "4.321", "30500", "usage", "open_positions", "realized", "started_by", "note"} {
+	for _, hidden := range []string{"the database is moving", "boss@example.test", "4.321", "30500", "usage", "realized", "started_by", "note"} {
 		if strings.Contains(rec.Body.String(), hidden) {
 			t.Errorf("the reply holds %q: %s", hidden, rec.Body.String())
 		}
 	}
+}
 
-	gs.pauseErr = errors.New("the database is away")
-	if rec := callGuard(h, "GET", "/v1/order-guard", ""); rec.Code != http.StatusInternalServerError {
-		t.Errorf("a pause that cannot be read: status = %d: %s, want 500 and no reply that says not paused", rec.Code, rec.Body.String())
+// Issue #406: what a user has is counted only while the platform is halted.
+func TestOrderGuardCountsNothingWithoutAHalt(t *testing.T) {
+	gs := &fakeGuardStore{}
+	h, ps := newGuardHandler(gs)
+	heldByAll(gs, ps)
+
+	if c := counts(t, callGuard(h, "GET", "/v1/order-guard", "")); c != "null null null" {
+		t.Errorf("without a halt = %s, want null null null", c)
+	}
+}
+
+// failingList is a position store whose list cannot be read.
+type failingList struct{ *mockPositionStore }
+
+func (failingList) ListPositions(context.Context, domain.PositionFilter) ([]domain.Position, error) {
+	return nil, errors.New("the database is away")
+}
+
+// Issue #406: the guard's read is how a user learns of a halt, so a count that
+// cannot be made is null and fails nothing.
+func TestOrderGuardSaysTheHaltWhenItCannotCount(t *testing.T) {
+	for name, tt := range map[string]struct {
+		spoil func(*Handler, *fakeGuardStore, *mockPositionStore)
+		want  string
+	}{
+		"nothing waiting can be read": {func(_ *Handler, gs *fakeGuardStore, _ *mockPositionStore) {
+			gs.waitingErr = errors.New("the database is away")
+		}, "2 null null"},
+		"the positions cannot be read": {func(h *Handler, _ *fakeGuardStore, ps *mockPositionStore) {
+			h.positionStore = failingList{ps}
+		}, "null 2 1"},
+		"there is no position store": {func(h *Handler, _ *fakeGuardStore, _ *mockPositionStore) {
+			h.positionStore = nil
+		}, "null 2 1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gs := &fakeGuardStore{kill: domain.KillSwitch{Halted: true, Reason: "Back soon.", Since: time.Now()}}
+			h, ps := newGuardHandler(gs)
+			heldByAll(gs, ps)
+			tt.spoil(h, gs, ps)
+
+			rec := callGuard(h, "GET", "/v1/order-guard", "")
+			if got := data[orderGuardState](t, rec); got.Halt == nil || got.Halt.Message != "Back soon." {
+				t.Errorf("halt = %+v, want it said all the same", got.Halt)
+			}
+			if c := counts(t, rec); c != tt.want {
+				t.Errorf("counts = %s, want %s", c, tt.want)
+			}
+		})
 	}
 }
 
@@ -361,8 +417,8 @@ func TestThePrivateAPIHaltsResumesAndFlushesForNobody(t *testing.T) {
 	f := newSessionFixture(t)
 	cookie, token := f.signIn(t), f.login(t)
 	instead := map[string]struct{ method, command string }{
-		"/v1/order-guard/halt":   {http.MethodPost, "gembo trading pause"},
-		"/v1/order-guard/resume": {http.MethodPost, "gembo trading resume"},
+		"/v1/order-guard/halt":   {http.MethodPost, "gembo-admin halt"},
+		"/v1/order-guard/resume": {http.MethodPost, "gembo-admin resume"},
 		"/v1/flush":              {http.MethodDelete, "gembo-admin flush"},
 	}
 	for _, staff := range []bool{false, true} {

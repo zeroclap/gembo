@@ -49,7 +49,7 @@ func guardData(mode string, halted bool) map[string]any {
 		},
 		"settings_at": "2026-12-06T09:00:00Z",
 		"kill_switch": map[string]any{"halted": halted, "reason": "halted by an operator: test", "since": "2026-12-06T09:30:00Z"},
-		"halt":        haltNotice(halted), "trading_paused_at": nil,
+		"halt":        haltNotice(halted),
 	}
 }
 
@@ -62,13 +62,6 @@ func haltNotice(halted bool) map[string]any {
 		"kind": "maintenance", "message": "Back soon.", "since": "2026-12-06T09:30:00Z",
 		"expected_back": "2026-12-06T11:00:00Z",
 	}
-}
-
-// pausedGuard is guardData of a user who paused their own trading.
-func pausedGuard(mode string, halted bool) map[string]any {
-	g := guardData(mode, halted)
-	g["trading_paused_at"] = "2026-12-06T09:15:00Z"
-	return g
 }
 
 // createCalls are the requests that create a position.
@@ -195,7 +188,7 @@ func TestOpenCreatesThePositionWhenConfirmed(t *testing.T) {
 				t.Errorf("answer %q: create %s = %v, want %v", answer, k, body[k], v)
 			}
 		}
-		mustContain(t, "stdout", r.stdout, "ci bybit", "ci okx", "mode live, not halted, your trading not paused", "Created position pos-1 (pending)", "gembo -api "+f.srv.URL+" positions show pos-1")
+		mustContain(t, "stdout", r.stdout, "ci bybit", "ci okx", "mode live, not halted", "Created position pos-1 (pending)", "gembo -api "+f.srv.URL+" positions show pos-1")
 		mustContain(t, "stderr", r.stderr, "Create this position on "+f.srv.URL+"?")
 	}
 }
@@ -323,10 +316,6 @@ func TestOpenSaysWhenNothingWillBeSent(t *testing.T) {
 		{"off", func(f *fakeAPI) { f.onData("GET /v1/order-guard", 200, guardData("off", false)) }, "mode is off, so nothing will be sent"},
 		{"halted", func(f *fakeAPI) { f.onData("GET /v1/order-guard", 200, guardData("live", true)) },
 			"this will not be opened: the platform is halted since 2026-12-06T09:30:00Z (maintenance, expected back 2026-12-06T11:00:00Z): Back soon."},
-		{"paused", func(f *fakeAPI) { f.onData("GET /v1/order-guard", 200, pausedGuard("live", false)) },
-			"this will not be opened: you paused your own trading at 2026-12-06T09:15:00Z"},
-		{"both", func(f *fakeAPI) { f.onData("GET /v1/order-guard", 200, pausedGuard("live", true)) },
-			"you paused your own trading at 2026-12-06T09:15:00Z, and the platform is halted since 2026-12-06T09:30:00Z"},
 		{"no settings", func(f *fakeAPI) {
 			f.onData("GET /v1/order-guard", 200, map[string]any{"settings": nil, "kill_switch": map[string]any{}, "usage": map[string]any{}})
 		}, "has not published its settings"},

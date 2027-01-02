@@ -110,11 +110,11 @@ func TestHaltWhenThePresentHaltCannotBeRead(t *testing.T) {
 	}
 
 	f.on("GET /v1/order-guard/halt", func(w http.ResponseWriter, _ *http.Request) {
-		fail(w, http.StatusForbidden, "staff_only", "only staff use this API. To stop your own trading, pause it: gembo trading pause")
+		fail(w, http.StatusForbidden, "staff_only", "only staff use this API")
 	})
 	r = f.runAdmin("y\n", "halt")
 	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, "staff_only", "gembo trading pause")
+	mustContain(t, "stderr", r.stderr, "staff_only", "only staff use this API")
 	mustNotContain(t, "stderr", r.stderr, "[y/N]")
 	if got := f.askedFor("POST", "/v1/order-guard/halt"); len(got) != 1 {
 		t.Fatalf("a refused user's halt was sent: %d calls", len(got))
@@ -291,7 +291,7 @@ func TestResumeSendsNothingWhenThereIsNothingToEndOrItCannotBeRead(t *testing.T)
 func TestAnAPIWithNoPlatformHaltSaysWhichToName(t *testing.T) {
 	f := newFakeAPI(t)
 	f.on("POST /v1/order-guard/halt", func(w http.ResponseWriter, _ *http.Request) {
-		fail(w, http.StatusForbidden, "staff_only", "only staff halt. To stop your own trading, pause it: gembo trading pause")
+		fail(w, http.StatusForbidden, "staff_only", "only staff halt the platform, through the admin API")
 	})
 	for _, args := range [][]string{{"halt"}, {"halt", "show"}, {"halt", "history"}, {"resume", "-yes"}} {
 		r := f.runAdmin("y\n", args...)
@@ -302,5 +302,5 @@ func TestAnAPIWithNoPlatformHaltSaysWhichToName(t *testing.T) {
 	// -yes asks nothing first, and the private API's own refusal says the rest.
 	r := f.runAdmin("", "halt", "-yes")
 	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, "staff_only", "gembo trading pause")
+	mustContain(t, "stderr", r.stderr, "staff_only", "only staff halt the platform, through the admin API")
 }

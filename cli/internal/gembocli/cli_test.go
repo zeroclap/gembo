@@ -145,11 +145,6 @@ func TestUsageErrorsExit2AndSendNothing(t *testing.T) {
 		{"pnl", "equity", "-to", "yesterday"},
 		{"pnl", "equity", "-from", "2026-12-09", "-to", "2026-12-01"},
 		{"guard", "extra"},
-		{"trading"},
-		{"trading", "nonsense"},
-		{"trading", "status", "extra"},
-		{"trading", "pause", "extra"},
-		{"trading", "resume", "-yes"},
 		{"flatten", "extra"},
 		{"-json", "positions", "open", "-symbol", "X", "-long", "bybit", "-short", "okx", "-size", "1"},
 		{"-json", "flatten"},
@@ -205,7 +200,7 @@ func TestHelpExitsZero(t *testing.T) {
 		{[]string{"pnl", "recompute", "-h"}, []string{"Usage: gembo pnl recompute", "asks no\nvenue"}},
 		{[]string{"pnl", "reconcile", "-h"}, []string{"Usage: gembo pnl reconcile ID [-entries]", "-entries", "tolerance"}},
 		{[]string{"pnl", "equity", "-h"}, []string{"Usage: gembo pnl equity", "-from", "-to", "-entries", "unexplained"}},
-		{[]string{"flatten", "-h"}, []string{"Usage: gembo flatten [-yes]", "does not pause"}},
+		{[]string{"flatten", "-h"}, []string{"Usage: gembo flatten [-yes]", "does not keep you from opening again", "goes on being opened"}},
 		{[]string{"guard", "-h"}, []string{"Usage: gembo guard", "-watch", "-interval", "STALE"}},
 	} {
 		r := f.run("", tc.args...)

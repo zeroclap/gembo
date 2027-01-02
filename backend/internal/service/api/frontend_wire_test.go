@@ -119,12 +119,11 @@ func defaultWirePairs() wirePairs {
 			"Permission":         reflect.TypeFor[permission](),
 			"SessionPermissions": reflect.TypeFor[sessionPermissions](),
 			"Health":             reflect.TypeFor[healthView](),
-			// What the bar and bands of every signed-in page read (issue #396): the
-			// platform's halt and the user's own pause.
+			// What the bands of every signed-in page read (issue #396): the
+			// platform's halt.
 			"OrderGuardState": reflect.TypeFor[orderGuardState](),
 			"KillSwitch":      reflect.TypeFor[domain.KillSwitch](),
 			"HaltNotice":      reflect.TypeFor[domain.HaltNotice](),
-			"TradingPause":    reflect.TypeFor[tradingPauseView](),
 			// GET /v1/account serves the user itself.
 			"Account": reflect.TypeFor[domain.User](),
 			"Balance": reflect.TypeFor[domain.Balance](),

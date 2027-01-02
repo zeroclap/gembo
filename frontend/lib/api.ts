@@ -24,7 +24,6 @@ import type {
   SimulationRequest,
   SimulationResult,
   Ticker,
-  TradingPause,
   TransferMarginRequest,
   UpsertExchangeCredentialRequest,
 } from "@/lib/wire";
@@ -128,19 +127,6 @@ export function fetchBalances(exchange?: string): Promise<Balance[]> {
 /** The platform's halt, as every user is told it. */
 export function fetchOrderGuard(): Promise<OrderGuardState> {
   return fetchApi<OrderGuardState>("/order-guard");
-}
-
-export function fetchTradingPause(signal?: AbortSignal): Promise<TradingPause> {
-  return fetchApi<TradingPause>("/trading/pause", { signal });
-}
-
-/** Pauses the user's own trading. Doing it again changes nothing. */
-export function pauseTrading(signal?: AbortSignal): Promise<TradingPause> {
-  return fetchApi<TradingPause>("/trading/pause", { method: "POST", signal });
-}
-
-export function resumeTrading(signal?: AbortSignal): Promise<TradingPause> {
-  return fetchApi<TradingPause>("/trading/pause", { method: "DELETE", signal });
 }
 
 export function fetchAccount(): Promise<Account> {

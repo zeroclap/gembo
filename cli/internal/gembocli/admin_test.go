@@ -49,12 +49,8 @@ func TestGemboSendsNoStaffCommandAndSaysWhichToRun(t *testing.T) {
 		mustContain(t, strings.Join(tc.args, " "), r.stderr, "nothing was sent", tc.want, "gembo-admin api use NAME")
 		mustNotContain(t, strings.Join(tc.args, " "), r.stderr, "[y/N]")
 	}
-	r := f.run("", "halt")
-	mustContain(t, "stderr", r.stderr, "To stop only your own trading: gembo trading pause.")
-	r = f.run("", "resume")
-	mustContain(t, "stderr", r.stderr, "To end the pause of your own trading: gembo trading resume.")
 
-	r = f.run("", "-json", "halt", "-yes")
+	r := f.run("", "-json", "halt", "-yes")
 	wantCode(t, r, 1)
 	var out map[string]failure
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || !strings.Contains(out["error"].Message, "gembo-admin halt") {

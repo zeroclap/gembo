@@ -23,7 +23,6 @@ func guardRefusals() map[string]map[string]any {
 		"kill switch in dry run":     guardData("dry_run", true),
 		"kill switch, never started": haltedBeforeAnySettings,
 		"a cap not set":              unset,
-		"your trading paused":        pausedGuard("live", false),
 	}
 }
 

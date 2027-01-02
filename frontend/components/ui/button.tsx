@@ -31,7 +31,7 @@ const buttonVariants = cva(
         lg: "h-8 gap-1 px-3.5 text-xs/relaxed has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
         // The main action of a form or a dialog.
         main: "h-10 gap-1.5 px-5 text-sm [&_svg:not([class*='size-'])]:size-4",
-        // The small action of the top bar, such as Pause trading.
+        // The small action of the top bar, such as the account menu.
         pill: "h-7 gap-1 pr-3.5 pl-2.5 text-[13px] [&_svg:not([class*='size-'])]:size-4",
         icon: "size-7 [&_svg:not([class*='size-'])]:size-3.5",
         "icon-xs": "size-5 [&_svg:not([class*='size-'])]:size-2.5",

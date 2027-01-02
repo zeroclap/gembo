@@ -2,8 +2,7 @@ package gembocli
 
 // The platform halt (issue #398), which is staff's, and gembo-admin's alone
 // (issue #401): "halt", "halt change", "halt show", "halt history" and "resume"
-// ask the admin API. A user stops only their own trading, with "gembo trading
-// pause".
+// ask the admin API.
 
 import (
 	"bytes"
