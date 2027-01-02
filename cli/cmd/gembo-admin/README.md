@@ -111,9 +111,7 @@ against, over all users, is staff's (`guard totals`), and a refusal by such a ca
 names it and quotes no figure.
 
 `resume` first says how many waiting trades and entries by rules can open, over
-all users, and asks. A user who wants only their own trading to stop uses
-[`gembo trading pause`](../gembo/README.md#pausing-your-own-trading), which
-neither command here touches.
+all users, and asks.
 
 ## Flush
 

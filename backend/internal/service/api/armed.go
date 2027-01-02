@@ -76,9 +76,6 @@ func (h *Handler) armDeal(w http.ResponseWriter, r *http.Request, au authUser, r
 		writeErr(w, http.StatusServiceUnavailable, "positions_unavailable", "deals require a configured database")
 		return
 	}
-	if h.refusePaused(w, r, au.ID) {
-		return
-	}
 	// What a client showed hours before the entry says nothing of what is acted
 	// on, so none is taken.
 	if req.Offer != nil {

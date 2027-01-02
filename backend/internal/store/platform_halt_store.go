@@ -28,7 +28,6 @@ type PlatformHaltStore interface {
 	EndHalt(ctx context.Context, byUserID string) (*domain.PlatformHalt, error)
 	// Halts are the halts, the latest first, at most limit of them.
 	Halts(ctx context.Context, limit int) ([]domain.PlatformHalt, error)
-	// AllWaitingOpens counts what of all users can open once trading resumes:
-	// what waits of those who have not paused their own.
+	// AllWaitingOpens counts what of all users can open once trading resumes.
 	AllWaitingOpens(ctx context.Context) (domain.WaitingOpens, error)
 }

@@ -1,14 +1,13 @@
 "use client";
 
 // The bands under the top bar (issue #396, part 3): that what is shown may not
-// be what is, that staff have halted the platform, and that the user paused
-// their own trading. Two at most, in that order.
+// be what is, and that staff have halted the platform, in that order.
 
 import { Band } from "@/components/ui/band";
 import { useSession } from "@/lib/session";
 import { formatClockSeconds, formatWhen } from "@/lib/time-text";
 import type { HaltNotice } from "@/lib/wire";
-import { useOrderGuard, useTradingPause } from "./trading-state";
+import { useOrderGuard } from "./trading-state";
 
 function BandAction({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
   return (
@@ -38,16 +37,6 @@ export function HaltBand({ halt, onDetails }: { halt: HaltNotice | null; onDetai
   );
 }
 
-export function PauseBand({ pausedAt, onResume }: { pausedAt: string; onResume: () => void }) {
-  return (
-    <Band tone="plain" testId="trading-paused">
-      <strong>Your trading is paused since {formatWhen(pausedAt)}.</strong>
-      <span>Nothing new opens for you. Closing still works.</span>
-      <BandAction onClick={onResume}>Resume</BandAction>
-    </Band>
-  );
-}
-
 /** What is shown cannot be said to be current. */
 export function UnverifiedBand({ unreachable, answeredAt }: { unreachable: boolean; answeredAt: number | null }) {
   return (
@@ -62,28 +51,26 @@ export function UnverifiedBand({ unreachable, answeredAt }: { unreachable: boole
 export function HaltUnknownBand() {
   return (
     <Band tone="warning" role="alert" testId="halt-unknown">
-      It is not known if new trades are stopped: the guard could not be read. Pause still works.
+      It is not known if new trades are stopped: the guard could not be read. Closing still works.
     </Band>
   );
 }
 
-export function Bands({ onResume, onDetails }: { onResume: () => void; onDetails: () => void }) {
+export function Bands({ onDetails }: { onDetails: () => void }) {
   const unverified = useSession((s) => s.unverified);
   const unreachable = useSession((s) => s.unreachable);
   const answeredAt = useSession((s) => s.answeredAt);
   const guard = useOrderGuard();
-  const pause = useTradingPause();
 
   const halted = guard.data?.kill_switch.halted === true;
-  const bands: React.ReactNode[] = [];
-  if (unverified) {
-    bands.push(<UnverifiedBand key="unverified" unreachable={unreachable} answeredAt={answeredAt} />);
-  } else if (guard.isError && !halted) {
-    bands.push(<HaltUnknownBand key="unknown" />);
-  }
-  if (halted) bands.push(<HaltBand key="halt" halt={guard.data?.halt ?? null} onDetails={onDetails} />);
-  if (pause.data?.paused_at) {
-    bands.push(<PauseBand key="pause" pausedAt={pause.data.paused_at} onResume={onResume} />);
-  }
-  return <>{bands.slice(0, 2)}</>;
+  return (
+    <>
+      {unverified ? (
+        <UnverifiedBand unreachable={unreachable} answeredAt={answeredAt} />
+      ) : (
+        guard.isError && !halted && <HaltUnknownBand />
+      )}
+      {halted && <HaltBand halt={guard.data?.halt ?? null} onDetails={onDetails} />}
+    </>
+  );
 }

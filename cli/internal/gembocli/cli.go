@@ -132,9 +132,7 @@ Commands:
   api list              the named APIs, the current one marked, and who is signed in to each
   api current           the current API
   api remove NAME       forget a name
-  guard                 the order guard: mode and caps, a platform halt and your own pause (-watch)
-  trading status|pause|resume
-                        your own trading: pause what opens or adds to your positions, or let it go on
+  guard                 the order guard: mode, caps and a platform halt (-watch)
   flatten               cancel waiting deals and ask for every open position to be closed (-wait to see it done)
   health                whether the API answers; needs no sign-in
 

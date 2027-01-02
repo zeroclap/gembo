@@ -46,17 +46,11 @@ func TestGemboCLIStaffHaltAndResume(t *testing.T) {
 	// A user reads the kind, the message and both times, never the staff's note,
 	// who halted or a total over all users.
 	r := user("", "guard")
-	r.want(t, 0, "platform      HALTED since", "(maintenance, expected back ", "Back soon.", "your trading  not paused")
+	r.want(t, 0, "platform      HALTED since", "(maintenance, expected back ", "Back soon.")
 	if strings.Contains(r.stdout, "the venue is down") || strings.Contains(r.stdout, staffEmail) || strings.Contains(r.stdout, "IN USE") {
 		t.Errorf("a user sees what is staff's:\n%s", r.stdout)
 	}
 	user("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "this will not be opened: the platform is halted since", "Back soon.")
-	// With a pause of their own too, both are said.
-	user("", "trading", "pause").want(t, 0)
-	user("n\n", append([]string{"positions", "open"}, size...)...).
-		want(t, 1, "you paused your own trading at", ", and the platform is halted since")
-	user("", "guard").want(t, 0, "platform      HALTED", "your trading  PAUSED since")
-	user("", "trading", "resume").want(t, 0)
 	if storedPositions(ps) != 0 {
 		t.Fatal("a position was made while halted")
 	}
@@ -158,7 +152,7 @@ func TestGemboCLIStaffCommandsRefuseEveryoneElse(t *testing.T) {
 		t.Helper()
 		return runGemboAdminWithEnv(t, env, stdin, append([]string{"-api", url}, args...)...)
 	}
-	cli(adminURL, password+"\n", "auth", "login", "-email", plain.Email, "-password-stdin").want(t, 1, "staff_only", "gembo trading pause")
+	cli(adminURL, password+"\n", "auth", "login", "-email", plain.Email, "-password-stdin").want(t, 1, "staff_only", "only staff use this API")
 	cli(adminURL, "", "halt", "-yes").want(t, 1, "not signed in")
 
 	// gembo-admin sends no password to the private API, which would take it.
@@ -186,7 +180,7 @@ func TestGemboCLIStaffCommandsRefuseEveryoneElse(t *testing.T) {
 		t.Helper()
 		return runGemboAdminWithToken(t, private.URL, testToken(), stdin, args...)
 	}
-	atPrivate("", "halt", "-yes").want(t, 1, "staff_only", "gembo trading pause")
+	atPrivate("", "halt", "-yes").want(t, 1, "staff_only", "gembo-admin halt")
 	atPrivate("y\n", "halt").want(t, 1, "admin API")
 	atPrivate("", "resume", "-yes").want(t, 1, "admin API")
 	atPrivate("", "flush", "-yes").want(t, 1, "staff_only", "gembo-admin flush")

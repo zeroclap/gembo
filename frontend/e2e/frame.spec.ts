@@ -24,7 +24,6 @@ test("the frame leads to what exists and marks where the user is", async ({ page
   await nav.getByRole("link", { name: "Trade" }).click();
   await expect(page).toHaveURL(/\/arbitrage/);
   await expect(nav.getByRole("link", { name: "Trade" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("pause-button")).toBeVisible();
 
   await expectAccessible(page, "header", "nav");
   expect(watch.problems).toEqual([]);
@@ -93,7 +92,7 @@ test("an address with no page says so, inside the frame", async ({ page }) => {
   await signInAs(page, readSession());
   await page.goto("/no-such-page");
   await expect(page.getByRole("heading", { name: "There is no page here" })).toBeVisible();
-  await expect(page.getByTestId("pause-button")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expectAccessible(page);
   await page.getByRole("link", { name: "Go to Trade" }).click();
   await expect(page).toHaveURL(/\/arbitrage/);

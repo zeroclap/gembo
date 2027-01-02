@@ -102,10 +102,6 @@ type openPreflightItem struct {
 }
 
 func (h *Handler) handlePreflightOpenPosition(w http.ResponseWriter, r *http.Request) {
-	au, ok := h.currentAuthUser(w, r)
-	if !ok {
-		return
-	}
 	var req preflightOpenRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_body", "invalid JSON body")
@@ -121,17 +117,6 @@ func (h *Handler) handlePreflightOpenPosition(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "preflight_input", err.Error())
 		return
-	}
-
-	// The same answer as the open: a user who paused their trading cannot.
-	paused, err := h.pausedSince(r.Context(), au.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", msgPauseUnread)
-		return
-	}
-	if paused != nil {
-		out.Errors = append(out.Errors, openPreflightItem{Code: codeTradingPaused, Message: msgTradingPaused(*paused)})
-		out.CanOpen = false
 	}
 
 	writeOK(w, out)

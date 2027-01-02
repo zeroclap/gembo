@@ -229,7 +229,7 @@ There are three APIs, each a program of its own (the owner, #398): `api`, the tr
 - **A token of one API is not good at another:** its own signing secret (`AUTH_ADMIN_JWT_SECRET`) and audience (`internal/pkg/apitoken`), a bearer token only, no cookie and no browser. It ends the same ways as the private API's (the shared denylist and logout-everywhere).
 - **It holds nothing that trades:** `startup.CheckAdminAPI` refuses an encryption, transfer or exchange key and the private API's signing secret, and `cmd/admin-api/deps_test.go` lists what the binary may link. The private API refuses to start with the admin secret.
 - It runs on the trading host, over the same database and Redis, and listens on `127.0.0.1:8082` unless told otherwise (`admin_api`, `ADMIN_API_HOST`, `ADMIN_API_PORT`).
-- The private API's `POST /v1/order-guard/halt`, `/resume` and `DELETE /v1/flush` are kept only to answer 403 `staff_only` and say what to do. `store.Store` has no `FlushAll`: the admin API alone is given it (`adminapi.MarketData`). Its `GET /v1/order-guard` serves a user the settings, the halt's notice and their own pause, and no figure over all users.
+- The private API's `POST /v1/order-guard/halt`, `/resume` and `DELETE /v1/flush` are kept only to answer 403 `staff_only` and say what to do. `store.Store` has no `FlushAll`: the admin API alone is given it (`adminapi.MarketData`). Its `GET /v1/order-guard` serves a user the settings, the halt's notice and, while trading is halted, counts of their own, and no figure over all users.
 
 ### Platform halt (issue #398)
 
@@ -239,7 +239,7 @@ The kill switch is the platform's halt, set and cleared by staff through the adm
 - **The switch comes first.** A halt takes effect even if its record cannot be written, and a switch found set with no record is recorded as one. Halting while halted changes nothing; `PATCH` changes the message and time, and notifies again only when asked.
 - A resume says how many armed deals and entries by rules can open, over all users, and names no user.
 - What a user is told never holds the note, a figure of the account or of the platform (`notify.Halted`, `HaltUpdated`, `Resumed`).
-- **What a user reads of a halt** is `domain.HaltNotice` (kind, message, since, expected back), never the `PlatformHalt`, which holds the note and who halted. `GET /v1/order-guard` serves it as `halt`, with `trading_paused_at` for the user's own pause, and `gembo` says which of the two stops an order, both when both do.
+- **What a user reads of a halt** is `domain.HaltNotice` (kind, message, since, expected back), never the `PlatformHalt`, which holds the note and who halted. `GET /v1/order-guard` serves it as `halt`. While trading is halted it also serves the asking user's own `open_positions`, `waiting_trades` and `waiting_entries`, each null when it cannot be counted: a count that fails never fails that read, which is how a user learns of the halt. `gembo` says that a halt stops an order, and so does the app's Open button, which is off while one holds.
 
 ### Reading opportunities
 
@@ -374,28 +374,18 @@ Every order and margin call passes `internal/pkg/orderguard` before anything is 
 - `position-manager` is the one process that sends them. The API validates and signals it.
 - A private client comes from `exchanges.NewPrivateExchangeFromCredential`, which puts the guard around it. A process that only reads passes a nil guard. Do not build a private adapter anywhere else.
 - Say what sends a call with `orderguard.WithPath`. A new automatic path gets its own `Path` and switch, off by default. A call that names no path is refused.
-- Anything that opens or increases exposure asks `Guard.Approve` for every leg it is about to send, in one request and before the first is sent, so that a pair goes whole or not at all. The request names the user whose it is (`Request.UserID`), whose pause refuses it ("Pause of trading" below). A reduce-only close asks `AllowReduce` first for the same reason. Neither the kill switch, a pause nor a cap ever holds back a close.
+- Anything that opens or increases exposure asks `Guard.Approve` for every leg it is about to send, in one request and before the first is sent, so that a pair goes whole or not at all. A reduce-only close asks `AllowReduce` first for the same reason. Neither the kill switch nor a cap ever holds back a close.
 - A refusal is not a venue's failure: record it on the position and leave the position as the venue has it.
 - **A user reads every refusal**, in the reply, on the position, in the deal's timeline and in their inbox, and the caps are the platform's. So a refusal never quotes a figure counted over all users (the day's loss, the venue's notional, the number of positions, another's unpriced symbol): it says which cap, and the figures go to the log (`Guard.logPlatformCap`) and to staff (`internal/pkg/guardusage`, `GET /v1/order-guard` of the admin API). A new rule judged on more than the request does the same.
 - A new order path gets a row in `orderPaths` (`internal/service/position-manager/order_guard_test.go`), which runs it under every mode, the kill switch and its switches.
 - A missing cap refuses; it never means "no limit".
 
-### Pause of trading (issue #398)
-
-Each user can pause their own trading (`trading_pauses`; `GET`, `POST`, `DELETE /v1/trading/pause`; `gembo trading pause|resume|status`). It touches nobody else, and it is apart from the kill switch, which holds everyone: neither one's resume ends the other.
-
-- **The guard enforces it** (`orderguard.RuleTradingPaused`), in `Approve` and `Precheck`, so it holds on every path that opens or adds: an open, each portion of a stepped one, an increase, an armed entry, an entry by rules and putting a leg back. A pause that cannot be read, or a request that names no user, refuses. `AllowReduce` and `ApproveTopUp` do not read it: closing, reducing, stop-losses, exit rules and added margin go on. An order already sent can still fill.
-- **Waiting trades are held, not cancelled.** They still expire, and can open after a resume; the reply counts them.
-- **The API refuses at once** an open, an arm (with rules or without) and an increase, 409 `trading_paused`, and the preflight says the same. No deal is kept of it: it is the user's own state and no refusal of the trade. A new route that opens or adds calls `refusePaused`.
-- Pausing always works from a browser session; resuming is behind the browser order switch, since it can let orders go.
-- The screens are a later part of #398. Moves between wallets keep their own pause ("Moves inside a venue").
-
 ### Browser order switch (issue #396)
 
 A browser session may send or arm orders only with `server.browser_trading` (`GEMBO_BROWSER_TRADING`) on. It is off by default and only the owner turns it on. `internal/service/api/browser_switch.go` has it:
 
-- Off, the API answers 403 `browser_trading_off`, before it reads the request, to a request that came with the session cookie for: `POST /v1/positions` and `POST /v1/deals`, close, change size, add margin, `POST` and `PUT /v1/work-orders`, `PUT .../margin/auto` and `.../margin/close`, and `DELETE /v1/trading/pause`. A bearer token, which `gembo` signs in with, is not held to it.
-- Halt, pausing your own trading, previews and simulations, cancelling a deal or rules, deleting a pending position and switching a protection off stay.
+- Off, the API answers 403 `browser_trading_off`, before it reads the request, to a request that came with the session cookie for: `POST /v1/positions` and `POST /v1/deals`, close, change size, add margin, `POST` and `PUT /v1/work-orders`, and `PUT .../margin/auto` and `.../margin/close`. A bearer token, which `gembo` signs in with, is not held to it.
+- Previews and simulations, cancelling a deal or rules, deleting a pending position and switching a protection off stay.
 - A new route that changes something is registered with `trading` in `routes.go`, or named with why not in `writesOutsideTheSwitch` (`browser_switch_test.go`), which fails on a route in neither.
 - The session reply says what the session may do and why not (`permissions`). The app shows that, and the API's reason for any refusal; it decides nothing.
 - It only refuses: with it on, every check, the order guard and `position-manager` are as they are without it. Moving money (issue #384) is not behind it; its switch is a later task of #390.

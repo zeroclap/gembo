@@ -37,7 +37,7 @@ export async function allowBrowserTrading(request: APIRequestContext) {
   expect(res.status()).toBe(204);
 }
 
-/** No halt, nobody paused, and the browser order switch off. */
+/** No halt, and the browser order switch off. */
 export async function resetHarness(request: APIRequestContext) {
   const { control_url } = readSession();
   const res = await request.post(`${control_url}/harness/reset`);

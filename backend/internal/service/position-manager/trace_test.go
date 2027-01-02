@@ -48,8 +48,8 @@ func eventKinds(events []domain.DealEvent) []domain.DealEventKind {
 	return out
 }
 
-// Every path leaves its events, under every mode, the kill switch, a user's
-// pause, each of its switches and a stale feed.
+// Every path leaves its events, under every mode, the kill switch, each of its
+// switches and a stale feed.
 func TestEveryOrderPathLeavesItsEvents(t *testing.T) {
 	check := func(t *testing.T, path orderPath, got outcome, want []domain.DealEventKind) {
 		t.Helper()
@@ -94,14 +94,6 @@ func TestEveryOrderPathLeavesItsEvents(t *testing.T) {
 				}
 			}
 		}
-		t.Run(path.name+"/paused", func(t *testing.T) {
-			t.Parallel()
-			want := path.traced.sent
-			if path.increases {
-				want = path.traced.refused
-			}
-			check(t, path, runPath(t, path, openSettings(), false, paused("test-user-id")), want)
-		})
 		for _, off := range path.switches {
 			t.Run(path.name+" without "+string(off), func(t *testing.T) {
 				t.Parallel()

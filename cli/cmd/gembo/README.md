@@ -2,9 +2,9 @@
 
 The operator's command line for Gembo's API (issue #71): sign-in, exchange keys
 and balances, market data, opportunities and what a trade on one would make,
-positions, the order guard, a pause of your own trading, flatten, P&L, health, and
-a current API. What is staff's (halting and resuming the platform, deleting its
-market data) is not here: it is [`gembo-admin`](../gembo-admin/README.md)'s.
+positions, the order guard, flatten, P&L, health, and a current API. What is
+staff's (halting and resuming the platform, deleting its market data) is not
+here: it is [`gembo-admin`](../gembo-admin/README.md)'s.
 
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
@@ -247,7 +247,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `opportunities simulate funding -symbol S -long A -short B -size N [flags]` | What a funding position of that size would make over a hold (`POST /v1/arbitrage/funding/simulate`). Sends no order and creates nothing ([What a trade would make](#what-a-trade-would-make)). |
 | `opportunities simulate spread -symbol S -buy A -sell B -size USD -target-spread PCT` | What a spread trade would make if its spread narrowed to the target (`POST /v1/arbitrage/spread/simulate`). Sends no order and creates nothing. |
 | `positions preflight` | Checks an open against both venues' limits (`POST /v1/positions/preflight-open`), and warns of a net funding charge due within 2 hours, which keeps nothing from opening. Sends and creates nothing. Exits 1 when it cannot open. |
-| `positions open [REF]` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and whether the order guard's mode, a platform halt or your own pause would stop it, asks, then creates the position (`POST /v1/deals` with `"enter": "now"`). Creates nothing when the guard would refuse it, `position-manager` is not listening, the edge is below `-min-net-apr` or `-min-net-spread`, or its quotes are older than `-max-offer-age` ([Open](#open)). |
+| `positions open [REF]` | Looks up the two accounts, runs the preflight, shows it with the edge being bought and whether the order guard's mode or a platform halt would stop it, asks, then creates the position (`POST /v1/deals` with `"enter": "now"`). Creates nothing when the guard would refuse it, `position-manager` is not listening, the edge is below `-min-net-apr` or `-min-net-spread`, or its quotes are older than `-max-offer-age` ([Open](#open)). |
 | `positions list [-watch]` | Lists positions: `-status open,closing`, `-symbol`. Says how long each `closing` one has been so, and how far each leg is from liquidation; `-sort risk` puts the nearest first ([Distance to liquidation](#distance-to-liquidation)). |
 | `positions show [-watch] ID` | One position and its orders, as Gembo stores them, with how long it has been `closing`, each leg the venue liquidated or auto-deleveraged (`venue took`, [Liquidations](#liquidations)), and its margin transfers ([Adding margin](#adding-margin)) For an open funding position, its next payments and what leaving comes to ([Leaving](#leaving-a-funding-position)). |
 | `positions close ID` | Asks `position-manager` to close a position. |
@@ -274,10 +274,7 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `pnl recompute` | Computes every stored P&L again from the stored fills and funding payments (`POST /v1/pnl/recompute`). Asks no venue. |
 | `pnl reconcile ID [-entries]` | One position's P&L against what each venue's own ledger says (`GET /v1/positions/{id}/reconciliation`): price P&L, funding and fees per leg, and the net, each with the tolerance. `-entries` lists the ledger rows matched to it. Exits 1 unless the ledgers agree and could be judged. |
 | `pnl equity [-from DAY] [-to DAY] [-entries]` | Each account's equity change over a period against the net P&L of Gembo's positions on it, with what was deposited, withdrawn or transferred, and what no position owns, taken out (`GET /v1/pnl/reconciliation`); and the positions closed in the period that do not match their ledger. With no days, the last 7. Exits 1 unless everything agrees and could be judged. |
-| `guard [-watch]` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, automatic paths and each cap. Then whether the platform is halted, with what users are told of it, and whether you paused your own trading (`GET /v1/order-guard`). |
-| `trading status` | Whether you paused your own trading, and how many waiting trades and entries by rules can open once you resume (`GET /v1/trading/pause`) ([Pausing your own trading](#pausing-your-own-trading)). |
-| `trading pause` | Pauses your own trading: nothing that opens or adds to your positions is sent (`POST /v1/trading/pause`). |
-| `trading resume` | Ends your pause (`DELETE /v1/trading/pause`). |
+| `guard [-watch]` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, automatic paths and each cap. Then whether the platform is halted, with what users are told of it (`GET /v1/order-guard`). |
 | `flatten [-stale-after 5m] [-wait 5m]` | Cancels every deal that waits to enter, naming it, then asks for every open or partially open position to be closed. |
 | `notifications list [-unread] [-severity S] [-limit N] [-before NUMBER] [-watch]` | The inbox, newest first (`GET /v1/notifications`): what happened to your positions, what is unread, and a warning, with exit 1, when the notifier has not been seen. |
 | `notifications show ID` | One notification (`GET /v1/notifications/{id}`): its text, the position and deal it is about, the figures, the venue's or Gembo's error behind it, which never leaves the inbox, and how its delivery to each channel went. |
@@ -420,23 +417,6 @@ source can let out without going below its own need. Money a followed transfer i
 bringing counts where it goes. Nothing is suggested for a coin when a targeted
 venue's wallet or need is not known.
 
-### Pausing your own trading
-
-`trading pause` stops what opens or adds to **your** positions, and touches
-nobody else: an open, each later part of an open in portions, an increase, an
-armed deal, an entry by rules, and `position-manager` putting a leg back. The API
-refuses an open, an arm and an increase at once (`trading_paused`), and
-`preflight` says so. Closing, reducing, stop-losses, exit rules and added margin
-go on. An order already sent can still fill.
-
-Waiting trades and entries are held, not cancelled: they still expire, and can
-open after `trading resume`, which is why `trading status` counts them. Your
-pause is apart from the platform halt, which staff set with
-[`gembo-admin`](../gembo-admin/README.md#the-platform-halt) and which holds every
-user, and neither its `resume` nor `trading resume` ends the other's.
-
-Any signed-in user may pause and resume their own trading. From a browser
-session, resuming needs the server's browser order switch; pausing always works.
 
 ### Is position-manager running
 
@@ -486,9 +466,9 @@ time and a `not_sent` event that names the check:
   `offer_stale`, `offer_gone`, `offer_unavailable`). Such a deal has no
   position. A request that is wrong in itself keeps nothing.
 - `position-manager` does not send the open of a position that was created: the
-  order guard (a platform halt, your pause, its mode or caps), the max impact, a venue limit, or
-  the price range of a stepped open's first portion. The position is `failed`
-  and its deal `refused`.
+  order guard (a platform halt, its mode or caps), the max impact, a venue
+  limit, or the price range of a stepped open's first portion. The position is
+  `failed` and its deal `refused`.
 
 The API keeps the same refusal (trade, check, size and bounds) once a UTC day,
 and at most 50 refused deals a day; past that the refusal is only returned.
@@ -576,8 +556,8 @@ all of this holds:
 - both credentials can still be used;
 - a spread position's target and stop-loss are not already met;
 - the size passes both venues' limits, and a stepped open's price range holds;
-- the order guard would approve it: mode `live`, no platform halt, your trading
-  not paused, the switch on, every cap set and room under each;
+- the order guard would approve it: mode `live`, no platform halt, the switch on,
+  every cap set and room under each;
 - both books fill the first order within `-max-impact`.
 
 While only the offer is short of the deal nothing is written: that is what it
@@ -1268,11 +1248,10 @@ entered now, and both send `POST /v1/deals` with `"enter": "now"`.
   when that was another version by the time the API read it, both are kept, with
   how far apart they are (`deal.offer_shown`, `deal.offer_drift`).
 - It says when nothing will be sent. When the open would be refused outright
-  (`position-manager` is not listening, the platform is halted, you paused your
-  trading, the mode is `off`, or a cap is not set) it creates nothing and exits 1,
-  saying which, and both when both a halt and your pause hold. In `dry_run`, and when the guard cannot be
-  read or `position-manager` has not published its settings, the position is
-  created and `position-manager` decides.
+  (`position-manager` is not listening, the platform is halted, the mode is
+  `off`, or a cap is not set) it creates nothing and exits 1, saying which. In
+  `dry_run`, and when the guard cannot be read or `position-manager` has not
+  published its settings, the position is created and `position-manager` decides.
 
 ### Max impact
 
@@ -1457,8 +1436,14 @@ first, so that none enters while the positions are closing, then lists the
 positions again and requests each close, going on if one fails. A deal it could
 not cancel is reported, and `flatten` exits 1: it may have entered. A position that is still `pending` or `opening` cannot be closed
 yet: it is reported, and `flatten` exits 1 so that a script does not take
-"requested" for "flat". `flatten` does not stop new opens. Run `trading pause`
-first for that.
+"requested" for "flat".
+
+**`flatten` does not keep you from opening again.** It cancels the deals that
+wait, and each close it asks for ends that position's entry rules. A position
+still `pending` or `opening` goes on being opened: run `flatten` again once it is
+open. The only request that stops the portions left of a stepped open under way
+is a platform halt, which is staff's and holds every user. `flatten` holds back
+nothing asked for after it, from here or from anywhere else.
 
 ### Changing the size
 
@@ -1488,10 +1473,9 @@ mode. `-yes` skips it.
   `position-manager` tries to put the other back. The position's error, which the
   command prints as it is, says whether it could.
 - When the guard will refuse (its mode sends nothing; or, for an increase, the
-  platform is halted, you paused your own trading or a cap is not set) the
-  command says so before it asks. It still makes the request, so that the API or
-  `position-manager` answers it, and exits 1. Neither a halt nor your pause holds
-  a reduction back.
+  platform is halted or a cap is not set) the command says so before it asks. It
+  still makes the request, so that `position-manager` records it, and exits 1. A
+  halt does not hold a reduction back.
 - A refusal that repeats the one already on the position is not written again, so
   `-wait` cannot see it and waits until the time is up. It then shows the message
   and says it was there before.

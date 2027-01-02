@@ -1,8 +1,8 @@
 package e2ebrowser
 
-// The order guard of the harness (issue #396): the private API's routes for the
-// platform's halt and the user's pause over the fake world's records, the real
-// admin API that halts and resumes it, and the switches only a test has.
+// The order guard of the harness (issue #396): the private API's read of the
+// guard, with the platform's halt, over the fake world's records, the real admin
+// API that halts and resumes it, and the switches only a test has.
 
 import (
 	"context"
@@ -25,13 +25,11 @@ import (
 // API.
 const StaffEmail = "staff@gembo.invalid"
 
-// guardRoutes are the routes of the private API that read the halt and the
-// pause, and the session, which says what it may do.
+// guardRoutes are the routes of the private API over the guard's records: the
+// read of the guard, which says the halt and what the user has under it, and the
+// session, which says what it may do.
 var guardRoutes = []string{
 	"GET /v1/order-guard",
-	"GET /v1/trading/pause",
-	"POST /v1/trading/pause",
-	"DELETE /v1/trading/pause",
 	"GET /v1/auth/session",
 	"POST /v1/auth/session",
 }

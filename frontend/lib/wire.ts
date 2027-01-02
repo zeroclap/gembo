@@ -581,16 +581,12 @@ export interface OrderGuardState {
   kill_switch: KillSwitch;
   /** Null while trading is on. */
   halt: HaltNotice | null;
-}
-
-/** GET, POST and DELETE /v1/trading/pause: the user's own pause. */
-export interface TradingPause {
-  paused_at: string | null;
-  /** What can open by itself once the pause is over. */
-  waiting_trades: number;
-  waiting_entries: number;
-  /** Null when they cannot be counted. */
+  /** The user's open positions, and what of theirs can open by itself once the
+   * platform is resumed. Set only while it is halted; null otherwise, or when
+   * they cannot be counted. */
   open_positions: number | null;
+  waiting_trades: number | null;
+  waiting_entries: number | null;
 }
 
 /** GET /v1/account. */

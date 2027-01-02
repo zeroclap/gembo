@@ -1,6 +1,5 @@
 // A band across the top of every page, under the top bar (issue #396, part 3):
-// the platform's halt, your own pause, or a warning that what you see may not be
-// what is.
+// the platform's halt, or a warning that what you see may not be what is.
 
 import { cn } from "@/lib/utils";
 

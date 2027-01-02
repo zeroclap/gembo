@@ -250,7 +250,7 @@ func partFilled(rec *domain.ExchangeOrder) *domain.ExchangeOrder {
 
 // increaseRequest asks for these legs to be added to.
 func (t *Trader) increaseRequest(p *domain.Position, legs ...*resizeLeg) orderguard.Request {
-	req := orderguard.Request{UserID: p.UserID, PositionID: p.ID, Symbol: p.Symbol, Leverage: t.resolveLeverage(p)}
+	req := orderguard.Request{PositionID: p.ID, Symbol: p.Symbol, Leverage: t.resolveLeverage(p)}
 	for _, l := range legs {
 		venue, side := p.LongExchangeID, domain.OrderSideBuy
 		if l.name == "short" {

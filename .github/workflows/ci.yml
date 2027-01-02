@@ -339,8 +339,7 @@ jobs:
       - name: npm run typecheck
         working-directory: frontend
         run: npm run typecheck
-      # How figures and times are set and how a pause is reported, on Node's
-      # own test runner (issue #396).
+      # How figures and times are set, on Node's own test runner (issue #396).
       - name: npm run test:unit
         working-directory: frontend
         run: npm run test:unit

@@ -17,16 +17,16 @@
 //   - One user to sign in as, in a UserStore in memory (users.go), because the
 //     stack has no Postgres. Its password is made for the run and handed to the
 //     tests through a file, never printed.
-//   - The order guard's halt and pauses of the fake world of
-//     internal/e2eprivate, served by the real routes of the private API, and the
-//     real admin API for a member of staff to halt with (guard.go, issue #396).
+//   - The order guard's halt of the fake world of internal/e2eprivate, served by
+//     the real route of the private API, and the real admin API for a member of
+//     staff to halt with (guard.go, issue #396).
 //
 // What is not there, so that nothing a test does can send an order: no venue
 // credential for a real venue, no account-data-collector and no
 // position-manager. Synthetic balances and the read-only position and deal
 // records let the browser test account workflows and follow detail links. A
-// test can switch the browser order switch on to end its own pause, which sends
-// nothing either: no position store takes an open.
+// test can switch the browser order switch on, which changes what the session
+// says it may do and sends nothing.
 package e2ebrowser
 
 import (

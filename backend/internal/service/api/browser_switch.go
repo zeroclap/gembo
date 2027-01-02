@@ -25,10 +25,6 @@ const codeBrowserTradingOff = "browser_trading_off"
 
 const msgBrowserTradingOff = "trading from the browser is switched off on this server; use gembo"
 
-// msgBrowserResumeTradingOff is the same refusal of ending one's own pause,
-// which names the command that does it (issue #398).
-const msgBrowserResumeTradingOff = "trading from the browser is switched off on this server; use gembo trading resume"
-
 // WithBrowserTrading sets the browser order switch (config server.browser_trading).
 // A handler that is told nothing has it off.
 func WithBrowserTrading(on bool) HandlerOption {
@@ -44,7 +40,7 @@ func (h *Handler) switchedOff(au authUser) bool {
 // requireBrowserTrading refuses a browser session while the switch is off,
 // before anything of the request is read, so that nothing is stored, signalled
 // or kept as a refused deal. It runs inside requireAuth.
-func (h *Handler) requireBrowserTrading(message string, next http.HandlerFunc) http.HandlerFunc {
+func (h *Handler) requireBrowserTrading(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		au, ok := userFromContext(r.Context())
 		if !ok {
@@ -52,7 +48,7 @@ func (h *Handler) requireBrowserTrading(message string, next http.HandlerFunc) h
 			return
 		}
 		if h.switchedOff(au) {
-			writeErr(w, http.StatusForbidden, codeBrowserTradingOff, message)
+			writeErr(w, http.StatusForbidden, codeBrowserTradingOff, msgBrowserTradingOff)
 			return
 		}
 		next(w, r)
@@ -76,8 +72,7 @@ func refused(code, message string) permission { return permission{Code: code, Me
 // each time, whatever a client was told. Halting and resuming the platform are
 // no user's here: staff do them through the admin API (issue #398).
 type sessionPermissions struct {
-	// Trade is the routes the browser order switch holds; ending one's own pause
-	// is one of them.
+	// Trade is the routes the browser order switch holds.
 	Trade permission `json:"trade"`
 }
 

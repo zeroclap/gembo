@@ -15,9 +15,9 @@ import (
 )
 
 // GuardRecords is the order guard's store of the browser replay harness (issue
-// #396): the platform's halt, which the harness's admin API sets, and each
-// user's pause, in memory. It holds two open positions of the operator, which
-// are only counted. Nothing here sends an order, and nothing reads a venue.
+// #396): the platform's halt, which the harness's admin API sets, in memory. It
+// holds two open positions of the operator and what waits of theirs, which are
+// only counted. Nothing here sends an order, and nothing reads a venue.
 type GuardRecords struct {
 	// The halt of the platform, as the admin API changes it.
 	*storetest.PlatformHalts
@@ -26,9 +26,8 @@ type GuardRecords struct {
 
 	userID string
 
-	mu     sync.Mutex
-	kill   domain.KillSwitch
-	paused map[string]time.Time
+	mu   sync.Mutex
+	kill domain.KillSwitch
 }
 
 var (
@@ -36,27 +35,21 @@ var (
 	_ store.PlatformHaltStore = (*GuardRecords)(nil)
 )
 
-// OperatorWaiting is what the guard says a pause keeps the operator from
+// OperatorWaiting is what the guard says a halt keeps the operator from
 // opening.
 var OperatorWaiting = domain.WaitingOpens{Trades: 2, Entries: 1}
 
 // NewGuardRecords returns the records of the operator with userID.
 func NewGuardRecords(userID string) *GuardRecords {
-	g := &GuardRecords{userID: userID, paused: map[string]time.Time{}}
+	g := &GuardRecords{userID: userID}
 	g.PlatformHalts = &storetest.PlatformHalts{OnSwitch: g.setKillSwitch, Waiting: OperatorWaiting}
 	return g
 }
 
-// Reset ends any halt and every pause, so that a test leaves nothing for the
-// next one.
+// Reset ends any halt, so that a test leaves nothing for the next one.
 func (g *GuardRecords) Reset(ctx context.Context) error {
-	if _, err := g.EndHalt(ctx, ""); err != nil {
-		return err
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	clear(g.paused)
-	return nil
+	_, err := g.EndHalt(ctx, "")
+	return err
 }
 
 func (g *GuardRecords) setKillSwitch(ks domain.KillSwitch) {
@@ -86,34 +79,6 @@ func (g *GuardRecords) AddRealizedPnL(context.Context, domain.RealizedPnL) error
 // RealizedPnLSince implements store.OrderGuardStore.
 func (g *GuardRecords) RealizedPnLSince(context.Context, time.Time) (decimal.Decimal, error) {
 	return decimal.Zero, nil
-}
-
-// TradingPause implements store.OrderGuardStore.
-func (g *GuardRecords) TradingPause(_ context.Context, userID string) (*time.Time, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if at, ok := g.paused[userID]; ok {
-		return &at, nil
-	}
-	return nil, nil
-}
-
-// PauseTrading implements store.OrderGuardStore.
-func (g *GuardRecords) PauseTrading(_ context.Context, userID string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if _, ok := g.paused[userID]; !ok {
-		g.paused[userID] = time.Now().UTC().Truncate(time.Second)
-	}
-	return nil
-}
-
-// ResumeTrading implements store.OrderGuardStore.
-func (g *GuardRecords) ResumeTrading(_ context.Context, userID string) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	delete(g.paused, userID)
-	return nil
 }
 
 // WaitingOpens implements store.OrderGuardStore.

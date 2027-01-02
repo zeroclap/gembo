@@ -25,12 +25,8 @@ type OrderGuardStore interface {
 	AddRealizedPnL(ctx context.Context, r domain.RealizedPnL) error
 	RealizedPnLSince(ctx context.Context, since time.Time) (decimal.Decimal, error)
 
-	// TradingPause is when the user paused their own trading, nil when they have
-	// not (issue #398). Pausing again keeps the first time.
-	TradingPause(ctx context.Context, userID string) (*time.Time, error)
-	PauseTrading(ctx context.Context, userID string) error
-	ResumeTrading(ctx context.Context, userID string) error
-	// WaitingOpens counts what of the user's a pause keeps from opening.
+	// WaitingOpens counts what of the user's can open by itself, once nothing
+	// holds it: what a halt keeps waiting (issue #398).
 	WaitingOpens(ctx context.Context, userID string) (domain.WaitingOpens, error)
 
 	SaveOrderGuardSettings(ctx context.Context, settings json.RawMessage) error

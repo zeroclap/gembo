@@ -143,13 +143,8 @@ func TestDealsArmSaysWhatWouldHoldIt(t *testing.T) {
 		guard map[string]any
 		want  []string
 	}{
-		{"on", armGuard("live", false, true), []string{"mode live, not halted, your trading not paused, armed entry on"}},
+		{"on", armGuard("live", false, true), []string{"mode live, not halted, armed entry on"}},
 		{"halted", armGuard("live", true, true), []string{"the deal waits until trading resumes: the platform is halted since 2026-12-06T09:30:00Z"}},
-		{"paused", func() map[string]any {
-			g := armGuard("live", false, true)
-			g["trading_paused_at"] = "2026-12-06T09:15:00Z"
-			return g
-		}(), []string{"you paused your own trading at 2026-12-06T09:15:00Z: nothing is armed until you resume it"}},
 		{"mode off", armGuard("off", false, true), []string{"mode is off: the deal waits"}},
 		{"dry run", armGuard("dry_run", false, true), []string{"mode is dry_run"}},
 		{"switched off", armGuard("live", false, false), []string{"armed entry is switched OFF"}},

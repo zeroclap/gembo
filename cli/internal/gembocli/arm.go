@@ -56,8 +56,8 @@ position-manager reads the opportunity itself, with its own quotes: what is show
 here is only what it is now. It opens only while both legs' position feeds are
 current and both books are within -max-impact, and a stepped open stops before
 a portion when the offer no longer meets the deal. It enters a deal once. "deals
-show" says what holds it, "deals cancel" ends it, and a platform halt or a pause
-of your own trading keeps it from opening without cancelling it.
+show" says what holds it, "deals cancel" ends it, and a platform halt keeps it
+from opening without cancelling it.
 `
 
 // armFlags are the flags deals arm has besides those of an open.
@@ -293,9 +293,6 @@ func (a *app) armGuardSummary(ctx context.Context, terms *armTerms) []string {
 	if halted := g.halted(); halted != "" {
 		out = append(out, "order guard: the deal waits until trading resumes: "+halted)
 	}
-	if paused := g.paused(); paused != "" {
-		out = append(out, "order guard: "+paused+": nothing is armed until you resume it (gembo trading resume)")
-	}
 	switch {
 	case g.Settings == nil:
 		return append(out, "order guard: position-manager has not published its settings, so it is not known whether armed entry is on")
@@ -319,7 +316,7 @@ func (a *app) armGuardSummary(ctx context.Context, terms *armTerms) []string {
 		if exits {
 			on += ", exit orders on"
 		}
-		out = append(out, "order guard: mode live, not halted, your trading not paused, "+on)
+		out = append(out, "order guard: mode live, not halted, "+on)
 	}
 	return out
 }

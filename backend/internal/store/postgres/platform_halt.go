@@ -364,18 +364,33 @@ func (s *Store) Halts(ctx context.Context, limit int) ([]domain.PlatformHalt, er
 	return halts, nil
 }
 
-// AllWaitingOpens counts what WaitingOpens counts, over every user who has not
-// paused their own trading: what can open once a halt ends.
+// WaitingOpens counts the user's armed deals without rules that have not
+// expired, and their entries by rules that have not ended or expired.
+func (s *Store) WaitingOpens(ctx context.Context, userID string) (domain.WaitingOpens, error) {
+	var n domain.WaitingOpens
+	err := s.pool.QueryRow(ctx, `
+		SELECT
+			(SELECT COUNT(*) FROM deals d WHERE d.user_id = $1::uuid AND d.state = $2 AND d.expires_at > NOW()
+				AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.deal_id = d.id)),
+			(SELECT COUNT(*) FROM work_orders w WHERE w.user_id = $1::uuid AND w.phase = $3 AND w.state <> $4
+				AND (w.entry_terms->>'expires_at')::timestamptz > NOW())`,
+		userID, domain.DealStateArmed, domain.WorkEntry, domain.WorkEnded).Scan(&n.Trades, &n.Entries)
+	if err != nil {
+		return domain.WaitingOpens{}, fmt.Errorf("postgres count waiting opens: %w", err)
+	}
+	return n, nil
+}
+
+// AllWaitingOpens counts what WaitingOpens counts, over every user: what can
+// open once a halt ends.
 func (s *Store) AllWaitingOpens(ctx context.Context) (domain.WaitingOpens, error) {
 	var n domain.WaitingOpens
 	err := s.pool.QueryRow(ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM deals d WHERE d.state = $1 AND d.expires_at > NOW()
-				AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.deal_id = d.id)
-				AND NOT EXISTS (SELECT 1 FROM trading_pauses p WHERE p.user_id = d.user_id)),
+				AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.deal_id = d.id)),
 			(SELECT COUNT(*) FROM work_orders w WHERE w.phase = $2 AND w.state <> $3
-				AND (w.entry_terms->>'expires_at')::timestamptz > NOW()
-				AND NOT EXISTS (SELECT 1 FROM trading_pauses p WHERE p.user_id = w.user_id))`,
+				AND (w.entry_terms->>'expires_at')::timestamptz > NOW())`,
 		domain.DealStateArmed, domain.WorkEntry, domain.WorkEnded).Scan(&n.Trades, &n.Entries)
 	if err != nil {
 		return domain.WaitingOpens{}, fmt.Errorf("postgres count waiting opens: %w", err)

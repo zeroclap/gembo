@@ -62,7 +62,7 @@ cd ../frontend
 GEMBO_API_URL=http://127.0.0.1:18080 npm run dev
 ```
 
-It says it is `dev`, has two users (the second is for the tests of what one user never receives of another's) and a member of staff who halts the platform through the admin API, and serves markets, tickers, funding rates, opportunities, balances, credentials, workspaces, the platform's halt and the pause of your own trading. Positions, deals and P&L answer as the API does without a database (`503`), since the harness has no store for them yet. It sends no order and reads no venue.
+It says it is `dev`, has two users (the second is for the tests of what one user never receives of another's) and a member of staff who halts the platform through the admin API, and serves markets, tickers, funding rates, opportunities, balances, credentials, workspaces and the platform's halt. Positions, deals and P&L answer as the API does without a database (`503`), since the harness has no store for them yet. It sends no order and reads no venue.
 
 **2. The full stack, as the backend's README sets it up** ([Getting started](../README.md#getting-started)): Redis, Postgres, the collector, `arbitrage-worker` and `api` from `backend/` (or `make docker-up`), then a user with `go run ./cmd/create-user -email … -password …`, `GEMBO_WEB_ORIGINS=http://localhost:3000` for the `api`, and `GEMBO_API_URL=http://localhost:8080 npm run dev`. This is the stack that holds positions and the order guard. Use `GEMBO_ENV=dev` and no real exchange credentials unless you mean to trade: the API refuses to send an order with the guard `off`, which is how the repository ships.
 
@@ -90,7 +90,7 @@ npm run test:e2e
 The frame, which every signed-in page has, runs three times: as the other tests, on a phone size (`phone`) and in the dark theme (`dark`).
 
 - `e2e/frame.spec.ts`: the menus and the navigation show only what exists, the theme, the session states, "not found", and accessibility (WCAG 2.1 A and AA, with axe).
-- `e2e/trading-pause.spec.ts`: pausing and resuming your own trading, each read back; a refusal in the API's words; no answer shown as not known; and the platform's halt as a user is told it, set by staff through the harness's admin API.
+- `e2e/platform-halt.spec.ts`: the platform's halt as a user is told it, set by staff through the harness's admin API: on every signed-in page, with its details and what can open once it is over, and the Open button off while it lasts.
 - `e2e/gallery.spec.ts`: the gallery of shared components passes the contrast check in both themes.
 
 `e2e/pair-picker.spec.ts` reads the opportunities the API serves as `lib/wire.ts` says they are shaped (a row for a pair, its funding part nested in it): the pair picker lists them with no script error. It is a guard on the wire types and does not cover a route, which waits for the screen of #277.
@@ -108,8 +108,7 @@ The frame, which every signed-in page has, runs three times: as the other tests,
 
 Every signed-in page is inside one frame (`components/frame`): the top bar and the account menu, or on a phone the header and the tabs; and the bands under the top.
 
-- **Pause trading** is on every signed-in page. It stops what opens or adds to your own positions, and closes nothing. It asks once, sends, and then reads the pause back: what it says happened is what the read says, and with no answer it says that it does not know (`lib/pause-outcome.ts`). Pausing works from any session; resuming is refused while the browser order switch is off, and the app shows the API's reason.
-- **A halt of the platform** is shown with the message, the kind, since when and when trading is expected back. Halting and resuming the platform have no screen here: they are staff's, through the admin API.
+- **A halt of the platform** is shown with the message, the kind, since when and when trading is expected back. Its details say which of your positions stay open and what can open once the platform is resumed, and the Open button is off and says why while it lasts. Halting and resuming the platform have no screen here: they are staff's, through the admin API.
 - **Figures** are drawn by one component (`components/ui/figure.tsx`), in one of its states: loading, current, old, unknown or unavailable. It rounds the API's decimal as text (`lib/decimal-text.ts`), never through floating point. An unknown figure is a dash with its reason, never a zero.
 - **The gallery** (`/gallery`) shows the shared components and their states. It exists in development and in test builds only.
 
@@ -126,7 +125,7 @@ The app holds no token (issue #275). The API sets the session as a cookie that n
 
 ## Trading from the browser
 
-The API holds the switch (`server.browser_trading`, `GEMBO_BROWSER_TRADING` for the **API**, off by default; issue #396), not the app. Off, it refuses from a browser session whatever sends or arms an order, switches a protection on or ends a pause of trading. The session reply says so (`permissions`), and the app then turns Open, Close and Modify off and shows the API's reason. A refusal of anything else is shown in the API's words too. `gembo` is not affected.
+The API holds the switch (`server.browser_trading`, `GEMBO_BROWSER_TRADING` for the **API**, off by default; issue #396), not the app. Off, it refuses from a browser session whatever sends or arms an order or switches a protection on. The session reply says so (`permissions`), and the app then turns Open, Close and Modify off and shows the API's reason. A refusal of anything else is shown in the API's words too. `gembo` is not affected.
 
 ## Workspaces and account workflows
 

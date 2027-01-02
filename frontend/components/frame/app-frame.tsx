@@ -8,22 +8,20 @@ import { cn } from "@/lib/utils";
 import { Bands } from "./bands";
 import { PhoneHeader, PhoneTabs } from "./phone-bar";
 import { TopBar } from "./top-bar";
-import { TradingDialogs, type TradingDialogKind } from "./trading-dialogs";
+import { HaltDialog } from "./trading-dialogs";
 import { useIsPhone } from "./use-is-phone";
 
 export function AppFrame({ children }: { children: React.ReactNode }) {
   const phone = useIsPhone();
-  const [dialog, setDialog] = useState<TradingDialogKind | null>(null);
-  const onPause = () => setDialog("pause");
-  const onResume = () => setDialog("resume");
+  const [haltDetails, setHaltDetails] = useState(false);
 
   return (
     <>
-      {phone ? <PhoneHeader onPause={onPause} onResume={onResume} /> : <TopBar onPause={onPause} onResume={onResume} />}
-      <Bands onResume={onResume} onDetails={() => setDialog("halt")} />
+      {phone ? <PhoneHeader /> : <TopBar />}
+      <Bands onDetails={() => setHaltDetails(true)} />
       <div className={cn("flex min-h-0 flex-1 flex-col", phone && "pb-14")}>{children}</div>
       {phone && <PhoneTabs />}
-      <TradingDialogs open={dialog} onClose={() => setDialog(null)} />
+      {haltDetails && <HaltDialog onClose={() => setHaltDetails(false)} />}
     </>
   );
 }

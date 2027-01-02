@@ -297,6 +297,10 @@ func TestASessionIsHeldToTheOriginOnEveryRoute(t *testing.T) {
 				}
 			}
 
+			if f.deleted() {
+				t.Error("a refused request deleted a position")
+			}
+
 			// A bearer token carries no ambient authority: no page can make a
 			// browser add one, so its origin is not what decides.
 			req := httptest.NewRequest(r.method, r.path, strings.NewReader(`{"reason":"must not happen"}`))
@@ -307,19 +311,20 @@ func TestASessionIsHeldToTheOriginOnEveryRoute(t *testing.T) {
 			if bearer.Code == http.StatusForbidden && strings.Contains(bearer.Body.String(), "origin_refused") {
 				t.Errorf("a bearer token was held to an origin: %s", bearer.Body.String())
 			}
+			// That request may run: it does unless its token was issued in the
+			// second of a logout everywhere. The position it may have deleted is
+			// put back for the routes after this one.
+			f.holdPending()
 		})
-	}
-	if len(f.guard.paused) != 0 {
-		t.Error("a refused request paused the user's trading")
 	}
 }
 
 func TestTheAppMayWriteWithTheSession(t *testing.T) {
 	f := newSessionFixture(t)
 	cookie := f.signIn(t)
-	rec := f.request(http.MethodPost, "/v1/trading/pause", cookie, appOrigin, "")
-	if rec.Code != http.StatusOK || len(f.guard.paused) != 1 {
-		t.Errorf("pause from the app: status = %d: %s (paused = %v)", rec.Code, rec.Body.String(), f.guard.paused)
+	rec := f.request(http.MethodDelete, pendingRoute, cookie, appOrigin, "")
+	if rec.Code != http.StatusNoContent || !f.deleted() {
+		t.Errorf("a write from the app: status = %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -402,8 +407,8 @@ func TestEverythingThatEndsATokenEndsTheSessionOnEveryRoute(t *testing.T) {
 					clearsTheSession(t, rec)
 				})
 			}
-			if len(f.guard.paused) != 0 {
-				t.Error("a refused session paused the user's trading")
+			if f.deleted() {
+				t.Error("a refused session deleted a position")
 			}
 		})
 	}
@@ -466,7 +471,7 @@ func TestWhenTheSessionCannotBeCheckedTheAnswerIs503AndTheCookieIsKept(t *testin
 func TestARefusedOriginDoesNotEndTheSessionInTheBrowser(t *testing.T) {
 	f := newSessionFixture(t)
 	cookie := f.signIn(t)
-	rec := f.request(http.MethodPost, "/v1/trading/pause", cookie, otherOrigin, "")
+	rec := f.request(http.MethodDelete, pendingRoute, cookie, otherOrigin, "")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -537,7 +542,7 @@ func TestNoReplyOfTheAPIMayBeKept(t *testing.T) {
 		"the session":        f.request(http.MethodGet, "/v1/auth/session", cookie, "", ""),
 		"a sign-in":          f.signInRequest(appOrigin, authTestEmail, authTestPassword),
 		"a refusal":          f.request(http.MethodGet, "/v1/positions", "", "", ""),
-		"a refused origin":   f.request(http.MethodPost, "/v1/trading/pause", cookie, otherOrigin, ""),
+		"a refused origin":   f.request(http.MethodDelete, pendingRoute, cookie, otherOrigin, ""),
 		"a sign-in refused":  f.signInRequest(otherOrigin, authTestEmail, authTestPassword),
 		"a login with token": f.request(http.MethodPost, "/v1/auth/login", "", "", `{"email":"`+authTestEmail+`","password":"`+authTestPassword+`"}`),
 	} {
