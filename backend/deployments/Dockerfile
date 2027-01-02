@@ -208,7 +208,7 @@ ENTRYPOINT ["/migrate"]
 
 # Dumps the database into the backup bucket every day, and restores a dump
 # (issue #76). pg_dump refuses a server with a newer major version than its own.
-FROM alpine:3.21 AS backup
+FROM alpine:3.25 AS backup
 RUN apk add --no-cache postgresql17-client curl jq && adduser -D -u 10001 backup
 COPY --chmod=0755 deployments/backup/backup.sh /usr/local/bin/gembo-backup
 USER backup
@@ -233,7 +233,7 @@ ENTRYPOINT ["/private-reconnect-check"]
 # Runs as the live e2e job on the non-US egress runner (issue #7). It starts
 # its own throwaway Redis, so the image carries redis-server. No exchange or
 # account credentials, no Postgres, no production access: public endpoints only.
-FROM alpine:3.24 AS e2e-public
+FROM alpine:3.25 AS e2e-public
 RUN apk add --no-cache redis ca-certificates && adduser -D -u 10001 e2e
 COPY --from=build-e2e-public /out/ /usr/local/bin/
 COPY configs/config.yaml /configs/config.yaml
@@ -260,7 +260,7 @@ ENTRYPOINT ["/usr/local/bin/private-integration"]
 # The test accounts' keys arrive as environment variables when it runs; the image
 # holds none. The processes it starts never see them: the run stores them
 # through the API, as an operator would.
-FROM alpine:3.24 AS e2e-private
+FROM alpine:3.25 AS e2e-private
 RUN apk add --no-cache redis postgresql17 ca-certificates && adduser -D -u 10001 e2e
 COPY --from=build-e2e-private /out/ /usr/local/bin/
 COPY --from=build-gembo /out/gembo /out/gembo-admin /usr/local/bin/
