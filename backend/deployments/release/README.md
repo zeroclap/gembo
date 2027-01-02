@@ -102,6 +102,8 @@ arms no order; pausing your own trading works.
 A release from before the web app has none: rolling back to one removes `web` and
 `edge`, and the API stops taking browser sessions.
 
+A release adds the `gembo-web` package, which is made public like the others.
+
 ## The public stack (issue #393)
 
 The public host ([`infra/public`](../../../infra/public/README.md)) runs the
