@@ -764,7 +764,7 @@ func (w *world) Halt(context.Context, string) error {
 func (w *world) resume() error {
 	if w.f.resumeFails || w.f.resumeFailsOnce {
 		w.f.resumeFailsOnce = false
-		return &APIError{Status: 403, Code: "resume_not_allowed"}
+		return &APIError{Status: 403, Code: "staff_only"}
 	}
 	w.halted = false
 	return nil
@@ -833,7 +833,7 @@ func (b worldBooks) FetchOrderBook(_ context.Context, symbol string, _ int) (bas
 // through gembo and PublicData, as in a real run.
 func (w *world) env() Env {
 	w.snap = w.snapshot()
-	gembo := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(w.gembo))
+	gembo := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(w.gembo), WithAdminAPI(fakeAdminURL))
 	books := map[string]base.DepthReader{}
 	for _, v := range worldVenues {
 		books[v] = worldBooks{w, v}

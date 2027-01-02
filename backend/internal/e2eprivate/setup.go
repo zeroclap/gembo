@@ -17,6 +17,9 @@ func SetUp(ctx context.Context, gembo *GemboCLI, api *HTTPAPI, email, password s
 	if err := gembo.SignIn(ctx, email, password); err != nil {
 		return fmt.Errorf("sign in: %w", err)
 	}
+	if err := gembo.SignInStaff(ctx, email, password); err != nil {
+		return fmt.Errorf("sign in to the admin API: %w", err)
+	}
 	for _, cred := range creds {
 		id, err := gembo.AddCredential(ctx, cred)
 		if err != nil {

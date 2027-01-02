@@ -18,7 +18,8 @@ import (
 // State is what the guard keeps across restarts.
 type State interface {
 	KillSwitch(ctx context.Context) (domain.KillSwitch, error)
-	SetKillSwitch(ctx context.Context, halted bool, reason string) error
+	// HaltByGuard halts for the guard's own reason; detail is what it found.
+	HaltByGuard(ctx context.Context, detail string) error
 	AddRealizedPnL(ctx context.Context, r domain.RealizedPnL) error
 	RealizedPnLSince(ctx context.Context, since time.Time) (decimal.Decimal, error)
 	// TradingPause is when the user paused their own trading, nil when they have
@@ -384,7 +385,7 @@ func (g *Guard) RecordRealized(ctx context.Context, r domain.RealizedPnL) error 
 	}
 	reason := fmt.Sprintf("%s: realized loss today is %s, the cap is %s", RuleDailyLoss, loss, limit)
 	g.logger.Error("order guard: kill switch set", "reason", reason)
-	if err := g.state.SetKillSwitch(ctx, true, reason); err != nil {
+	if err := g.state.HaltByGuard(ctx, reason); err != nil {
 		return fmt.Errorf("set kill switch: %w", err)
 	}
 	return nil

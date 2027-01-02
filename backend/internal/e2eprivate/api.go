@@ -26,6 +26,15 @@ type HTTPAPI struct {
 	http  *http.Client
 	// creds maps a venue to the ID of its stored credential.
 	creds map[string]string
+	// admin is the client of the admin API, which Halt goes to (issue #398).
+	admin *HTTPAPI
+}
+
+// UseAdminAPI names the admin API at baseURL. SignIn then signs in to it too.
+func (c *HTTPAPI) UseAdminAPI(baseURL string) {
+	if baseURL != "" {
+		c.admin = NewHTTPAPI(baseURL)
+	}
 }
 
 // NewHTTPAPI returns a client of the API at baseURL. Sign in before using it.
@@ -105,6 +114,11 @@ func (c *HTTPAPI) SignIn(ctx context.Context, email, password string) error {
 		return errors.New("sign in: the API gave no token")
 	}
 	c.token = out.Token
+	if c.admin != nil {
+		if err := c.admin.SignIn(ctx, email, password); err != nil {
+			return fmt.Errorf("admin api: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -178,8 +192,12 @@ func (c *HTTPAPI) CancelRules(ctx context.Context, orderID string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/work-orders/"+url.PathEscape(orderID)+"?side=all", nil, nil)
 }
 
+// Halt halts the platform, at the admin API.
 func (c *HTTPAPI) Halt(ctx context.Context, reason string) error {
-	return c.do(ctx, http.MethodPost, "/v1/order-guard/halt", map[string]string{"reason": reason}, nil)
+	if c.admin == nil {
+		return errors.New("e2e halt: this run has no admin API")
+	}
+	return c.admin.do(ctx, http.MethodPost, "/v1/order-guard/halt", map[string]string{"note": reason}, nil)
 }
 
 // ---- market data --------------------------------------------------------------

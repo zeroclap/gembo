@@ -366,19 +366,13 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 		cli("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "mode live, kill switch off")
 	})
 
-	t.Run("halt and resume set the kill switch", func(t *testing.T) {
-		cli("", "halt", "-reason", "venue incident").want(t, 0, "Kill switch ON", "venue incident")
-		if !gs.kill.Halted || !strings.Contains(gs.kill.Reason, "venue incident") {
-			t.Fatalf("kill switch = %+v", gs.kill)
-		}
+	// The kill switch is set at the admin API (gembocli_admin_test.go); what it
+	// does to this one is the same whoever set it.
+	t.Run("a kill switch refuses an open", func(t *testing.T) {
+		gs.kill = domain.KillSwitch{Halted: true, Reason: "venue incident"}
 		cli("", "guard").want(t, 0, "kill switch   ON", "venue incident")
 		cli("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "kill switch is ON")
-
-		cli("", "resume").want(t, 0, "Kill switch off")
-		if gs.kill.Halted {
-			t.Fatalf("kill switch = %+v, want cleared", gs.kill)
-		}
-		cli("", "halt").want(t, 0, "Kill switch ON") // a halt needs nothing but the command
+		gs.kill = domain.KillSwitch{}
 	})
 
 	// Whether a close is sent comes from the published mode, whatever the kill
@@ -396,7 +390,6 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 		ps.mu.Unlock()
 		cli("", "positions", "close", "p1").want(t, 1, "Close requested", "mode is off", "will not be closed")
 
-		cli("", "resume").want(t, 0, "Kill switch off")
 		before := storedPositions(ps)
 		cli("", append([]string{"positions", "open", "-yes"}, size...)...).want(t, 1, "nothing was created")
 		if n := storedPositions(ps); n != before {
@@ -458,7 +451,7 @@ func TestGemboCLIWithATokenTheAPIRefuses(t *testing.T) {
 			{"positions", "wait", "p1"},
 			openHalfBTC,
 			{"guard"},
-			{"halt"},
+			{"trading", "pause"},
 			{"flatten", "-yes"},
 		} {
 			r := runGemboWithToken(t, srv.URL, token, "", args...)
@@ -594,11 +587,33 @@ func TestGemboCLIJSONOfEveryCommand(t *testing.T) {
 	hasKeys(t, "guard.settings", state["settings"], "env", "mode", "automatic", "caps")
 	hasKeys(t, "guard.usage", state["usage"], "open_positions", "realized_pnl_today_usd")
 
-	if got := hasKeys(t, "halt", run(0, "halt"), "halted", "reason", "since"); got["halted"] != true {
+	// Halting and resuming are the admin API's.
+	adminURL, _ := serveAdmin(t, h, gs)
+	staff := func(args ...string) any {
+		t.Helper()
+		r := runGemboWithToken(t, adminURL, staffToken(t, staffUserID), "", append([]string{"-json"}, args...)...)
+		r.want(t, 0)
+		return oneJSON[any](t, r)
+	}
+	status := []string{"halted", "halt", "waiting", "suggested_messages"}
+	halt := []string{"id", "kind", "source", "message", "note", "expected_back", "started_at", "started_by", "ended_at", "ended_by"}
+	if got := hasKeys(t, "halt", staff("halt", "-yes"), append(status, "started")...); got["halted"] != true || got["started"] != true {
 		t.Errorf("halt = %v", got)
 	}
-	if got := hasKeys(t, "resume", run(0, "resume"), "halted"); got["halted"] != false {
-		t.Errorf("resume = %v", got)
+	hasKeys(t, "halt show", staff("halt", "show"), status...)
+	hasKeys(t, "halt change", staff("halt", "change", "-note", "n"), status...)
+	resumed := hasKeys(t, "resume", staff("resume", "-yes"), append(status, "resumed", "ended")...)
+	if resumed["halted"] != false || resumed["resumed"] != true {
+		t.Errorf("resume = %v", resumed)
+	}
+	hasKeys(t, "resume.ended", resumed["ended"], halt...)
+	if history, ok := staff("halt", "history").([]any); !ok || len(history) != 1 {
+		t.Errorf("halt history = %v, want an array of one", history)
+	} else {
+		hasKeys(t, "history[0]", history[0], halt...)
+	}
+	if got := hasKeys(t, "resume again", staff("resume", "-yes"), "halted", "resumed", "ended"); got["resumed"] != false {
+		t.Errorf("resume of nothing = %v", got)
 	}
 
 	flattened := func(result string, args ...string) {
@@ -667,19 +682,6 @@ func TestGemboCLIWhenPositionManagerIsNotListening(t *testing.T) {
 	}
 }
 
-func TestGemboCLIResumeByAUserWhoMayNot(t *testing.T) {
-	gs := &fakeGuardStore{}
-	h, _ := newGuardHandler(gs)
-	setCanResume(h, false)
-	cli := gembo(t, h)
-
-	cli("halt").want(t, 0, "Kill switch ON")
-	cli("resume").want(t, 1, "resume_not_allowed", "HTTP 403")
-	if !gs.kill.Halted {
-		t.Fatal("the kill switch was cleared")
-	}
-}
-
 // "gembo auth" against the real login, the real token check and the real
 // account route: what the CLI keeps after a sign-in is what the API accepts,
 // and what it refuses it says so.
@@ -690,7 +692,7 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	users := newMockUserStore()
-	user := &domain.User{ID: "operator-1", Email: email, PasswordHash: string(hash), CanResume: false}
+	user := &domain.User{ID: "operator-1", Email: email, PasswordHash: string(hash)}
 	users.usersByID[user.ID], users.usersByEmail[email] = user, user
 
 	build := func(secret string) *Handler {
@@ -721,7 +723,7 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 
 	// The token the CLI kept is one the real middleware accepts, and the real
 	// account route says who it is.
-	cli("", "auth", "status").want(t, 0, "Signed in   yes, as "+email, "Can resume  no")
+	cli("", "auth", "status").want(t, 0, "Signed in   yes, as "+email)
 	cli("", "positions", "list").want(t, 0)
 
 	// The API's signing key changes: the session looks fine here and is refused.
@@ -730,17 +732,17 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	cli("", "positions", "list").want(t, 1, "unauthorized", "stored session", "auth login")
 
 	// The user is deleted while the session is stored. Every route notices, not
-	// only the account one: a read (positions) and a write (halt, which is also
-	// refused and sets nothing) both fail, with the operator told to sign in
+	// only the account one: a read (positions) and a write (a pause, which is
+	// also refused and sets nothing) both fail, with the operator told to sign in
 	// again, and the API says why.
 	current.Store(build(testJWTSecret))
 	cli("", "positions", "list").want(t, 0)
 	delete(users.usersByID, user.ID)
 	cli("", "auth", "status").want(t, 1, "NO: the API does not accept the stored session (account no longer exists)")
 	cli("", "positions", "list").want(t, 1, "unauthorized", "account no longer exists", "stored session", "auth login")
-	cli("", "halt").want(t, 1, "unauthorized", "account no longer exists", "auth login")
-	if ks, _ := current.Load().guardStore.KillSwitch(context.Background()); ks.Halted {
-		t.Fatal("a deleted user's session set the kill switch")
+	cli("", "trading", "pause").want(t, 1, "unauthorized", "account no longer exists", "auth login")
+	if at, _ := current.Load().guardStore.(*fakeGuardStore).TradingPause(context.Background(), user.ID); at != nil {
+		t.Fatal("a deleted user's session paused their trading")
 	}
 	// The account is back (restored from a backup, say) and so is the session:
 	// the token was never ended, its user was missing.
@@ -784,12 +786,12 @@ func TestGemboCLIAuthAgainstTheRealRoutes(t *testing.T) {
 	}
 	cli("", "positions", "list").want(t, 1, "not signed in")
 	// The other machine's session and the copied token are both refused, and the
-	// kill switch stays off: the write route does not get past the middleware.
+	// pause is not made: the write route does not get past the middleware.
 	cliAt(laptop2, "", "positions", "list").want(t, 1, "unauthorized", "every token of this user was ended", "auth login")
-	cliAt(laptop2, "", "halt").want(t, 1, "unauthorized", "every token of this user was ended")
+	cliAt(laptop2, "", "trading", "pause").want(t, 1, "unauthorized", "every token of this user was ended")
 	runGemboWithToken(t, srv.URL, leaked, "", "positions", "list").want(t, 1, "unauthorized", "every token of this user was ended")
-	if ks, _ := current.Load().guardStore.KillSwitch(context.Background()); ks.Halted {
-		t.Fatal("a token that was ended by logging out everywhere set the kill switch")
+	if at, _ := current.Load().guardStore.(*fakeGuardStore).TradingPause(context.Background(), user.ID); at != nil {
+		t.Fatal("a token that was ended by logging out everywhere paused trading")
 	}
 	// What the second machine is told to do works the second after: a sign-in
 	// made in the cutoff's own second would be ended with the rest.

@@ -7,9 +7,10 @@ type User struct {
 	ID           string `json:"id"`
 	Email        string `json:"email"`
 	PasswordHash string `json:"-"`
-	// CanResume is the right to clear the order guard's kill switch, which any
-	// user may set.
-	CanResume bool `json:"can_resume"`
+	// IsStaff is the right to halt and resume the whole platform and to write
+	// what users are told of it, through the admin API (issue #398). Off until
+	// given, and no part of the account a user reads.
+	IsStaff bool `json:"-"`
 	// CanMoveFunds is the right to have Gembo move money between wallets and
 	// accounts (issue #384). Off until given.
 	CanMoveFunds bool      `json:"can_move_funds"`

@@ -1,5 +1,5 @@
-.PHONY: bench-gate build market-data-collector account-data-collector api public-api arbitrage-worker position-manager notifier wallet-manager migrate release-test \
-        run-market-data-collector run-account-data-collector run-api run-public-api run-arbitrage-worker run-position-manager run-notifier run-wallet-manager \
+.PHONY: bench-gate build market-data-collector account-data-collector api public-api admin-api arbitrage-worker position-manager notifier wallet-manager migrate release-test \
+        run-market-data-collector run-account-data-collector run-api run-public-api run-admin-api run-arbitrage-worker run-position-manager run-notifier run-wallet-manager \
         tidy lint vet vulncheck test test-cli-contract test-integration test-e2e e2e-public e2e-public-replay-all e2e-public-opportunities e2e-public-build e2e-browser e2e-browser-build clean \
         reconnect-check private-reconnect-check e2e-private e2e-private-build test-private-integration test-private-moves \
         docker-build docker-build-e2e-public docker-build-private-smoke docker-build-e2e-private docker-build-private-flatten \
@@ -19,7 +19,7 @@ COMMIT     := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 
 # ---- local build -------------------------------------------------------
 
-build: market-data-collector account-data-collector api public-api arbitrage-worker position-manager notifier wallet-manager
+build: market-data-collector account-data-collector api public-api admin-api arbitrage-worker position-manager notifier wallet-manager
 
 market-data-collector:
 	@mkdir -p $(BIN_DIR)
@@ -37,6 +37,11 @@ api:
 public-api:
 	@mkdir -p $(BIN_DIR)
 	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/public-api ./cmd/public-api
+
+# Halting and resuming the platform, for staff alone (issue #398).
+admin-api:
+	@mkdir -p $(BIN_DIR)
+	go build -trimpath -ldflags="-s -w" -o $(BIN_DIR)/admin-api ./cmd/admin-api
 
 arbitrage-worker:
 	@mkdir -p $(BIN_DIR)
@@ -73,6 +78,10 @@ run-api: api
 # On a port of its own beside run-api; it uses the same Redis here.
 run-public-api: public-api
 	SERVER_PORT=$${SERVER_PORT:-8081} ./$(BIN_DIR)/public-api
+
+# On 127.0.0.1:8082 beside run-api, over the same database and Redis.
+run-admin-api: admin-api
+	./$(BIN_DIR)/admin-api
 
 run-arbitrage-worker: arbitrage-worker
 	./$(BIN_DIR)/arbitrage-worker
@@ -282,7 +291,7 @@ E2E_PRIVATE_BIN  := $(BIN_DIR)/e2e-private-bin
 
 e2e-private-build:
 	@mkdir -p $(E2E_PRIVATE_BIN)
-	@for svc in api market-data-collector account-data-collector arbitrage-worker position-manager; do \
+	@for svc in api admin-api market-data-collector account-data-collector arbitrage-worker position-manager; do \
 		go build -trimpath -ldflags="-s -w" -o $(E2E_PRIVATE_BIN)/$$svc ./cmd/$$svc || exit 1; \
 	done
 	go build -C ../cli -trimpath -ldflags="-s -w" -o $(abspath $(E2E_PRIVATE_BIN))/gembo ./cmd/gembo
@@ -298,6 +307,7 @@ docker-build:
 	docker build -f deployments/Dockerfile --target account-data-collector -t gembo-account-data-collector:latest .
 	docker build -f deployments/Dockerfile --target api                    -t gembo-api:latest .
 	docker build -f deployments/Dockerfile --target public-api             -t gembo-public-api:latest .
+	docker build -f deployments/Dockerfile --target admin-api              -t gembo-admin-api:latest .
 	docker build -f deployments/Dockerfile --target arbitrage-worker       -t gembo-arbitrage-worker:latest .
 	docker build -f deployments/Dockerfile --target position-manager       -t gembo-position-manager:latest .
 	docker build -f deployments/Dockerfile --target notifier               -t gembo-notifier:latest .

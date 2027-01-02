@@ -41,6 +41,7 @@ Issue #75 provides it:
 |---|---|
 | `DATABASE_URL` | Neon's **direct** connection string, not the pooled one: the migrations and `pg_dump` need a session of their own. Postgres 17 or older, which is what the backup image's `pg_dump` reads |
 | `AUTH_JWT_SECRET` | at least 32 bytes |
+| `AUTH_ADMIN_JWT_SECRET` | at least 32 bytes, a different value: it signs the tokens of the admin API (issue #398) |
 | `CREDENTIALS_ENCRYPTION_KEY_BASE64` | 32 bytes in base64 |
 | `NOTIFICATIONS_ENCRYPTION_KEY_BASE64` | 32 bytes in base64, a different key: it encrypts the addresses of users' webhooks |
 | `BACKUP_BUCKET` | `terraform output backup_bucket` in `infra/prod` |
@@ -55,6 +56,12 @@ they are not public, such as `10.0.0.0/8`; none by default), and
 `GEMBO_BROWSER_TRADING` (the browser order switch, issue #396: `false` by
 default, so that a browser session sends and arms no order; only the owner turns
 it on). Compose reads the file, so put a value that contains `$` in single quotes.
+
+The admin API (`admin-api`, issue #398) halts and resumes the platform, for
+staff alone. It is published on `127.0.0.1:8082` (`GEMBO_ADMIN_API_BIND`,
+`GEMBO_ADMIN_API_PORT`), so staff reach it through a tunnel to the VM, with
+`gembo api add` and `gembo api use -admin`. A release adds the
+`gembo-admin-api` package, which is made public like the others.
 
 Moving money (issue #384) takes two more, both optional:
 `TRANSFER_KEYS_PUBLIC_KEY_BASE64` and `TRANSFER_KEYS_PRIVATE_KEY_BASE64`

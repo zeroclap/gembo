@@ -45,6 +45,12 @@ func (s *guardState) pause(userID string) {
 	s.paused[userID] = time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
 }
 
+// HaltByGuard keeps what the guard found as the reason, so that a test reads it.
+func (s *guardState) HaltByGuard(ctx context.Context, detail string) error {
+	return s.SetKillSwitch(ctx, true, detail)
+}
+
+// SetKillSwitch is how a test halts or resumes the platform.
 func (s *guardState) SetKillSwitch(_ context.Context, halted bool, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

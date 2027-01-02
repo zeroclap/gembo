@@ -76,9 +76,9 @@ login='echo login >>"$WORK/calls"'
 
 run 0 "$login"
 status=$?
-check "a release is built and pushed" '[ "$status" = 0 ] && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 12 ]'
-check "every push is preceded by a sign-in" '[ "$(count login)" = 12 ] && awk "/^docker push/ && prev != \"login\" {bad = 1} {prev = \$0} END {exit bad}" "$work/calls"'
-check "the digests of all ten images of services are printed" '[ "$(grep -c "@sha256:" "$work/out")" = 10 ]'
+check "a release is built and pushed" '[ "$status" = 0 ] && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 13 ]'
+check "every push is preceded by a sign-in" '[ "$(count login)" = 13 ] && awk "/^docker push/ && prev != \"login\" {bad = 1} {prev = \$0} END {exit bad}" "$work/calls"'
+check "the digests of all eleven images of services are printed" '[ "$(grep -c "@sha256:" "$work/out")" = 11 ]'
 check "the trading release is pushed last" 'tail -1 "$work/pushed" | grep -q "gembo-release:v1"'
 
 # Every image a release's compose file names is in its images.env, and nothing
@@ -94,8 +94,8 @@ check "the trading release does not run public-api" '! grep -q public-api "$work
 
 run 2 "$login"
 status=$?
-check "a push that fails twice is tried again and the release goes on" '[ "$status" = 0 ] && grep -q "attempt 2 of 3" "$work/out" && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 14 ]'
-check "each attempt signs in again" '[ "$(count login)" = 14 ]'
+check "a push that fails twice is tried again and the release goes on" '[ "$status" = 0 ] && grep -q "attempt 2 of 3" "$work/out" && [ "$(wc -l <"$work/pushed" | tr -d " ")" = 15 ]'
+check "each attempt signs in again" '[ "$(count login)" = 15 ]'
 
 run always "$login"
 status=$?

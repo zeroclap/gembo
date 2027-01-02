@@ -44,6 +44,12 @@ api=$(echo "$services" | grep -x -e api -e public-api) || fail "the release has 
 address=$(compose port "$api" 8080) || fail "the api has no port"
 curl -fsS --max-time 5 --retry 5 --retry-delay 2 --retry-all-errors "http://$address/v1/health" >/dev/null ||
 	fail "the api does not answer at $address"
+# The admin API, where the stack has one (issue #398).
+if echo "$services" | grep -qx admin-api; then
+	address=$(compose port admin-api 8082) || fail "the admin api has no port"
+	curl -fsS --max-time 5 --retry 5 --retry-delay 2 --retry-all-errors "http://$address/v1/health" >/dev/null ||
+		fail "the admin api does not answer at $address"
+fi
 
 if [ -L "$root/current" ]; then
 	was=$(cd -P "$root/current" && pwd)

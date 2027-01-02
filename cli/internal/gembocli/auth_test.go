@@ -59,7 +59,7 @@ func newAuthEnv(t *testing.T) *authEnv {
 			fail(w, http.StatusUnauthorized, "unauthorized", "invalid or expired token")
 			return
 		}
-		reply(w, http.StatusOK, map[string]any{"id": "user-1", "email": testEmail, "can_resume": true})
+		reply(w, http.StatusOK, map[string]any{"id": "user-1", "email": testEmail})
 	})
 	// Logout ends the token it is given, and the account route then refuses it,
 	// as the API does (issue #112).
@@ -627,8 +627,7 @@ func TestStatusSaysWhoIsSignedInUntilWhenAndAsksTheAPI(t *testing.T) {
 	mustContain(t, "stdout", r.stdout,
 		"API         "+e.key(),
 		"Signed in   yes, as "+testEmail+"",
-		"Ends        2026-12-10T10:00:00Z (in 23h 0m)",
-		"Can resume  yes")
+		"Ends        2026-12-10T10:00:00Z (in 23h 0m)")
 	mustNotContain(t, "output", r.stdout+r.stderr, e.token())
 	if got := e.f.askedFor("GET", "/v1/account"); len(got) != 1 || got[0].Auth != "Bearer "+e.token() {
 		t.Fatalf("account requests = %+v, want one carrying the session's token", got)
@@ -706,14 +705,13 @@ func TestStatusJSON(t *testing.T) {
 		SignedIn  bool                   `json:"signed_in"`
 		Email     string                 `json:"email"`
 		ExpiresAt time.Time              `json:"expires_at"`
-		CanResume *bool                  `json:"can_resume"`
 		Problem   string                 `json:"problem"`
 		Others    []struct{ API string } `json:"other_sessions"`
 	}
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, r.stdout)
 	}
-	if out.API != e.key() || !out.SignedIn || out.Email != testEmail || out.CanResume == nil || !*out.CanResume ||
+	if out.API != e.key() || !out.SignedIn || out.Email != testEmail ||
 		!out.ExpiresAt.Equal(clock.Add(24*time.Hour)) || out.Problem != "" || len(out.Others) != 1 || out.Others[0].API != "https://gembo.example.com" {
 		t.Fatalf("status -json = %+v", out)
 	}

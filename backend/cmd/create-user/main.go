@@ -2,10 +2,11 @@
 //
 // Usage:
 //
-//	create-user -email admin@gembo.local -password admin123 [-can-resume] [-can-move-funds]
+//	create-user -email admin@gembo.local -password admin123 [-staff] [-can-move-funds]
 //
-// -can-resume lets the user clear the order guard's kill switch; every user may
-// set it. To change an existing user, set users.can_resume in the database.
+// -staff makes the user staff, who halt and resume the whole platform through
+// the admin API (issue #398). To change an existing user, set users.is_staff in
+// the database; it is read on each request.
 // -can-move-funds lets the user move money between their accounts (issue #384),
 // kept in users.can_move_funds.
 package main
@@ -28,12 +29,12 @@ import (
 func main() {
 	email := flag.String("email", "", "user email (required)")
 	password := flag.String("password", "", "user password (required)")
-	canResume := flag.Bool("can-resume", false, "may clear the order guard's kill switch")
+	staff := flag.Bool("staff", false, "is staff: may halt and resume the platform through the admin API")
 	canMove := flag.Bool("can-move-funds", false, "may move money between their own accounts")
 	flag.Parse()
 
 	if *email == "" || *password == "" {
-		fmt.Fprintln(os.Stderr, "usage: create-user -email <email> -password <password> [-can-resume] [-can-move-funds]")
+		fmt.Fprintln(os.Stderr, "usage: create-user -email <email> -password <password> [-staff] [-can-move-funds]")
 		os.Exit(1)
 	}
 
@@ -76,7 +77,7 @@ func main() {
 	u := &domain.User{
 		Email:        *email,
 		PasswordHash: string(hash),
-		CanResume:    *canResume,
+		IsStaff:      *staff,
 		CanMoveFunds: *canMove,
 	}
 	if err := ps.CreateUser(ctx, u); err != nil {
@@ -84,5 +85,5 @@ func main() {
 		os.Exit(1)
 	}
 
-	slog.Info("user created", "email", u.Email, "id", u.ID, "can_resume", u.CanResume, "can_move_funds", u.CanMoveFunds)
+	slog.Info("user created", "email", u.Email, "id", u.ID, "staff", u.IsStaff, "can_move_funds", u.CanMoveFunds)
 }

@@ -101,8 +101,8 @@ func TestSeedOperatorCanSignInWithThePasswordOfTheRunOnly(t *testing.T) {
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte("another")) == nil {
 		t.Error("another password opens it")
 	}
-	if u.CanResume {
-		t.Error("the operator may resume the order guard: a test user holds no right a real stack gives by hand")
+	if u.IsStaff {
+		t.Error("the operator is staff: a test user holds no right a real stack gives by hand")
 	}
 	if strings.Contains(u.PasswordHash, "the password of this run") {
 		t.Error("the password is stored in the clear")

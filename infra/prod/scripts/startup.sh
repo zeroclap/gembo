@@ -93,6 +93,7 @@ render_env() {
 	for pair in \
 		"DATABASE_URL gembo-secret-database-url" \
 		"AUTH_JWT_SECRET gembo-secret-auth-jwt-secret" \
+		"AUTH_ADMIN_JWT_SECRET gembo-secret-auth-admin-jwt-secret" \
 		"CREDENTIALS_ENCRYPTION_KEY_BASE64 gembo-secret-credentials-encryption-key" \
 		"NOTIFICATIONS_ENCRYPTION_KEY_BASE64 gembo-secret-notifications-encryption-key" \
 		"TRANSFER_KEYS_PUBLIC_KEY_BASE64 gembo-secret-transfer-keys-public-key optional" \

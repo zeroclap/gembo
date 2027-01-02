@@ -226,9 +226,9 @@ func (h *Handler) routes() []route {
 	auth := func(pattern string, handler http.HandlerFunc) route {
 		return route{pattern: pattern, handler: h.requireAuth(handler)}
 	}
-	// trading is auth for what sends or arms an order, lets one be sent later or
-	// takes the halt off: a browser session is refused it while the browser order
-	// switch is off (issue #396).
+	// trading is auth for what sends or arms an order, or lets one be sent later:
+	// a browser session is refused it while the browser order switch is off
+	// (issue #396).
 	tradingSaying := func(pattern, refusal string, handler http.HandlerFunc) route {
 		return route{pattern: pattern, handler: h.requireAuth(h.requireBrowserTrading(refusal, handler)), trading: true}
 	}
@@ -355,10 +355,11 @@ func (h *Handler) routes() []route {
 		auth("GET /v1/positions/{id}/reconciliation", h.handleGetPositionReconciliation),
 		auth("GET /v1/pnl/reconciliation", h.handlePnLReconciliation),
 
-		// Order guard: state, halt and resume (issue #66).
+		// Order guard: its state (issue #66). Halting and resuming the platform are
+		// the admin API's (issue #398): these two refuse, and say what to do.
 		auth("GET /v1/order-guard", h.handleGetOrderGuard),
 		auth("POST /v1/order-guard/halt", h.handleHaltOrderGuard),
-		trading("POST /v1/order-guard/resume", h.handleResumeOrderGuard),
+		auth("POST /v1/order-guard/resume", h.handleResumeOrderGuard),
 
 		// A user's pause of their own trading (issue #398). Pausing always
 		// works; resuming can let what waits open, so the switch holds it.

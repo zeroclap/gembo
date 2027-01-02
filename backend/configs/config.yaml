@@ -18,7 +18,7 @@ server:
   # The browser order switch (issue #396). While it is off, the API refuses these
   # from a browser session: open and arm, close, change size, add margin, create
   # or change rules, switch on automatic top-up or closing before a liquidation,
-  # and resume the order guard. Halt, previews, cancelling, deleting a pending
+  # and end a pause of trading. Pausing, previews, cancelling, deleting a pending
   # position and switching a protection off stay. gembo, which signs in with a
   # token, is not affected. It switches no order path of position-manager on.
   # Only the owner turns it on. Env override: GEMBO_BROWSER_TRADING.
@@ -124,6 +124,13 @@ exchanges:
 
 # public-api (issue #393) serves the market data to anyone, with no account, to
 # its own limits. A zero or a missing figure is the default, never no limit.
+# admin-api (issue #398), the API of staff: halting and resuming the platform.
+# Its tokens are signed with AUTH_ADMIN_JWT_SECRET, a secret of its own. It is a
+# program of its own beside the API, on this machine alone unless said otherwise.
+admin_api:
+  host: "127.0.0.1" # ADMIN_API_HOST
+  port: 8082        # ADMIN_API_PORT
+
 public_api:
   # Units one client address may ask for in a minute, and at once: one thing
   # costs 1, one venue's list 3, every opportunity or every ticker 10.

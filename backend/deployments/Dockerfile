@@ -50,6 +50,11 @@ FROM deps AS build-public-api
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/public-api ./cmd/public-api
 
+# admin-api (issue #398) halts and resumes the platform, for staff alone.
+FROM deps AS build-admin-api
+COPY . .
+RUN go build -trimpath -ldflags="-s -w" -o /out/admin-api ./cmd/admin-api
+
 FROM deps AS build-arbitrage-worker
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/arbitrage-worker ./cmd/arbitrage-worker
@@ -112,6 +117,7 @@ FROM deps AS build-e2e-private
 ARG COMMIT=unknown
 COPY . .
 RUN go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api && \
+    go build -trimpath -ldflags="-s -w" -o /out/admin-api ./cmd/admin-api && \
     go build -trimpath -ldflags="-s -w" -o /out/market-data-collector ./cmd/market-data-collector && \
     go build -trimpath -ldflags="-s -w" -o /out/account-data-collector ./cmd/account-data-collector && \
     go build -trimpath -ldflags="-s -w" -o /out/arbitrage-worker ./cmd/arbitrage-worker && \
@@ -166,6 +172,12 @@ COPY --from=build-public-api /out/public-api /public-api
 COPY configs/config.yaml /configs/config.yaml
 EXPOSE 8080
 ENTRYPOINT ["/public-api"]
+
+FROM gcr.io/distroless/static-debian12:nonroot AS admin-api
+COPY --from=build-admin-api /out/admin-api /admin-api
+COPY configs/config.yaml /configs/config.yaml
+EXPOSE 8082
+ENTRYPOINT ["/admin-api"]
 
 FROM gcr.io/distroless/static-debian12 AS arbitrage-worker
 COPY --from=build-arbitrage-worker /out/arbitrage-worker /arbitrage-worker

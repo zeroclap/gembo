@@ -104,7 +104,7 @@ The app holds no token (issue #275). The API sets the session as a cookie that n
 
 ## Trading from the browser
 
-The API holds the switch (`server.browser_trading`, `GEMBO_BROWSER_TRADING` for the **API**, off by default; issue #396), not the app. Off, it refuses from a browser session whatever sends or arms an order, switches a protection on or resumes the order guard. The session reply says so (`permissions`), and the app then turns Open, Close and Modify off and shows the API's reason. A refusal of anything else is shown in the API's words too. `gembo` is not affected.
+The API holds the switch (`server.browser_trading`, `GEMBO_BROWSER_TRADING` for the **API**, off by default; issue #396), not the app. Off, it refuses from a browser session whatever sends or arms an order, switches a protection on or ends a pause of trading. The session reply says so (`permissions`), and the app then turns Open, Close and Modify off and shows the API's reason. A refusal of anything else is shown in the API's words too. `gembo` is not affected.
 
 ## Workspaces and account workflows
 

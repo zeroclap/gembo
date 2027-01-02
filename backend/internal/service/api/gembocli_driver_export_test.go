@@ -34,6 +34,8 @@ const (
 // DriverAPI is the real handlers, served, with the built CLI to run against them.
 type DriverAPI struct {
 	Binary, URL string
+	// AdminURL is the admin API served beside it, for a driver that halts.
+	AdminURL string
 	// ConfigDir is the CLI's config directory, holding a session for the API
 	// unless the API was made for signing in.
 	ConfigDir string
@@ -70,9 +72,10 @@ func NewDriverSignInAPI(t *testing.T) *DriverAPI {
 	}
 	h := newTestHandler(newMockPositionStore(), &mockStore{})
 	us := h.userStore.(*mockUserStore)
-	user := &domain.User{ID: driverUserID, Email: DriverEmail, PasswordHash: string(hash), CanResume: true}
+	user := &domain.User{ID: driverUserID, Email: DriverEmail, PasswordHash: string(hash), IsStaff: true}
 	us.usersByID[user.ID], us.usersByEmail[user.Email] = user, user
 	d := serveDriverAPI(t, &DriverAPI{h: h})
+	d.AdminURL, _ = serveAdmin(t, h, &fakeGuardStore{})
 	d.ConfigDir = t.TempDir()
 	return d
 }
@@ -150,7 +153,7 @@ func NewDriverTradingAPI(t *testing.T) *DriverAPI {
 	if err := gs.SaveOrderGuardSettings(context.Background(), raw); err != nil {
 		t.Fatal(err)
 	}
-	return serveDriverAPI(t, &DriverAPI{h: h, ps: ps})
+	return serveDriverAPI(t, &DriverAPI{h: h, ps: ps}).addAdmin(t, gs)
 }
 
 // DriverTopUpPositionID is the open position of NewDriverTopUpAPI.

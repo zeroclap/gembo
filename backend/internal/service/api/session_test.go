@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/zeroclap/gembo/internal/config"
-	"github.com/zeroclap/gembo/internal/domain"
 )
 
 const (
@@ -310,17 +309,17 @@ func TestASessionIsHeldToTheOriginOnEveryRoute(t *testing.T) {
 			}
 		})
 	}
-	if f.guard.kill.Halted {
-		t.Error("a refused request set the kill switch")
+	if len(f.guard.paused) != 0 {
+		t.Error("a refused request paused the user's trading")
 	}
 }
 
 func TestTheAppMayWriteWithTheSession(t *testing.T) {
 	f := newSessionFixture(t)
 	cookie := f.signIn(t)
-	rec := f.request(http.MethodPost, "/v1/order-guard/halt", cookie, appOrigin, "")
-	if rec.Code != http.StatusOK || !f.guard.kill.Halted {
-		t.Errorf("halt from the app: status = %d: %s (halted = %v)", rec.Code, rec.Body.String(), f.guard.kill.Halted)
+	rec := f.request(http.MethodPost, "/v1/trading/pause", cookie, appOrigin, "")
+	if rec.Code != http.StatusOK || len(f.guard.paused) != 1 {
+		t.Errorf("pause from the app: status = %d: %s (paused = %v)", rec.Code, rec.Body.String(), f.guard.paused)
 	}
 }
 
@@ -393,8 +392,6 @@ func TestEverythingThatEndsATokenEndsTheSessionOnEveryRoute(t *testing.T) {
 				t.Fatalf("before: status = %d: %s", rec.Code, rec.Body.String())
 			}
 			tt.end(t, f, cookie)
-			f.guard.kill = domain.KillSwitch{}
-
 			protected, _ := routesOf(f.h)
 			for _, r := range protected {
 				t.Run(r.method+" "+r.path, func(t *testing.T) {
@@ -405,8 +402,8 @@ func TestEverythingThatEndsATokenEndsTheSessionOnEveryRoute(t *testing.T) {
 					clearsTheSession(t, rec)
 				})
 			}
-			if f.guard.kill.Halted {
-				t.Error("a refused session set the kill switch")
+			if len(f.guard.paused) != 0 {
+				t.Error("a refused session paused the user's trading")
 			}
 		})
 	}
@@ -469,7 +466,7 @@ func TestWhenTheSessionCannotBeCheckedTheAnswerIs503AndTheCookieIsKept(t *testin
 func TestARefusedOriginDoesNotEndTheSessionInTheBrowser(t *testing.T) {
 	f := newSessionFixture(t)
 	cookie := f.signIn(t)
-	rec := f.request(http.MethodPost, "/v1/order-guard/halt", cookie, otherOrigin, "")
+	rec := f.request(http.MethodPost, "/v1/trading/pause", cookie, otherOrigin, "")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -540,7 +537,7 @@ func TestNoReplyOfTheAPIMayBeKept(t *testing.T) {
 		"the session":        f.request(http.MethodGet, "/v1/auth/session", cookie, "", ""),
 		"a sign-in":          f.signInRequest(appOrigin, authTestEmail, authTestPassword),
 		"a refusal":          f.request(http.MethodGet, "/v1/positions", "", "", ""),
-		"a refused origin":   f.request(http.MethodPost, "/v1/order-guard/halt", cookie, otherOrigin, ""),
+		"a refused origin":   f.request(http.MethodPost, "/v1/trading/pause", cookie, otherOrigin, ""),
 		"a sign-in refused":  f.signInRequest(otherOrigin, authTestEmail, authTestPassword),
 		"a login with token": f.request(http.MethodPost, "/v1/auth/login", "", "", `{"email":"`+authTestEmail+`","password":"`+authTestPassword+`"}`),
 	} {

@@ -204,7 +204,6 @@ func TestWithNoAPINamedAndNoCurrentOneNothingIsSent(t *testing.T) {
 	commands := [][]string{
 		{"positions", "list"},
 		append(openArgs, "-yes"),
-		{"halt"},
 		{"flatten", "-yes"},
 		{"auth", "login", "-email", testEmail},
 		{"auth", "status"},
@@ -294,8 +293,6 @@ func TestTheCurrentAPIIsSaidOnStderrBeforeAnythingIsDone(t *testing.T) {
 		append(openArgs, "-yes"),
 		{"pnl", "summary"},
 		{"guard"},
-		{"halt"},
-		{"resume"},
 		{"flatten", "-yes"},
 		{"auth", "status"},
 		{"auth", "logout"},
@@ -695,40 +692,22 @@ func TestOpenAndFlattenAskWithTheAPIInTheQuestion(t *testing.T) {
 	mustContain(t, "stderr", r.stderr, "close 1 position(s) on "+h.address(h.prod)+"? [y/N]")
 }
 
-func TestCloseHaltAndResumeSayWhichAPITheyWentTo(t *testing.T) {
+func TestACloseSaysWhichAPIItWentTo(t *testing.T) {
 	h := newAPIHome(t)
 	h.name("prod")
 	h.signIn(h.prod)
 	h.prod.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
 	h.prod.onData("POST /v1/positions/{id}/close", http.StatusOK, Position{ID: "pos-a", Status: PositionStatusClosing})
-	h.prod.onData("POST /v1/order-guard/halt", http.StatusOK, killSwitch{Halted: true, Reason: "test"})
-	h.prod.onData("POST /v1/order-guard/resume", http.StatusOK, killSwitch{})
 	named := "prod (" + h.address(h.prod) + ")"
 
 	r := h.ok("positions", "close", "pos-a")
 	mustContain(t, "stdout", r.stdout, "Close requested for position pos-a on "+named+", now closing", ": gembo positions show pos-a")
-	r = h.ok("halt")
-	mustContain(t, "stdout", r.stdout, "Kill switch ON for "+named, "Clear it with: gembo resume")
-	r = h.ok("resume")
-	mustContain(t, "stdout", r.stdout, "Kill switch off for "+named, "Run gembo guard to see")
 
 	// With -api, what is suggested next goes to the same API, not to whichever
 	// is current by then.
 	h.ok("api", "use", "dev")
 	r = h.ok("-api", "prod", "positions", "close", "pos-a")
 	mustContain(t, "stdout", r.stdout, "on "+named, "gembo -api prod positions show pos-a")
-	r = h.ok("-api", "prod", "halt")
-	mustContain(t, "stdout", r.stdout, "Kill switch ON for "+named, "Clear it with: gembo -api prod resume")
-	r = h.ok("-api", h.prod.srv.URL, "resume")
-	mustContain(t, "stdout", r.stdout, "Kill switch off for "+h.address(h.prod), "gembo -api "+h.address(h.prod)+" guard")
-
-	// -json is the API's data and nothing else.
-	r = h.ok("-json", "-api", "prod", "halt")
-	var ks map[string]any
-	if err := json.Unmarshal([]byte(r.stdout), &ks); err != nil || ks["halted"] != true {
-		t.Fatalf("halt -json = %q, %v", r.stdout, err)
-	}
-	mustNotContain(t, "stdout", r.stdout, h.address(h.prod))
 }
 
 // ---- sign-in ----

@@ -2,7 +2,7 @@ package api
 
 // The browser order switch (issue #396, browser_switch.go): with it off, a
 // browser session is refused whatever sends or arms an order, switches a
-// protection on or resumes the order guard; gembo's token and halting are not.
+// protection on or ends a pause of trading; gembo's token and pausing are not.
 
 import (
 	"context"
@@ -30,15 +30,13 @@ var behindTheSwitch = []string{
 	"PUT /v1/work-orders/{id}",
 	"PUT /v1/positions/{id}/margin/auto",
 	"PUT /v1/positions/{id}/margin/close",
-	"POST /v1/order-guard/resume",
 	// Resuming one's own pause can let what waits open (issue #398).
 	"DELETE /v1/trading/pause",
 }
 
 // writesOutsideTheSwitch are the other routes that are not plain reads, which a
 // browser session keeps while the switch is off, each with why. A route that
-// sends or arms an order, lets one be sent later or takes the halt off does not
-// belong here.
+// sends or arms an order, or lets one be sent later, does not belong here.
 var writesOutsideTheSwitch = func() map[string]string {
 	out := map[string]string{}
 	add := func(why string, patterns ...string) {
@@ -48,7 +46,8 @@ var writesOutsideTheSwitch = func() map[string]string {
 	}
 	add("signs in or out", "POST /v1/auth/login", "POST /v1/auth/session", "POST /v1/auth/logout",
 		"POST /v1/auth/logout-all")
-	add("halting always works", "POST /v1/order-guard/halt")
+	add("refuses everyone: halting and resuming are the admin API's",
+		"POST /v1/order-guard/halt", "POST /v1/order-guard/resume")
 	add("pausing your own trading always works", "POST /v1/trading/pause")
 	add("a preview or a simulation", "POST /v1/positions/preflight-open",
 		"POST /v1/arbitrage/funding/simulate", "POST /v1/arbitrage/spread/simulate")
@@ -223,12 +222,6 @@ var tradingCases = map[string]func(t *testing.T) switchCase{
 				return err != nil || m != nil
 			}}
 	},
-	"POST /v1/order-guard/resume": func(t *testing.T) switchCase {
-		gs := &fakeGuardStore{kill: domain.KillSwitch{Halted: true}}
-		h, _ := newGuardHandler(gs)
-		return switchCase{h: h, method: "POST", path: "/v1/order-guard/resume", status: http.StatusOK,
-			done: func() bool { return !gs.kill.Halted }}
-	},
 	"DELETE /v1/trading/pause": func(t *testing.T) switchCase {
 		gs := &fakeGuardStore{paused: map[string]time.Time{"test-user-id": time.Now()}}
 		h, _ := newGuardHandler(gs)
@@ -286,13 +279,13 @@ func TestTheSwitchRefusesABrowserSessionEveryTradingRoute(t *testing.T) {
 }
 
 // What only stops or lowers something stays with the switch off.
-func TestABrowserSessionKeepsHaltingAndCancellingWithTheSwitchOff(t *testing.T) {
+func TestABrowserSessionKeepsPausingAndCancellingWithTheSwitchOff(t *testing.T) {
 	kept := map[string]func(t *testing.T) switchCase{
-		"halt": func(t *testing.T) switchCase {
+		"pause": func(t *testing.T) switchCase {
 			gs := &fakeGuardStore{}
 			h, _ := newGuardHandler(gs)
-			return switchCase{h: h, method: "POST", path: "/v1/order-guard/halt", status: http.StatusOK,
-				done: func() bool { return gs.kill.Halted }}
+			return switchCase{h: h, method: "POST", path: "/v1/trading/pause", status: http.StatusOK,
+				done: func() bool { return len(gs.paused) == 1 }}
 		},
 		"preflight": func(t *testing.T) switchCase {
 			h, _, _, _ := armHandler(t)
@@ -373,21 +366,17 @@ func TestABrowserSessionKeepsHaltingAndCancellingWithTheSwitchOff(t *testing.T) 
 // for a refusal, both when it signs in and when it asks again.
 func TestTheSessionSaysWhatItMayDoAndWhyNot(t *testing.T) {
 	off := refused(codeBrowserTradingOff, msgBrowserTradingOff)
-	noRight := refused(codeResumeNotAllowed, msgResumeNotAllowed)
 	for name, c := range map[string]struct {
-		on, canResume bool
-		trade, resume permission
+		on    bool
+		trade permission
 	}{
-		"switch off":                     {false, true, off, off},
-		"switch off, no right to resume": {false, false, off, off},
-		"switch on":                      {true, true, allowed(), allowed()},
-		"switch on, no right to resume":  {true, false, allowed(), noRight},
+		"switch off": {false, off},
+		"switch on":  {true, allowed()},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newSessionFixture(t)
 			WithBrowserTrading(c.on)(f.h)
-			f.users.usersByID["operator-1"].CanResume = c.canResume
-			want := sessionPermissions{Trade: c.trade, Resume: c.resume}
+			want := sessionPermissions{Trade: c.trade}
 
 			signedIn := f.signInRequest(appOrigin, authTestEmail, authTestPassword)
 			if got := readSession(t, signedIn).Permissions; got != want {
@@ -399,10 +388,7 @@ func TestTheSessionSaysWhatItMayDoAndWhyNot(t *testing.T) {
 			}
 
 			// A token is not held to the switch, whatever it is set to.
-			token := sessionPermissions{Trade: allowed(), Resume: allowed()}
-			if !c.canResume {
-				token.Resume = noRight
-			}
+			token := sessionPermissions{Trade: allowed()}
 			if got := readSession(t, f.do(http.MethodGet, "/v1/auth/session", f.login(t), "")).Permissions; got != token {
 				t.Errorf("a token is told %+v, want %+v", got, token)
 			}

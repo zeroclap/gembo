@@ -1,18 +1,15 @@
 package api
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/apitoken"
 )
 
 type loginRequest struct {
@@ -26,16 +23,6 @@ type loginResponse struct {
 
 type logoutResponse struct {
 	Revoked bool `json:"revoked"`
-}
-
-// newTokenID returns an id for one token: 128 random bits, so that it can be
-// neither guessed nor reused. Logout ends a token by this id (issue #112).
-func newTokenID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("generate token id: %w", err)
-	}
-	return hex.EncodeToString(b[:]), nil
 }
 
 // handleLogin authenticates a user by email/password and returns a JWT. It is
@@ -53,7 +40,7 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal_error", "failed to sign token")
 		return
 	}
-	writeOK(w, loginResponse{Token: issued.token})
+	writeOK(w, loginResponse{Token: issued.Signed})
 }
 
 // checkLogin reads the email and password of a sign-in and returns the user they
@@ -92,35 +79,9 @@ func (h *Handler) checkLogin(w http.ResponseWriter, r *http.Request) (*domain.Us
 	return user, true
 }
 
-// issuedToken is a token the API has just signed, and what it says of itself.
-type issuedToken struct {
-	token     string
-	id        string
-	issuedAt  time.Time
-	expiresAt time.Time
-}
-
-// issueToken signs a token for a user who has been let in: an id of its own, the
-// time it was issued, and the time it expires (the claims requireAuth needs).
-func (h *Handler) issueToken(userID, email string, now time.Time) (issuedToken, error) {
-	tokenID, err := newTokenID()
-	if err != nil {
-		return issuedToken{}, err
-	}
-	issuedAt := time.Unix(now.Unix(), 0) // the claim is in whole seconds
-	expiresAt := time.Unix(now.Add(h.tokenTTL).Unix(), 0)
-	claims := jwt.MapClaims{
-		"sub":   userID,
-		"email": email,
-		"jti":   tokenID,
-		"exp":   expiresAt.Unix(),
-		"iat":   issuedAt.Unix(),
-	}
-	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(h.jwtSecret))
-	if err != nil {
-		return issuedToken{}, fmt.Errorf("sign token: %w", err)
-	}
-	return issuedToken{token: signed, id: tokenID, issuedAt: issuedAt, expiresAt: expiresAt}, nil
+// issueToken signs a token of the private API for a user who has been let in.
+func (h *Handler) issueToken(userID, email string, now time.Time) (apitoken.Token, error) {
+	return apitoken.Issue(h.jwtSecret, "", userID, email, now, h.tokenTTL)
 }
 
 // handleLogout ends the token the request came with, and only that one: the

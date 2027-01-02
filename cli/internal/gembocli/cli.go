@@ -24,7 +24,7 @@ const defaultTimeout = 30 * time.Second
 const usageText = `gembo: the operator's command line for Gembo's API.
 
 Usage:
-  gembo [-api NAME|URL] [-json] [-timeout 30s] <command> [flags] [arguments]
+  gembo [-api NAME|URL] [-admin] [-json] [-timeout 30s] <command> [flags] [arguments]
 
 Commands:
   credentials list      the exchange accounts stored for you
@@ -125,13 +125,15 @@ Commands:
   auth status           who is signed in to the API, and until when
   auth logout           end the stored token at the API, and forget it (-all, -everywhere)
   api add NAME URL      name an API
-  api use NAME          make it the current API, for runs that name none
+  api use NAME          make it the current API, for runs that name none (-admin: the staff's)
   api list              the named APIs, the current one marked, and who is signed in to each
   api current           the current API
   api remove NAME       forget a name
   guard                 the order guard: mode, kill switch, caps and what is in use (-watch)
-  halt                  set the kill switch: nothing that opens or increases exposure is sent
-  resume                clear the kill switch
+  halt                  staff: stop what opens or adds to a position, for every user (-kind, -message, -back)
+  halt change|show|history
+                        staff: change what users are told, or see the halt and every earlier one
+  resume                staff: end the halt, after saying what can then open
   trading status|pause|resume
                         your own trading: pause what opens or adds to your positions, or let it go on
   flatten               cancel waiting deals and ask for every open position to be closed (-wait to see it done)
@@ -151,6 +153,10 @@ code when it gave one: {"error": {"message": ..., "code": ..., "status": ...}}.
 -api takes the name of an API or its address. Without it a command goes to the
 current API ("gembo api use") and says so on stderr; with no current one,
 nothing is sent. An address is https, or plain http only to this machine.
+
+halt and resume are staff's and go to the admin API, which is an API of its own:
+name it, make it current for staff ("gembo api use -admin NAME") and sign in to
+it ("gembo -admin auth login"). They never go to the current API.
 
 Sign in once with "gembo auth login". The session is kept for that API in your
 config directory and lasts as long as the API's token (24 hours by default). A password is
@@ -213,6 +219,9 @@ type app struct {
 	// apiFlag is -api, and apiFlagSet whether it was given at all.
 	apiFlag    string
 	apiFlagSet bool
+	// admin is that the run goes to the admin API (issue #398): -admin, or a
+	// command only that API serves. Without -api it takes the current admin API.
+	admin bool
 	// target is the API of this run, nil until chooseAPI has settled it.
 	target *apiTarget
 
@@ -243,6 +252,7 @@ func Run(ctx context.Context, args []string, p Process) int {
 
 	fs := a.flags("gembo", "", "")
 	fs.StringVar(&a.apiFlag, "api", "", "the API: a name or an address (without it: the current API)")
+	fs.BoolVar(&a.admin, "admin", false, "without -api: the current admin API, not the current API, for staff (halt and resume go there anyway)")
 	fs.BoolVar(&a.asJSON, "json", false, "print the API's data, or why the command failed, as JSON and nothing else; commands that ask first then need -yes")
 	fs.DurationVar(&a.timeout, "timeout", defaultTimeout, "how long one request may take")
 	rest, err := a.parse(fs, args)

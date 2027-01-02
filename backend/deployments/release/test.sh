@@ -6,7 +6,7 @@
 # through its edge, deployed again and rolled back.
 #
 # Needs Docker with Compose, curl and openssl, and takes ports 5055, 18080 to
-# 18082 and 18443, and the subnet of the public stack.
+# 18083 and 18443, and the subnet of the public stack.
 # The stack runs in GEMBO_ENV=prod with random secrets, the order guard off and
 # a throwaway Postgres; the market data collector reads Gate's public API.
 # CI runs it (.github/workflows/release.yml).
@@ -109,15 +109,18 @@ released_image() { # version, variable
 }
 linked() { basename "$(cd -P "$vm/$1" && pwd)"; }
 healthy() { curl -fsS --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors http://127.0.0.1:18080/v1/health >/dev/null; }
+admin() { curl -s --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors "$@"; }
 
 mkdir -p "$vm" "$work/bucket"
 cat >"$GEMBO_ENV_FILE" <<ENV
 DATABASE_URL=postgres://gembo:$password@postgres:5432/gembo?sslmode=disable
 AUTH_JWT_SECRET=$(openssl rand -hex 32)
+AUTH_ADMIN_JWT_SECRET=$(openssl rand -hex 32)
 CREDENTIALS_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
 NOTIFICATIONS_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
 BACKUP_BUCKET=test-backups
 GEMBO_API_PORT=18080
+GEMBO_ADMIN_API_PORT=18083
 EXCHANGES=gate
 ENV
 step "how build.sh pushes"
@@ -135,6 +138,9 @@ install test-1
 "$vm/releases/test-1/deploy.sh"
 expect "current" "$(linked current)" test-1
 expect "the api's image" "$(running_image api)" "$(released_image test-1 GEMBO_IMAGE_API)"
+# The admin API is a program of its own, on a port of its own (issue #398).
+admin http://127.0.0.1:18083/v1/health | grep -q '"api":"admin"' || die "the admin api does not answer"
+expect "the admin api without a token" "$(admin -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18083/v1/order-guard/halt)" 401
 # wallet-manager starts with no key to move money and the guard off (issue #384),
 # and stays up.
 sleep 5
@@ -160,7 +166,7 @@ cat "$work/rollback.log"
 grep -q 'from a newer release' "$work/rollback.log" || die "the migration step did not say that the schema is newer"
 expect "current" "$(linked current)" test-1
 expect "previous" "$(linked previous)" test-2
-for service in api position-manager account-data-collector; do
+for service in api admin-api position-manager account-data-collector; do
 	variable=GEMBO_IMAGE_$(echo "$service" | tr 'a-z-' 'A-Z_')
 	expect "the image of $service" "$(running_image "$service")" "$(released_image test-1 "$variable")"
 done

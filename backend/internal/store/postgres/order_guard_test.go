@@ -37,16 +37,18 @@ func TestOrderGuardStateSurvivesARestart(t *testing.T) {
 		t.Fatalf("new database: settings %s at %v, error %v; want none", settings, at, err)
 	}
 
-	if err := ps.SetKillSwitch(ctx, true, "first"); err != nil {
-		t.Fatal(err)
+	halt := func(message string) {
+		t.Helper()
+		if _, _, err := ps.StartHalt(ctx, domain.NewHalt{Kind: domain.HaltIncident, Source: domain.HaltByStaff, Message: message}, ""); err != nil {
+			t.Fatal(err)
+		}
 	}
+	halt("first")
 	first, err := ps.KillSwitch(ctx)
 	if err != nil || !first.Halted || first.Since.IsZero() {
 		t.Fatalf("after halt: %+v, error %v", first, err)
 	}
-	if err := ps.SetKillSwitch(ctx, true, "second"); err != nil {
-		t.Fatal(err)
-	}
+	halt("second") // halting while halted changes nothing
 
 	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 	for _, r := range []struct {
@@ -74,8 +76,8 @@ func TestOrderGuardStateSurvivesARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ks.Halted || ks.Reason != "second" || !ks.Since.Equal(first.Since) {
-		t.Errorf("after restart: %+v, want halted for %q since %v", ks, "second", first.Since)
+	if !ks.Halted || ks.Reason != "first" || !ks.Since.Equal(first.Since) {
+		t.Errorf("after restart: %+v, want halted for %q since %v", ks, "first", first.Since)
 	}
 	sum, err := ps.RealizedPnLSince(ctx, day)
 	if err != nil || !sum.Equal(decimal.RequireFromString("-5.25")) {
@@ -87,7 +89,7 @@ func TestOrderGuardStateSurvivesARestart(t *testing.T) {
 		t.Errorf("settings = %s at %v, error %v", settings, at, err)
 	}
 
-	if err := ps.SetKillSwitch(ctx, false, "ignored"); err != nil {
+	if _, err := ps.EndHalt(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	if ks, err := ps.KillSwitch(ctx); err != nil || ks != (domain.KillSwitch{}) {

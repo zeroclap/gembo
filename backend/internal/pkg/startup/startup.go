@@ -61,6 +61,11 @@ func Check(c *config.Config, needs Needs) error {
 	var errs []error
 	if needs.JWTSecret {
 		errs = append(errs, checkJWTSecret(c.Auth.JWTSecret))
+		// The admin API's key signs the tokens that halt the platform: the API
+		// that signs users' must not be able to (issue #398).
+		if c.Auth.AdminJWTSecret != "" {
+			errs = append(errs, errors.New("AUTH_ADMIN_JWT_SECRET is set: only admin-api may hold it"))
+		}
 	}
 	if needs.Database && c.Database.URL != "" {
 		errs = append(errs, checkDatabaseURL(c.Database.URL))
@@ -90,12 +95,21 @@ func Check(c *config.Config, needs Needs) error {
 // secret a random one, which lasts as long as the process, and reports whether
 // it did. Elsewhere a missing secret stays missing, for Check to refuse.
 func SetEphemeralJWTSecret(c *config.Config) bool {
-	if c.Env != config.EnvDev || c.Auth.JWTSecret != "" {
+	return setEphemeral(c, &c.Auth.JWTSecret)
+}
+
+// SetEphemeralAdminJWTSecret is SetEphemeralJWTSecret for admin-api's key.
+func SetEphemeralAdminJWTSecret(c *config.Config) bool {
+	return setEphemeral(c, &c.Auth.AdminJWTSecret)
+}
+
+func setEphemeral(c *config.Config, secret *string) bool {
+	if c.Env != config.EnvDev || *secret != "" {
 		return false
 	}
-	secret := make([]byte, minJWTSecretBytes)
-	rand.Read(secret) // never returns an error
-	c.Auth.JWTSecret = string(secret)
+	random := make([]byte, minJWTSecretBytes)
+	rand.Read(random) // never returns an error
+	*secret = string(random)
 	return true
 }
 
@@ -128,12 +142,14 @@ func refusal(c *config.Config, err error) error {
 	return fmt.Errorf("unsafe with GEMBO_ENV=%s (%s is for local development only): %w", c.Env, config.EnvDev, err)
 }
 
-func checkJWTSecret(secret string) error {
+func checkJWTSecret(secret string) error { return checkSigningSecret("AUTH_JWT_SECRET", secret) }
+
+func checkSigningSecret(name, secret string) error {
 	switch {
 	case secret == "" || secret == publishedJWTSecret:
-		return errors.New("AUTH_JWT_SECRET is not set, or has the published value")
+		return fmt.Errorf("%s is not set, or has the published value", name)
 	case len(secret) < minJWTSecretBytes:
-		return fmt.Errorf("AUTH_JWT_SECRET is shorter than %d bytes", minJWTSecretBytes)
+		return fmt.Errorf("%s is shorter than %d bytes", name, minJWTSecretBytes)
 	}
 	return nil
 }

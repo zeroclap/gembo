@@ -110,9 +110,7 @@ var coveredRoutes = map[string]string{
 	"GET /v1/pnl/reconciliation":            "pnl equity",
 	"POST /v1/pnl/recompute":                "pnl recompute",
 
-	"GET /v1/order-guard":         "guard",
-	"POST /v1/order-guard/halt":   "halt",
-	"POST /v1/order-guard/resume": "resume",
+	"GET /v1/order-guard": "guard",
 
 	// A user's pause of their own trading (#398).
 	"GET /v1/trading/pause":    "trading status",
@@ -154,8 +152,13 @@ var notCountedRoutes = map[string]string{
 	"GET /v1/account/workspaces": "web UI only: the layout of its workspaces",
 	"PUT /v1/account/workspaces": "web UI only: the layout of its workspaces",
 	"/v1/arbitrage/ws":           `the web UI's live feed of one pair; "gembo opportunities ... -watch" shows the same data by polling`,
-	"POST /v1/auth/session":      `web UI only: signs the browser in with a cookie that no script can read (issue #275); gembo signs in with POST /v1/auth/login and keeps the token`,
-	"GET /v1/auth/session":       `web UI only: who the browser's session is for, in which environment and until when; "gembo auth status" reads the same from its own token and GET /v1/account`,
+	// Halting and resuming the platform are staff's (issue #398): "gembo halt"
+	// and "gembo resume" ask the admin API, whose routes
+	// TestTheAdminRouteList covers.
+	"POST /v1/order-guard/halt":   refusesEveryUser,
+	"POST /v1/order-guard/resume": refusesEveryUser,
+	"POST /v1/auth/session":       `web UI only: signs the browser in with a cookie that no script can read (issue #275); gembo signs in with POST /v1/auth/login and keeps the token`,
+	"GET /v1/auth/session":        `web UI only: who the browser's session is for, in which environment and until when; "gembo auth status" reads the same from its own token and GET /v1/account`,
 }
 
 // The browser column (issue #272, task 1 of epic #270). The app in frontend/ is
@@ -235,7 +238,6 @@ var browserPendingRoutes = map[string]int{
 	"GET /v1/positions/{id}/orders":  279,
 	"GET /v1/positions/{id}/funding": 279,
 	"GET /v1/order-guard":            279,
-	"POST /v1/order-guard/halt":      279,
 
 	// Task 9, #280: the evaluation ticket.
 	"POST /v1/arbitrage/funding/simulate": 280,
@@ -263,11 +265,8 @@ var browserPendingRoutes = map[string]int{
 	"PUT /v1/positions/{id}/margin/close":     282,
 	"DELETE /v1/positions/{id}/margin/close":  282,
 	"DELETE /v1/positions/{id}":               282,
-	// Resume lifts the stop that Halt sets, so it needs the permission the API
-	// checks (users.can_resume), says so, and reads the guard back. Flush shows
-	// the returned deletion count and the data's recovery.
-	"POST /v1/order-guard/resume": 282,
-	"DELETE /v1/flush":            282,
+	// Flush shows the returned deletion count and the data's recovery.
+	"DELETE /v1/flush": 282,
 
 	// A user's pause of their own trading: its controls are part 4 of #398.
 	"GET /v1/trading/pause":    398,
@@ -352,6 +351,10 @@ var browserPendingRoutes = map[string]int{
 	"DELETE /v1/account/transfer-keys/{id}": 344,
 }
 
+// refusesEveryUser is the reason neither client has halt or resume of the
+// private API: they are staff's, and the admin API is where they are done.
+const refusesEveryUser = "refuses every user and says what to do instead: staff halt and resume through the admin API, which the browser does not speak to (issue #398)"
+
 // proposedCLIOnly starts the reason of a route that the browser is proposed not
 // to have: the owner confirms it on #270, and a route the owner wants in the
 // browser stays on browserPendingRoutes with the task that builds it. Four were
@@ -366,6 +369,9 @@ const proposedCLIOnly = "CLI only, proposed for the owner to confirm on #270: "
 // hold, an operator's repair that is not a step of a trade), and the owner
 // confirms it on #270 before it does.
 var browserNotCountedRoutes = map[string]string{
+	// The owner's decision on #398: the staff routes are not for the browser.
+	"POST /v1/order-guard/halt":   refusesEveryUser,
+	"POST /v1/order-guard/resume": refusesEveryUser,
 	// The owner's decision on #275: no API token in the browser's JavaScript or
 	// storage. Login hands the token to its caller, which is what gembo and
 	// scripts need and what a page must not hold.

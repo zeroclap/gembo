@@ -288,16 +288,37 @@ func TestRaisePreparesAndRefuses(t *testing.T) {
 
 func TestHaltAndResume(t *testing.T) {
 	at := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
-	halted, resumed := Halted("daily realized loss cap reached", at), Resumed(at, at.Add(time.Hour))
-	for _, n := range []*domain.Notification{&halted, &resumed} {
+	back := at.Add(2 * time.Hour)
+	halt := domain.PlatformHalt{
+		Kind: domain.HaltMaintenance, Source: domain.HaltByStaff, Message: "We are moving the database",
+		Note: "secret-note", StartedBy: "staff@example.test", StartedAt: at, UpdatedAt: at, ExpectedBack: &back,
+	}
+	changed := halt
+	changed.Message, changed.UpdatedAt = "Back soon.", at.Add(time.Minute)
+	halted, updated := Halted(halt), HaltUpdated(changed)
+	resumed := Resumed(at, at.Add(time.Hour))
+	for _, n := range []*domain.Notification{&halted, &updated, &resumed} {
 		if err := Prepare(n); err != nil {
 			t.Fatal(err)
 		}
 		if n.Severity != domain.SeverityWarning {
 			t.Errorf("%s is %s", n.Topic, n.Severity)
 		}
+		// A user is told the message, never the note or who halted.
+		for _, text := range []string{n.Title, n.Body, n.Detail, string(n.Data)} {
+			if strings.Contains(text, "secret-note") || strings.Contains(text, "staff@") {
+				t.Errorf("%s holds what is staff's: %s", n.Topic, text)
+			}
+		}
 	}
-	if !strings.Contains(halted.Body, "daily realized loss cap reached") || halted.DedupeKey == resumed.DedupeKey {
-		t.Errorf("%+v %+v", halted, resumed)
+	want := "We are moving the database. " + haltedFact + " Trading is expected back 29 Dec 2026 12:00 UTC."
+	if halted.Body != want {
+		t.Errorf("body %q, want %q", halted.Body, want)
+	}
+	if !strings.HasPrefix(updated.Body, "Back soon. "+haltedFact) {
+		t.Errorf("updated body %q", updated.Body)
+	}
+	if halted.DedupeKey == updated.DedupeKey || halted.DedupeKey == resumed.DedupeKey {
+		t.Errorf("keys: %s, %s, %s", halted.DedupeKey, updated.DedupeKey, resumed.DedupeKey)
 	}
 }

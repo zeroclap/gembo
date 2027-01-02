@@ -18,6 +18,10 @@ import (
 // command.
 const asked = "-api http://127.0.0.1:1 -json "
 
+// askedAdmin is how a command for the admin API starts. It is kept in the lines
+// as "admin: ".
+const askedAdmin = "-api " + fakeAdminURL + " -json "
+
 // answering is a GemboCLI whose binary ends every command the same way, and the
 // command lines it was given, without how each starts.
 func answering(code int, stdout, stderr string) (*GemboCLI, *[]string) {
@@ -26,11 +30,15 @@ func answering(code int, stdout, stderr string) (*GemboCLI, *[]string) {
 		func(_ context.Context, _, args []string, _ string) (GemboResult, error) {
 			line, ok := strings.CutPrefix(strings.Join(args, " "), asked)
 			if !ok {
-				line = "WRONG START: " + line
+				if line, ok = strings.CutPrefix(strings.Join(args, " "), askedAdmin); ok {
+					line = "admin: " + line
+				} else {
+					line = "WRONG START: " + line
+				}
 			}
 			lines = append(lines, line)
 			return GemboResult{Code: code, Stdout: []byte(stdout), Stderr: []byte(stderr)}, nil
-		}))
+		}), WithAdminAPI(fakeAdminURL))
 	return g, &lines
 }
 
@@ -72,8 +80,8 @@ func TestGemboCommandLines(t *testing.T) {
 		"pnl reconcile p1",
 		"pnl equity -from " + today.AddDate(0, 0, -1).Format(time.DateOnly) + " -to " + today.Format(time.DateOnly),
 		"guard",
-		"halt -reason e2e private",
-		"resume",
+		"admin: halt -note e2e private -yes",
+		"admin: resume -yes",
 		"health",
 	}
 	if !slices.Equal(*lines, want) {
@@ -104,6 +112,9 @@ func TestSetUpSignsInAndStoresTheKeys(t *testing.T) {
 	g := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(
 		func(_ context.Context, _, args []string, stdin string) (GemboResult, error) {
 			line := strings.TrimPrefix(strings.Join(args, " "), asked)
+			if rest, ok := strings.CutPrefix(line, askedAdmin); ok {
+				line = "admin: " + rest
+			}
 			runs = append(runs, run{line, stdin})
 			out := `{"email":"op@localhost"}`
 			if venue, ok := strings.CutPrefix(line, "credentials add -exchange "); ok {
@@ -111,10 +122,13 @@ func TestSetUpSignsInAndStoresTheKeys(t *testing.T) {
 				out = `{"id":"cred-` + venue + `","exchange_id":"` + venue + `"}`
 			}
 			return GemboResult{Stdout: []byte(out)}, nil
-		}))
+		}), WithAdminAPI(fakeAdminURL))
 	f, srv := newFakeAPI(t)
 	f.answers["POST /v1/auth/login"] = `{"token":"tok"}`
+	admin, adminSrv := newFakeAPI(t)
+	admin.answers["POST /v1/auth/login"] = `{"token":"staff-tok"}`
 	api := NewHTTPAPI(srv.URL)
+	api.UseAdminAPI(adminSrv.URL)
 	creds := []domain.ExchangeCredential{
 		{ExchangeID: "bybit", APIKey: "key-b", APISecret: "secret-b"},
 		{ExchangeID: "okx", APIKey: "key-o", APISecret: "secret-o", Passphrase: "phrase-o"},
@@ -124,6 +138,7 @@ func TestSetUpSignsInAndStoresTheKeys(t *testing.T) {
 	}
 	want := []run{
 		{"auth login -email op@localhost -password-stdin", "pw-1\n"},
+		{"admin: auth login -email op@localhost -password-stdin", "pw-1\n"},
 		{"credentials add -exchange bybit -title e2e-private bybit -default -secrets-stdin", "key-b\nsecret-b\n"},
 		{"credentials add -exchange okx -title e2e-private okx -default -secrets-stdin", "key-o\nsecret-o\nphrase-o\n"},
 	}

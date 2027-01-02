@@ -10,6 +10,7 @@ locals {
   secrets = {
     DATABASE_URL                        = "gembo-database-url"
     AUTH_JWT_SECRET                     = "gembo-auth-jwt-secret"
+    AUTH_ADMIN_JWT_SECRET               = "gembo-auth-admin-jwt-secret"
     CREDENTIALS_ENCRYPTION_KEY_BASE64   = "gembo-credentials-encryption-key"
     NOTIFICATIONS_ENCRYPTION_KEY_BASE64 = "gembo-notifications-encryption-key"
     # Optional (issue #384): without a value, no key that moves money is taken.

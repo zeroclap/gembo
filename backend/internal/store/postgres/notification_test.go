@@ -302,40 +302,63 @@ func TestAHaltAndAResumeAreToldToEveryUser(t *testing.T) {
 	ps, p := ordersFixture(t)
 	ctx := context.Background()
 	other := otherUser(t, ps)
-	set := func(halted bool, reason string) {
+	resume := func() {
 		t.Helper()
-		if err := ps.SetKillSwitch(ctx, halted, reason); err != nil {
+		if _, err := ps.EndHalt(ctx, ""); err != nil {
 			t.Fatal(err)
 		}
 		inboxPass(t, ps)
 	}
-	set(false, "")
+	halt := func(message string) {
+		t.Helper()
+		_, _, err := ps.StartHalt(ctx, domain.NewHalt{
+			Kind: domain.HaltIncident, Source: domain.HaltByStaff, Message: message, Note: "staff-only note",
+		}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		inboxPass(t, ps)
+	}
+	change := func(message string, again bool) {
+		t.Helper()
+		if _, err := ps.ChangeHalt(ctx, domain.HaltChange{Message: &message, Notify: again}, ""); err != nil {
+			t.Fatal(err)
+		}
+		inboxPass(t, ps)
+	}
+	resume()
 	if got := inbox(t, ps, p.UserID); len(got) != 0 {
 		t.Fatalf("resuming what was not halted: %+v", got)
 	}
-	set(true, "halted by an operator: news")
-	set(true, "daily realized loss cap")
-	set(false, "")
-	set(true, "again")
+	halt("news")
+	halt("more news") // halted already: nobody is told
+	change("changed quietly", false)
+	change("changed and told", true)
+	resume()
+	halt("again")
 	for _, user := range []string{p.UserID, other} {
-		var got []domain.NotificationTopic
+		var topics []domain.NotificationTopic
+		var bodies []string
 		for _, n := range inbox(t, ps, user) {
-			got = append(got, n.Topic)
+			topics, bodies = append(topics, n.Topic), append(bodies, n.Body)
+			if strings.Contains(n.Title+n.Body+n.Detail+string(n.Data), "staff-only note") {
+				t.Errorf("the note is in %+v", n)
+			}
 		}
-		slices.Reverse(got)
-		want := []domain.NotificationTopic{domain.TopicGuardHalted, domain.TopicGuardResumed, domain.TopicGuardHalted}
-		if !slices.Equal(got, want) {
-			t.Errorf("told %v", got)
+		slices.Reverse(topics)
+		slices.Reverse(bodies)
+		want := []domain.NotificationTopic{domain.TopicGuardHalted, domain.TopicGuardHalted, domain.TopicGuardResumed, domain.TopicGuardHalted}
+		if !slices.Equal(topics, want) {
+			t.Fatalf("told %v", topics)
 		}
-	}
-	first := inbox(t, ps, p.UserID)
-	if !strings.Contains(first[len(first)-1].Body, "halted by an operator: news") {
-		t.Errorf("body %q", first[len(first)-1].Body)
+		if !strings.HasPrefix(bodies[0], "news. ") || !strings.HasPrefix(bodies[1], "changed and told. ") {
+			t.Errorf("bodies %q", bodies)
+		}
 	}
 }
 
 // The halt is what must not fail.
-func TestAHaltDoesNotFailForItsNotification(t *testing.T) {
+func TestAHaltDoesNotFailForItsNotificationOrItsRecord(t *testing.T) {
 	ps, _, url := ordersFixtureAt(t)
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, url)
@@ -357,26 +380,38 @@ func TestAHaltDoesNotFailForItsNotification(t *testing.T) {
 		}
 		return ks.Halted
 	}
+	halt := func(ctx context.Context) error {
+		_, _, err := ps.StartHalt(ctx, domain.NewHalt{Kind: domain.HaltIncident, Source: domain.HaltByStaff}, "")
+		return err
+	}
+	resume := func() {
+		t.Helper()
+		if _, err := ps.EndHalt(ctx, ""); err != nil || halted() {
+			t.Fatalf("resume: %v", err)
+		}
+	}
 
-	// The table is gone.
-	exec(`ALTER TABLE notifications RENAME TO gone`)
-	if err := ps.SetKillSwitch(ctx, true, "x"); err != nil || !halted() {
-		t.Fatalf("halt: %v", err)
-	}
-	exec(`ALTER TABLE gone RENAME TO notifications`)
-	if err := ps.SetKillSwitch(ctx, false, ""); err != nil || halted() {
-		t.Fatalf("resume: %v", err)
-	}
+	for _, table := range []string{"notifications", "platform_halts"} {
+		// The table is gone.
+		exec(`ALTER TABLE ` + table + ` RENAME TO gone`)
+		if err := halt(ctx); err != nil || !halted() {
+			t.Fatalf("halt without %s: %v", table, err)
+		}
+		exec(`ALTER TABLE gone RENAME TO ` + table)
+		resume()
 
-	// Something holds the table: the halt waits a moment, not for it.
-	exec(`BEGIN`)
-	exec(`LOCK TABLE notifications IN ACCESS EXCLUSIVE MODE`)
-	ctx2, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := ps.SetKillSwitch(ctx2, true, "x"); err != nil || !halted() {
-		t.Fatalf("halt while locked: %v", err)
+		// Something holds the table: the halt waits a moment, not for it.
+		exec(`BEGIN`)
+		exec(`LOCK TABLE ` + table + ` IN ACCESS EXCLUSIVE MODE`)
+		ctx2, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := halt(ctx2)
+		cancel()
+		if err != nil || !halted() {
+			t.Fatalf("halt while %s is locked: %v", table, err)
+		}
+		exec(`ROLLBACK`)
+		resume()
 	}
-	exec(`ROLLBACK`)
 }
 
 func TestOldNotificationsAreRemoved(t *testing.T) {

@@ -14,7 +14,11 @@ import (
 // PostgreSQL.
 type OrderGuardStore interface {
 	KillSwitch(ctx context.Context) (domain.KillSwitch, error)
-	SetKillSwitch(ctx context.Context, halted bool, reason string) error
+	// HaltByGuard halts the platform for the order guard's own reason. detail
+	// is what it found, which staff alone are shown. While trading is halted
+	// already it changes nothing. Staff halt and resume through
+	// PlatformHaltStore.
+	HaltByGuard(ctx context.Context, detail string) error
 	AddRealizedPnL(ctx context.Context, r domain.RealizedPnL) error
 	RealizedPnLSince(ctx context.Context, since time.Time) (decimal.Decimal, error)
 

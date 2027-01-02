@@ -29,8 +29,11 @@ type namedAPI struct {
 type configFile struct {
 	Version int `json:"version"`
 	// Current is the name of the current API, "" when there is none.
-	Current string              `json:"current,omitempty"`
-	APIs    map[string]namedAPI `json:"apis"`
+	Current string `json:"current,omitempty"`
+	// CurrentAdmin is the name of the current admin API, which staff's commands
+	// go to (issue #398), "" when there is none.
+	CurrentAdmin string              `json:"current_admin,omitempty"`
+	APIs         map[string]namedAPI `json:"apis"`
 }
 
 func newConfigFile() *configFile {
@@ -79,8 +82,10 @@ func (s *configStore) load() (*configFile, error) {
 	}
 	// A current API that is not there must not read as "none": that would send
 	// the next command to the default instead.
-	if _, ok := file.APIs[file.Current]; file.Current != "" && !ok {
-		return nil, fmt.Errorf("config file %s says the current API is %q, which it does not name: fix it, or remove it and add your APIs again", s.path(), clean(file.Current))
+	for what, name := range map[string]string{"current API": file.Current, "current admin API": file.CurrentAdmin} {
+		if _, ok := file.APIs[name]; name != "" && !ok {
+			return nil, fmt.Errorf("config file %s says the %s is %q, which it does not name: fix it, or remove it and add your APIs again", s.path(), what, clean(name))
+		}
 	}
 	return &file, nil
 }

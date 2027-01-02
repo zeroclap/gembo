@@ -71,27 +71,20 @@ func allowed() permission { return permission{Allowed: true} }
 
 func refused(code, message string) permission { return permission{Code: code, Message: message} }
 
-// sessionPermissions is what a session may do that is not every session's. What
-// it does not name, halting above all, any signed-in user may ask for. It is
+// sessionPermissions is what a session may do that is not every session's. It is
 // told so that a client can say why a control cannot be used; the routes decide,
-// each time, whatever a client was told.
+// each time, whatever a client was told. Halting and resuming the platform are
+// no user's here: staff do them through the admin API (issue #398).
 type sessionPermissions struct {
-	// Trade is the routes the browser order switch holds, resuming after a halt
-	// apart; ending one's own pause is one of them.
+	// Trade is the routes the browser order switch holds; ending one's own pause
+	// is one of them.
 	Trade permission `json:"trade"`
-	// Resume is clearing the kill switch: the browser order switch, and the
-	// user's own right to (handleResumeOrderGuard).
-	Resume permission `json:"resume"`
 }
 
 func (h *Handler) permissionsOf(au authUser) sessionPermissions {
-	out := sessionPermissions{Trade: allowed(), Resume: allowed()}
-	if !au.CanResume {
-		out.Resume = refused(codeResumeNotAllowed, msgResumeNotAllowed)
-	}
+	out := sessionPermissions{Trade: allowed()}
 	if h.switchedOff(au) {
 		out.Trade = refused(codeBrowserTradingOff, msgBrowserTradingOff)
-		out.Resume = out.Trade
 	}
 	return out
 }

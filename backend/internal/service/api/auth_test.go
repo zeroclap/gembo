@@ -20,6 +20,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/apitoken"
 	"github.com/zeroclap/gembo/internal/store"
 )
 
@@ -76,7 +77,7 @@ func newAuthFixture(t *testing.T) *authFixture {
 	if !ok {
 		t.Fatalf("user store is %T, want *mockUserStore", h.userStore)
 	}
-	u := &domain.User{ID: "operator-1", Email: authTestEmail, PasswordHash: string(hash), CanResume: true}
+	u := &domain.User{ID: "operator-1", Email: authTestEmail, PasswordHash: string(hash)}
 	users.usersByID[u.ID], users.usersByEmail[u.Email] = u, u
 	deny, ok := h.denylist.(*fakeDenylist)
 	if !ok {
@@ -218,8 +219,8 @@ func assertEveryAuthenticatedRouteRefuses(t *testing.T, f *authFixture, token, w
 			}
 		})
 	}
-	if f.guard.kill.Halted {
-		t.Error("a refused token set the kill switch")
+	if len(f.guard.paused) != 0 {
+		t.Error("a refused token paused the user's trading")
 	}
 
 	// Public routes do not look at the token.
@@ -381,7 +382,7 @@ func TestWhenTheDenylistCannotBeReadNoTokenIsAccepted(t *testing.T) {
 
 	for _, r := range []routeRequest{
 		{http.MethodGet, "/v1/positions"},
-		{http.MethodPost, "/v1/order-guard/halt"},
+		{http.MethodPost, "/v1/trading/pause"},
 		{http.MethodGet, "/v1/account"},
 	} {
 		rec := f.do(r.method, r.path, token, "")
@@ -396,8 +397,8 @@ func TestWhenTheDenylistCannotBeReadNoTokenIsAccepted(t *testing.T) {
 			t.Errorf("%s %s: the reply leaks the store's address: %s", r.method, r.path, rec.Body.String())
 		}
 	}
-	if f.guard.kill.Halted {
-		t.Error("halt ran while the token could not be checked")
+	if len(f.guard.paused) != 0 {
+		t.Error("the pause ran while the token could not be checked")
 	}
 
 	// Back up, the same token works: nothing was recorded against it.
@@ -474,10 +475,10 @@ func TestADeletedUsersTokenIsRefusedOnEveryAuthenticatedRoute(t *testing.T) {
 	if rec := f.do(http.MethodGet, "/v1/positions", token, ""); rec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/positions before the deletion: status = %d: %s", rec.Code, rec.Body.String())
 	}
-	if rec := f.do(http.MethodPost, "/v1/order-guard/halt", token, ""); rec.Code != http.StatusOK {
-		t.Fatalf("halt before the deletion: status = %d: %s", rec.Code, rec.Body.String())
+	if rec := f.do(http.MethodPost, "/v1/trading/pause", token, ""); rec.Code != http.StatusOK {
+		t.Fatalf("pause before the deletion: status = %d: %s", rec.Code, rec.Body.String())
 	}
-	f.guard.kill = domain.KillSwitch{}
+	clear(f.guard.paused)
 
 	delete(f.users.usersByID, "operator-1")
 	delete(f.users.usersByEmail, authTestEmail)
@@ -503,7 +504,7 @@ func TestADeletedUsersTokenCannotLogOut(t *testing.T) {
 
 func TestDeletingOneUserLeavesTheTokensOfAnotherAlone(t *testing.T) {
 	f := newAuthFixture(t)
-	other := &domain.User{ID: "operator-2", Email: "second@example.test", CanResume: true}
+	other := &domain.User{ID: "operator-2", Email: "second@example.test"}
 	f.users.usersByID[other.ID] = other
 	otherToken := tokenWithClaims(testJWTSecret, jwt.MapClaims{"sub": other.ID})
 	token := f.login(t)
@@ -526,7 +527,7 @@ func TestWhenTheUserCannotBeLookedUpNoTokenIsAccepted(t *testing.T) {
 
 	for _, r := range []routeRequest{
 		{http.MethodGet, "/v1/positions"},
-		{http.MethodPost, "/v1/order-guard/halt"},
+		{http.MethodPost, "/v1/trading/pause"},
 		{http.MethodGet, "/v1/exchanges"},
 	} {
 		rec := f.do(r.method, r.path, token, "")
@@ -541,8 +542,8 @@ func TestWhenTheUserCannotBeLookedUpNoTokenIsAccepted(t *testing.T) {
 			t.Errorf("%s %s: the reply leaks the database's address: %s", r.method, r.path, rec.Body.String())
 		}
 	}
-	if f.guard.kill.Halted {
-		t.Error("halt ran while the user could not be looked up")
+	if len(f.guard.paused) != 0 {
+		t.Error("the pause ran while the user could not be looked up")
 	}
 
 	f.spy.err = nil
@@ -633,7 +634,7 @@ func TestLogoutEverywhereEndsEveryTokenOfTheUserOnEveryRoute(t *testing.T) {
 
 func TestLogoutEverywhereLeavesOtherUsersAlone(t *testing.T) {
 	f := newAuthFixture(t)
-	other := &domain.User{ID: "operator-2", Email: "second@example.test", CanResume: true}
+	other := &domain.User{ID: "operator-2", Email: "second@example.test"}
 	f.users.usersByID[other.ID] = other
 	otherToken := tokenWithClaims(testJWTSecret, jwt.MapClaims{"sub": other.ID})
 	token := f.login(t)
@@ -754,5 +755,22 @@ func TestLogoutEverywhereNeedsATokenOfAUserWhoExists(t *testing.T) {
 	}
 	if !f.deny.cutoff("operator-1").IsZero() {
 		t.Error("a cutoff was recorded for a user who does not exist")
+	}
+}
+
+// A token of the admin API is none of this API's, even when it is signed with
+// the same key, which the startup checks refuse to configure (issue #398).
+func TestATokenThatNamesAnotherAPIIsRefused(t *testing.T) {
+	f := newAuthFixture(t)
+	for name, aud := range map[string]any{
+		"the admin API": apitoken.AdminAudience,
+		"a list":        []string{apitoken.AdminAudience},
+		"empty":         "",
+	} {
+		token := tokenWithClaims(testJWTSecret, jwt.MapClaims{"sub": "operator-1", "aud": aud})
+		rec := f.do(http.MethodGet, "/v1/positions", token, "")
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "another API") {
+			t.Errorf("a token whose audience is %s: status = %d: %s, want 401", name, rec.Code, rec.Body.String())
+		}
 	}
 }

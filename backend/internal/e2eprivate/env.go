@@ -158,9 +158,9 @@ type Gembo interface {
 	Equity(ctx context.Context) (domain.LedgerReconciliation, error)
 	// Guard is `gembo guard`.
 	Guard(ctx context.Context) (GuardView, error)
-	// Halt is `gembo halt`.
+	// Halt is `gembo halt`, at the admin API.
 	Halt(ctx context.Context, reason string) error
-	// Resume is `gembo resume`.
+	// Resume is `gembo resume`, at the admin API.
 	Resume(ctx context.Context) error
 }
 

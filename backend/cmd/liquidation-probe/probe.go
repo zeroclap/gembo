@@ -297,7 +297,7 @@ func (memState) TradingPause(context.Context, string) (*time.Time, error) { retu
 func (memState) KillSwitch(context.Context) (domain.KillSwitch, error) {
 	return domain.KillSwitch{}, nil
 }
-func (memState) SetKillSwitch(context.Context, bool, string) error        { return nil }
+func (memState) HaltByGuard(context.Context, string) error                { return nil }
 func (memState) AddRealizedPnL(context.Context, domain.RealizedPnL) error { return nil }
 func (memState) RealizedPnLSince(context.Context, time.Time) (decimal.Decimal, error) {
 	return decimal.Zero, nil

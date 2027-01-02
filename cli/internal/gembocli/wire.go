@@ -2235,3 +2235,62 @@ type TransferKey struct {
 	APIKey    string   `json:"api_key"` // masked
 	Check     KeyCheck `json:"check"`
 }
+
+// HaltKind is why the platform is halted.
+type HaltKind string
+
+// The kinds of a halt.
+const (
+	HaltMaintenance HaltKind = "maintenance"
+	HaltIncident    HaltKind = "incident"
+)
+
+// HaltSource is what halted.
+type HaltSource string
+
+// HaltByGuard is a halt the order guard made by itself.
+const HaltByGuard HaltSource = "guard"
+
+// PlatformHalt is one halt of the whole platform, as the admin API serves it.
+type PlatformHalt struct {
+	ID           string     `json:"id"`
+	Kind         HaltKind   `json:"kind"`
+	Source       HaltSource `json:"source"`
+	Message      string     `json:"message"`
+	Note         string     `json:"note"`
+	ExpectedBack *time.Time `json:"expected_back"`
+	StartedAt    time.Time  `json:"started_at"`
+	StartedBy    string     `json:"started_by"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	UpdatedBy    string     `json:"updated_by"`
+	EndedAt      *time.Time `json:"ended_at"`
+	EndedBy      string     `json:"ended_by"`
+}
+
+// HaltWaiting is what of all users can open once trading resumes.
+type HaltWaiting struct {
+	Trades  int `json:"trades"`
+	Entries int `json:"entries"`
+}
+
+// HaltStatus is the halt that holds and what hangs on it, as GET
+// /v1/order-guard/halt of the admin API serves it.
+type HaltStatus struct {
+	Halted            bool                `json:"halted"`
+	Halt              *PlatformHalt       `json:"halt"`
+	Waiting           HaltWaiting         `json:"waiting"`
+	SuggestedMessages map[HaltKind]string `json:"suggested_messages"`
+}
+
+// HaltReply is the answer of a halt.
+type HaltReply struct {
+	HaltStatus
+	Started bool `json:"started"`
+}
+
+// ResumeReply is the answer of a resume.
+type ResumeReply struct {
+	HaltStatus
+	Resumed bool          `json:"resumed"`
+	Ended   *PlatformHalt `json:"ended"`
+}
