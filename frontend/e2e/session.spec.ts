@@ -440,10 +440,12 @@ test("a write from another origin is refused, though the browser sends the sessi
   // protocol sees both.
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Network.enable");
-  const sent = new Map<string, { url: string; headers: Record<string, string> }>();
+  const sent = new Map<string, { url: string; method: string; headers: Record<string, string> }>();
   const sentExtra = new Map<string, Record<string, string>>();
   const answered = new Map<string, number>();
-  cdp.on("Network.requestWillBeSent", (e) => sent.set(e.requestId, { url: e.request.url, headers: e.request.headers }));
+  cdp.on("Network.requestWillBeSent", (e) =>
+    sent.set(e.requestId, { url: e.request.url, method: e.request.method, headers: e.request.headers }),
+  );
   cdp.on("Network.requestWillBeSentExtraInfo", (e) => sentExtra.set(e.requestId, e.headers));
   cdp.on("Network.responseReceivedExtraInfo", (e) => answered.set(e.requestId, e.statusCode));
 
@@ -466,7 +468,9 @@ test("a write from another origin is refused, though the browser sends the sessi
     await attacker.stop();
   }
 
-  const id = [...sent].find(([, r]) => r.url.endsWith("/api/v1/account/credentials"))?.[0];
+  // The app's own read of the credentials can still be under way when the
+  // listening starts: the one asked about is the other page's write.
+  const id = [...sent].find(([, r]) => r.method === "POST" && r.url.endsWith("/api/v1/account/credentials"))?.[0];
   expect(id, "the browser sent the request").toBeDefined();
   // It carried the session and the origin of the page that made it...
   const headers = Object.fromEntries(Object.entries(sentExtra.get(id ?? "") ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
