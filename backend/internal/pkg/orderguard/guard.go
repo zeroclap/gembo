@@ -12,8 +12,15 @@ import (
 
 	"github.com/zeroclap/gembo/internal/config"
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/guardusage"
 	"github.com/zeroclap/gembo/internal/pkg/ordersize"
 )
+
+// Positions is where the guard reads what Gembo holds open.
+type Positions = guardusage.Positions
+
+// Prices is where the guard reads what a venue's contract is worth.
+type Prices = guardusage.Prices
 
 // State is what the guard keeps across restarts.
 type State interface {
@@ -217,6 +224,11 @@ func (g *Guard) Approve(ctx context.Context, req Request) (context.Context, erro
 // check applies the kill switch, the user's pause and the caps. unstored stands
 // for the position of a request whose position is not stored yet; it is nil for
 // one that is, which is then looked up.
+//
+// A refusal is read by the user whose request it is: it goes on their position,
+// their deal and their inbox. The caps are counted over all users, so a refusal
+// never quotes what is counted, and the figures go to the log, which the
+// operator reads (issue #398).
 func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Position) error {
 	if g.state == nil || g.positions == nil || g.prices == nil {
 		return refuse(RuleStateUnavailable, "this guard has no state to check the kill switch and the caps against: it only allows a close")
@@ -226,7 +238,17 @@ func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Positio
 		return refuse(RuleStateUnavailable, "cannot read the kill switch: %v", err)
 	}
 	if ks.Halted {
-		return refuse(RuleKillSwitch, "halted since %s: %s", ks.Since.UTC().Format(time.RFC3339), ks.Reason)
+		// The halt is what refuses. A pause of the user's own is named beside it,
+		// since it still holds once the halt ends; one that cannot be read is left
+		// out, as the request is refused either way.
+		own := ""
+		if req.UserID != "" {
+			if paused, err := g.state.TradingPause(ctx, req.UserID); err == nil && paused != nil {
+				own = " (your own trading is paused too)"
+			}
+		}
+		return refuse(RuleKillSwitch, "the platform is halted since %s: %s%s",
+			ks.Since.UTC().Format(time.RFC3339), ks.Reason, own)
 	}
 	if req.UserID == "" {
 		return refuse(RuleStateUnavailable, "the request does not say whose it is, so a pause of theirs cannot be checked")
@@ -236,7 +258,7 @@ func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Positio
 		return refuse(RuleStateUnavailable, "cannot read whether the user paused their trading: %v", err)
 	}
 	if paused != nil {
-		return refuse(RuleTradingPaused, "the user paused their trading at %s", paused.UTC().Format(time.RFC3339))
+		return refuse(RuleTradingPaused, "you paused your own trading at %s", paused.UTC().Format(time.RFC3339))
 	}
 
 	caps := g.settings.Caps
@@ -244,19 +266,20 @@ func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Positio
 		return refuse(RuleCapNotSet, "no value in the %q profile for %v", g.settings.Env, missing)
 	}
 
-	pnl, err := g.state.RealizedPnLSince(ctx, startOfDay(g.now()))
+	pnl, err := g.state.RealizedPnLSince(ctx, guardusage.StartOfDay(g.now()))
 	if err != nil {
 		return refuse(RuleStateUnavailable, "cannot read today's realized P&L: %v", err)
 	}
 	if loss := pnl.Neg(); loss.GreaterThanOrEqual(caps.MaxDailyRealizedLoss) {
-		return refuse(RuleDailyLoss, "realized loss today is %s, the cap is %s", loss, caps.MaxDailyRealizedLoss)
+		g.logPlatformCap(RuleDailyLoss, "realized_loss", loss, "cap", caps.MaxDailyRealizedLoss)
+		return refuse(RuleDailyLoss, "the platform's daily loss cap of %s is reached", caps.MaxDailyRealizedLoss)
 	}
 
 	if req.Leverage <= 0 || req.Leverage > caps.MaxLeverage {
 		return refuse(RuleLeverage, "leverage %d, the cap is %d", req.Leverage, caps.MaxLeverage)
 	}
 
-	active, err := activePositions(ctx, g.positions)
+	active, err := guardusage.Active(ctx, g.positions)
 	if err != nil {
 		return refuse(RuleStateUnavailable, "cannot list the open positions: %v", err)
 	}
@@ -273,13 +296,14 @@ func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Positio
 		return refuse(RuleStateUnavailable, "position %q is not opening or open", req.PositionID)
 	}
 	if req.NewPosition && len(others)+1 > caps.MaxOpenPositions {
-		return refuse(RuleOpenPositions, "%d positions are open already, the cap is %d", len(others), caps.MaxOpenPositions)
+		g.logPlatformCap(RuleOpenPositions, "open_positions", len(others), "cap", caps.MaxOpenPositions)
+		return refuse(RuleOpenPositions, "the platform holds as many positions as its cap of %d allows", caps.MaxOpenPositions)
 	}
 
 	// What each venue would hold afterwards: the other positions, plus what this
 	// one holds, plus what the request sends.
-	gross, unpriced := exposure(ctx, g.prices, others)
-	held := heldLegs(self)
+	gross, unpriced := guardusage.Exposure(ctx, g.prices, others)
+	held := guardusage.Held(self)
 	prices := make(map[string]decimal.Decimal)
 	for _, leg := range req.Legs {
 		price, err := g.orderPrice(ctx, leg.Venue, req.Symbol)
@@ -289,8 +313,8 @@ func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Positio
 		prices[leg.Venue] = price
 	}
 	for _, leg := range held {
-		if price, ok := prices[leg.venue]; ok {
-			gross[leg.venue] = gross[leg.venue].Add(leg.baseQty.Mul(price))
+		if price, ok := prices[leg.Venue]; ok {
+			gross[leg.Venue] = gross[leg.Venue].Add(leg.BaseQty.Mul(price))
 		}
 	}
 
@@ -312,22 +336,30 @@ func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Positio
 			planned = planned.Add(notional)
 		}
 
-		current := held[leg.Name].baseQty.Mul(price)
+		current := held[leg.Name].BaseQty.Mul(price)
 		if total := current.Add(planned); total.GreaterThan(caps.MaxLegNotional) {
 			return refuse(RuleLegNotional, "%s leg on %s would be %s (%s held, %s added), the cap is %s",
 				leg.Name, leg.Venue, total, current, planned, caps.MaxLegNotional)
 		}
 
 		if symbols := unpriced[leg.Venue]; len(symbols) > 0 {
-			return refuse(RuleNoPrice, "open exposure on %s cannot be valued: no price for %v", leg.Venue, symbols)
+			g.logPlatformCap(RuleNoPrice, "venue", leg.Venue, "unpriced", symbols)
+			return refuse(RuleNoPrice, "exposure already open on %s cannot be valued, so its cap cannot be checked", leg.Venue)
 		}
 		gross[leg.Venue] = gross[leg.Venue].Add(planned)
 		if gross[leg.Venue].GreaterThan(caps.MaxVenueGrossNotional) {
-			return refuse(RuleVenueGross, "%s would hold %s across all positions, the cap is %s",
-				leg.Venue, gross[leg.Venue], caps.MaxVenueGrossNotional)
+			g.logPlatformCap(RuleVenueGross, "venue", leg.Venue, "would_hold", gross[leg.Venue], "cap", caps.MaxVenueGrossNotional)
+			return refuse(RuleVenueGross, "this order would take what the platform holds on %s over its cap of %s",
+				leg.Venue, caps.MaxVenueGrossNotional)
 		}
 	}
 	return nil
+}
+
+// logPlatformCap records what a refusal by a figure over all users was judged
+// on, which the refusal itself does not say.
+func (g *Guard) logPlatformCap(rule Rule, args ...any) {
+	g.logger.Warn("order guard: refused on a figure over all users", append([]any{"rule", rule}, args...)...)
 }
 
 // orderPrice is the price a new order on a venue is valued at.
@@ -368,7 +400,7 @@ func (g *Guard) RecordRealized(ctx context.Context, r domain.RealizedPnL) error 
 	if !limit.IsPositive() {
 		return nil
 	}
-	pnl, err := g.state.RealizedPnLSince(ctx, startOfDay(r.At))
+	pnl, err := g.state.RealizedPnLSince(ctx, guardusage.StartOfDay(r.At))
 	if err != nil {
 		return fmt.Errorf("read realized pnl: %w", err)
 	}

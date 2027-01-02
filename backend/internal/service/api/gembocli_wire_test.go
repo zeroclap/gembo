@@ -227,9 +227,10 @@ var wireTypes = map[string]reflect.Type{
 	"Destination":      reflect.TypeFor[domain.Destination](),
 	"DestinationReply": reflect.TypeFor[destinationReply](),
 	"TestReply":        reflect.TypeFor[testReply](),
-	// The platform halt and the health of the admin API, which gembo-admin reads
-	// (issues #398, #401).
+	// The platform halt and the health of the admin API, which gembo-admin reads,
+	// and what a user is told of a halt (issues #398, #401).
 	"AdminHealth":  reflect.TypeFor[adminapi.HealthView](),
+	"HaltNotice":   reflect.TypeFor[domain.HaltNotice](),
 	"PlatformHalt": reflect.TypeFor[domain.PlatformHalt](),
 	"HaltWaiting":  reflect.TypeFor[adminapi.WaitingView](),
 	"HaltStatus":   reflect.TypeFor[adminapi.HaltStatus](),

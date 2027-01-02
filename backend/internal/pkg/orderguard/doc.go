@@ -38,6 +38,11 @@
 //     Gembo sent, gains netted, per UTC day. Fees, funding, liquidations and
 //     closes made outside Gembo are not in it (issue #69).
 //
+// A refusal is read by the user whose request it is. What a cap counts over all
+// users (the day's loss, a venue's notional, the open positions, the exposure
+// that cannot be priced) is not in it: the figures go to the log, and staff read
+// what is in use through the admin API (issue #398).
+//
 // What it does not do:
 //
 //   - An approval reserves nothing against the caps. position-manager decides

@@ -43,15 +43,26 @@ func TestGemboCLIStaffHaltAndResume(t *testing.T) {
 	if !gs.kill.Halted || gs.kill.Reason != "Back soon." {
 		t.Fatalf("kill switch = %+v", gs.kill)
 	}
+	// A user reads the kind, the message and both times, never the staff's note,
+	// who halted or a total over all users.
 	r := user("", "guard")
-	r.want(t, 0, "kill switch   ON", "Back soon.")
-	if strings.Contains(r.stdout, "the venue is down") {
-		t.Errorf("a user sees the staff's note:\n%s", r.stdout)
+	r.want(t, 0, "platform      HALTED since", "(maintenance, expected back ", "Back soon.", "your trading  not paused")
+	if strings.Contains(r.stdout, "the venue is down") || strings.Contains(r.stdout, staffEmail) || strings.Contains(r.stdout, "IN USE") {
+		t.Errorf("a user sees what is staff's:\n%s", r.stdout)
 	}
-	user("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "kill switch is ON")
+	user("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "this will not be opened: the platform is halted since", "Back soon.")
+	// With a pause of their own too, both are said.
+	user("", "trading", "pause").want(t, 0)
+	user("n\n", append([]string{"positions", "open"}, size...)...).
+		want(t, 1, "you paused your own trading at", ", and the platform is halted since")
+	user("", "guard").want(t, 0, "platform      HALTED", "your trading  PAUSED since")
+	user("", "trading", "resume").want(t, 0)
 	if storedPositions(ps) != 0 {
 		t.Fatal("a position was made while halted")
 	}
+	// Staff read the totals over all users, from the admin API alone.
+	staff("", "guard", "totals").want(t, 0, "Order guard, over all users", "IN USE", "realized P&L today")
+	user("", "guard", "totals").want(t, 1, "nothing was sent", "gembo-admin guard totals")
 
 	// A change of what users are told is asked about first, with the API named.
 	change := []string{"halt", "change", "-message", "Still at it.", "-back", "none", "-notify"}
@@ -78,7 +89,7 @@ func TestGemboCLIStaffHaltAndResume(t *testing.T) {
 	if gs.kill.Halted {
 		t.Fatalf("kill switch = %+v", gs.kill)
 	}
-	user("", "guard").want(t, 0, "kill switch   off")
+	user("", "guard").want(t, 0, "platform      not halted")
 	staff("", "resume", "-yes").want(t, 0, "nothing to resume")
 	staff("", "halt", "history").want(t, 0, "maintenance", "staff@example.test", "Still at it.")
 
@@ -114,6 +125,7 @@ func TestGemboCLISendsNoStaffCommand(t *testing.T) {
 	} {
 		runGembo(t, private.URL, "y\n", command, "-yes").want(t, 1, "nothing was sent", instead)
 	}
+	runGembo(t, private.URL, "", "guard", "totals").want(t, 1, "nothing was sent", "gembo-admin guard totals")
 	if got := requests.Load(); got != 0 || gs.kill.Halted {
 		t.Fatalf("gembo sent %d requests, kill switch %+v", got, gs.kill)
 	}
@@ -164,11 +176,12 @@ func TestGemboCLIStaffCommandsRefuseEveryoneElse(t *testing.T) {
 	// command.
 	for _, args := range [][]string{
 		{"halt", "-yes"}, {"halt"}, {"halt", "show"}, {"halt", "history"},
-		{"halt", "change", "-message", "x", "-yes"}, {"resume", "-yes"}, {"flush", "-yes"},
+		{"halt", "change", "-message", "x", "-yes"}, {"resume", "-yes"}, {"flush", "-yes"}, {"guard", "totals"},
 	} {
 		runGemboAdminWithToken(t, adminURL, staffToken(t, plain.ID), "y\n", args...).want(t, 1, "staff_only", "HTTP 403")
 	}
-	// And the private API halts, resumes and flushes for nobody, staff included.
+	// And the private API halts, resumes and flushes for nobody, staff included,
+	// and serves no totals over all users.
 	atPrivate := func(stdin string, args ...string) cliRun {
 		t.Helper()
 		return runGemboAdminWithToken(t, private.URL, testToken(), stdin, args...)
@@ -177,6 +190,7 @@ func TestGemboCLIStaffCommandsRefuseEveryoneElse(t *testing.T) {
 	atPrivate("y\n", "halt").want(t, 1, "admin API")
 	atPrivate("", "resume", "-yes").want(t, 1, "admin API")
 	atPrivate("", "flush", "-yes").want(t, 1, "staff_only", "gembo-admin flush")
+	atPrivate("", "guard", "totals").want(t, 1, "that is the admin API's")
 	if gs.kill.Halted || halts.Told() != 0 || market.flushes.Load() != 0 {
 		t.Fatalf("a refused command changed something: %+v, told %d, flushed %d", gs.kill, halts.Told(), market.flushes.Load())
 	}

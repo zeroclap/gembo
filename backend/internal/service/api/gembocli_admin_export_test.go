@@ -47,7 +47,9 @@ func serveAdmin(t *testing.T, h *Handler, gs *fakeGuardStore) (string, *storetes
 		OnSwitch: func(ks domain.KillSwitch) { gs.kill = ks },
 	}
 	market := &flushCounter{}
-	admin, err := adminapi.New(us, halts, h.denylist, market, adminapi.WithJWTSecret(testAdminSecret), adminapi.WithEnvironment("ci"))
+	gs.record = halts.CurrentHalt
+	totals := adminapi.Totals{Records: gs, Positions: h.positionStore, Prices: h.store}
+	admin, err := adminapi.New(us, halts, totals, h.denylist, market, adminapi.WithJWTSecret(testAdminSecret), adminapi.WithEnvironment("ci"))
 	if err != nil {
 		t.Fatal(err)
 	}

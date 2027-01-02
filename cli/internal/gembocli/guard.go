@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -22,7 +23,10 @@ type guardState struct {
 	SettingsAt  *time.Time     `json:"settings_at"`
 	MissingCaps []string       `json:"missing_caps"`
 	KillSwitch  killSwitch     `json:"kill_switch"`
-	Usage       guardUsage     `json:"usage"`
+	// Halt is what users are told of the platform's halt, nil while trading is
+	// on, and PausedAt when the user signed in paused their own trading.
+	Halt     *HaltNotice `json:"halt"`
+	PausedAt *time.Time  `json:"trading_paused_at"`
 	// Listening is whether position-manager takes requests now; nil is unknown.
 	Listening *bool `json:"position_manager_listening"`
 }
@@ -73,11 +77,62 @@ type killSwitch struct {
 	Since  time.Time `json:"since"`
 }
 
+// guardTotals is what GET /v1/order-guard of the admin API serves: what is in
+// use of the caps, counted over all users (issue #398).
+type guardTotals struct {
+	Settings   *guardSettings `json:"settings"`
+	SettingsAt *time.Time     `json:"settings_at"`
+	Usage      *guardUsage    `json:"usage"`
+}
+
 type guardUsage struct {
 	OpenPositions      int                        `json:"open_positions"`
 	VenueGrossNotional map[string]decimal.Decimal `json:"venue_gross_notional_usd"`
 	RealizedPnLToday   decimal.Decimal            `json:"realized_pnl_today_usd"`
 	Unpriced           []string                   `json:"unpriced"`
+}
+
+// halted says that the platform is halted, with what users are told of it, and
+// "" while it is not.
+func (g guardState) halted() string {
+	if !g.KillSwitch.Halted {
+		return ""
+	}
+	return "the platform is halted " + g.haltSince()
+}
+
+// haltSince is since when the halt holds and what users are told of it. The
+// message comes last, being another's words. An API that serves no notice of the
+// halt still says since when and why on the kill switch.
+func (g guardState) haltSince() string {
+	since, message, detail := g.KillSwitch.Since, g.KillSwitch.Reason, ""
+	if h := g.Halt; h != nil {
+		since, message, detail = h.Since, h.Message, " ("+clean(string(h.Kind))
+		if h.ExpectedBack != nil {
+			detail += ", expected back " + ts(*h.ExpectedBack)
+		}
+		detail += ")"
+	}
+	return fmt.Sprintf("since %s%s: %s", ts(since), detail, orDash(message))
+}
+
+// paused says that the user paused their own trading, and "" when they have not.
+func (g guardState) paused() string {
+	if g.PausedAt == nil {
+		return ""
+	}
+	return "you paused your own trading at " + ts(*g.PausedAt)
+}
+
+// stopped says which of the two keeps what opens or adds from being sent, the
+// platform's halt or the user's own pause: both when both do, and "" when
+// neither does.
+func (g guardState) stopped() string {
+	halted, paused := g.halted(), g.paused()
+	if halted != "" && paused != "" {
+		return paused + ", and " + halted
+	}
+	return halted + paused
 }
 
 // The guard's modes that matter here; any other sends nothing, like "off".
@@ -127,8 +182,12 @@ func (a *app) readGuard(ctx context.Context) (guardState, json.RawMessage, error
 }
 
 func (a *app) guard(ctx context.Context, args []string) error {
+	// Staff's, which is gembo-admin's.
+	if len(args) > 0 && args[0] == "totals" {
+		return movedToAdmin("guard totals")(a, ctx, args[1:])
+	}
 	var w watchFlags
-	fs := a.flags("guard", "gembo guard [-watch] [-interval 2s]", "Show whether position-manager takes requests now, then the order guard: its mode,\nthe kill switch, the caps and how much of them is in use. The mode and caps are what\nposition-manager enforces, as it published them when it started.\n"+watchDescription)
+	fs := a.flags("guard", "gembo guard [-watch] [-interval 2s]", "Show whether position-manager takes requests now, then the order guard: its mode\nand caps, whether the platform is halted and whether you paused your own trading.\nThe mode and caps are what position-manager enforces, as it published them when it\nstarted. What is in use of the caps is counted over all users, and is staff's\n(gembo-admin guard totals).\n"+watchDescription)
 	w.register(fs)
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -161,18 +220,8 @@ func (g guardState) render(out *bytes.Buffer) {
 	default:
 		fmt.Fprintln(out, "  manager       NOT LISTENING: position-manager is stopped or still starting, so opens and closes are refused")
 	}
-	if g.Settings == nil {
-		fmt.Fprintln(out, "  mode          unknown: position-manager has not published its settings, so it is not running or has never started")
-	} else {
-		s := g.Settings
-		note := ""
-		switch s.Mode {
-		case "off":
-			note = " (nothing is sent)"
-		case "dry_run":
-			note = " (nothing is sent; what would be is recorded)"
-		}
-		fmt.Fprintf(out, "  mode          %s%s; env %s; published %s\n", clean(s.Mode), note, clean(s.Env), tsPtr(g.SettingsAt))
+	renderMode(out, g.Settings, g.SettingsAt)
+	if s := g.Settings; s != nil {
 		paths := make([]string, 0, len(s.Automatic))
 		for _, name := range slices.Sorted(maps.Keys(s.Automatic)) {
 			paths = append(paths, fmt.Sprintf("%s %s", clean(name), onOff(s.Automatic[name])))
@@ -180,45 +229,149 @@ func (g guardState) render(out *bytes.Buffer) {
 		fmt.Fprintf(out, "  automatic     %s\n", orDash(strings.Join(paths, ", ")))
 	}
 	if g.KillSwitch.Halted {
-		fmt.Fprintf(out, "  kill switch   ON since %s: %s\n", ts(g.KillSwitch.Since), orDash(g.KillSwitch.Reason))
+		fmt.Fprintf(out, "  platform      HALTED %s\n", g.haltSince())
 		fmt.Fprintln(out, "                nothing that opens or increases exposure is sent; closes are not held back")
 	} else {
-		fmt.Fprintln(out, "  kill switch   off")
+		fmt.Fprintln(out, "  platform      not halted")
+	}
+	if g.PausedAt != nil {
+		fmt.Fprintf(out, "  your trading  PAUSED since %s (gembo trading resume ends it)\n", ts(*g.PausedAt))
+		fmt.Fprintln(out, "                nothing that opens or adds to your positions is sent; closes are not held back")
+	} else {
+		fmt.Fprintln(out, "  your trading  not paused")
 	}
 	if len(g.MissingCaps) > 0 {
 		fmt.Fprintf(out, "  missing caps  %s: while any is unset, nothing that opens or increases exposure is approved\n",
 			clean(strings.Join(g.MissingCaps, ", ")))
 	}
 
-	u := g.Usage
-	venues := make([]string, 0, len(u.VenueGrossNotional))
-	for _, v := range slices.Sorted(maps.Keys(u.VenueGrossNotional)) {
-		venues = append(venues, fmt.Sprintf("%s %s", clean(v), u.VenueGrossNotional[v]))
-	}
-	limit := func(set bool, v any) string {
-		if !set {
-			return "NOT SET"
-		}
-		return fmt.Sprint(v)
-	}
 	var c guardCaps
 	if g.Settings != nil {
 		c = g.Settings.Caps
 	}
 	fmt.Fprintln(out, "  caps (USDT)")
 	tw := newTable(out)
-	tw.row("    CAP\tLIMIT\tIN USE")
-	tw.row("    max_order_notional_usd\t%s\t-", limit(c.MaxOrderNotional.IsPositive(), c.MaxOrderNotional))
-	tw.row("    max_leg_notional_usd\t%s\t-", limit(c.MaxLegNotional.IsPositive(), c.MaxLegNotional))
-	tw.row("    max_venue_gross_notional_usd\t%s\t%s", limit(c.MaxVenueGrossNotional.IsPositive(), c.MaxVenueGrossNotional), orDash(strings.Join(venues, ", ")))
-	tw.row("    max_open_positions\t%s\t%d", limit(c.MaxOpenPositions > 0, c.MaxOpenPositions), u.OpenPositions)
-	tw.row("    max_leverage\t%s\t-", limit(c.MaxLeverage > 0, c.MaxLeverage))
-	tw.row("    max_daily_realized_loss_usd\t%s\trealized P&L today %s", limit(c.MaxDailyRealizedLoss.IsPositive(), c.MaxDailyRealizedLoss), u.RealizedPnLToday)
+	tw.row("    CAP\tLIMIT")
+	tw.row("    max_order_notional_usd\t%s", capValue(c.MaxOrderNotional.IsPositive(), c.MaxOrderNotional))
+	tw.row("    max_leg_notional_usd\t%s", capValue(c.MaxLegNotional.IsPositive(), c.MaxLegNotional))
+	tw.row("    max_venue_gross_notional_usd\t%s", capValue(c.MaxVenueGrossNotional.IsPositive(), c.MaxVenueGrossNotional))
+	tw.row("    max_open_positions\t%s", capValue(c.MaxOpenPositions > 0, c.MaxOpenPositions))
+	tw.row("    max_leverage\t%s", capValue(c.MaxLeverage > 0, c.MaxLeverage))
+	tw.row("    max_daily_realized_loss_usd\t%s", capValue(c.MaxDailyRealizedLoss.IsPositive(), c.MaxDailyRealizedLoss))
 	tw.flush()
 	if g.Settings == nil {
 		fmt.Fprintln(out, "  (limits are unknown until position-manager has published its settings)")
 	} else {
 		fmt.Fprintf(out, "  top-up caps   %s\n", c.MarginTopUp)
+	}
+}
+
+// renderMode prints the mode position-manager enforces, or that it is not known.
+func renderMode(out *bytes.Buffer, s *guardSettings, at *time.Time) {
+	if s == nil {
+		fmt.Fprintln(out, "  mode          unknown: position-manager has not published its settings, so it is not running or has never started")
+		return
+	}
+	note := ""
+	switch s.Mode {
+	case "off":
+		note = " (nothing is sent)"
+	case "dry_run":
+		note = " (nothing is sent; what would be is recorded)"
+	}
+	fmt.Fprintf(out, "  mode          %s%s; env %s; published %s\n", clean(s.Mode), note, clean(s.Env), tsPtr(at))
+}
+
+// capValue is a cap as it is printed: one that is not set says so.
+func capValue(set bool, v any) string {
+	if !set {
+		return "NOT SET"
+	}
+	return fmt.Sprint(v)
+}
+
+const guardTotalsDescription = `For staff: what is in use of the order guard's caps, counted over all users: the
+open positions, the notional on each venue and today's realized loss. No user is
+shown these.
+`
+
+var errNoTotals = errors.New(`this API serves no totals over all users: that is the admin API's (name it with -api, or "gembo-admin api use NAME")`)
+
+func (a *app) readTotals(ctx context.Context) (guardTotals, json.RawMessage, error) {
+	var t guardTotals
+	raw, err := a.call(ctx, http.MethodGet, "/v1/order-guard", nil, nil)
+	if err != nil {
+		var ae *APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+			return t, nil, fmt.Errorf("%w: %w", errNoTotals, err)
+		}
+		return t, nil, err
+	}
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return t, nil, fmt.Errorf("read the order guard's totals: %w", err)
+	}
+	// The trading API has a route of the same name, with no totals in it.
+	if t.Usage == nil {
+		return t, nil, errNoTotals
+	}
+	return t, raw, nil
+}
+
+// adminGuard is gembo-admin's "guard", which has the totals alone: the mode, the
+// caps and a user's own pause are what gembo's "guard" shows.
+func (a *app) adminGuard(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "totals" {
+		return usagef("guard has one subcommand here: gembo-admin guard totals")
+	}
+	return a.guardTotals(ctx, args[1:])
+}
+
+func (a *app) guardTotals(ctx context.Context, args []string) error {
+	var w watchFlags
+	fs := a.flags("guard totals", "gembo-admin guard totals [-watch] [-interval 2s]", guardTotalsDescription+watchDescription)
+	w.register(fs)
+	rest, err := a.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef("guard totals takes no arguments, not %q", rest[0])
+	}
+	if err := w.check(fs); err != nil {
+		return err
+	}
+	return a.printOrWatch(ctx, w, func(ctx context.Context) (reading, error) {
+		t, raw, err := a.readTotals(ctx)
+		if err != nil {
+			return reading{}, err
+		}
+		var out bytes.Buffer
+		t.render(&out)
+		return reading{text: out.Bytes(), data: raw}, nil
+	})
+}
+
+func (t guardTotals) render(out *bytes.Buffer) {
+	fmt.Fprintln(out, "Order guard, over all users")
+	renderMode(out, t.Settings, t.SettingsAt)
+	u := *t.Usage
+	venues := make([]string, 0, len(u.VenueGrossNotional))
+	for _, v := range slices.Sorted(maps.Keys(u.VenueGrossNotional)) {
+		venues = append(venues, fmt.Sprintf("%s %s", clean(v), u.VenueGrossNotional[v]))
+	}
+	var c guardCaps
+	if t.Settings != nil {
+		c = t.Settings.Caps
+	}
+	fmt.Fprintln(out, "  caps (USDT)")
+	tw := newTable(out)
+	tw.row("    CAP\tLIMIT\tIN USE")
+	tw.row("    max_venue_gross_notional_usd\t%s\t%s", capValue(c.MaxVenueGrossNotional.IsPositive(), c.MaxVenueGrossNotional), orDash(strings.Join(venues, ", ")))
+	tw.row("    max_open_positions\t%s\t%d", capValue(c.MaxOpenPositions > 0, c.MaxOpenPositions), u.OpenPositions)
+	tw.row("    max_daily_realized_loss_usd\t%s\trealized P&L today %s", capValue(c.MaxDailyRealizedLoss.IsPositive(), c.MaxDailyRealizedLoss), u.RealizedPnLToday)
+	tw.flush()
+	if t.Settings == nil {
+		fmt.Fprintln(out, "  (limits are unknown until position-manager has published its settings)")
 	}
 	if len(u.Unpriced) > 0 {
 		fmt.Fprintf(out, "  unpriced      %s: exposure with no usable price is not in the venue totals\n", clean(strings.Join(u.Unpriced, ", ")))

@@ -241,7 +241,7 @@ var gemboWorkflows = []browserWorkflow{
 
 	// ---- Risk and operations
 	{name: "guard", kind: commandWorkflow, task: 279, routes: []string{"GET /v1/order-guard"},
-		what: "whether position-manager is listening, and the guard's mode, kill switch, automatic paths and caps with what is in use"},
+		what: "whether position-manager is listening, the platform's halt, the operator's own pause, and the guard's mode, automatic paths and caps"},
 	{name: "trading status", kind: commandWorkflow, task: 398, routes: []string{"GET /v1/trading/pause"},
 		what: "whether the user paused their own trading, and what can open once they resume"},
 	{name: "trading pause", kind: commandWorkflow, task: 398, routes: []string{"POST /v1/trading/pause"},

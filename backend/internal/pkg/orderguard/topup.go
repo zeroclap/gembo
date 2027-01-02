@@ -15,6 +15,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/guardusage"
 )
 
 // TopUpSpend is where the guard reads what automatic top-ups sent: of one leg of
@@ -95,7 +96,7 @@ func (g *Guard) TopUpRoom(ctx context.Context, positionID, leg, credentialID str
 	if err := g.TopUpAllowed(ctx); err != nil {
 		return TopUpRoom{}, err
 	}
-	ofLeg, ofAccount, err := g.topUps.AutoMarginSince(ctx, positionID, leg, credentialID, startOfDay(g.now()))
+	ofLeg, ofAccount, err := g.topUps.AutoMarginSince(ctx, positionID, leg, credentialID, guardusage.StartOfDay(g.now()))
 	if err != nil {
 		return TopUpRoom{}, refuse(RuleStateUnavailable, "cannot read today's top-ups: %v", err)
 	}

@@ -1,7 +1,8 @@
 # gembo-admin
 
 The command line of Gembo's staff (issue #401): halting and resuming the
-platform, and deleting its market data. It is a client of the admin API
+platform, deleting its market data, and the order guard's totals over all users.
+It is a client of the admin API
 (`admin-api`, issue #398) and of nothing else. It has no command of trading:
 those are [`gembo`](../gembo/README.md)'s, which has none of these.
 
@@ -77,6 +78,7 @@ before its arguments: `gembo-admin -json halt history -limit 5`.
 | `halt show` | The halt that holds, its note, and what of all users can open once it ends (`GET /v1/order-guard/halt`). |
 | `halt history [-limit 20]` | Every earlier halt, with who started and ended it (`GET /v1/order-guard/halts`). |
 | `resume [-yes]` | Says how many waiting trades and entries by rules can then open, asks, and ends the halt (`POST /v1/order-guard/resume`). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`gembo guard`). |
+| `guard totals [-watch]` | What is in use of the order guard's caps, counted over all users: open positions, notional on each venue and today's realized loss (`GET /v1/order-guard`). No user is shown these. |
 | `flush [-yes]` | Asks, then deletes the market data Gembo keeps in Redis, for every user (`DELETE /v1/flush`), and says how many keys went. |
 
 Every command that changes something asks first and names the API in the
@@ -102,6 +104,11 @@ gembo-admin resume
 makes by itself, on the daily loss cap, tells users a general message and keeps
 the figures in the note. Halting while halted changes nothing: `halt change`
 changes it, and `-notify` tells users again. Every halt is kept (`halt history`).
+
+A user reads of a halt its kind, message, since when and until when, never the
+note or who halted ([`gembo guard`](../gembo/README.md)). What the caps are held
+against, over all users, is staff's (`guard totals`), and a refusal by such a cap
+names it and quotes no figure.
 
 `resume` first says how many waiting trades and entries by rules can open, over
 all users, and asks. A user who wants only their own trading to stop uses

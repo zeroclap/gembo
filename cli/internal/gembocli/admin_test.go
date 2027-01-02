@@ -15,12 +15,12 @@ import (
 // command of trading here would be sent with a sign-in of staff's, so the list is
 // written out: adding one is a decision (issue #401).
 func TestTheCommandsOfEachProgram(t *testing.T) {
-	want := []string{"api", "auth", "flush", "halt", "health", "help", "resume"}
+	want := []string{"api", "auth", "flush", "guard", "halt", "health", "help", "resume"}
 	if got := slices.Sorted(maps.Keys(adminProgram().commands)); !slices.Equal(got, want) {
 		t.Errorf("gembo-admin has %v, want %v", got, want)
 	}
-	// The three gembo still knows by name only say where they are.
-	for _, name := range []string{"flush", "halt", "resume"} {
+	// Those gembo still knows by name only say where they are.
+	for _, name := range []string{"flush", "guard totals", "halt", "resume"} {
 		mustNotContain(t, "the usage of gembo", usageText, "\n  "+name+" ")
 	}
 }
@@ -40,6 +40,8 @@ func TestGemboSendsNoStaffCommandAndSaysWhichToRun(t *testing.T) {
 		{[]string{"halt", "history"}, `"gembo-admin halt history"`},
 		{[]string{"resume", "-yes"}, `"gembo-admin resume"`},
 		{[]string{"flush", "-yes"}, `"gembo-admin flush"`},
+		{[]string{"guard", "totals"}, `"gembo-admin guard totals"`},
+		{[]string{"guard", "totals", "-watch"}, `"gembo-admin guard totals"`},
 		{[]string{"halt", "-h"}, `"gembo-admin halt"`},
 	} {
 		r := f.run("y\n", tc.args...)
@@ -71,11 +73,12 @@ func TestHelpOfGemboAdmin(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"-h"}, []string{"Usage:", "gembo-admin [-api NAME|URL]", "halt change|show|history", "resume", "flush", "auth login", "api use NAME", "the admin API alone"}},
+		{[]string{"-h"}, []string{"Usage:", "gembo-admin [-api NAME|URL]", "halt change|show|history", "resume", "flush", "guard totals", "auth login", "api use NAME", "the admin API alone"}},
 		{[]string{"halt", "-h"}, []string{"Usage: gembo-admin halt", "-reason"}},
 		{[]string{"halt", "change", "-h"}, []string{"Usage: gembo-admin halt change", "-notify", "-yes"}},
 		{[]string{"resume", "-h"}, []string{"Usage: gembo-admin resume", "-yes"}},
 		{[]string{"flush", "-h"}, []string{"Usage: gembo-admin flush", "-yes"}},
+		{[]string{"guard", "totals", "-h"}, []string{"Usage: gembo-admin guard totals", "-watch"}},
 		{[]string{"health", "-h"}, []string{"Usage: gembo-admin health"}},
 		{[]string{"auth", "login", "-h"}, []string{"Usage: gembo-admin auth login", "gembo-admin -api prod auth login"}},
 		{[]string{"api", "use", "-h"}, []string{"Usage: gembo-admin api use NAME"}},
@@ -88,6 +91,12 @@ func TestHelpOfGemboAdmin(t *testing.T) {
 	wantCode(t, r, 0)
 	mustContain(t, "help", r.stdout, "gembo-admin: the command line of Gembo's staff")
 
+	// Of "guard" it has the totals alone: the rest is a user's.
+	for _, args := range [][]string{{"guard"}, {"guard", "-watch"}} {
+		r := f.runAdmin("", args...)
+		wantCode(t, r, 2)
+		mustContain(t, strings.Join(args, " "), r.stderr, "gembo-admin guard totals")
+	}
 	for _, command := range []string{"positions", "trading", "credentials", "flatten", "nonsense"} {
 		r := f.runAdmin("", command)
 		wantCode(t, r, 2)
@@ -173,7 +182,7 @@ func TestGemboAdminKeepsItsOwnAPIs(t *testing.T) {
 	h := newAPIHome(t)
 	h.name("prod")
 	h.signIn(h.prod)
-	for _, args := range [][]string{{"halt", "-yes"}, {"halt", "show"}, {"halt", "history"}, {"resume", "-yes"}, {"flush", "-yes"}, {"auth", "status"}, {"health"}} {
+	for _, args := range [][]string{{"halt", "-yes"}, {"halt", "show"}, {"halt", "history"}, {"resume", "-yes"}, {"flush", "-yes"}, {"guard", "totals"}, {"auth", "status"}, {"health"}} {
 		r := h.admin("", args...)
 		wantCode(t, r, 1)
 		mustContain(t, strings.Join(args, " "), r.stderr, "no API", "gembo-admin api add NAME URL")

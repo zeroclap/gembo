@@ -132,7 +132,7 @@ Commands:
   api list              the named APIs, the current one marked, and who is signed in to each
   api current           the current API
   api remove NAME       forget a name
-  guard                 the order guard: mode, kill switch, caps and what is in use (-watch)
+  guard                 the order guard: mode and caps, a platform halt and your own pause (-watch)
   trading status|pause|resume
                         your own trading: pause what opens or adds to your positions, or let it go on
   flatten               cancel waiting deals and ask for every open position to be closed (-wait to see it done)
@@ -152,8 +152,8 @@ code when it gave one: {"error": {"message": ..., "code": ..., "status": ...}}.
 current API ("gembo api use") and says so on stderr; with no current one,
 nothing is sent. An address is https, or plain http only to this machine.
 
-Staff's commands (halt, resume and flush) are gembo-admin's, a program of its
-own, which speaks to the admin API alone. gembo has none of them.
+Staff's commands (halt, resume, flush and guard totals) are gembo-admin's, a
+program of its own, which speaks to the admin API alone. gembo has none of them.
 
 Sign in once with "gembo auth login". The session is kept for that API in your
 config directory and lasts as long as the API's token (24 hours by default). A password is
@@ -177,6 +177,7 @@ Commands:
                         change what users are told, or see the halt and every earlier one
   resume                end the halt, after saying what can then open
   flush                 delete the market data Gembo keeps in Redis, for every user
+  guard totals          what is in use of the order guard's caps, over all users (-watch)
   auth login            sign in to the admin API and keep the session (-email, -password-stdin)
   auth status           who is signed in to the API, and until when
   auth logout           end the stored token at the API, and forget it (-all, -everywhere)

@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestGuardShowsModeKillSwitchCapsAndUsage(t *testing.T) {
+func TestGuardShowsModeHaltAndCaps(t *testing.T) {
 	f := newFakeAPI(t)
 	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", true))
 
@@ -15,13 +15,67 @@ func TestGuardShowsModeKillSwitchCapsAndUsage(t *testing.T) {
 	mustContain(t, "stdout", r.stdout,
 		"mode          live; env ci; published 2026-12-06T09:00:00Z",
 		"auto_close on, rebalance off",
-		"kill switch   ON since 2026-12-06T09:30:00Z: halted by an operator: test",
+		"platform      HALTED since 2026-12-06T09:30:00Z (maintenance, expected back 2026-12-06T11:00:00Z): Back soon.",
 		"closes are not held back",
+		"your trading  not paused",
 		"max_order_notional_usd", "20",
+		"max_venue_gross_notional_usd", "100",
+		"max_open_positions", "2")
+	// What is in use is counted over all users, and no user is shown it.
+	mustNotContain(t, "stdout", r.stdout, "IN USE", "realized P&L")
+}
+
+func TestGuardSaysWhenYouPausedYourTrading(t *testing.T) {
+	f := newFakeAPI(t)
+	f.onData("GET /v1/order-guard", http.StatusOK, pausedGuard("live", false))
+	r := f.run("", "guard")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, "platform      not halted",
+		"your trading  PAUSED since 2026-12-06T09:15:00Z (gembo trading resume ends it)",
+		"nothing that opens or adds to your positions is sent")
+}
+
+// totalsData is what the admin API serves of the order guard's totals.
+func totalsData() map[string]any {
+	g := guardData("live", false)
+	return map[string]any{
+		"settings": g["settings"], "settings_at": g["settings_at"],
+		"usage": map[string]any{
+			"open_positions": 1, "venue_gross_notional_usd": map[string]string{"bybit": "40.5", "okx": "40.5"},
+			"realized_pnl_today_usd": "-3.2", "unpriced": []string{"okx BTC/USDT:USDT"},
+		},
+	}
+}
+
+func TestGuardTotalsShowWhatIsInUseOverAllUsers(t *testing.T) {
+	f := newFakeAPI(t)
+	f.onData("GET /v1/order-guard", http.StatusOK, totalsData())
+	r := f.runAdmin("", "guard", "totals")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout,
+		"over all users", "mode          live; env ci",
 		"max_venue_gross_notional_usd", "100", "bybit 40.5, okx 40.5",
 		"max_open_positions", "2",
-		"realized P&L today -3.2",
+		"max_daily_realized_loss_usd", "realized P&L today -3.2",
+		"unpriced      okx BTC/USDT:USDT",
 		"fees and funding are not in it")
+
+	r = f.runAdmin("", "-json", "guard", "totals")
+	wantCode(t, r, 0)
+	mustContain(t, "stdout", r.stdout, `"open_positions"`)
+}
+
+// The trading API has a route of the same name: it has no totals, and that is
+// said rather than shown as nothing in use.
+func TestGuardTotalsOfAnAPIThatIsNotTheAdminAPI(t *testing.T) {
+	f := newFakeAPI(t)
+	f.onData("GET /v1/order-guard", http.StatusOK, guardData("live", false))
+	for _, args := range [][]string{{"guard", "totals"}, {"-json", "guard", "totals"}} {
+		r := f.runAdmin("", args...)
+		wantCode(t, r, 1)
+		mustContain(t, "output", r.stdout+r.stderr, "that is the admin API's")
+		mustNotContain(t, "stdout", r.stdout, "IN USE")
+	}
 }
 
 func TestGuardNamesWhatIsNotSet(t *testing.T) {
@@ -31,17 +85,15 @@ func TestGuardNamesWhatIsNotSet(t *testing.T) {
 	caps["max_leverage"] = 0
 	caps["max_daily_realized_loss_usd"] = "0"
 	g["missing_caps"] = []string{"max_leverage", "max_daily_realized_loss_usd"}
-	g["usage"].(map[string]any)["unpriced"] = []string{"okx BTC/USDT:USDT"}
 	f.onData("GET /v1/order-guard", http.StatusOK, g)
 
 	r := f.run("", "guard")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout,
 		"dry_run (nothing is sent; what would be is recorded)",
-		"kill switch   off",
+		"platform      not halted",
 		"missing caps  max_leverage, max_daily_realized_loss_usd",
-		"NOT SET",
-		"unpriced      okx BTC/USDT:USDT")
+		"NOT SET")
 }
 
 func TestGuardBeforePositionManagerHasPublishedAnything(t *testing.T) {

@@ -69,6 +69,7 @@ func adminProgram() *program {
 			"api":    (*app).apiCommand,
 			"auth":   (*app).auth,
 			"flush":  (*app).flush,
+			"guard":  (*app).adminGuard,
 			"halt":   (*app).halt,
 			"health": (*app).adminHealth,
 			"help":   (*app).help,

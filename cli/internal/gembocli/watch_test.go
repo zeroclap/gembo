@@ -231,7 +231,7 @@ func watchedCommands() []watchedCommand {
 		{
 			command: []string{"guard"}, route: "GET /v1/order-guard",
 			first: guardData("live", false), second: guardData("live", true),
-			text: [2]string{"kill switch   off", "kill switch   ON"}, data: [2]string{`"halted":false`, `"halted":true`},
+			text: [2]string{"platform      not halted", "platform      HALTED"}, data: [2]string{`"halted":false`, `"halted":true`},
 		},
 		{
 			command: []string{"balances"}, route: "GET /v1/balances",

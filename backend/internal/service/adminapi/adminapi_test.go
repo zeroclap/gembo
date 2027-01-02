@@ -90,6 +90,7 @@ type world struct {
 	users  *fakeUsers
 	deny   *fakeDenylist
 	halts  *storetest.PlatformHalts
+	guard  *fakeGuard
 	market *fakeMarket
 }
 
@@ -106,9 +107,10 @@ func newWorld(t *testing.T) *world {
 		}},
 		deny:   &fakeDenylist{revoked: map[string]bool{}, users: map[string]time.Time{}},
 		halts:  &storetest.PlatformHalts{Emails: map[string]string{"staff-1": "staff@example.test"}},
+		guard:  &fakeGuard{},
 		market: &fakeMarket{keys: 17},
 	}
-	w.h, err = New(w.users, w.halts, w.deny, w.market, WithJWTSecret(secret), WithEnvironment("ci"))
+	w.h, err = New(w.users, w.halts, w.guard.totals(), w.deny, w.market, WithJWTSecret(secret), WithEnvironment("ci"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +172,7 @@ func wantError(t *testing.T, rec *httptest.ResponseRecorder, status int, code st
 // staffRoutes are the routes of the admin API and the gembo-admin command of
 // each. None of them is the browser's.
 var staffRoutes = map[string]string{
+	"GET /v1/order-guard":         "gembo-admin guard totals",
 	"GET /v1/health":              "gembo-admin health",
 	"POST /v1/auth/login":         "gembo-admin auth login",
 	"POST /v1/auth/logout":        "gembo-admin auth logout",
@@ -412,12 +415,14 @@ func TestAHaltRequestIsChecked(t *testing.T) {
 func TestAStoreThatFailsIsNotReportedAsDone(t *testing.T) {
 	w := newWorld(t)
 	w.halts.Err = errors.New("database is down: secret detail")
+	w.guard.err = w.halts.Err
 	for _, r := range []struct{ method, path, body string }{
 		{"GET", "/v1/order-guard/halt", ""},
 		{"POST", "/v1/order-guard/halt", ""},
 		{"PATCH", "/v1/order-guard/halt", `{"message":"x"}`},
 		{"POST", "/v1/order-guard/resume", ""},
 		{"GET", "/v1/order-guard/halts", ""},
+		{"GET", "/v1/order-guard", ""},
 	} {
 		rec := w.staff(t, r.method, r.path, r.body)
 		wantError(t, rec, http.StatusInternalServerError, "internal")
@@ -437,13 +442,18 @@ func TestHealth(t *testing.T) {
 
 func TestNewNeedsEverything(t *testing.T) {
 	w := newWorld(t)
+	totals := w.guard.totals()
+	noPrices := totals
+	noPrices.Prices = nil
 	for name, err := range map[string]error{
-		"no users":       second(New(nil, w.halts, w.deny, w.market, WithJWTSecret(secret))),
-		"no halts":       second(New(w.users, nil, w.deny, w.market, WithJWTSecret(secret))),
-		"no list":        second(New(w.users, w.halts, nil, w.market, WithJWTSecret(secret))),
-		"no market data": second(New(w.users, w.halts, w.deny, nil, WithJWTSecret(secret))),
-		"no secret":      second(New(w.users, w.halts, w.deny, w.market)),
-		"no ttl":         second(New(w.users, w.halts, w.deny, w.market, WithJWTSecret(secret), WithTokenTTL(0))),
+		"no users":       second(New(nil, w.halts, totals, w.deny, w.market, WithJWTSecret(secret))),
+		"no halts":       second(New(w.users, nil, totals, w.deny, w.market, WithJWTSecret(secret))),
+		"no totals":      second(New(w.users, w.halts, Totals{}, w.deny, w.market, WithJWTSecret(secret))),
+		"no prices":      second(New(w.users, w.halts, noPrices, w.deny, w.market, WithJWTSecret(secret))),
+		"no list":        second(New(w.users, w.halts, totals, nil, w.market, WithJWTSecret(secret))),
+		"no market data": second(New(w.users, w.halts, totals, w.deny, nil, WithJWTSecret(secret))),
+		"no secret":      second(New(w.users, w.halts, totals, w.deny, w.market)),
+		"no ttl":         second(New(w.users, w.halts, totals, w.deny, w.market, WithJWTSecret(secret), WithTokenTTL(0))),
 	} {
 		if err == nil {
 			t.Errorf("%s: no error", name)
