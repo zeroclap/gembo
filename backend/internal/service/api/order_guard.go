@@ -168,6 +168,11 @@ func (h *Handler) handleHaltOrderGuard(w http.ResponseWriter, r *http.Request) {
 	h.setKillSwitch(w, r, true, reason)
 }
 
+const (
+	codeResumeNotAllowed = "resume_not_allowed"
+	msgResumeNotAllowed  = "your user may not clear the kill switch; the switch is as it was"
+)
+
 // handleResumeOrderGuard clears the kill switch. Any user may set it; clearing
 // it takes the right to. That is read now and not from the token, so that taking
 // the right away holds at once.
@@ -186,8 +191,7 @@ func (h *Handler) handleResumeOrderGuard(w http.ResponseWriter, r *http.Request)
 	}
 	if u == nil || !u.CanResume {
 		slog.Warn("order guard: resume refused", "user_id", au.ID)
-		writeErr(w, http.StatusForbidden, "resume_not_allowed",
-			"your user may not clear the kill switch; the switch is as it was")
+		writeErr(w, http.StatusForbidden, codeResumeNotAllowed, msgResumeNotAllowed)
 		return
 	}
 	h.setKillSwitch(w, r, false, "")

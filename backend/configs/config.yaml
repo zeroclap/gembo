@@ -15,6 +15,14 @@ server:
   # accepted only for localhost and loopback addresses; no wildcards.
   # Env override: GEMBO_WEB_ORIGINS (comma-separated).
   web_origins: []
+  # The browser order switch (issue #396). While it is off, the API refuses these
+  # from a browser session: open and arm, close, change size, add margin, create
+  # or change rules, switch on automatic top-up or closing before a liquidation,
+  # and resume the order guard. Halt, previews, cancelling, deleting a pending
+  # position and switching a protection off stay. gembo, which signs in with a
+  # token, is not affected. It switches no order path of position-manager on.
+  # Only the owner turns it on. Env override: GEMBO_BROWSER_TRADING.
+  browser_trading: false
 
 redis:
   addr: "localhost:6379" # REDIS_ADDR

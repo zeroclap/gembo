@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { SectionHeader } from "@/components/arbitrage/shared";
 import { SimulationPanelView } from "@/components/arbitrage/simulation-dialog";
+import { useTradingRefusal } from "@/lib/session";
 import { formatUsd, formatUsdPlain, formatPct, formatCountdown, formatQty, formatPrice, marginCoin } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Loader2, FlaskConical, ArrowLeft, CheckCircle2, AlertCircle, AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
@@ -63,6 +64,7 @@ export function OpenPositionPanel({
   embedded = false,
 }: OpenPositionPanelProps) {
   const queryClient = useQueryClient();
+  const tradingRefusal = useTradingRefusal();
 
   const [credentials, setCredentials] = useState<ExchangeCredential[]>([]);
   const [credentialsLoading, setCredentialsLoading] = useState(true);
@@ -133,6 +135,9 @@ export function OpenPositionPanel({
   const [simLoading, setSimLoading] = useState(false);
   const [openPreflight, setOpenPreflight] = useState<OpenPreflight | null>(null);
   const [preflightLoading, setPreflightLoading] = useState(false);
+  // Why the API would not simulate or check what the form holds, in its words.
+  const [simError, setSimError] = useState<string | null>(null);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
   const simTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const preflightTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -151,6 +156,7 @@ export function OpenPositionPanel({
     const val = parseFloat(simSize);
     if (!val || val <= 0 || !symbol || !longExchange || !shortExchange) {
       setSimResult(null);
+      setSimError(null);
       return;
     }
     simTimerRef.current = setTimeout(async () => {
@@ -168,8 +174,10 @@ export function OpenPositionPanel({
           hold_hours: "24",
         });
         setSimResult(result);
-      } catch {
+        setSimError(null);
+      } catch (err: unknown) {
         setSimResult(null);
+        setSimError(err instanceof Error ? err.message : "The simulation failed.");
       } finally {
         setSimLoading(false);
       }
@@ -183,6 +191,7 @@ export function OpenPositionPanel({
     const val = parseFloat(activeSize);
     if (!val || val <= 0 || !symbol || !longExchange || !shortExchange) {
       setOpenPreflight(null);
+      setPreflightError(null);
       return;
     }
 
@@ -201,6 +210,7 @@ export function OpenPositionPanel({
           ...((longMarginMode === "isolated" || shortMarginMode === "isolated") ? { margin_mode: "isolated" } : { margin_mode: "cross" }),
         });
         setOpenPreflight(result);
+        setPreflightError(null);
 
         // Reset stable mins if the exchange pair changed.
         const pairKey = `${symbol}|${longExchange}|${shortExchange}`;
@@ -217,8 +227,9 @@ export function OpenPositionPanel({
           setStableMinNotional(prev => Math.max(prev, newMinNotional));
           setStableMinBaseQty(prev => Math.max(prev, newMinBaseQty));
         }
-      } catch {
+      } catch (err: unknown) {
         setOpenPreflight(null);
+        setPreflightError(err instanceof Error ? err.message : "The preflight failed.");
       } finally {
         setPreflightLoading(false);
       }
@@ -769,6 +780,9 @@ export function OpenPositionPanel({
               Estimating...
             </div>
           )}
+          {simError && (
+            <p className="text-[0.625rem] text-destructive">No estimate: {simError}</p>
+          )}
           {simResult && (
             <SimSummary
               result={simResult}
@@ -781,7 +795,9 @@ export function OpenPositionPanel({
             <Button
               size="sm"
               className="h-7 text-xs flex-1"
-              disabled={!sizeValid || !credentialsReady || createMutation.isPending || blockedByPreflight}
+              disabled={
+                !!tradingRefusal || !sizeValid || !credentialsReady || createMutation.isPending || blockedByPreflight
+              }
               onClick={handleSubmit}
             >
               {createMutation.isPending && (
@@ -801,9 +817,15 @@ export function OpenPositionPanel({
               <FlaskConical className="h-3.5 w-3.5" />
             </Button>
           </div>
-          {blockedByPreflight && (
+          {tradingRefusal ? (
+            <div role="status" className="rounded-md border border-amber-500/20 bg-amber-500/10 px-2.5 py-1.5 text-[0.625rem] text-amber-700 dark:text-amber-300">
+              Open is off: {tradingRefusal}
+            </div>
+          ) : blockedByPreflight && (
             <div className="rounded-md border border-amber-500/20 bg-amber-500/10 px-2.5 py-1.5 text-[0.625rem] text-amber-700 dark:text-amber-300">
-              Open is blocked by preflight rules. Increase total size or increase portion size (fewer steps).
+              {preflightError
+                ? `Open is blocked: ${preflightError}`
+                : "Open is blocked by preflight rules. Increase total size or increase portion size (fewer steps)."}
             </div>
           )}
       </div>

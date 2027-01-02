@@ -5,6 +5,7 @@
 import type {
   Account,
   AdjustPositionSizeRequest,
+  ApiError,
   ApiResponse,
   Arbitrage,
   Balance,
@@ -79,10 +80,13 @@ async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    const code = await errorCode(res);
+    const error = await errorOf(res);
     if (stale()) throw new SessionChangedError();
-    if (res.status === 503 && code === "auth_unavailable") reportUnavailable();
-    throw new ApiRequestError(`API error: ${res.status} ${res.statusText}`, res.status, code);
+    if (res.status === 503 && error?.code === "auth_unavailable") reportUnavailable();
+    // The API says why in its own words, which is what a screen shows; the
+    // status stands in only for a reply that has none.
+    const message = error?.message || `API error: ${res.status} ${res.statusText}`;
+    throw new ApiRequestError(message, res.status, error?.code ?? null);
   }
 
   if (res.status === 204) {
@@ -97,10 +101,10 @@ async function fetchApi<T>(path: string, init?: RequestInit): Promise<T> {
   return json.data;
 }
 
-/** The code of the error envelope of a reply, when it has one. */
-async function errorCode(res: Response): Promise<string | null> {
+/** The error of the envelope of a reply, when it has one. */
+async function errorOf(res: Response): Promise<ApiError | null> {
   try {
-    return ((await res.json()) as ApiResponse<unknown>).error?.code ?? null;
+    return ((await res.json()) as ApiResponse<unknown>).error ?? null;
   } catch {
     return null;
   }

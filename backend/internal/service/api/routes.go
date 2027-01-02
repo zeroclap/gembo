@@ -77,6 +77,9 @@ type Handler struct {
 	// browser app that may hold a session (session.go): none, no session.
 	environment config.Env
 	webOrigins  map[string]bool
+	// browserTrading is the browser order switch (browser_switch.go): off, a
+	// browser session is refused on every trading route.
+	browserTrading bool
 	// socketRecheck is how often an open feed asks whether its session stands;
 	// zero is socketSessionRecheck. Tests set it.
 	socketRecheck time.Duration
@@ -203,19 +206,31 @@ type route struct {
 	pattern string // as http.ServeMux takes it
 	handler http.HandlerFunc
 	public  bool // served without a token
+	// trading is set on a route that a browser session may use only with the
+	// browser order switch on (browser_switch.go).
+	trading bool
 }
 
 // routes is every endpoint the API serves: NewHandler builds its mux from this
 // table and nothing else. The market routes, onMarket, are served by the handlers
 // of internal/pkg/marketapi (market.go). A new route also needs its gembo command and its
 // browser entry point (the app in frontend/), or another place on the lists of
-// each in route_coverage_test.go (issues #141 and #272).
+// each in route_coverage_test.go (issues #141 and #272). A new route that
+// changes something is registered with trading when a browser session may use it
+// only with the browser order switch on, and otherwise is named, with why not, in
+// writesOutsideTheSwitch (browser_switch_test.go, issue #396).
 func (h *Handler) routes() []route {
 	public := func(pattern string, handler http.HandlerFunc) route {
 		return route{pattern: pattern, handler: handler, public: true}
 	}
 	auth := func(pattern string, handler http.HandlerFunc) route {
 		return route{pattern: pattern, handler: h.requireAuth(handler)}
+	}
+	// trading is auth for what sends or arms an order, lets one be sent later or
+	// takes the halt off: a browser session is refused it while the browser order
+	// switch is off (issue #396).
+	trading := func(pattern string, handler http.HandlerFunc) route {
+		return route{pattern: pattern, handler: h.requireAuth(h.requireBrowserTrading(handler)), trading: true}
 	}
 
 	return []route{
@@ -294,19 +309,19 @@ func (h *Handler) routes() []route {
 
 		// Positions
 		auth("POST /v1/positions/preflight-open", h.handlePreflightOpenPosition),
-		auth("POST /v1/positions", h.handleCreatePosition),
+		trading("POST /v1/positions", h.handleCreatePosition),
 		auth("GET /v1/positions", h.handleListPositions),
 		auth("GET /v1/positions/{id}", h.handleGetPosition),
-		auth("POST /v1/positions/{id}/close", h.handleClosePosition),
-		auth("POST /v1/positions/{id}/size", h.handleAdjustPositionSize),
-		auth("POST /v1/positions/{id}/margin", h.handleTransferMargin),
+		trading("POST /v1/positions/{id}/close", h.handleClosePosition),
+		trading("POST /v1/positions/{id}/size", h.handleAdjustPositionSize),
+		trading("POST /v1/positions/{id}/margin", h.handleTransferMargin),
 		auth("GET /v1/positions/{id}/margin-transfers", h.handleListMarginTransfers),
 		auth("GET /v1/positions/{id}/margin/preview", h.handlePreviewMargin),
 		auth("GET /v1/positions/{id}/margin/auto", h.handleGetMarginTopUp),
-		auth("PUT /v1/positions/{id}/margin/auto", h.handleSetMarginTopUp),
+		trading("PUT /v1/positions/{id}/margin/auto", h.handleSetMarginTopUp),
 		auth("DELETE /v1/positions/{id}/margin/auto", h.handleDeleteMarginTopUp),
 		auth("GET /v1/positions/{id}/margin/close", h.handleGetMarginClose),
-		auth("PUT /v1/positions/{id}/margin/close", h.handleSetMarginClose),
+		trading("PUT /v1/positions/{id}/margin/close", h.handleSetMarginClose),
 		auth("DELETE /v1/positions/{id}/margin/close", h.handleDeleteMarginClose),
 		auth("DELETE /v1/positions/{id}", h.handleDeletePosition),
 		auth("GET /v1/positions/{id}/orders", h.handleListPositionOrders),
@@ -314,7 +329,7 @@ func (h *Handler) routes() []route {
 
 		// Deals, their timeline and the report over them (issues #210 to #212),
 		// and entering and cancelling them (issue #214).
-		auth("POST /v1/deals", h.handleEnterDeal),
+		trading("POST /v1/deals", h.handleEnterDeal),
 		auth("GET /v1/deals", h.handleListDeals),
 		auth("GET /v1/deals/report", h.handleDealReport),
 		auth("GET /v1/deals/{id}", h.handleGetDeal),
@@ -323,9 +338,9 @@ func (h *Handler) routes() []route {
 		// Entry and exit by rules (issue #362): the running orders, what their
 		// conditions read now, and exit rules for an open position.
 		auth("GET /v1/work-orders", h.handleListWorkOrders),
-		auth("POST /v1/work-orders", h.handleCreateWorkOrder),
+		trading("POST /v1/work-orders", h.handleCreateWorkOrder),
 		auth("GET /v1/work-orders/{id}", h.handleGetWorkOrder),
-		auth("PUT /v1/work-orders/{id}", h.handleChangeWorkOrder),
+		trading("PUT /v1/work-orders/{id}", h.handleChangeWorkOrder),
 		auth("DELETE /v1/work-orders/{id}", h.handleCancelWorkOrder),
 
 		// P&L from the venue fills (issue #69).
@@ -340,7 +355,7 @@ func (h *Handler) routes() []route {
 		// Order guard: state, halt and resume (issue #66).
 		auth("GET /v1/order-guard", h.handleGetOrderGuard),
 		auth("POST /v1/order-guard/halt", h.handleHaltOrderGuard),
-		auth("POST /v1/order-guard/resume", h.handleResumeOrderGuard),
+		trading("POST /v1/order-guard/resume", h.handleResumeOrderGuard),
 
 		// Notifications: each user's inbox, which notifier fills (issue #356).
 		auth("GET /v1/notifications", h.handleListNotifications),

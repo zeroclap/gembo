@@ -117,6 +117,19 @@ function endOf(prev: Session | null): SessionEnd | null {
   return Date.now() >= Date.parse(prev.expires_at) ? "expired" : "ended";
 }
 
+/**
+ * Why this session may not send an order, in the API's words, or null when it may
+ * (issue #396). A screen says it and offers no order; the API refuses one whatever
+ * a screen offered. A session that does not say is not taken as one that may.
+ */
+export function useTradingRefusal(): string | null {
+  return useSession((s) => {
+    const trade = s.session?.permissions?.trade;
+    if (trade?.allowed) return null;
+    return trade?.message ?? "The API did not say that this session may trade.";
+  });
+}
+
 // ---- asking the API -----------------------------------------------------------
 
 /** Reads a reply to its end without keeping it: the browser holds a request open

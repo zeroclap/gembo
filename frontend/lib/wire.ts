@@ -536,14 +536,28 @@ export interface SessionUser {
   email: string;
 }
 
+/** Whether a session may do something and, if not, the reason the API would
+ * refuse it with. */
+export interface Permission {
+  allowed: boolean;
+  message?: string;
+}
+
+/** What a session may do that not every session may. */
+export interface SessionPermissions {
+  /** Opening, closing and changing a position: the API's browser order switch. */
+  trade: Permission;
+}
+
 /** POST /v1/auth/session and GET /v1/auth/session: who is signed in, to which
- * environment, and until when the session ends by itself. It can end sooner, by
- * logout, by logout everywhere or by the user's removal, which the app learns by
- * a 401. */
+ * environment, until when the session ends by itself, and what it may do. It can
+ * end sooner, by logout, by logout everywhere or by the user's removal, which the
+ * app learns by a 401. */
 export interface Session {
   user: SessionUser;
   environment: Env;
   expires_at: string;
+  permissions: SessionPermissions;
 }
 
 /** GET /v1/account. */

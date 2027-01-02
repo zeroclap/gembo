@@ -142,6 +142,8 @@ type sessionView struct {
 	// ExpiresAt is when the session ends by itself. It can end sooner, by logout
 	// or by the user's removal, which the browser learns by a 401.
 	ExpiresAt time.Time `json:"expires_at"`
+	// Permissions is what this session may do and, if not, why (browser_switch.go).
+	Permissions sessionPermissions `json:"permissions"`
 }
 
 func (h *Handler) viewSession(au authUser) sessionView {
@@ -149,6 +151,7 @@ func (h *Handler) viewSession(au authUser) sessionView {
 		User:        sessionUser{ID: au.ID, Email: au.Email},
 		Environment: h.environment,
 		ExpiresAt:   au.ExpiresAt.UTC(),
+		Permissions: h.permissionsOf(au),
 	}
 }
 
@@ -184,8 +187,10 @@ func (h *Handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 
 	setSessionCookie(w, issued.token, issued.expiresAt, issued.issuedAt)
 	slog.Info("session started", "user_id", user.ID, "token_id", issued.id)
+	// What is told is of the session just made, so of one that came by cookie.
 	writeOK(w, h.viewSession(authUser{
 		ID: user.ID, Email: user.Email, TokenID: issued.id, IssuedAt: issued.issuedAt, ExpiresAt: issued.expiresAt,
+		ViaCookie: true, CanResume: user.CanResume,
 	}))
 }
 

@@ -114,9 +114,11 @@ func defaultWirePairs() wirePairs {
 
 			// The browser's session (issue #275): sign-in sets a cookie and says who
 			// and where, and health says where.
-			"Session":     reflect.TypeFor[sessionView](),
-			"SessionUser": reflect.TypeFor[sessionUser](),
-			"Health":      reflect.TypeFor[healthView](),
+			"Session":            reflect.TypeFor[sessionView](),
+			"SessionUser":        reflect.TypeFor[sessionUser](),
+			"Permission":         reflect.TypeFor[permission](),
+			"SessionPermissions": reflect.TypeFor[sessionPermissions](),
+			"Health":             reflect.TypeFor[healthView](),
 			// GET /v1/account serves the user itself.
 			"Account": reflect.TypeFor[domain.User](),
 			"Balance": reflect.TypeFor[domain.Balance](),

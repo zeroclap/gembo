@@ -93,6 +93,8 @@ Bybit and Binance block US IP addresses.
 
 The browser app signs in with a session cookie that the `api` sets and no script can read, and only from the origins named in `GEMBO_WEB_ORIGINS` (`http://localhost:3000` for `npm run dev`); without it nobody can sign in from the browser. `gembo` and scripts sign in with a token. The `api` says which environment it is in `GET /v1/health`, and the app shows it. See [`frontend/README.md`](frontend/README.md#the-session).
 
+A browser session sends and arms no order unless the `api` has the browser order switch on (`GEMBO_BROWSER_TRADING=true`, or `server.browser_trading`), which is off by default. Off, it refuses open, arm, close, change size, add margin, create or change rules, switching a protection on and resuming the order guard; halting, previews, cancelling and switching a protection off work, and `gembo` is not affected.
+
 The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` itself. The operator tools (`create-user` and the others above) do not check it.
 
 ## Moving money

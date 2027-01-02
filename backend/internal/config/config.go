@@ -264,6 +264,12 @@ type ServerConfig struct {
 	// bearer token signs a request in. Env override: GEMBO_WEB_ORIGINS
 	// (comma-separated). WebOriginList checks them.
 	WebOrigins []string `yaml:"web_origins"`
+	// BrowserTrading is the browser order switch (issue #396). Off, the default,
+	// the API refuses from a browser session whatever sends or arms an order,
+	// switches a protection on or resumes the order guard; a bearer token, which
+	// is what gembo signs in with, is not held to it, and halting always works.
+	// Env override: GEMBO_BROWSER_TRADING ("true" or "1" is on).
+	BrowserTrading bool `yaml:"browser_trading"`
 }
 
 // RedisConfig holds Redis connection settings.
@@ -555,6 +561,10 @@ func applyEnv(cfg *Config) {
 	// The browser app's origins (issue #275).
 	if v := os.Getenv("GEMBO_WEB_ORIGINS"); v != "" {
 		cfg.Server.WebOrigins = splitCSV(v)
+	}
+	// The browser order switch (issue #396): anything but "true" or "1" is off.
+	if v := os.Getenv("GEMBO_BROWSER_TRADING"); v != "" {
+		cfg.Server.BrowserTrading = v == "true" || v == "1"
 	}
 
 	// Auth overrides.

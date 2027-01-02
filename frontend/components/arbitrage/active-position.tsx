@@ -36,6 +36,7 @@ import {
   marginCoin,
 } from "@/lib/format";
 import { LeavingTiming } from "@/components/arbitrage/funding-timing";
+import { useTradingRefusal } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import {
   X,
@@ -85,6 +86,7 @@ function PositionDetail({
   position: Position;
 }) {
   const queryClient = useQueryClient();
+  const tradingRefusal = useTradingRefusal();
   const [modifyOpen, setModifyOpen] = useState(false);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
 
@@ -159,7 +161,7 @@ function PositionDetail({
         </div>
         <div className="flex items-center gap-1.5">
           {canModify && (
-            <Popover open={modifyOpen} onOpenChange={setModifyOpen}>
+            <Popover open={modifyOpen && !tradingRefusal} onOpenChange={setModifyOpen}>
               <PopoverTrigger asChild>
                 <Button
                   variant="outline"
@@ -168,6 +170,7 @@ function PositionDetail({
                     "h-7 px-2 text-xs transition-colors",
                     modifyOpen && "bg-muted text-foreground"
                   )}
+                  disabled={!!tradingRefusal}
                 >
                   <Settings2 className="h-3 w-3 mr-1" />
                   Modify
@@ -185,13 +188,13 @@ function PositionDetail({
             </Popover>
           )}
           {canClose && (
-            <Popover open={closeConfirmOpen} onOpenChange={setCloseConfirmOpen}>
+            <Popover open={closeConfirmOpen && !tradingRefusal} onOpenChange={setCloseConfirmOpen}>
               <PopoverTrigger asChild>
                 <Button
                   variant="outline"
                   size="sm"
                   className="h-7 px-2 text-xs text-red-600 dark:text-red-400 border-red-500/30 hover:bg-red-500/10"
-                  disabled={closeMutation.isPending}
+                  disabled={!!tradingRefusal || closeMutation.isPending}
                 >
                   {closeMutation.isPending ? (
                     <Loader2 className="h-3 w-3 animate-spin mr-1" />
@@ -248,6 +251,12 @@ function PositionDetail({
           )}
         </div>
       </div>
+
+      {tradingRefusal && (canClose || canModify) && (
+        <p role="status" className="border-b bg-amber-500/10 px-4 py-1.5 text-[0.625rem] text-amber-700 dark:text-amber-300">
+          Close and Modify are off: {tradingRefusal}
+        </p>
+      )}
 
       <div className="p-4 space-y-4">
         {/* P&L */}
