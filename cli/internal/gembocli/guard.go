@@ -226,57 +226,6 @@ func (g guardState) render(out *bytes.Buffer) {
 	fmt.Fprintln(out, "  note          realized P&L is the price P&L of the reduce-only fills Gembo sent this UTC day; fees and funding are not in it")
 }
 
-func (a *app) halt(ctx context.Context, args []string) error {
-	var reason string
-	fs := a.flags("halt", "gembo halt [-reason TEXT]", "Set the kill switch. Nothing that opens or increases exposure is sent until resume;\nclosing is never held back.\n")
-	fs.StringVar(&reason, "reason", "", "why, kept with the halt and shown by guard")
-	rest, err := a.parse(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(rest) > 0 {
-		return usagef("halt takes flags only, not %q", rest[0])
-	}
-	raw, err := a.call(ctx, http.MethodPost, "/v1/order-guard/halt", nil, map[string]string{"reason": reason})
-	if err != nil {
-		return err
-	}
-	return a.printKillSwitch(raw)
-}
-
-func (a *app) resume(ctx context.Context, args []string) error {
-	fs := a.flags("resume", "gembo resume", "Clear the kill switch. Not every user may: halting is open to all, resuming takes\nthe right to (create-user -can-resume). Whether anything is then sent still depends\non the mode, the caps and the switch of each automatic path: see guard.\n")
-	rest, err := a.parse(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(rest) > 0 {
-		return usagef("resume takes no arguments, not %q", rest[0])
-	}
-	raw, err := a.call(ctx, http.MethodPost, "/v1/order-guard/resume", nil, nil)
-	if err != nil {
-		return err
-	}
-	return a.printKillSwitch(raw)
-}
-
-func (a *app) printKillSwitch(raw json.RawMessage) error {
-	if a.asJSON {
-		return a.emit(raw)
-	}
-	var ks killSwitch
-	if err := json.Unmarshal(raw, &ks); err != nil {
-		return fmt.Errorf("read kill switch: %w", err)
-	}
-	if ks.Halted {
-		a.printf("Kill switch ON for %s since %s: %s\nNothing that opens or increases exposure will be sent; closes are not held back. Clear it with: %s\n",
-			a.target, ts(ks.Since), orDash(ks.Reason), a.command("resume"))
-		return nil
-	}
-	a.printf("Kill switch off for %s. Run %s to see the mode and caps that now apply.\n", a.target, a.command("guard"))
-	return nil
-}
-
 // Results of one position in flatten.
 const (
 	flattenRequested     = "close_requested"
@@ -307,7 +256,7 @@ type flattenResult struct {
 func (a *app) flatten(ctx context.Context, args []string) error {
 	var yes bool
 	var staleAfter, wait time.Duration
-	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m] [-wait 5m]", "Cancel every deal that is still waiting to enter, naming it, then ask\nposition-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1. With -wait it then waits for\nthe closes, and exits 1 for any that is not done in that time.\nflatten does not halt: run halt first to stop new opens.\n")
+	fs := a.flags("flatten", "gembo flatten [-yes] [-stale-after 5m] [-wait 5m]", "Cancel every deal that is still waiting to enter, naming it, then ask\nposition-manager to close every open position, with reduce-only orders. A\nposition that is still pending or opening cannot be closed yet and is reported,\nand so is one that has been closing for longer than -stale-after. When the order\nguard's mode sends nothing, it says so and exits 1. With -wait it then waits for\nthe closes, and exits 1 for any that is not done in that time.\nflatten does not pause: run trading pause first to stop new opens.\n")
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	fs.DurationVar(&staleAfter, "stale-after", staleAfterDefault, "how long a position may be closing before it is reported as stuck")
 	fs.DurationVar(&wait, "wait", 0, "then wait up to this long, like 5m, for the closes to finish; 0 does not wait")

@@ -63,9 +63,12 @@ func (a *app) chooseAPI() (*apiTarget, error) {
 	var err error
 	// A -api that is empty, from an unset variable say, is a wrong address and
 	// not a request for the current API.
-	if a.apiFlagSet {
+	switch {
+	case a.apiFlagSet:
 		t, err = a.givenAPI(a.apiFlag)
-	} else {
+	case a.admin:
+		t, err = a.currentAdminAPI()
+	default:
 		t, err = a.currentAPI()
 	}
 	if err != nil {
@@ -125,6 +128,24 @@ func (a *app) currentAPI() (*apiTarget, error) {
 	return t, nil
 }
 
+// currentAdminAPI is the stored current admin API. There is no falling back to
+// the current API: that one serves users, and is not where staff's commands go.
+func (a *app) currentAdminAPI() (*apiTarget, error) {
+	file, err := a.config()
+	if err != nil {
+		return nil, fmt.Errorf("find the current admin API: %w\nor name the admin API with -api", err)
+	}
+	if file.CurrentAdmin == "" {
+		return nil, fmt.Errorf(`no current admin API: name it with "gembo api add NAME URL" and "gembo api use -admin NAME", or give -api (%s)`, file.knownNames())
+	}
+	t, err := storedAPI(file.CurrentAdmin, file.APIs[file.CurrentAdmin], byCurrent)
+	if err != nil {
+		return nil, err
+	}
+	a.eprintf("gembo: using the current admin API %s\n", t)
+	return t, nil
+}
+
 // noCurrentAPI is the error of having no API to go to.
 func noCurrentAPI(file *configFile) error {
 	if len(file.APIs) == 0 {
@@ -139,6 +160,11 @@ func noCurrentAPI(file *configFile) error {
 func (a *app) command(rest string) string {
 	if a.target != nil && a.target.by == byFlag {
 		return "gembo -api " + a.target.ref() + " " + rest
+	}
+	// halt and resume go to the admin API by themselves; anything else has to be
+	// told to.
+	if a.admin && rest != "resume" && !strings.HasPrefix(rest, "halt") {
+		return "gembo -admin " + rest
 	}
 	return "gembo " + rest
 }

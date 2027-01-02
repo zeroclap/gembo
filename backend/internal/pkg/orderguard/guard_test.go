@@ -54,10 +54,11 @@ func (s *state) KillSwitch(context.Context) (domain.KillSwitch, error) {
 	return s.kill, s.err
 }
 
-func (s *state) SetKillSwitch(_ context.Context, halted bool, reason string) error {
+// HaltByGuard keeps what the guard found as the reason, so that a test reads it.
+func (s *state) HaltByGuard(_ context.Context, detail string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.kill = domain.KillSwitch{Halted: halted, Reason: reason, Since: now}
+	s.kill = domain.KillSwitch{Halted: true, Reason: detail, Since: now}
 	return nil
 }
 

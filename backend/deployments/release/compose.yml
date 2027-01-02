@@ -83,6 +83,23 @@ services:
       - "${GEMBO_API_BIND:-127.0.0.1}:${GEMBO_API_PORT:-8080}:8080"
     depends_on: *after-migration
 
+  # Halts and resumes the platform, for staff alone (issue #398). A program
+  # apart from the api, with a signing key of its own and no exchange key.
+  admin-api:
+    <<: *service
+    image: ${GEMBO_IMAGE_ADMIN_API:?}
+    environment:
+      GEMBO_ENV: prod
+      REDIS_ADDR: redis:6379
+      DATABASE_URL: ${DATABASE_URL:?}
+      AUTH_ADMIN_JWT_SECRET: ${AUTH_ADMIN_JWT_SECRET:?}
+      ADMIN_API_HOST: 0.0.0.0
+    ports:
+      # This machine only, unless the env file says otherwise: staff reach it
+      # through a tunnel to the host.
+      - "${GEMBO_ADMIN_API_BIND:-127.0.0.1}:${GEMBO_ADMIN_API_PORT:-8082}:8082"
+    depends_on: *after-migration
+
   arbitrage-worker:
     <<: *service
     image: ${GEMBO_IMAGE_ARBITRAGE_WORKER:?}

@@ -81,6 +81,12 @@ is not ready yet, run the plan and the apply again.
    openssl rand -base64 48 | tr -d '\n' | gcloud secrets versions add gembo-auth-jwt-secret --project "$GEMBO_PROD_PROJECT" --data-file=-
    ```
 
+   The admin API (issue #398) signs its tokens with a secret of its own:
+
+   ```bash
+   openssl rand -base64 48 | tr -d '\n' | gcloud secrets versions add gembo-auth-admin-jwt-secret --project "$GEMBO_PROD_PROJECT" --data-file=-
+   ```
+
    ```bash
    openssl rand -base64 32 | tr -d '\n' | gcloud secrets versions add gembo-credentials-encryption-key --project "$GEMBO_PROD_PROJECT" --data-file=-
    ```
@@ -234,6 +240,29 @@ GEMBO_PROD_PROJECT=<id> make tunnel
 then `gembo api add prod http://localhost:18081`, `gembo -api prod auth login`.
 Their `gembo` account is made by `create-user`, as for any API.
 
+## The admin API (issue #398)
+
+Halting and resuming the platform goes to `admin-api`, not to the API. It is
+published on the VM's loopback address (`127.0.0.1:8082`), so no firewall rule
+and no grant of an operator reaches it: it is the owner's, through SSH.
+
+```bash
+gcloud compute ssh gembo-prod --project "$GEMBO_PROD_PROJECT" --tunnel-through-iap -- -N -L 18082:127.0.0.1:8082
+```
+
+then, in another terminal:
+
+```bash
+gembo api add prod-admin http://localhost:18082
+gembo api use -admin prod-admin
+gembo -admin auth login
+gembo halt show
+```
+
+The account needs the staff right (`create-user -staff`, or `users.is_staff`).
+Staff who are not the owner would need the port opened to them, which is a
+change to `network.tf` and `access.tf` and the owner's decision.
+
 ## Cost
 
 An estimate to check against
@@ -246,7 +275,7 @@ the others are list prices as I recall them and were not looked up for this.
 | VM `e2-medium`, europe-west1 | about $27 a month | 0 |
 | 30 GB `pd-balanced` disk | about $3 | about $3 |
 | the public address | $0.005 an hour in use, about $4 | $0.01 an hour reserved and unused, about $7 |
-| Secret Manager (4 secrets), the bucket, IAP | cents | cents |
+| Secret Manager (7 secrets), the bucket, IAP | cents | cents |
 | Network traffic out | small: orders and API calls; market data comes in, which is free | none |
 | **Total** | **about $34 a month** | **about $11 a month** |
 

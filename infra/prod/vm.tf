@@ -18,6 +18,7 @@ locals {
 
     gembo-secret-database-url                 = google_secret_manager_secret.prod["DATABASE_URL"].secret_id
     gembo-secret-auth-jwt-secret              = google_secret_manager_secret.prod["AUTH_JWT_SECRET"].secret_id
+    gembo-secret-auth-admin-jwt-secret        = google_secret_manager_secret.prod["AUTH_ADMIN_JWT_SECRET"].secret_id
     gembo-secret-credentials-encryption-key   = google_secret_manager_secret.prod["CREDENTIALS_ENCRYPTION_KEY_BASE64"].secret_id
     gembo-secret-notifications-encryption-key = google_secret_manager_secret.prod["NOTIFICATIONS_ENCRYPTION_KEY_BASE64"].secret_id
     gembo-secret-transfer-keys-public-key     = google_secret_manager_secret.prod["TRANSFER_KEYS_PUBLIC_KEY_BASE64"].secret_id

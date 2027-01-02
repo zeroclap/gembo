@@ -2,7 +2,7 @@
 
 The operator's command line for Gembo's API (issue #71): sign-in, exchange keys
 and balances, market data, opportunities and what a trade on one would make,
-positions, the order guard's halt and resume, a pause of your own trading,
+positions, the order guard, the platform halt for staff, a pause of your own trading,
 flatten, P&L, health, and a current API.
 
 It is a thin client. It signs in with the API's own authentication and calls
@@ -48,6 +48,7 @@ project (issue #113):
 gembo api add prod https://gembo.example.com
 gembo api add dev http://localhost:8080
 gembo api use dev                                # the current API
+gembo api use -admin staff                       # the current admin API, for halt and resume
 gembo api list                                   # marks the current one, and says who is signed in to each
 gembo api current
 gembo api remove prod
@@ -86,6 +87,27 @@ users can read it, and never written over when it is corrupt or from a newer
 `gembo`. While it cannot be read, an address still works (`gembo -api
 https://gembo.example.com halt`). A name is up to 32 lower case letters, digits,
 `-` and `_`.
+
+### The admin API
+
+Staff's commands (`halt`, `halt change`, `halt show`, `halt history` and
+`resume`) go to the admin API, which is an API of its own, on an address of its
+own (issue #398). It is reached by `-api`, or else as the **current admin API**,
+never as the current API:
+
+```
+gembo api add staff http://localhost:8082        # say, through a tunnel to the host
+gembo api use -admin staff
+gembo -admin auth login                          # staff only
+gembo halt -kind maintenance -message "Back by noon." -back 90m
+```
+
+`-admin` before a command takes the current admin API where that command would
+take the current one: `gembo -admin auth status`, `gembo -admin auth logout`.
+`halt` and `resume` need no `-admin`. A run that takes the current admin API
+says so on stderr. The admin API has a sign-in of its own: its token is not good
+at the private API, nor the other way round. `halt` and `resume` sent to the
+private API are refused (`staff_only`) and say what to do instead.
 
 ## Sign-in
 
@@ -183,12 +205,12 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | Command | What it does |
 |---|---|
 | `auth login [-email E] [-password-stdin]` | Signs in and keeps the session (above). Asks for what it is not given, on a terminal; without one it needs `-email` and `-password-stdin`. |
-| `auth status` | The API in use and how it was chosen, the current API, who is signed in, when the session ends, whether this user may `resume`, and the sessions of other APIs. Asks the API (`GET /v1/account`) whether it still accepts the session, and exits 1 unless it does. |
+| `auth status` | The API in use and how it was chosen, the current API, who is signed in, when the session ends, and the sessions of other APIs. Asks the API (`GET /v1/account`) whether it still accepts the session, and exits 1 unless it does. |
 | `auth logout [-all] [-everywhere]` | Asks the API to end the stored token of the API in use, or of every API, then forgets it. `-everywhere` asks it to end every token of the user instead, which needs a token the API still accepts. Exits 1, after forgetting, when a token could not be ended, and says how long it stays valid. Exits 0 when there is no session. |
 | `api add NAME URL` | Names an API ([Which API](#which-api)). A name that is taken keeps its address. |
-| `api use NAME` | Makes it the current API. |
+| `api use [-admin] NAME` | Makes it the current API, or with `-admin` the current admin API, which `halt` and `resume` go to. |
 | `api list` | The named APIs, the current one marked, and who is signed in to each, as stored on this machine. |
-| `api current` | The current API. Exits 1 when there is none. |
+| `api current [-admin]` | The current API, or the current admin API. Exits 1 when there is none. |
 | `api remove NAME` | Forgets a name; removing the current one leaves none. The session for its address stays. None of the `api` commands asks anything of an API. |
 | `credentials list` | The exchange accounts stored for you: id, exchange, title, the last four characters of the key, and which is the default of its exchange (`GET /v1/account/credentials`). How the last check of each key ended is shown, with its warnings. Never a secret. |
 | `credentials add -exchange E -title T [-default] [-secrets-stdin]` | Stores an exchange API key (`POST /v1/account/credentials`). The key, the secret and for OKX the passphrase are asked for without echo, never taken from a flag or the environment ([Exchange keys](#exchange-keys)). |
@@ -262,8 +284,11 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `pnl reconcile ID [-entries]` | One position's P&L against what each venue's own ledger says (`GET /v1/positions/{id}/reconciliation`): price P&L, funding and fees per leg, and the net, each with the tolerance. `-entries` lists the ledger rows matched to it. Exits 1 unless the ledgers agree and could be judged. |
 | `pnl equity [-from DAY] [-to DAY] [-entries]` | Each account's equity change over a period against the net P&L of Gembo's positions on it, with what was deposited, withdrawn or transferred, and what no position owns, taken out (`GET /v1/pnl/reconciliation`); and the positions closed in the period that do not match their ledger. With no days, the last 7. Exits 1 unless everything agrees and could be judged. |
 | `guard [-watch]` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, kill switch, automatic paths, each cap with what is in use. |
-| `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
-| `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
+| `halt [-kind incident\|maintenance] [-message TEXT] [-back TIME\|WAIT] [-note TEXT] [-yes]` | Staff only, at the admin API ([The platform halt](#the-platform-halt-staff)). Sets the kill switch for every user: nothing that opens or increases exposure is sent. A close is never held back. Asks once (`POST /v1/order-guard/halt`). |
+| `halt change [-message TEXT] [-back TIME\|WAIT\|none] [-note TEXT] [-notify]` | Staff only. Changes the halt that holds; `-notify` tells every user again (`PATCH /v1/order-guard/halt`). |
+| `halt show` | Staff only. The halt that holds, its note, and what of all users can open once it ends (`GET /v1/order-guard/halt`). |
+| `halt history [-limit 20]` | Staff only. Every earlier halt, with who started and ended it (`GET /v1/order-guard/halts`). |
+| `resume [-yes]` | Staff only. Says how many waiting trades and entries by rules can then open, asks, and ends the halt (`POST /v1/order-guard/resume`). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
 | `trading status` | Whether you paused your own trading, and how many waiting trades and entries by rules can open once you resume (`GET /v1/trading/pause`) ([Pausing your own trading](#pausing-your-own-trading)). |
 | `trading pause` | Pauses your own trading: nothing that opens or adds to your positions is sent (`POST /v1/trading/pause`). |
 | `trading resume` | Ends your pause (`DELETE /v1/trading/pause`). |
@@ -410,16 +435,29 @@ source can let out without going below its own need. Money a followed transfer i
 bringing counts where it goes. Nothing is suggested for a coin when a targeted
 venue's wallet or need is not known.
 
-### Who may resume
+### The platform halt (staff)
 
-Any signed-in user may `halt`. `resume` needs `users.can_resume`, which the API
-reads at each call. The users that existed when the right was added have it; a
-new one gets it with `create-user -can-resume`. To grant or take it away later,
-change the column:
+Halting and resuming the whole platform are staff's (issue #398), through the
+admin API ([The admin API](#the-admin-api)). A user is staff when
+`users.is_staff` is set, which is off until given: `create-user -staff`, or in
+the database. The admin API reads it on each request, so taking it away ends
+what that user may do at once.
 
 ```sql
-UPDATE users SET can_resume = false WHERE email = 'someone@example.com';
+UPDATE users SET is_staff = true WHERE email = 'someone@example.com';
 ```
+
+A halt has a **kind** (`incident`, the default, or `maintenance`), a **message**
+that every user is told (the suggested text of the kind when none is given), a
+time trading is **expected back** and a **note** that staff alone see. `halt`
+asks once, with the message; `-yes` does not ask. A halt the order guard makes
+by itself, on the daily loss cap, tells users a general message and keeps the
+figures in the note. Halting while halted changes nothing: `halt change` changes
+it, and `-notify` tells users again. Every halt is kept (`halt history`).
+
+`resume` first says how many waiting trades and entries by rules can open, over
+all users, and asks. `halt` and `resume` never mean anything else: a user who
+wants only their own trading to stop uses `trading pause`.
 
 ### Pausing your own trading
 
@@ -432,7 +470,7 @@ go on. An order already sent can still fill.
 
 Waiting trades and entries are held, not cancelled: they still expire, and can
 open after `trading resume`, which is why `trading status` counts them. Your
-pause is apart from the kill switch: `halt` holds every user, and neither
+pause is apart from the platform halt, which holds every user, and neither
 `resume` nor `trading resume` ends the other's.
 
 Any signed-in user may pause and resume their own trading. From a browser
@@ -1456,8 +1494,8 @@ first, so that none enters while the positions are closing, then lists the
 positions again and requests each close, going on if one fails. A deal it could
 not cancel is reported, and `flatten` exits 1: it may have entered. A position that is still `pending` or `opening` cannot be closed
 yet: it is reported, and `flatten` exits 1 so that a script does not take
-"requested" for "flat". `flatten` does not halt. Run `halt` first to stop new
-opens.
+"requested" for "flat". `flatten` does not stop new opens. Run `trading pause`
+first for that.
 
 ### Changing the size
 

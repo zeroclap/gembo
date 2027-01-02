@@ -50,7 +50,9 @@ type GemboExec func(ctx context.Context, env, args []string, stdin string) (Gemb
 type GemboCLI struct {
 	exec GemboExec
 	api  string
-	env  []string
+	// admin is the admin API's address, where halt and resume go.
+	admin string
+	env   []string
 
 	mu   sync.Mutex
 	sent map[string]string // position ID -> the offer version that was sent
@@ -58,6 +60,19 @@ type GemboCLI struct {
 
 // GemboOption changes how a GemboCLI runs.
 type GemboOption func(*GemboCLI)
+
+// WithAdminAPI names the admin API, where halt and resume go (issue #398).
+func WithAdminAPI(url string) GemboOption {
+	return func(g *GemboCLI) { g.admin = url }
+}
+
+// staff is gembo going to the admin API, with the same sessions.
+func (g *GemboCLI) staff() (*GemboCLI, error) {
+	if g.admin == "" {
+		return nil, errors.New("this run has no admin API to halt or resume through")
+	}
+	return &GemboCLI{exec: g.exec, api: g.admin, env: g.env}, nil
+}
 
 // WithGemboExec replaces the running of the binary, for a test.
 func WithGemboExec(e GemboExec) GemboOption {
@@ -233,6 +248,19 @@ func (g *GemboCLI) SignIn(ctx context.Context, email, password string) error {
 		return fmt.Errorf("gembo auth login exited 0 and signed in %q", out.Email)
 	}
 	return nil
+}
+
+// SignInStaff is `gembo auth login` at the admin API, which has a sign-in of
+// its own. Without an admin API there is nothing to sign in to.
+func (g *GemboCLI) SignInStaff(ctx context.Context, email, password string) error {
+	if g.admin == "" {
+		return nil
+	}
+	staff, err := g.staff()
+	if err != nil {
+		return err
+	}
+	return staff.SignIn(ctx, email, password)
 }
 
 // AddCredential is `gembo credentials add`: it stores a venue's key as the
@@ -743,26 +771,38 @@ func (g *GemboCLI) Guard(ctx context.Context) (GuardView, error) {
 	return v, nil
 }
 
-// Halt is `gembo halt`.
+// Halt is `gembo halt`, at the admin API.
 func (g *GemboCLI) Halt(ctx context.Context, reason string) error {
-	var ks domain.KillSwitch
-	if err := g.do(ctx, &ks, "halt", "-reason", reason); err != nil {
+	staff, err := g.staff()
+	if err != nil {
 		return err
 	}
-	if !ks.Halted {
+	var out struct {
+		Halted bool `json:"halted"`
+	}
+	if err := staff.do(ctx, &out, "halt", "-note", reason, "-yes"); err != nil {
+		return err
+	}
+	if !out.Halted {
 		return errors.New("gembo halt exited 0 and printed a kill switch that is off")
 	}
 	return nil
 }
 
-// Resume is `gembo resume`.
+// Resume is `gembo resume`, at the admin API.
 func (g *GemboCLI) Resume(ctx context.Context) error {
-	// halted starts true, so that a reply that does not say is not read as off.
-	ks := domain.KillSwitch{Halted: true}
-	if err := g.do(ctx, &ks, "resume"); err != nil {
+	staff, err := g.staff()
+	if err != nil {
 		return err
 	}
-	if ks.Halted {
+	// halted starts true, so that a reply that does not say is not read as off.
+	out := struct {
+		Halted bool `json:"halted"`
+	}{Halted: true}
+	if err := staff.do(ctx, &out, "resume", "-yes"); err != nil {
+		return err
+	}
+	if out.Halted {
 		return errors.New("gembo resume exited 0 and printed a kill switch that is still on")
 	}
 	return nil

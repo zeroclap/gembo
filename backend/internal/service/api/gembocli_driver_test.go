@@ -20,7 +20,7 @@ import (
 )
 
 func driver(a *api.DriverAPI) *e2eprivate.GemboCLI {
-	return e2eprivate.NewGemboCLI(a.Binary, a.URL, a.ConfigDir)
+	return e2eprivate.NewGemboCLI(a.Binary, a.URL, a.ConfigDir, e2eprivate.WithAdminAPI(a.AdminURL))
 }
 
 // What a run does before it can send anything: the API answers, both clients
@@ -29,6 +29,7 @@ func TestGemboCLIDriverOfTheE2EOnSetUp(t *testing.T) {
 	a := api.NewDriverSignInAPI(t)
 	g, ctx := driver(a), context.Background()
 	direct := e2eprivate.NewHTTPAPI(a.URL)
+	direct.UseAdminAPI(a.AdminURL)
 	creds := []domain.ExchangeCredential{
 		{ExchangeID: "bybit", APIKey: "KEY-bybit-0123456789", APISecret: "secret-bybit"},
 		{ExchangeID: "binance", APIKey: "KEY-binance-0123456789", APISecret: "secret-binance"},
@@ -50,6 +51,16 @@ func TestGemboCLIDriverOfTheE2EOnSetUp(t *testing.T) {
 		}
 		if _, err := direct.Active(ctx); err != nil {
 			t.Errorf("the direct client is not signed in: %v", err)
+		}
+		// Both signed in to the admin API too, the direct one with its own token.
+		if err := g.Halt(ctx, "e2e-private"); err != nil {
+			t.Errorf("gembo halt: %v", err)
+		}
+		if err := g.Resume(ctx); err != nil {
+			t.Errorf("gembo resume: %v", err)
+		}
+		if err := direct.Halt(ctx, "e2e-private cleanup"); err != nil {
+			t.Errorf("the direct halt: %v", err)
 		}
 	})
 	stored := a.Credentials()

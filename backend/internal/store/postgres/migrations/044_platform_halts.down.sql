@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS platform_halts;
+ALTER TABLE users DROP COLUMN IF EXISTS is_staff;

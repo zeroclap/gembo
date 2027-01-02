@@ -80,48 +80,6 @@ func TestGuardWithoutADatabaseFailsWithTheAPIsReason(t *testing.T) {
 	mustContain(t, "stderr", r.stderr, "order_guard_unavailable", "configured database")
 }
 
-func TestHaltSendsTheReasonAndSaysWhatItDoes(t *testing.T) {
-	f := newFakeAPI(t)
-	f.onData("POST /v1/order-guard/halt", http.StatusOK, killSwitch{Halted: true, Reason: "halted by an operator: venue incident"})
-
-	r := f.run("", "halt", "-reason", "venue incident")
-	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "Kill switch ON", "venue incident", "closes are not held back", "gembo -api "+f.srv.URL+" resume")
-	got := f.askedFor("POST", "/v1/order-guard/halt")
-	if len(got) != 1 {
-		t.Fatalf("halt calls = %d", len(got))
-	}
-	if body := decodeBody(t, got[0]); body["reason"] != "venue incident" {
-		t.Errorf("reason = %v", body["reason"])
-	}
-
-	// A halt needs nothing but the command.
-	r = f.run("", "halt")
-	wantCode(t, r, 0)
-}
-
-func TestHaltThatFailsIsNotReportedAsHalted(t *testing.T) {
-	f := newFakeAPI(t)
-	f.on("POST /v1/order-guard/halt", func(w http.ResponseWriter, _ *http.Request) {
-		fail(w, http.StatusInternalServerError, "internal", "database is down")
-	})
-	r := f.run("", "halt")
-	wantCode(t, r, 1)
-	mustNotContain(t, "stdout", r.stdout, "Kill switch ON")
-	mustContain(t, "stderr", r.stderr, "database is down")
-}
-
-func TestResumeClearsTheKillSwitch(t *testing.T) {
-	f := newFakeAPI(t)
-	f.onData("POST /v1/order-guard/resume", http.StatusOK, killSwitch{})
-	r := f.run("", "resume")
-	wantCode(t, r, 0)
-	mustContain(t, "stdout", r.stdout, "Kill switch off", "gembo -api "+f.srv.URL+" guard")
-	if got := f.askedFor("POST", "/v1/order-guard/resume"); len(got) != 1 {
-		t.Fatalf("resume calls = %d", len(got))
-	}
-}
-
 func positionsAPI(t *testing.T, statuses ...PositionStatus) *fakeAPI {
 	t.Helper()
 	f := newFakeAPI(t)

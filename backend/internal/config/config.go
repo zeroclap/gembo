@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"slices"
 	"strconv"
@@ -21,6 +22,7 @@ type Config struct {
 	// into every image, so it must not be able to relax the startup checks.
 	Env             Env                   `yaml:"-"`
 	Server          ServerConfig          `yaml:"server"`
+	AdminAPI        AdminAPIConfig        `yaml:"admin_api"`
 	Redis           RedisConfig           `yaml:"redis"`
 	Database        DatabaseConfig        `yaml:"database"`
 	Auth            AuthConfig            `yaml:"auth"`
@@ -38,6 +40,19 @@ type Config struct {
 	Notifications   NotificationsConfig   `yaml:"notifications"`
 	PublicAPI       PublicAPIConfig       `yaml:"public_api"`
 }
+
+// AdminAPIConfig is where admin-api (issue #398), the API of staff, listens. It
+// is apart from server, which is the private API's, so that the two run on one
+// host from one configuration.
+type AdminAPIConfig struct {
+	// Host and Port: this machine alone by default. Env overrides:
+	// ADMIN_API_HOST, ADMIN_API_PORT.
+	Host string `yaml:"host"`
+	Port int    `yaml:"port"`
+}
+
+// Addr is the address admin-api listens on.
+func (c AdminAPIConfig) Addr() string { return net.JoinHostPort(c.Host, strconv.Itoa(c.Port)) }
 
 // PublicAPIConfig is what public-api (issue #393), which serves the market data
 // to anyone, is limited to. A zero is its default (internal/service/publicapi),
@@ -250,6 +265,12 @@ type AuthConfig struct {
 	// a random secret per run (SetEphemeralJWTSecret).
 	JWTSecret string        `yaml:"jwt_secret"`
 	TokenTTL  time.Duration `yaml:"token_ttl"`
+	// AdminJWTSecret signs and verifies the tokens of the admin API (issue
+	// #398), and is admin-api's alone: a key of the private API makes no token
+	// of the admin one, and the other way round. Set it with
+	// AUTH_ADMIN_JWT_SECRET; without one, GEMBO_ENV=dev uses a random secret
+	// per run. TokenTTL holds for both.
+	AdminJWTSecret string `yaml:"admin_jwt_secret"`
 }
 
 // ServerConfig holds HTTP server settings.
@@ -266,8 +287,8 @@ type ServerConfig struct {
 	WebOrigins []string `yaml:"web_origins"`
 	// BrowserTrading is the browser order switch (issue #396). Off, the default,
 	// the API refuses from a browser session whatever sends or arms an order,
-	// switches a protection on or resumes the order guard; a bearer token, which
-	// is what gembo signs in with, is not held to it, and halting always works.
+	// switches a protection on or ends a pause of trading; a bearer token, which
+	// is what gembo signs in with, is not held to it, and pausing always works.
 	// Env override: GEMBO_BROWSER_TRADING ("true" or "1" is on).
 	BrowserTrading bool `yaml:"browser_trading"`
 }
@@ -407,6 +428,10 @@ func defaults() Config {
 			ReadTimeout:  10 * time.Second,
 			WriteTimeout: 10 * time.Second,
 		},
+		AdminAPI: AdminAPIConfig{
+			Host: "127.0.0.1",
+			Port: 8082,
+		},
 		Redis: RedisConfig{
 			Addr:     "localhost:6379",
 			Password: "",
@@ -479,6 +504,14 @@ func applyEnv(cfg *Config) {
 	if v := os.Getenv("SERVER_PORT"); v != "" {
 		if p, err := strconv.Atoi(v); err == nil {
 			cfg.Server.Port = p
+		}
+	}
+	if v := os.Getenv("ADMIN_API_HOST"); v != "" {
+		cfg.AdminAPI.Host = v
+	}
+	if v := os.Getenv("ADMIN_API_PORT"); v != "" {
+		if p, err := strconv.Atoi(v); err == nil {
+			cfg.AdminAPI.Port = p
 		}
 	}
 	if v := os.Getenv("REDIS_ADDR"); v != "" {
@@ -570,6 +603,9 @@ func applyEnv(cfg *Config) {
 	// Auth overrides.
 	if v := os.Getenv("AUTH_JWT_SECRET"); v != "" {
 		cfg.Auth.JWTSecret = v
+	}
+	if v := os.Getenv("AUTH_ADMIN_JWT_SECRET"); v != "" {
+		cfg.Auth.AdminJWTSecret = v
 	}
 	if v := os.Getenv("AUTH_TOKEN_TTL"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {

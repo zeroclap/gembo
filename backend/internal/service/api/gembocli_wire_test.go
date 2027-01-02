@@ -31,6 +31,7 @@ import (
 	"github.com/zeroclap/gembo/internal/pkg/rebalance"
 	"github.com/zeroclap/gembo/internal/pkg/transferguard"
 	"github.com/zeroclap/gembo/internal/pkg/venueaccounts"
+	"github.com/zeroclap/gembo/internal/service/adminapi"
 )
 
 // wireTypes pairs each struct of wire.go with the domain type the API writes it
@@ -226,6 +227,12 @@ var wireTypes = map[string]reflect.Type{
 	"Destination":      reflect.TypeFor[domain.Destination](),
 	"DestinationReply": reflect.TypeFor[destinationReply](),
 	"TestReply":        reflect.TypeFor[testReply](),
+	// The platform halt, which the admin API serves (issue #398).
+	"PlatformHalt": reflect.TypeFor[domain.PlatformHalt](),
+	"HaltWaiting":  reflect.TypeFor[adminapi.WaitingView](),
+	"HaltStatus":   reflect.TypeFor[adminapi.HaltStatus](),
+	"HaltReply":    reflect.TypeFor[adminapi.HaltReply](),
+	"ResumeReply":  reflect.TypeFor[adminapi.ResumeReply](),
 	// The market data routes serve views that add the API's judgement of a reading.
 	"TickerView":      reflect.TypeFor[marketapi.TickerView](),
 	"TickerRow":       reflect.TypeFor[marketapi.TickerRow](),
@@ -312,6 +319,10 @@ var wireConstants = map[string]string{
 
 	"DeliveryDelivered": string(domain.DeliveryDelivered),
 	"DeliveryFailed":    string(domain.DeliveryFailed),
+
+	"HaltMaintenance": string(domain.HaltMaintenance),
+	"HaltIncident":    string(domain.HaltIncident),
+	"HaltByGuard":     string(domain.HaltByGuard),
 
 	"FundingNoHistory":              string(domain.FundingNoHistory),
 	"FundingListedAfterWindowStart": string(domain.FundingListedAfterWindowStart),

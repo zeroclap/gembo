@@ -286,6 +286,36 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The API of staff (issue #398), on :8082: halting and resuming the platform.
+  admin-api:
+    image: golang:1.26-alpine
+    networks: [gembo]
+    working_dir: /src
+    volumes:
+      - ..:/src
+      - gomodcache:/root/go/pkg/mod
+      - gobuildcache:/root/.cache/go-build
+    env_file:
+      - ../.env
+    environment:
+      GEMBO_ENV: dev
+      REDIS_ADDR: redis:6379
+      ADMIN_API_HOST: "0.0.0.0"
+      DATABASE_URL: postgres://gembo:gembo@postgres:5432/gembo?sslmode=disable
+      GOMODCACHE: /root/go/pkg/mod
+      GOCACHE: /root/.cache/go-build
+    ports:
+      - "127.0.0.1:8082:8082"
+    command: go run ./cmd/admin-api
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   arbitrage-worker:
     image: golang:1.26-alpine
     networks: [gembo]

@@ -32,6 +32,7 @@ gembo/
 | `arbitrage-worker` | Computes spread and funding opportunities from Redis | none |
 | `api` | REST + WebSocket API (JWT auth; Postgres optional for read-only data) | API secret |
 | `public-api` | The market data and opportunities for anyone, read-only and rate-limited, from a host of its own ([#393](https://github.com/zeroclap/gembo/issues/393)) | none |
+| `admin-api` | The API of staff: halts and resumes the platform ([#398](https://github.com/zeroclap/gembo/issues/398)) | a signing secret of its own; DB |
 | `exchange-probe` | Live check of public exchange endpoints and order book depth | none |
 | `e2e-public` | Starts Redis + collector + API and verifies the served public market data (live or replay) | none |
 | `e2e-browser` | Serves the real API handlers over replayed market data, with one in-memory user, for the browser tests of `frontend/`; sends no order | none |
@@ -49,9 +50,11 @@ gembo/
 | `e2e-private` | The whole path through `gembo` with **real orders** on the CI test accounts, ending with every account flat | CI keys |
 | `private-flatten` | Closes whatever the CI test accounts hold; the emergency command after a failed private run | CI keys |
 
-`market-data-collector`, `account-data-collector`, `api`, `public-api`, `arbitrage-worker`, `position-manager`, `notifier` and `wallet-manager` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
+There are three APIs, each a program of its own: `api` is the trading API, private to its users; `public-api` is for anyone; and `admin-api` is for staff.
 
-The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, the order guard's halt and resume, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
+`market-data-collector`, `account-data-collector`, `api`, `public-api`, `admin-api`, `arbitrage-worker`, `position-manager`, `notifier` and `wallet-manager` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
+
+The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, the platform halt of staff, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
 
 Exchanges configured in `backend/configs/config.yaml`: Bybit, OKX, Binance, Gate, Aster, Hyperliquid, Bitget, WhiteBIT. HTX and KuCoin are inactive: their public data adapters are kept in the repository, but no process connects to them ([#244](https://github.com/zeroclap/gembo/issues/244), [#242](https://github.com/zeroclap/gembo/issues/242)). Bitget is public data only ([#247](https://github.com/zeroclap/gembo/issues/247)); trading on it is not built. WhiteBIT's trading side is built and no order has been sent with it ([#337](https://github.com/zeroclap/gembo/issues/337)): it has cross margin only, which is on by default (`trader.cross_margin_exchanges`). Aster and Hyperliquid take a key as two wallets, the main wallet's address and an API wallet's private key ([#243](https://github.com/zeroclap/gembo/issues/243), [#246](https://github.com/zeroclap/gembo/issues/246)). Hyperliquid's contracts settle in USDC and are priced in USDT (HYPE and PURR in USDC): the USDT-priced ones pair with the other venues' USDT contracts, and a total over both coins counts 1 USDC as 1 USDT ([#339](https://github.com/zeroclap/gembo/issues/339)).
 
@@ -93,7 +96,7 @@ Bybit and Binance block US IP addresses.
 
 The browser app signs in with a session cookie that the `api` sets and no script can read, and only from the origins named in `GEMBO_WEB_ORIGINS` (`http://localhost:3000` for `npm run dev`); without it nobody can sign in from the browser. `gembo` and scripts sign in with a token. The `api` says which environment it is in `GET /v1/health`, and the app shows it. See [`frontend/README.md`](frontend/README.md#the-session).
 
-A browser session sends and arms no order unless the `api` has the browser order switch on (`GEMBO_BROWSER_TRADING=true`, or `server.browser_trading`), which is off by default. Off, it refuses open, arm, close, change size, add margin, create or change rules, switching a protection on and resuming the order guard; halting, previews, cancelling and switching a protection off work, and `gembo` is not affected.
+A browser session sends and arms no order unless the `api` has the browser order switch on (`GEMBO_BROWSER_TRADING=true`, or `server.browser_trading`), which is off by default. Off, it refuses open, arm, close, change size, add margin, create or change rules, switching a protection on and ending a pause of trading; pausing, previews, cancelling and switching a protection off work, and `gembo` is not affected.
 
 The `docker-compose` stack is for local development and sets `GEMBO_ENV=dev` itself. The operator tools (`create-user` and the others above) do not check it.
 
@@ -141,28 +144,42 @@ With `TOKEN` from `POST /v1/auth/login`, show the mode, kill switch, caps and us
 curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/v1/order-guard
 ```
 
-Stop everything that opens or increases exposure:
+### Stop your own trading
+
+To stop what opens or adds to your own positions, pause your trading (`gembo trading pause`, and `trading resume` to end it; `GET`, `POST` and `DELETE /v1/trading/pause`). Closing and reducing go on, and waiting trades are held until you resume or they expire.
+
+### The platform halt (staff)
+
+The kill switch holds everyone, and only staff set and clear it (`create-user -staff`, or `users.is_staff` in the database), through the admin API (`admin-api`, on `127.0.0.1:8082` by default; `make run-admin-api`). A halt has a kind, a message for users, optionally a time trading is expected back and a note for staff, and earlier halts are kept:
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $TOKEN" localhost:8080/v1/order-guard/halt -d '{"reason":"why"}'
+gembo api add staff http://localhost:8082
 ```
-
-Allow it again:
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $TOKEN" localhost:8080/v1/order-guard/resume
+gembo api use -admin staff
 ```
 
-Any signed-in user can halt. Resume needs the right to clear the kill switch (`create-user -can-resume`, or `users.can_resume` in the database); a user without it is refused with `403 resume_not_allowed`.
+```bash
+gembo -admin auth login
+```
 
-The kill switch holds everyone. To stop only what opens or adds to your own positions, pause your trading (`gembo trading pause`, and `trading resume` to end it; `GET`, `POST` and `DELETE /v1/trading/pause`). Closing and reducing go on, and waiting trades are held until you resume or they expire.
+```bash
+gembo halt -kind maintenance -message "Back by noon." -back 90m
+```
+
+```bash
+gembo resume
+```
+
+The trading API refuses halt and resume (`403 staff_only`). See [the admin API](cli/cmd/gembo/README.md#the-admin-api).
 
 ### Make targets (`backend/`)
 
 | Target | Description |
 |---|---|
-| `make build` | Build the seven service binaries into `bin/` |
-| `make <binary>` / `make run-<binary>` | Build / build and run one of `market-data-collector`, `account-data-collector`, `api`, `arbitrage-worker`, `position-manager`, `notifier`, `wallet-manager` |
+| `make build` | Build the service binaries into `bin/` |
+| `make <binary>` / `make run-<binary>` | Build / build and run one of `market-data-collector`, `account-data-collector`, `api`, `public-api`, `admin-api`, `arbitrage-worker`, `position-manager`, `notifier`, `wallet-manager` |
 | `make test` / `vet` / `lint` / `tidy` | Tests, `go vet`, golangci-lint, `go mod tidy` |
 | `make test-cli-contract` | Build the CLI in `../cli` and run it against this backend's real API handlers, never from the test cache |
 | `make e2e-public EXCHANGE=bybit [MODE=live\|replay]` | Public market-data e2e; see [`backend/cmd/e2e-public/README.md`](backend/cmd/e2e-public/README.md) |

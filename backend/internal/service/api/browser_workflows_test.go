@@ -64,6 +64,9 @@ type browserWorkflow struct {
 	routes []string
 }
 
+// staffOnly is why the browser has no halt or resume (issue #398).
+const staffOnly = "CLI only: staff, through the admin API, which the browser does not speak to (issue #398)"
+
 // gemboWorkflows is every workflow of gembo and its place in the browser.
 var gemboWorkflows = []browserWorkflow{
 	// ---- Access and accounts
@@ -242,10 +245,16 @@ var gemboWorkflows = []browserWorkflow{
 	// ---- Risk and operations
 	{name: "guard", kind: commandWorkflow, task: 279, routes: []string{"GET /v1/order-guard"},
 		what: "whether position-manager is listening, and the guard's mode, kill switch, automatic paths and caps with what is in use"},
-	{name: "halt", kind: commandWorkflow, task: 279, routes: []string{"POST /v1/order-guard/halt"},
-		what: "set the kill switch: nothing that opens or increases exposure is sent, and nothing is closed"},
-	{name: "resume", kind: commandWorkflow, task: 282, routes: []string{"POST /v1/order-guard/resume"},
-		what: "clear the kill switch, for a user who may: the browser says who may, asks first, and reads the guard back"},
+	{name: "halt", kind: commandWorkflow, cliOnly: staffOnly,
+		what: "for staff: set the kill switch, with the message users are told: nothing that opens or increases exposure is sent, and nothing is closed"},
+	{name: "halt change", kind: commandWorkflow, cliOnly: staffOnly,
+		what: "for staff: change the message, the time trading is expected back or the note of the halt that holds"},
+	{name: "halt show", kind: commandWorkflow, cliOnly: staffOnly,
+		what: "for staff: the halt that holds, with its note, and what can open once trading resumes"},
+	{name: "halt history", kind: commandWorkflow, cliOnly: staffOnly,
+		what: "for staff: every earlier halt, and who started and ended it"},
+	{name: "resume", kind: commandWorkflow, cliOnly: staffOnly,
+		what: "for staff: clear the kill switch, after seeing how many waiting trades can then open"},
 	{name: "trading status", kind: commandWorkflow, task: 398, routes: []string{"GET /v1/trading/pause"},
 		what: "whether the user paused their own trading, and what can open once they resume"},
 	{name: "trading pause", kind: commandWorkflow, task: 398, routes: []string{"POST /v1/trading/pause"},

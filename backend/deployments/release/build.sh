@@ -76,7 +76,7 @@ label() {
 	printf '%s' "--label org.opencontainers.image.source=https://github.com/zeroclap/gembo --label org.opencontainers.image.revision=$revision --label org.opencontainers.image.version=$version"
 }
 
-for service in migrate market-data-collector account-data-collector api public-api arbitrage-worker position-manager notifier wallet-manager backup; do
+for service in migrate market-data-collector account-data-collector api public-api admin-api arbitrage-worker position-manager notifier wallet-manager backup; do
 	image=$prefix-$service:$version
 	# shellcheck disable=SC2046 # the labels are separate words
 	docker build --platform "$platform" -f "$backend/deployments/Dockerfile" --target "$service" $(label) --tag "$image" "$backend"

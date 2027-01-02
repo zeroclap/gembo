@@ -1,18 +1,14 @@
 package api
 
 // The api sends no orders: it validates a request and signals position-manager,
-// the one process that does, and it shows and sets the order guard's state
-// (issue #66).
+// the one process that does, and it shows the order guard's state (issue #66).
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
@@ -149,71 +145,19 @@ func (h *Handler) handleGetOrderGuard(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, state)
 }
 
-type haltRequest struct {
-	Reason string `json:"reason"`
-}
-
-// handleHaltOrderGuard sets the kill switch. The body is optional, so that
-// halting needs nothing but the call.
-func (h *Handler) handleHaltOrderGuard(w http.ResponseWriter, r *http.Request) {
-	var req haltRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-		writeErr(w, http.StatusBadRequest, "invalid_body", "invalid JSON body")
-		return
-	}
-	reason := "halted by an operator"
-	if text := strings.TrimSpace(req.Reason); text != "" {
-		reason += ": " + text
-	}
-	h.setKillSwitch(w, r, true, reason)
-}
-
+// Halting and resuming the whole platform are staff's, through the admin API
+// (issue #398). This API still serves both routes, to refuse them and say what
+// to do instead.
 const (
-	codeResumeNotAllowed = "resume_not_allowed"
-	msgResumeNotAllowed  = "your user may not clear the kill switch; the switch is as it was"
+	codeStaffOnly  = "staff_only"
+	msgHaltMoved   = "only staff halt the platform, through the admin API. To stop your own trading, pause it: gembo trading pause"
+	msgResumeMoved = "only staff resume the platform, through the admin API. A pause of your own trading ends with: gembo trading resume"
 )
 
-// handleResumeOrderGuard clears the kill switch. Any user may set it; clearing
-// it takes the right to. That is read now and not from the token, so that taking
-// the right away holds at once.
-func (h *Handler) handleResumeOrderGuard(w http.ResponseWriter, r *http.Request) {
-	if !h.requireUserStore(w) {
-		return
-	}
-	au, ok := h.currentAuthUser(w, r)
-	if !ok {
-		return
-	}
-	u, err := h.userStore.GetUserByID(r.Context(), au.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", "failed to read the user")
-		return
-	}
-	if u == nil || !u.CanResume {
-		slog.Warn("order guard: resume refused", "user_id", au.ID)
-		writeErr(w, http.StatusForbidden, codeResumeNotAllowed, msgResumeNotAllowed)
-		return
-	}
-	h.setKillSwitch(w, r, false, "")
+func (h *Handler) handleHaltOrderGuard(w http.ResponseWriter, _ *http.Request) {
+	writeErr(w, http.StatusForbidden, codeStaffOnly, msgHaltMoved)
 }
 
-func (h *Handler) setKillSwitch(w http.ResponseWriter, r *http.Request, halted bool, reason string) {
-	if !h.requireOrderGuard(w) {
-		return
-	}
-	au, ok := h.currentAuthUser(w, r)
-	if !ok {
-		return
-	}
-	if err := h.guardStore.SetKillSwitch(r.Context(), halted, reason); err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	slog.Warn("order guard kill switch set", "halted", halted, "reason", reason, "user_id", au.ID)
-	ks, err := h.guardStore.KillSwitch(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
-		return
-	}
-	writeOK(w, ks)
+func (h *Handler) handleResumeOrderGuard(w http.ResponseWriter, _ *http.Request) {
+	writeErr(w, http.StatusForbidden, codeStaffOnly, msgResumeMoved)
 }

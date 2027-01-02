@@ -28,8 +28,8 @@ func TestUsersCreateAndFind(t *testing.T) {
 	}
 
 	// What is returned is a copy: a handler that changes it changes nothing stored.
-	byEmail.CanResume = true
-	if again, _ := users.GetUserByID(ctx, u.ID); again.CanResume {
+	byEmail.IsStaff = true
+	if again, _ := users.GetUserByID(ctx, u.ID); again.IsStaff {
 		t.Error("a change to a returned user reached the store")
 	}
 	if err := users.CreateUser(ctx, &domain.User{Email: "a@gembo.invalid"}); err == nil {

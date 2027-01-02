@@ -27,6 +27,7 @@ func TestRefusesToStart(t *testing.T) {
 		{"unknown environment", map[string]string{"GEMBO_ENV": "staging"}, "GEMBO_ENV"},
 		{"a database", map[string]string{"DATABASE_URL": startuptest.UnreachableDatabase}, "DATABASE_URL"},
 		{"a token secret", map[string]string{"AUTH_JWT_SECRET": startuptest.JWTSecret}, "AUTH_JWT_SECRET"},
+		{"the admin API's token secret", map[string]string{"AUTH_ADMIN_JWT_SECRET": startuptest.JWTSecret}, "AUTH_ADMIN_JWT_SECRET"},
 		{"a credential key", map[string]string{"CREDENTIALS_ENCRYPTION_KEY_BASE64": startuptest.CredentialKey}, "CREDENTIALS_ENCRYPTION_KEY_BASE64"},
 		{"a notifications key", map[string]string{"NOTIFICATIONS_ENCRYPTION_KEY_BASE64": startuptest.NotificationKey}, "NOTIFICATIONS_ENCRYPTION_KEY_BASE64"},
 		{"a private transfer key", map[string]string{"TRANSFER_KEYS_PRIVATE_KEY_BASE64": startuptest.CredentialKey}, "TRANSFER_KEYS_PRIVATE_KEY_BASE64"},

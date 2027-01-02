@@ -207,7 +207,7 @@ func TestHelpExitsZero(t *testing.T) {
 		{[]string{"pnl", "recompute", "-h"}, []string{"Usage: gembo pnl recompute", "asks no\nvenue"}},
 		{[]string{"pnl", "reconcile", "-h"}, []string{"Usage: gembo pnl reconcile ID [-entries]", "-entries", "tolerance"}},
 		{[]string{"pnl", "equity", "-h"}, []string{"Usage: gembo pnl equity", "-from", "-to", "-entries", "unexplained"}},
-		{[]string{"flatten", "-h"}, []string{"Usage: gembo flatten [-yes]", "does not halt"}},
+		{[]string{"flatten", "-h"}, []string{"Usage: gembo flatten [-yes]", "does not pause"}},
 		{[]string{"guard", "-h"}, []string{"Usage: gembo guard", "-watch", "-interval", "STALE"}},
 		{[]string{"halt", "-h"}, []string{"Usage: gembo halt", "-reason"}},
 	} {

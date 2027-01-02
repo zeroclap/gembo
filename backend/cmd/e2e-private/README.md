@@ -30,9 +30,10 @@ or closed in time, only when it is opted in, which only those two suites do.
 - The processes get a clean environment: the keys of the test accounts are **not**
   in it. The run stores them with `gembo credentials add`, as an operator would,
   and they are encrypted in the throwaway database.
-- The run signs in as an operator it created (`users.can_resume` on, so that it
-  can clear the kill switch) and drives `gembo` as a script does: `-api` names the
-  stack's API, every command takes `-json`, and the password and the keys go in on
+- The run signs in as an operator it created, who is staff (`users.is_staff`, so
+  that it can set and clear the kill switch), at the stack's API and at its admin
+  API, which the run starts too. It drives `gembo` as a script does: `-api` names
+  the API, every command takes `-json`, and the password and the keys go in on
   stdin. `GEMBO_CONFIG_DIR`, a directory that goes away with the run, is `gembo`'s
   whole environment, so no test account's key reaches it that way.
 - Every read and every close the run makes at a venue itself uses a close-only
@@ -148,7 +149,7 @@ error with the API's code, which is how the run knows to ask again on
 | switches closing in time on and off (`margin_close`) | `gembo positions margin-close ID on -yes`, `gembo positions margin-close ID off` |
 | closes it | `gembo positions close` |
 | reads the deal of a position it opened and closed (`open_close`, `armed`, `rules`, `topup`, `margin_close`) | `gembo deals show` |
-| sets and clears the kill switch | `gembo halt`, `gembo resume` |
+| sets and clears the kill switch | `gembo halt`, `gembo resume`, at the admin API |
 | reads the P&L and the ledger verdict | `gembo pnl show`, `gembo pnl reconcile` |
 | compares each account's equity | `gembo pnl equity` |
 

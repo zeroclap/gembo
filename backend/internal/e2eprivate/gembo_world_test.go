@@ -19,6 +19,9 @@ import (
 	"github.com/zeroclap/gembo/internal/e2epublic"
 )
 
+// fakeAdminURL is where the world's admin API is said to be.
+const fakeAdminURL = "http://127.0.0.1:2"
+
 // gembo is the world's gembo binary: it takes the command lines GemboCLI runs and
 // prints and exits as the real one does, from what the world holds. That GemboCLI
 // and the real binary agree is checked against the API's real handlers, in
@@ -31,6 +34,10 @@ func (w *world) gembo(ctx context.Context, _, args []string, _ string) (GemboRes
 		return gemboSays(2, nil, "gembo: want -api, -json and a command"), nil
 	}
 	name, rest := args[3], args[4:]
+	// Halting and resuming are the admin API's, and nothing else is.
+	if (args[1] == fakeAdminURL) != (name == "halt" || name == "resume") {
+		return gemboAPIError(&APIError{Status: 404, Code: "not_found"}), nil
+	}
 	if (name == "positions" || name == "pnl" || name == "deals" || name == "opportunities" || name == "rules") && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
 	}
@@ -56,7 +63,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 	size, sizeType := str("size"), str("size-type")
 	target, stop := str("target-spread"), str("stop-loss-spread")
 	maxImpact := str("max-impact")
-	status, reason, want := str("status"), str("reason"), str("for")
+	status, note, want := str("status"), str("note"), str("for")
 	_, _ = str("from"), str("to")
 	leverage := fs.Int("leverage", 0, "")
 	maxHold := fs.Duration("max-hold", 0, "")
@@ -311,16 +318,22 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		}, ""), nil
 
 	case "halt":
-		if err := w.Halt(ctx, *reason); err != nil {
+		if !*yes {
+			return gemboSays(2, nil, "gembo: -json needs -yes"), nil
+		}
+		if err := w.Halt(ctx, *note); err != nil {
 			return gemboAPIError(err), nil
 		}
-		return gemboSays(0, domain.KillSwitch{Halted: true, Reason: *reason}, ""), nil
+		return gemboSays(0, map[string]any{"halted": true, "started": true}, ""), nil
 
 	case "resume":
+		if !*yes {
+			return gemboSays(2, nil, "gembo: -json needs -yes"), nil
+		}
 		if err := w.resume(); err != nil {
 			return gemboAPIError(err), nil
 		}
-		return gemboSays(0, domain.KillSwitch{}, ""), nil
+		return gemboSays(0, map[string]any{"halted": false, "resumed": true}, ""), nil
 	}
 	return gemboSays(2, nil, "gembo: unknown command "+name), nil
 }

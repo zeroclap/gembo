@@ -20,7 +20,7 @@ import (
 )
 
 // These tests are for issue #66: the api sends no order or margin call itself,
-// and it shows, halts and resumes the order guard.
+// and it shows the order guard. Halting and resuming are the admin API's.
 
 // fakeSignaler records what is published, to as many listeners as it says.
 type fakeSignaler struct {
@@ -185,11 +185,8 @@ func (f *fakeGuardStore) WaitingOpens(context.Context, string) (domain.WaitingOp
 
 func (f *fakeGuardStore) KillSwitch(context.Context) (domain.KillSwitch, error) { return f.kill, nil }
 
-func (f *fakeGuardStore) SetKillSwitch(_ context.Context, halted bool, reason string) error {
-	f.kill = domain.KillSwitch{Halted: halted, Reason: reason}
-	if halted {
-		f.kill.Since = time.Now()
-	}
+func (f *fakeGuardStore) HaltByGuard(_ context.Context, detail string) error {
+	f.kill = domain.KillSwitch{Halted: true, Reason: detail, Since: time.Now()}
 	return nil
 }
 
@@ -296,79 +293,36 @@ func TestOrderGuardSaysWhetherPositionManagerListens(t *testing.T) {
 	}
 }
 
-func TestOrderGuardHaltAndResume(t *testing.T) {
-	gs := &fakeGuardStore{}
-	h, _ := newGuardHandler(gs)
-
-	for body, reason := range map[string]string{
-		"":                           "halted by an operator",
-		`{}`:                         "halted by an operator",
-		`{"reason":"  venue down "}`: "halted by an operator: venue down",
-	} {
-		ks := data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/halt", body))
-		if !ks.Halted || ks.Reason != reason {
-			t.Errorf("halt %q: %+v, want reason %q", body, ks, reason)
+// Halting and resuming the platform are staff's, through the admin API (issue
+// #398): this API does neither for anyone, staff included, from a token or from
+// a browser session, and says what to do instead.
+func TestThePrivateAPIHaltsAndResumesForNobody(t *testing.T) {
+	f := newSessionFixture(t)
+	cookie, token := f.signIn(t), f.login(t)
+	instead := map[string]string{
+		"/v1/order-guard/halt":   "gembo trading pause",
+		"/v1/order-guard/resume": "gembo trading resume",
+	}
+	for _, staff := range []bool{false, true} {
+		f.users.usersByID["operator-1"].IsStaff = staff
+		for _, halted := range []bool{false, true} {
+			f.guard.kill = domain.KillSwitch{Halted: halted}
+			for path, command := range instead {
+				for from, rec := range map[string]*httptest.ResponseRecorder{
+					"a token":           f.do(http.MethodPost, path, token, `{"reason":"x"}`),
+					"a browser session": f.request(http.MethodPost, path, cookie, appOrigin, `{"reason":"x"}`),
+				} {
+					if rec.Code != http.StatusForbidden || errorCode(t, rec) != "staff_only" ||
+						!strings.Contains(rec.Body.String(), command) {
+						t.Errorf("staff %v, %s from %s: status = %d: %s, want 403 staff_only naming %q",
+							staff, path, from, rec.Code, rec.Body.String(), command)
+					}
+				}
+				if f.guard.kill.Halted != halted {
+					t.Errorf("staff %v, %s: the kill switch changed to %v", staff, path, f.guard.kill.Halted)
+				}
+			}
 		}
-		ks = data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/resume", ""))
-		if ks.Halted || gs.kill.Halted {
-			t.Errorf("resume: %+v", ks)
-		}
-	}
-
-	if rec := callGuard(h, "POST", "/v1/order-guard/halt", "{"); rec.Code != http.StatusBadRequest {
-		t.Errorf("bad body: status %d, want 400", rec.Code)
-	}
-}
-
-// setCanResume gives or takes the test user's right to clear the kill switch.
-func setCanResume(h *Handler, can bool) {
-	us := h.userStore.(*mockUserStore)
-	us.mu.Lock()
-	defer us.mu.Unlock()
-	us.usersByID["test-user-id"].CanResume = can
-}
-
-// Any user may stop trading; only one with the right may start it again. The
-// token is the same throughout, so the right is not read from it.
-func TestOrderGuardResumeNeedsTheRight(t *testing.T) {
-	gs := &fakeGuardStore{}
-	h, _ := newGuardHandler(gs)
-
-	setCanResume(h, false)
-	if ks := data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/halt", "")); !ks.Halted {
-		t.Fatalf("halt by a user who may not resume: %+v", ks)
-	}
-	refused := func(why string) {
-		t.Helper()
-		rec := callGuard(h, "POST", "/v1/order-guard/resume", "")
-		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "resume_not_allowed") {
-			t.Errorf("%s: status %d, want 403 resume_not_allowed: %s", why, rec.Code, rec.Body.String())
-		}
-		if !gs.kill.Halted {
-			t.Fatalf("%s: the kill switch was cleared", why)
-		}
-	}
-	refused("without the right")
-
-	setCanResume(h, true)
-	if ks := data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/resume", "")); ks.Halted {
-		t.Fatalf("resume with the right: %+v", ks)
-	}
-
-	// Taken away again, and then the user removed.
-	data[domain.KillSwitch](t, callGuard(h, "POST", "/v1/order-guard/halt", ""))
-	setCanResume(h, false)
-	refused("once the right is taken away")
-
-	// Once the user is removed the token is refused before the handler runs, so
-	// there is no 403 to read the right from: it is a 401, and the switch stays.
-	delete(h.userStore.(*mockUserStore).usersByID, "test-user-id")
-	rec := callGuard(h, "POST", "/v1/order-guard/resume", "")
-	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "account no longer exists") {
-		t.Errorf("for a user that no longer exists: status %d, want 401 account no longer exists: %s", rec.Code, rec.Body.String())
-	}
-	if !gs.kill.Halted {
-		t.Fatal("for a user that no longer exists: the kill switch was cleared")
 	}
 }
 
@@ -386,8 +340,13 @@ func TestOrderGuardEndpointsNeedASignedInUserAndADatabase(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s without a token: status %d, want 401", c[0], c[1], rec.Code)
 		}
-		if rec := callGuard(without, c[0], c[1], ""); rec.Code != http.StatusServiceUnavailable {
-			t.Errorf("%s %s without a database: status %d, want 503", c[0], c[1], rec.Code)
+		// A refusal to halt or resume needs no database.
+		want := http.StatusServiceUnavailable
+		if c[0] == http.MethodPost {
+			want = http.StatusForbidden
+		}
+		if rec := callGuard(without, c[0], c[1], ""); rec.Code != want {
+			t.Errorf("%s %s without a database: status %d, want %d", c[0], c[1], rec.Code, want)
 		}
 	}
 }

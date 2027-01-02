@@ -34,6 +34,7 @@ func CheckStartup(cfg *config.Config) error {
 	}
 	holds("DATABASE_URL", cfg.Database.URL)
 	holds("AUTH_JWT_SECRET", cfg.Auth.JWTSecret)
+	holds("AUTH_ADMIN_JWT_SECRET", cfg.Auth.AdminJWTSecret)
 	holds("CREDENTIALS_ENCRYPTION_KEY_BASE64", cfg.Security.CredentialsEncryptionKeyBase64)
 	holds("NOTIFICATIONS_ENCRYPTION_KEY_BASE64", cfg.Security.NotificationsEncryptionKeyBase64)
 	holds("TRANSFER_KEYS_PRIVATE_KEY_BASE64", cfg.Security.TransferKeysPrivateKeyBase64)

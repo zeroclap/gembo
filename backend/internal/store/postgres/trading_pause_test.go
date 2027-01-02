@@ -113,4 +113,20 @@ func TestWaitingOpensCountsArmedDealsAndEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	want(other.ID, 0, 0)
+
+	// What staff are told before a resume: everyone's, without what a user who
+	// has paused their own trading has waiting.
+	all := func(trades, entries int) {
+		t.Helper()
+		got, err := ps.AllWaitingOpens(ctx)
+		if err != nil || got != (domain.WaitingOpens{Trades: trades, Entries: entries}) {
+			t.Errorf("all waiting %+v (%v), want %d trades and %d entries", got, err, trades, entries)
+		}
+	}
+	all(1, 1)
+	if err := ps.PauseTrading(ctx, p.UserID); err != nil {
+		t.Fatal(err)
+	}
+	all(0, 0)
+	want(p.UserID, 1, 1)
 }

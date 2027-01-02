@@ -27,7 +27,7 @@ type guardState struct {
 func (*guardState) KillSwitch(context.Context) (domain.KillSwitch, error) {
 	return domain.KillSwitch{}, nil
 }
-func (*guardState) SetKillSwitch(context.Context, bool, string) error        { return nil }
+func (*guardState) HaltByGuard(context.Context, string) error                { return nil }
 func (*guardState) TradingPause(context.Context, string) (*time.Time, error) { return nil, nil }
 func (*guardState) AddRealizedPnL(context.Context, domain.RealizedPnL) error { return nil }
 func (*guardState) RealizedPnLSince(context.Context, time.Time) (decimal.Decimal, error) {

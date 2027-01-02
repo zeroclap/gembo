@@ -158,11 +158,23 @@ func TestAnErrorOfTheAPIKeepsItsCodeAndStatus(t *testing.T) {
 func TestHaltCloseAndActiveRoutes(t *testing.T) {
 	c, f := signedIn(t)
 	ctx := context.Background()
+	if err := c.Halt(ctx, "e2e"); err == nil {
+		t.Error("a halt with no admin API was taken as done")
+	}
+	admin, adminSrv := newFakeAPI(t)
+	admin.answers["POST /v1/auth/login"] = `{"token":"staff-tok"}`
+	c.UseAdminAPI(adminSrv.URL)
+	if err := c.SignIn(ctx, "op@localhost", "pw"); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.Halt(ctx, "e2e"); err != nil {
 		t.Fatal(err)
 	}
-	if f.bodies["POST /v1/order-guard/halt"]["reason"] != "e2e" {
-		t.Errorf("halt body %v", f.bodies["POST /v1/order-guard/halt"])
+	if admin.bodies["POST /v1/order-guard/halt"]["note"] != "e2e" || admin.auth["POST /v1/order-guard/halt"] != "Bearer staff-tok" {
+		t.Errorf("halt body %v as %q", admin.bodies["POST /v1/order-guard/halt"], admin.auth["POST /v1/order-guard/halt"])
+	}
+	if slices.Contains(f.requests, "POST /v1/order-guard/halt") {
+		t.Error("the halt was sent to the private API")
 	}
 	if err := c.CancelDeal(ctx, "d1"); err != nil {
 		t.Fatal(err)

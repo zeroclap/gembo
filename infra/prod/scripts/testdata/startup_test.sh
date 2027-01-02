@@ -22,6 +22,7 @@ world() {
    "gembo-initial-release": "${release-v0.1.0}",
    "gembo-secret-database-url": "gembo-database-url",
    "gembo-secret-auth-jwt-secret": "gembo-auth-jwt-secret",
+   "gembo-secret-auth-admin-jwt-secret": "gembo-auth-admin-jwt-secret",
    "gembo-secret-credentials-encryption-key": "gembo-credentials-encryption-key",
    "gembo-secret-notifications-encryption-key": "gembo-notifications-encryption-key",
    "gembo-secret-transfer-keys-public-key": "gembo-transfer-keys-public-key",
@@ -32,10 +33,11 @@ JSON
 
 database_url='postgres://u:p$a$$@host/db?sslmode=require'
 jwt='0123456789abcdef0123456789abcdef0123'
+admin_jwt='fedcba9876543210fedcba9876543210fedc'
 key='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 notify_key='BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB='
-everything=$(jq -n --arg d "$database_url" --arg j "$jwt" --arg k "$key" --arg n "$notify_key" \
-	'{"gembo-database-url": $d, "gembo-auth-jwt-secret": $j, "gembo-credentials-encryption-key": $k,
+everything=$(jq -n --arg d "$database_url" --arg j "$jwt" --arg a "$admin_jwt" --arg k "$key" --arg n "$notify_key" \
+	'{"gembo-database-url": $d, "gembo-auth-jwt-secret": $j, "gembo-auth-admin-jwt-secret": $a, "gembo-credentials-encryption-key": $k,
 	  "gembo-notifications-encryption-key": $n}')
 
 world '{}'
@@ -66,11 +68,11 @@ check() {
 world "$everything"
 render_env >/tmp/out 2>&1
 status=$?
-check "renders with all four values" '[ "$status" = 0 ] && grep -q wrote /tmp/out'
+check "renders with all five values" '[ "$status" = 0 ] && grep -q wrote /tmp/out'
 # shellcheck disable=SC2034 # read by the checks below, through eval
 expected=$(printf "DATABASE_URL='%s'" "$database_url")
 check "the database URL is single-quoted, its dollars as they are" 'grep -qxF -- "$expected" "$GEMBO_ENV_FILE"'
-check "the keys and secret are written" 'grep -qxF "AUTH_JWT_SECRET='"'$jwt'"'" "$GEMBO_ENV_FILE" && grep -qxF "CREDENTIALS_ENCRYPTION_KEY_BASE64='"'$key'"'" "$GEMBO_ENV_FILE" && grep -qxF "NOTIFICATIONS_ENCRYPTION_KEY_BASE64='"'$notify_key'"'" "$GEMBO_ENV_FILE"'
+check "the keys and secrets are written" 'grep -qxF "AUTH_JWT_SECRET='"'$jwt'"'" "$GEMBO_ENV_FILE" && grep -qxF "AUTH_ADMIN_JWT_SECRET='"'$admin_jwt'"'" "$GEMBO_ENV_FILE" && grep -qxF "CREDENTIALS_ENCRYPTION_KEY_BASE64='"'$key'"'" "$GEMBO_ENV_FILE" && grep -qxF "NOTIFICATIONS_ENCRYPTION_KEY_BASE64='"'$notify_key'"'" "$GEMBO_ENV_FILE"'
 check "the bucket, bind address and venues are written" 'grep -qxF "BACKUP_BUCKET='"'test-backups'"'" "$GEMBO_ENV_FILE" && grep -qxF "GEMBO_API_BIND='"'10.10.0.5'"'" "$GEMBO_ENV_FILE" && grep -qxF "EXCHANGES='"'bybit,binance,okx'"'" "$GEMBO_ENV_FILE"'
 check "only root can read it" '[ "$(stat -c %a "$GEMBO_ENV_FILE")" = 600 ]'
 check "the order guard is not written" '! grep -q ORDER_GUARD "$GEMBO_ENV_FILE"'
@@ -100,7 +102,7 @@ check "a line after the block is kept" 'grep -qx ORDER_GUARD_AUTO_CLOSE=true "$G
 check "the block is there once" '[ "$(grep -c "^# >>> managed" "$GEMBO_ENV_FILE")" = 1 ] && [ "$(grep -c "^DATABASE_URL=" "$GEMBO_ENV_FILE")" = 1 ] && [ "$(grep -c "^# <<< managed" "$GEMBO_ENV_FILE")" = 1 ]'
 
 # --- a new value replaces the old one ----------------------------------------
-world "$(jq -n --arg j "$jwt" --arg k "$key" --arg n "$notify_key" '{"gembo-database-url": "postgres://new@host/db", "gembo-auth-jwt-secret": $j, "gembo-credentials-encryption-key": $k, "gembo-notifications-encryption-key": $n}')"
+world "$(jq -n --arg j "$jwt" --arg a "$admin_jwt" --arg k "$key" --arg n "$notify_key" '{"gembo-database-url": "postgres://new@host/db", "gembo-auth-jwt-secret": $j, "gembo-auth-admin-jwt-secret": $a, "gembo-credentials-encryption-key": $k, "gembo-notifications-encryption-key": $n}')"
 render_env >/dev/null 2>&1
 check "a rotated secret is rewritten" 'grep -qxF "DATABASE_URL='"'postgres://new@host/db'"'" "$GEMBO_ENV_FILE" && ! grep -q "postgres://u:" "$GEMBO_ENV_FILE"'
 

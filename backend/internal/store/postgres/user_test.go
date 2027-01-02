@@ -74,9 +74,10 @@ func TestCountUnencryptedExchangeCredentials(t *testing.T) {
 	}
 }
 
-// The users that were there before the right to resume keep it; a new one has it
-// only when it is granted. Needs PostgreSQL (GEMBO_TEST_DATABASE_URL).
-func TestCanResume(t *testing.T) {
+// The users who could resume before there was a staff right are staff; a new
+// one is only when made so. The column the release before this one reads is
+// still there and written. Needs PostgreSQL (GEMBO_TEST_DATABASE_URL).
+func TestStaffRight(t *testing.T) {
 	ctx := context.Background()
 	db := startuptest.Database(t)
 	ps, err := pgstore.New(ctx, db)
@@ -103,22 +104,24 @@ func TestCanResume(t *testing.T) {
 		}
 	}
 
-	migrate("015_add_user_can_resume.down.sql")
-	if _, err := conn.Exec(ctx, `INSERT INTO users (email, password_hash) VALUES ('before@example.test', 'x')`); err != nil {
+	migrate("044_platform_halts.down.sql")
+	if _, err := conn.Exec(ctx, `INSERT INTO users (email, password_hash, can_resume) VALUES
+		('resumer@example.test', 'x', TRUE), ('before@example.test', 'x', FALSE)`); err != nil {
 		t.Fatal(err)
 	}
-	migrate("015_add_user_can_resume.up.sql")
+	migrate("044_platform_halts.up.sql")
 
 	for _, u := range []*domain.User{
 		{Email: "plain@example.test", PasswordHash: "x"},
-		{Email: "operator@example.test", PasswordHash: "x", CanResume: true},
+		{Email: "staff@example.test", PasswordHash: "x", IsStaff: true},
 	} {
 		if err := ps.CreateUser(ctx, u); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for email, want := range map[string]bool{
-		"before@example.test": true, "plain@example.test": false, "operator@example.test": true,
+		"resumer@example.test": true, "before@example.test": false,
+		"plain@example.test": false, "staff@example.test": true,
 	} {
 		byEmail, err := ps.GetUserByEmail(ctx, email)
 		if err != nil || byEmail == nil {
@@ -128,9 +131,13 @@ func TestCanResume(t *testing.T) {
 		if err != nil || byID == nil {
 			t.Fatalf("%s by id: %v %v", email, byID, err)
 		}
-		if byEmail.CanResume != want || byID.CanResume != want {
-			t.Errorf("%s can resume = %v by email, %v by id, want %v", email, byEmail.CanResume, byID.CanResume, want)
+		if byEmail.IsStaff != want || byID.IsStaff != want {
+			t.Errorf("%s is staff = %v by email, %v by id, want %v", email, byEmail.IsStaff, byID.IsStaff, want)
 		}
+	}
+	var old bool
+	if err := conn.QueryRow(ctx, `SELECT can_resume FROM users WHERE email = 'staff@example.test'`).Scan(&old); err != nil || !old {
+		t.Errorf("can_resume of a new staff user = %v (%v)", old, err)
 	}
 }
 

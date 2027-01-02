@@ -302,12 +302,13 @@ type authReport struct {
 	// Name is the name the API was chosen by, if it was.
 	Name     string   `json:"name,omitempty"`
 	ChosenBy chosenBy `json:"chosen_by"`
+	// Admin is that the run asked for the admin API.
+	Admin bool `json:"admin,omitempty"`
 	// Current is the stored current API, whether or not this run uses it.
 	Current   *apiRef        `json:"current_api,omitempty"`
 	SignedIn  bool           `json:"signed_in"`
 	Email     string         `json:"email,omitempty"`
 	ExpiresAt time.Time      `json:"expires_at,omitzero"`
-	CanResume *bool          `json:"can_resume,omitempty"`
 	Problem   string         `json:"problem,omitempty"`
 	Others    []otherSession `json:"other_sessions,omitempty"`
 }
@@ -338,7 +339,7 @@ func (a *app) authStatus(ctx context.Context, args []string) error {
 		return err
 	}
 	now := a.now()
-	rep := authReport{API: t.address(), Name: t.name, ChosenBy: t.by}
+	rep := authReport{API: t.address(), Name: t.name, ChosenBy: t.by, Admin: a.admin}
 	if file, err := a.config(); err != nil {
 		a.eprintf("gembo: warning: the current API cannot be told: %s\n", clean(err.Error()))
 	} else if file.Current != "" {
@@ -389,14 +390,13 @@ func (a *app) checkWithAPI(ctx context.Context, token string, rep *authReport) {
 		return
 	}
 	var account struct {
-		Email     string `json:"email"`
-		CanResume bool   `json:"can_resume"`
+		Email string `json:"email"`
 	}
 	if err := json.Unmarshal(raw, &account); err != nil || account.Email == "" {
 		rep.Problem = "the API accepted the token but its reply names no user"
 		return
 	}
-	rep.SignedIn, rep.Email, rep.CanResume = true, account.Email, &account.CanResume
+	rep.SignedIn, rep.Email = true, account.Email
 }
 
 // otherSessions lists the stored sessions of the APIs that are not in use. A
@@ -424,9 +424,9 @@ func (a *app) otherSessions(base *url.URL, now time.Time) []otherSession {
 func (a *app) renderStatus(rep authReport, now time.Time) {
 	var buf strings.Builder
 	fmt.Fprintf(&buf, "API         %s\n", describeAPI(rep.Name, rep.API))
-	fmt.Fprintf(&buf, "Chosen by   %s\n", howChosen(rep.ChosenBy))
+	fmt.Fprintf(&buf, "Chosen by   %s\n", howChosen(rep.ChosenBy, rep.Admin))
 	// When the run uses the current API the two lines above have said it.
-	if rep.Current != nil && rep.ChosenBy != byCurrent {
+	if rep.Current != nil && (rep.ChosenBy != byCurrent || rep.Admin) {
 		fmt.Fprintf(&buf, "Current API %s\n", describeAPI(rep.Current.Name, rep.Current.Address))
 	}
 	if rep.SignedIn {
@@ -439,9 +439,6 @@ func (a *app) renderStatus(rep authReport, now time.Time) {
 	} else {
 		// A problem already says when a session ended.
 		fmt.Fprintf(&buf, "Signed in   NO: %s\n", rep.Problem)
-	}
-	if rep.CanResume != nil {
-		fmt.Fprintf(&buf, "Can resume  %s\n", yesNo(*rep.CanResume))
 	}
 	if len(rep.Others) > 0 {
 		fmt.Fprintf(&buf, "\nOther stored sessions:\n")
@@ -460,9 +457,12 @@ func (a *app) renderStatus(rep authReport, now time.Time) {
 }
 
 // howChosen says why this run goes to the API it does.
-func howChosen(by chosenBy) string {
-	if by == byFlag {
+func howChosen(by chosenBy, admin bool) string {
+	switch {
+	case by == byFlag:
 		return "-api"
+	case admin:
+		return `it is the current admin API ("gembo api use -admin")`
 	}
 	return `it is the current API ("gembo api use")`
 }

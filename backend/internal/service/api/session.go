@@ -185,12 +185,12 @@ func (h *Handler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setSessionCookie(w, issued.token, issued.expiresAt, issued.issuedAt)
-	slog.Info("session started", "user_id", user.ID, "token_id", issued.id)
+	setSessionCookie(w, issued.Signed, issued.ExpiresAt, issued.IssuedAt)
+	slog.Info("session started", "user_id", user.ID, "token_id", issued.ID)
 	// What is told is of the session just made, so of one that came by cookie.
 	writeOK(w, h.viewSession(authUser{
-		ID: user.ID, Email: user.Email, TokenID: issued.id, IssuedAt: issued.issuedAt, ExpiresAt: issued.expiresAt,
-		ViaCookie: true, CanResume: user.CanResume,
+		ID: user.ID, Email: user.Email, TokenID: issued.ID, IssuedAt: issued.IssuedAt, ExpiresAt: issued.ExpiresAt,
+		ViaCookie: true,
 	}))
 }
 

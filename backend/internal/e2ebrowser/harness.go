@@ -328,8 +328,8 @@ func seedOperator(ctx context.Context, users *Users, email, password string) err
 	if err != nil {
 		return fmt.Errorf("e2e browser hash password: %w", err)
 	}
-	// can_resume is false: the user a browser test signs in as holds no right
-	// that the operator of a real stack has to give by hand.
+	// Not staff: the user a browser test signs in as holds no right that the
+	// operator of a real stack has to give by hand.
 	return users.CreateUser(ctx, &domain.User{Email: email, PasswordHash: string(hash)})
 }
 

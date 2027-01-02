@@ -30,7 +30,10 @@ import (
 
 // Binaries of the stack, in BinDir.
 const (
-	binAPI       = "api"
+	binAPI = "api"
+	// binAdmin is the admin API, which the run halts and resumes through
+	// (issue #398). A stack starts it only where asked (StackConfig.AdminAPI).
+	binAdmin     = "admin-api"
 	binMarket    = "market-data-collector"
 	binAccount   = "account-data-collector"
 	binWorker    = "arbitrage-worker"
@@ -56,8 +59,11 @@ var passthroughEnv = []string{
 
 // StackConfig says what to start.
 type StackConfig struct {
-	// BinDir holds the five service binaries and gembo.
+	// BinDir holds the five service binaries and gembo, and admin-api when it is
+	// started.
 	BinDir string
+	// AdminAPI also starts the admin API, which halting goes through.
+	AdminAPI bool
 	// ConfigPath is the config.yaml the processes load; its ci caps are the ones
 	// the run is held to.
 	ConfigPath string
@@ -77,9 +83,11 @@ type StackConfig struct {
 }
 
 // Stack is the running system under test: Redis, Postgres, both collectors, the
-// API, the worker and position-manager.
+// API, the worker and position-manager, and the admin API where asked for.
 type Stack struct {
 	APIURL string
+	// AdminURL is the admin API's, empty when it was not started.
+	AdminURL string
 	// Email and Password sign in as the operator that was created for the run.
 	Email, Password string
 
@@ -96,14 +104,17 @@ type Stack struct {
 
 // stackEnv is what the children's environments are made of.
 type stackEnv struct {
-	parent        []string
-	exchanges     []string
-	configPath    string
-	redisAddr     string
-	databaseURL   string
-	apiHost       string
-	apiPort       int
-	jwtSecret     string
+	parent      []string
+	exchanges   []string
+	configPath  string
+	redisAddr   string
+	databaseURL string
+	apiHost     string
+	apiPort     int
+	adminPort   int
+	jwtSecret   string
+	// adminSecret signs the admin API's tokens, and no other process has it.
+	adminSecret   string
 	credentialKey string
 	// notificationKey is the key of webhooks, which the API starts only with
 	// (issue #358).
@@ -156,6 +167,23 @@ func childEnv(e stackEnv, pprofPort int, mode orderguard.Mode) []string {
 	return env
 }
 
+// adminEnv is the environment of the admin API: the database, Redis and its own
+// signing key, and none of the other secrets, which it refuses to start with.
+func adminEnv(e stackEnv) []string {
+	return append(filterEnv(e.parent),
+		"GEMBO_ENV=ci",
+		"EXCHANGES="+strings.Join(e.exchanges, ","),
+		"CONFIG_PATH="+e.configPath,
+		"REDIS_ADDR="+e.redisAddr,
+		"DATABASE_URL="+e.databaseURL,
+		"ADMIN_API_HOST="+e.apiHost,
+		"ADMIN_API_PORT="+strconv.Itoa(e.adminPort),
+		"AUTH_ADMIN_JWT_SECRET="+e.adminSecret,
+		"LOG_LEVEL=info",
+		"LOG_FORMAT=json",
+	)
+}
+
 func filterEnv(parent []string) []string {
 	have := map[string]string{}
 	for _, kv := range parent {
@@ -193,7 +221,11 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if err != nil {
 		return nil, fmt.Errorf("e2e start stack: bin dir: %w", err)
 	}
-	for _, b := range stackBinaries {
+	binaries := stackBinaries
+	if cfg.AdminAPI {
+		binaries = append(slices.Clone(binaries), binAdmin)
+	}
+	for _, b := range binaries {
 		if _, err := os.Stat(filepath.Join(binDir, b)); err != nil {
 			return nil, fmt.Errorf("e2e start stack: binary %s: %w", b, err)
 		}
@@ -230,8 +262,16 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	if err != nil {
 		return fail(err)
 	}
+	adminPort, err := procrun.FreePort()
+	if err != nil {
+		return fail(err)
+	}
 	redisAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(redisPort))
 	secret, err := randomHex(32)
+	if err != nil {
+		return fail(err)
+	}
+	adminSecret, err := randomHex(32)
 	if err != nil {
 		return fail(err)
 	}
@@ -272,6 +312,7 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 	s.env = stackEnv{
 		parent: cfg.ParentEnv, exchanges: cfg.Exchanges, configPath: configPath,
 		redisAddr: redisAddr, databaseURL: s.dbURL, apiHost: "127.0.0.1", apiPort: apiPort,
+		adminPort: adminPort, adminSecret: adminSecret,
 		jwtSecret: secret, credentialKey: key, notificationKey: notificationKey,
 		executionLogDir: filepath.Join(dir, "execution-log"),
 	}
@@ -286,6 +327,23 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 		}
 	}
 	s.APIURL = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(apiPort))
+	if cfg.AdminAPI {
+		p, err := procrun.Start(binAdmin, filepath.Join(s.bin, binAdmin), nil, adminEnv(s.env), s.dir)
+		if err != nil {
+			return fail(err)
+		}
+		s.add(binAdmin, p)
+		s.AdminURL = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(adminPort))
+		staff := NewGemboCLI(filepath.Join(s.bin, binGembo), s.AdminURL, filepath.Join(s.dir, "gembo"))
+		if err := procrun.WaitFor(ctx, cfg.StartTimeout, func() error {
+			if err := s.Alive(); err != nil {
+				return &procrun.StopWaiting{Err: err}
+			}
+			return staff.Health(ctx)
+		}); err != nil {
+			return fail(fmt.Errorf("e2e start stack: the admin API did not become healthy: %w\n%s", err, s.LogTail(20)))
+		}
+	}
 	gembo := s.Gembo()
 	if err := procrun.WaitFor(ctx, cfg.StartTimeout, func() error {
 		if err := s.Alive(); err != nil {
@@ -301,7 +359,7 @@ func StartStack(ctx context.Context, cfg StackConfig) (*Stack, error) {
 // Gembo is the gembo binary the run drives, going to this stack's API. It keeps
 // its session in the stack's own directory, which Stop removes.
 func (s *Stack) Gembo() *GemboCLI {
-	return NewGemboCLI(filepath.Join(s.bin, binGembo), s.APIURL, filepath.Join(s.dir, "gembo"))
+	return NewGemboCLI(filepath.Join(s.bin, binGembo), s.APIURL, filepath.Join(s.dir, "gembo"), WithAdminAPI(s.AdminURL))
 }
 
 // StartOrderServices starts the two processes that read the stored credentials,
@@ -440,7 +498,7 @@ func (s *Stack) startPostgres(ctx context.Context) (string, error) {
 }
 
 // seedOperator migrates the database and creates the operator the run signs in
-// as, who may clear the kill switch.
+// as, who is staff and so may halt and resume.
 func (s *Stack) seedOperator(ctx context.Context) error {
 	store, err := pgstore.New(ctx, s.dbURL)
 	if err != nil {
@@ -454,7 +512,7 @@ func (s *Stack) seedOperator(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("e2e start stack: hash the password: %w", err)
 	}
-	u := &domain.User{Email: s.Email, PasswordHash: string(hash), CanResume: true}
+	u := &domain.User{Email: s.Email, PasswordHash: string(hash), IsStaff: true}
 	if err := store.CreateUser(ctx, u); err != nil {
 		return fmt.Errorf("e2e start stack: create the operator: %w", err)
 	}
@@ -480,7 +538,7 @@ func (s *Stack) Alive() error {
 // never in them: the processes log no key.
 func (s *Stack) LogTail(n int) string {
 	var b strings.Builder
-	for _, name := range []string{binAPI, binMarket, binAccount, binWorker, binPositions} {
+	for _, name := range []string{binAPI, binAdmin, binMarket, binAccount, binWorker, binPositions} {
 		if p := s.named[name]; p != nil {
 			fmt.Fprintf(&b, "--- %s (last %d lines) ---\n%s\n", name, n, p.Tail(n))
 		}

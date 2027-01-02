@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
-
 	"github.com/zeroclap/gembo/internal/domain"
+	"github.com/zeroclap/gembo/internal/pkg/apitoken"
 )
 
 type authContextKey string
@@ -28,10 +27,6 @@ type authUser struct {
 	// ViaCookie is true when the token came in the browser's session cookie and
 	// not in an Authorization header (session.go).
 	ViaCookie bool
-	// CanResume is the user's right to clear the order guard's kill switch, as
-	// read with this request, for what the session is told it may do. The route
-	// that clears it reads the user again.
-	CanResume bool
 }
 
 func userFromContext(ctx context.Context) (authUser, bool) {
@@ -150,49 +145,15 @@ func (h *Handler) credentialOf(r *http.Request) (token string, viaCookie bool, f
 }
 
 // authenticate says who a token is for, or why it is not accepted: its
-// signature, claims and expiry, then whether it was ended (sessionStillValid).
+// signature, claims and expiry (apitoken.Parse), then whether it was ended
+// (sessionStillValid). A token of the admin API is not one of this API's.
 func (h *Handler) authenticate(ctx context.Context, tokenStr string) (authUser, *authFailure) {
-	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, jwt.ErrSignatureInvalid
-		}
-		// jwt accepts an empty HMAC key, which anyone can sign with.
-		if h.jwtSecret == "" {
-			return nil, jwt.ErrTokenUnverifiable
-		}
-		return []byte(h.jwtSecret), nil
-	}, jwt.WithValidMethods([]string{"HS256"}))
-	if err != nil || !token.Valid {
-		return authUser{}, unauthorized("invalid or expired token")
+	token, err := apitoken.Parse(h.jwtSecret, "", tokenStr)
+	if err != nil {
+		return authUser{}, unauthorized(err.Error())
 	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return authUser{}, unauthorized("invalid token claims")
-	}
-
-	userID, ok := claims["sub"].(string)
-	if !ok || userID == "" {
-		return authUser{}, unauthorized("invalid token subject")
-	}
-
-	tokenID, ok := claims["jti"].(string)
-	if !ok || tokenID == "" {
-		return authUser{}, unauthorized("token has no id: sign in again")
-	}
-	expiresAt, err := claims.GetExpirationTime()
-	if err != nil || expiresAt == nil {
-		return authUser{}, unauthorized("invalid token expiry")
-	}
-
-	issuedAt, err := claims.GetIssuedAt()
-	if err != nil || issuedAt == nil {
-		return authUser{}, unauthorized("token has no issue time: sign in again")
-	}
-
-	email, _ := claims["email"].(string)
 	au := authUser{
-		ID: userID, Email: email, TokenID: tokenID, IssuedAt: issuedAt.Time, ExpiresAt: expiresAt.Time,
+		ID: token.UserID, Email: token.Email, TokenID: token.ID, IssuedAt: token.IssuedAt, ExpiresAt: token.ExpiresAt,
 	}
 	user, fail := h.sessionStillValid(ctx, au)
 	if fail != nil {
@@ -200,7 +161,6 @@ func (h *Handler) authenticate(ctx context.Context, tokenStr string) (authUser, 
 	}
 	if user != nil {
 		au.Email = user.Email // the account's own, not what the token said when it was issued
-		au.CanResume = user.CanResume
 	}
 	return au, nil
 }
@@ -222,11 +182,8 @@ func (h *Handler) sessionStillValid(ctx context.Context, au authUser) (*domain.U
 		slog.Error("check token against the denylist", "user_id", au.ID, "token_id", au.TokenID, "error", err)
 		return nil, authUnavailable("token check is unavailable: try again")
 	}
-	if status.Ended {
-		return nil, unauthorized("token was ended: sign in again")
-	}
-	if status.IssuedThroughCutoff(au.IssuedAt) {
-		return nil, unauthorized("every token of this user was ended: sign in again")
+	if err := apitoken.Ended(status, au.IssuedAt); err != nil {
+		return nil, unauthorized(err.Error())
 	}
 
 	// The token says who it was issued to; whether that user still exists is

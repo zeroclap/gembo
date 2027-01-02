@@ -41,13 +41,14 @@ func TestStackStartsUnderTheCIProfile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 
-	stack, err := StartStack(ctx, StackConfig{BinDir: bin, ConfigPath: config, Exchanges: []string{"bybit", "binance", "okx"}})
+	stack, err := StartStack(ctx, StackConfig{BinDir: bin, ConfigPath: config, Exchanges: []string{"bybit", "binance", "okx"}, AdminAPI: true})
 	if err != nil {
 		t.Fatalf("start the stack: %v", err)
 	}
 	defer stack.Stop()
 
 	gembo, api := stack.Gembo(), NewHTTPAPI(stack.APIURL)
+	api.UseAdminAPI(stack.AdminURL)
 	if err := SetUp(ctx, gembo, api, stack.Email, stack.Password, nil); err != nil {
 		t.Fatalf("%v\n%s", err, stack.LogTail(20))
 	}

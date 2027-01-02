@@ -233,6 +233,7 @@ func run(ctx context.Context, o options, getenv func(string) string, out io.Writ
 	stack, err := e2eprivate.StartStack(ctx, e2eprivate.StackConfig{
 		BinDir: o.binDir, ConfigPath: o.configPath, Exchanges: o.spec.Venues,
 		RedisServer: o.redisServer, PostgresURL: o.postgresURL, PostgresBin: o.postgresBin,
+		AdminAPI: true,
 	})
 	if err != nil {
 		return e2eprivate.Report{}, err
@@ -240,6 +241,7 @@ func run(ctx context.Context, o options, getenv func(string) string, out io.Writ
 	defer stack.Stop()
 
 	gembo, api := stack.Gembo(), e2eprivate.NewHTTPAPI(stack.APIURL)
+	api.UseAdminAPI(stack.AdminURL)
 	if err := e2eprivate.SetUp(ctx, gembo, api, stack.Email, stack.Password, venues.Credentials()); err != nil {
 		return e2eprivate.Report{}, fmt.Errorf("%w\n%s", err, stack.LogTail(15))
 	}
