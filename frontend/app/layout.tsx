@@ -1,19 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { connection } from "next/server";
-import { Geist_Mono, Space_Grotesk } from "next/font/google";
 import "./globals.css";
-import { cn } from "@/lib/utils";
 import { Providers } from "@/components/providers";
 import { LegacyCleanup } from "@/components/legacy-cleanup";
 import { SessionGate } from "@/components/session-gate";
-
-const spaceGrotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-sans" });
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: "Gembo - Crypto Arbitrage",
@@ -32,8 +23,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#1a7a5e" },
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0a" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0e0d" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -52,11 +43,7 @@ export default async function RootLayout({
   const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
-    <html
-      lang="en"
-      suppressHydrationWarning
-      className={cn("h-full antialiased", geistMono.variable, spaceGrotesk.variable, "font-sans")}
-    >
+    <html lang="en" suppressHydrationWarning className="h-full">
       <body className="h-full flex flex-col">
         <Providers nonce={nonce}>
           <LegacyCleanup />

@@ -1,7 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { opportunityHref } from "../lib/links";
 import type { Arbitrage } from "../lib/wire";
-import { envelope, signInAs, signInHere, signOutOfTheHeader } from "./support/session";
+import {
+  envelope,
+  signInAs,
+  signInHere,
+  signOutOfTheHeader,
+  openAccountPage,
+} from "./support/session";
 import { readSession } from "./support/stack";
 import { watchPage } from "./support/watch";
 
@@ -44,8 +50,8 @@ test("saves a linked workspace and restores it across sign-ins after a failed sa
   await expect(page.getByRole("alert").filter({ hasText: "Your edits are still here" })).toBeVisible();
   await expect(tab).toBeVisible();
 
-  await page.getByRole("link", { name: "Account", exact: true }).first().click();
-  await page.getByRole("link", { name: "Arbitrage", exact: true }).first().click();
+  await openAccountPage(page);
+  await page.getByRole("link", { name: "Trade", exact: true }).first().click();
   await expect(tab).toBeVisible();
   await page.unroute(workspacePath);
   await page.getByRole("button", { name: "Retry save" }).click();
@@ -53,7 +59,7 @@ test("saves a linked workspace and restores it across sign-ins after a failed sa
 
   await signOutOfTheHeader(page);
   await signInHere(page, account);
-  await page.getByRole("link", { name: "Arbitrage", exact: true }).first().click();
+  await page.getByRole("link", { name: "Trade", exact: true }).first().click();
   await expect(tab).toBeVisible();
   await expect(await page.evaluate(() => localStorage.getItem("arbitrage_workspaces_v1"))).toBeNull();
 
@@ -101,7 +107,7 @@ test("discards a workspace save reply delivered after the session changes", asyn
   await gate.evaluate((control) => control.finished);
   await signOutOfTheHeader(page);
   await signInHere(page, account.second);
-  await page.getByRole("link", { name: "Arbitrage", exact: true }).first().click();
+  await page.getByRole("link", { name: "Trade", exact: true }).first().click();
   await expect(page.getByText("No pair selected")).toBeVisible();
   await gate.evaluate(async (control) => {
     control.release();

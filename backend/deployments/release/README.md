@@ -4,10 +4,11 @@ A release is one version of everything the production VM runs, and of the
 [public host](#the-public-stack-issue-393):
 
 - the image of each service (`notifier` among them, issue #356, and
-  `wallet-manager`, issue #384), plus `migrate` and `backup`;
+  `wallet-manager`, issue #384), plus `migrate`, `backup` and the
+  [web app](#the-web-app-issue-396) (`web`, issue #396);
 - `ghcr.io/zeroclap/gembo-release:<version>`, an image holding
-  [`compose.yml`](compose.yml), the scripts and `images.env`, which names each of
-  those images **by digest**;
+  [`compose.yml`](compose.yml), the web app's [`Caddyfile`](Caddyfile), the
+  scripts and `images.env`, which names each of those images **by digest**;
 - `ghcr.io/zeroclap/gembo-public-release:<version>`, the same for the public
   stack, with [its own compose file](public/compose.yml) and `Caddyfile`, and the
   `public-api` image.
@@ -57,6 +58,11 @@ they are not public, such as `10.0.0.0/8`; none by default), and
 default, so that a browser session sends and arms no order; only the owner turns
 it on). Compose reads the file, so put a value that contains `$` in single quotes.
 
+The [web app](#the-web-app-issue-396) takes three more, all optional:
+`GEMBO_WEB_BIND` (the address it is published on, `127.0.0.1` by default),
+`GEMBO_WEB_PORT` (8088) and `GEMBO_WEB_ORIGINS` (the address it is opened at,
+`http://127.0.0.1:18088` by default).
+
 The admin API (`admin-api`, issue #398) halts and resumes the platform,
 deletes its market data and serves the order guard's totals over all users, for
 staff alone. It is published on `127.0.0.1:8082` (`GEMBO_ADMIN_API_BIND`,
@@ -74,6 +80,32 @@ default, `dry_run`, `live`) and `TRANSFER_GUARD_INTERNAL_MOVES` (`false`) switch
 it on, and `configs/config.yaml` has no ceiling for `prod`, so nothing moves
 there until it has one. A release adds the `gembo-wallet-manager` package, which
 is made public like the others.
+
+## The web app (issue #396)
+
+`web` is the app of [`frontend/`](../../../frontend/README.md), built for a
+release, and `edge` is a Caddy in front of it that sends `/api/` to the API and
+everything else to `web`, so that a browser sees one origin. `web` holds no
+setting, no secret and no database, and only `edge` is published: on
+`GEMBO_WEB_BIND`, which on production is the VM's internal address, so that the
+IAP tunnel is the way in.
+
+Open it through a tunnel that ends at `127.0.0.1:18088` on your machine
+(`make web-tunnel` in [`infra/prod`](../../../infra/prod/README.md#the-web-app-issue-396)).
+That is the address the API takes a browser session from (`GEMBO_WEB_ORIGINS`);
+a tunnel that ends elsewhere needs that variable to name it. The tunnel is what
+encrypts the traffic: the edge speaks plain HTTP, and browsers keep the
+session's `Secure` cookie for a loopback address (Chromium and Firefox do, Safari
+does not).
+
+Sign in with a Gembo user, as `gembo` does. The browser order switch is off
+unless `GEMBO_BROWSER_TRADING` says otherwise, so a browser session sends and
+arms no order; pausing your own trading works.
+
+A release from before the web app has none: rolling back to one removes `web` and
+`edge`, and the API stops taking browser sessions.
+
+A release adds the `gembo-web` package, which is made public like the others.
 
 ## The public stack (issue #393)
 
@@ -116,8 +148,10 @@ sudo /opt/gembo/releases/v0.1.0/deploy.sh
 ```
 
 `deploy.sh` pulls the images, runs the migration (if the stack has one), starts
-the services, watches them for 15 seconds and asks the API for its health. `/opt/gembo/current` then
-points at this release and `/opt/gembo/previous` at the one before.
+the services, waits for those with a health check (the web app is one), watches
+them for 15 seconds and asks the API for its health, and the web app for a page
+and for the API through its edge. `/opt/gembo/current` then points at this
+release and `/opt/gembo/previous` at the one before.
 
 To act on the running release, use its `compose.sh` where you would type
 `docker compose`:
@@ -221,9 +255,11 @@ one, put its URL in the VM's env file and deploy.
 ## Testing it
 
 [`test.sh`](test.sh) (`make release-test` from `backend/`) plays the VM on your
-machine: it builds releases into a local registry, deploys one, deploys a newer
-one with a new migration, rolls back, deploys one whose migration fails, backs up
-to a stand-in for Cloud Storage and restores into a scratch database. Then it
+machine: it builds releases into a local registry, deploys one, opens the web app
+through its edge (signs in, and is refused a sign-in from another site and an
+order with the switch off), deploys a newer one with a new migration, rolls back,
+deploys one whose migration fails, backs up to a stand-in for Cloud Storage and
+restores into a scratch database. Then it
 plays the public VM: it deploys the public stack, reaches it through the edge,
 and deploys and rolls back again. CI runs it before publishing, and on pull
 requests that change any of this.
@@ -231,7 +267,8 @@ requests that change any of this.
 [`build_test.sh`](build_test.sh) runs first and needs no Docker: it checks, with a
 stand-in for `docker`, that `build.sh` signs in to the registry before every push
 and again for a retry, stops at the image it cannot push, and puts into each
-release the images of its own compose file.
+release the images of its own compose file; and that the web image is built with
+the Node of `frontend/.nvmrc`.
 
 It does not cover the real VM, Neon or Cloud Storage, or the registry itself:
 that a push is accepted is shown only by a release on `main`.

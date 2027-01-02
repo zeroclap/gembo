@@ -1,14 +1,14 @@
 #!/bin/sh
-# Builds a release and pushes it to a registry: the image of every service, then
-# the two release images, each holding a compose file and the digest of every
+# Builds a release and pushes it to a registry: the image of every service and
+# of the web app, then the two release images, each holding a compose file and the digest of every
 # image it names. One is the trading stack's, one the public stack's (issue
 # #393, public/).
 #
 #   build.sh VERSION PREFIX      e.g. build.sh v0.1.0 ghcr.io/zeroclap/gembo
 #
 # The images are PREFIX-<service>:VERSION, PREFIX-public-release:VERSION and
-# PREFIX-release:VERSION. PLATFORM (default linux/amd64, the VM's) and BACKEND
-# (the source to build) can be set.
+# PREFIX-release:VERSION. PLATFORM (default linux/amd64, the VM's), BACKEND and
+# FRONTEND (the sources to build) can be set.
 #
 # GEMBO_REGISTRY_LOGIN, when set, is a shell command that signs in to the
 # registry. It runs before every push, and before each new attempt of one. CI
@@ -23,6 +23,7 @@ prefix=$2
 platform=${PLATFORM:-linux/amd64}
 release=$(cd "$(dirname "$0")" && pwd)
 backend=${BACKEND:-$(cd "$release/../.." && pwd)}
+frontend=${FRONTEND:-$(cd "$release/../../../frontend" && pwd)}
 revision=$(git -C "$backend" rev-parse HEAD 2>/dev/null || echo unknown)
 
 echo "$version" | grep -Eqx '[A-Za-z0-9][A-Za-z0-9._-]{0,127}' || {
@@ -41,7 +42,7 @@ trap 'rm -rf "$work"' EXIT
 private=$work/private
 public=$work/public
 mkdir "$private" "$public"
-cp "$release/compose.yml" "$private/"
+cp "$release/compose.yml" "$release/Caddyfile" "$private/"
 cp "$release/public/compose.yml" "$release/public/Caddyfile" "$public/"
 for dir in "$private" "$public"; do
 	cp "$release/compose.sh" "$release/deploy.sh" "$release/install.sh" "$dir/"
@@ -76,14 +77,23 @@ label() {
 	printf '%s' "--label org.opencontainers.image.source=https://github.com/zeroclap/gembo --label org.opencontainers.image.revision=$revision --label org.opencontainers.image.version=$version"
 }
 
-for service in migrate market-data-collector account-data-collector api public-api admin-api arbitrage-worker position-manager notifier wallet-manager backup; do
-	image=$prefix-$service:$version
-	# shellcheck disable=SC2046 # the labels are separate words
-	docker build --platform "$platform" -f "$backend/deployments/Dockerfile" --target "$service" $(label) --tag "$image" "$backend"
+# publish SERVICE: pushes the image built for it and records its digest.
+publish() {
+	image=$prefix-$1:$version
 	push "$image"
-	digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -m1 "^$prefix-$service@sha256:")
-	echo "GEMBO_IMAGE_$(echo "$service" | tr 'a-z-' 'A-Z_')=$digest" >>"$work/all.env"
+	digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -m1 "^$prefix-$1@sha256:")
+	echo "GEMBO_IMAGE_$(echo "$1" | tr 'a-z-' 'A-Z_')=$digest" >>"$work/all.env"
+}
+
+for service in migrate market-data-collector account-data-collector api public-api admin-api arbitrage-worker position-manager notifier wallet-manager backup; do
+	# shellcheck disable=SC2046 # the labels are separate words
+	docker build --platform "$platform" -f "$backend/deployments/Dockerfile" --target "$service" $(label) --tag "$prefix-$service:$version" "$backend"
+	publish "$service"
 done
+# The web app (issue #396, part 4), which is the trading stack's alone.
+# shellcheck disable=SC2046
+docker build --platform "$platform" -f "$frontend/Dockerfile" $(label) --tag "$prefix-web:$version" "$frontend"
+publish web
 
 # Each release names the images of its own stack.
 grep -v '^GEMBO_IMAGE_PUBLIC_API=' "$work/all.env" >"$private/images.env"

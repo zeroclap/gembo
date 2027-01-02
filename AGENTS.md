@@ -110,9 +110,10 @@ CI's `CLI (build, vet, test, tidy, lint)` job runs these. The job is skipped, wh
 | `npm run build` | Production build, which CI runs |
 | `npm run lint` | ESLint (flat config, core-web-vitals + typescript presets) |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm run test:e2e` | Browser tests (Playwright, Chromium): starts `backend/cmd/e2e-browser` and the production build of the app against it, runs `frontend/e2e`, stops both. Needs Go and `redis-server`, and sends no order. See `frontend/README.md` |
+| `npm run test:unit` | Unit tests of what a screen's words are made of (`lib/**/*.test.ts`), on Node's own test runner |
+| `npm run test:e2e` | Browser tests (Playwright, Chromium): starts `backend/cmd/e2e-browser` and the production build of the app against it, runs `frontend/e2e`, stops both. The frame's tests run again on a phone size and in the dark theme. Needs Go and `redis-server`, and sends no order. See `frontend/README.md` |
 
-CI's `Frontend (lint, typecheck)` job runs `npm ci`, lint, typecheck and `npm run build` for a change under `frontend/` or `.github/`, and `Frontend browser tests (Playwright)` runs `npm run test:e2e` for those and for a change to what the harness is made of (`backend/cmd/e2e-browser`, `backend/internal/e2ebrowser`, `backend/internal/e2epublic`, `backend/internal/service/api`, `backend/internal/pkg/marketapi`, `backend/internal/pkg/envelope`, a venue's recording). Both skip, which GitHub counts as passed, for a pull request that changes none of them; keep the first job's name unchanged, or update the protection rule with it.
+CI's `Frontend (lint, typecheck)` job runs `npm ci`, lint, typecheck, `npm run test:unit` and `npm run build` for a change under `frontend/` or `.github/`, and `Frontend browser tests (Playwright)` runs `npm run test:e2e` for those and for a change to what the harness is made of (`backend/cmd/e2e-browser`, `backend/internal/e2ebrowser`, `backend/internal/e2epublic`, `backend/internal/e2eprivate`, `backend/internal/service/adminapi`, `backend/internal/service/api`, `backend/internal/pkg/marketapi`, `backend/internal/pkg/envelope`, a venue's recording). Both skip, which GitHub counts as passed, for a pull request that changes none of them; keep the first job's name unchanged, or update the protection rule with it.
 
 ## Code style — Go (backend)
 
@@ -166,6 +167,7 @@ A release (`backend/deployments/release/README.md`) runs `cmd/migrate` once befo
 - **Every migration keeps the release before it working.** Add tables, and columns that are nullable or have a default. Drop, rename or tighten something only in a later release, once no released build uses it.
 - A migration file is applied as one transaction, which the recovery from a failed one relies on: no `BEGIN`, `COMMIT` or `CREATE INDEX CONCURRENTLY` in it.
 - A new service, or a new setting a service needs in production, goes into `deployments/release/compose.yml` too; a new service also into `deployments/release/build.sh`. A service or setting of the public stack goes into `deployments/release/public/compose.yml`. `make release-test` checks the result.
+- The web app is in the trading release (issue #396): `web`, built from `frontend/Dockerfile`, behind `edge` (`deployments/release/Caddyfile`), which sends `/api/` to the API so that a browser sees one origin. Only the edge is published, on this machine or, on production, the internal address that the IAP tunnel reaches; the API takes a browser session from `GEMBO_WEB_ORIGINS` alone, the address that tunnel ends at.
 
 ### Order sizing
 

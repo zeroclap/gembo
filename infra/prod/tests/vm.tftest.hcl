@@ -31,7 +31,7 @@ run "nothing_is_reachable_from_the_internet" {
   # The only rules that let anything in come from IAP's range.
   assert {
     condition = alltrue([
-      for f in [google_compute_firewall.api_from_iap, google_compute_firewall.ssh_from_iap] :
+      for f in [google_compute_firewall.api_from_iap, google_compute_firewall.web_from_iap, google_compute_firewall.ssh_from_iap] :
       join(",", tolist(f.source_ranges)) == "35.235.240.0/20" && f.direction == "INGRESS"
     ])
     error_message = "An ingress rule admits something other than IAP's range."
@@ -43,6 +43,11 @@ run "nothing_is_reachable_from_the_internet" {
   }
 
   assert {
+    condition     = join(",", [for a in google_compute_firewall.web_from_iap.allow : "${a.protocol}:${join("+", a.ports)}"]) == "tcp:8088"
+    error_message = "The web app's rule must admit tcp 8088 and nothing else."
+  }
+
+  assert {
     condition     = join(",", [for a in google_compute_firewall.ssh_from_iap.allow : "${a.protocol}:${join("+", a.ports)}"]) == "tcp:22"
     error_message = "The SSH rule must admit tcp 22 and nothing else."
   }
@@ -50,15 +55,15 @@ run "nothing_is_reachable_from_the_internet" {
   # They apply to the VM's account, not to a tag that an instance editor can set.
   assert {
     condition = alltrue([
-      for f in [google_compute_firewall.api_from_iap, google_compute_firewall.ssh_from_iap] :
+      for f in [google_compute_firewall.api_from_iap, google_compute_firewall.web_from_iap, google_compute_firewall.ssh_from_iap] :
       join(",", tolist(f.target_service_accounts)) == "gembo-vm@test-project.iam.gserviceaccount.com" && try(length(f.target_tags), 0) == 0
     ])
     error_message = "The rules must name the VM's service account."
   }
 
   assert {
-    condition     = google_compute_firewall.deny_ingress.priority > google_compute_firewall.api_from_iap.priority && length(google_compute_firewall.deny_ingress.allow) == 0
-    error_message = "Everything else is denied, below the two rules that admit IAP."
+    condition     = google_compute_firewall.deny_ingress.priority > google_compute_firewall.api_from_iap.priority && google_compute_firewall.deny_ingress.priority > google_compute_firewall.web_from_iap.priority && length(google_compute_firewall.deny_ingress.allow) == 0
+    error_message = "Everything else is denied, below the rules that admit IAP."
   }
 
   # The one public address is the reserved one, and no rule admits the internet.
@@ -76,6 +81,11 @@ run "nothing_is_reachable_from_the_internet" {
   assert {
     condition     = google_compute_instance.prod.metadata["gembo-api-bind"] == google_compute_address.api.address && google_compute_instance.prod.metadata["gembo-api-bind"] != "0.0.0.0"
     error_message = "The API must be bound to the internal address."
+  }
+
+  assert {
+    condition     = google_compute_instance.prod.metadata["gembo-web-port"] == "8088"
+    error_message = "The VM must be told the web app's port, which the firewall admits."
   }
 }
 

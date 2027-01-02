@@ -1,10 +1,12 @@
 # Who can reach the production API (issue #75).
 #
 # Nothing listens on the internet. An operator opens an IAP TCP tunnel to the
-# API port of the VM (`make tunnel`) and uses `gembo` through it. Being on the
+# API port of the VM (`make tunnel`) and uses `gembo` through it, or to the web
+# app's (`make web-tunnel`, issue #396) and uses it in a browser. Being on the
 # operators list gives that and nothing else:
 #
-#   - the tunnel, to port 8080 and no other (an IAM condition on the grant);
+#   - the tunnel, to ports 8080 and 8088 and no other (an IAM condition on the
+#     grant);
 #   - the right to read what the VM is, which `gcloud compute start-iap-tunnel`
 #     needs to find it, and nothing that changes it.
 #
@@ -50,9 +52,10 @@ resource "google_iap_tunnel_instance_iam_member" "operator_tunnel" {
   member   = "user:${each.value}"
 
   # IAP can be asked for any port the firewall allows. This limits an operator
-  # to the API's, so that the SSH rule is not theirs even when it is open.
+  # to the API's and the web app's, so that the SSH rule is not theirs even when
+  # it is open. A browser session may do no more than a token may.
   condition {
-    title      = "api_port_only"
-    expression = "destination.port == ${local.api_port}"
+    title      = "api_and_web_ports_only"
+    expression = "destination.port == ${local.api_port} || destination.port == ${local.web_port}"
   }
 }

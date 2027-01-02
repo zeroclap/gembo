@@ -8,6 +8,8 @@ import {
   signInAs,
   signInHere,
   signOutOfTheHeader,
+  openAccountMenu,
+  openAccountPage,
 } from "./support/session";
 import { apiURL, appPort, appURL, readSession, type Account } from "./support/stack";
 import { watchPage, type PageWatch } from "./support/watch";
@@ -125,7 +127,7 @@ test("the account screen says who the session is for and until when", async ({ p
   const { first } = run();
   const watch = await watchPage(page);
   await signInAs(page, first);
-  await page.getByRole("link", { name: "Account" }).first().click();
+  await openAccountPage(page);
   await expect(page).toHaveURL(/\/account$/);
 
   // GET /v1/account: the profile; GET /v1/auth/session: the session.
@@ -172,7 +174,7 @@ test("signing out everywhere ends the sessions of every machine, after a confirm
   const elsewhere = { Authorization: `Bearer ${token.data.token}` };
   expect((await request.get(`${apiURL}/v1/account`, { headers: elsewhere })).status()).toBe(200);
 
-  await page.getByRole("link", { name: "Account" }).first().click();
+  await openAccountPage(page);
   await page.getByRole("button", { name: "Sign out everywhere" }).click();
   // Asked first: nothing is ended by the button, and it can be called off.
   await expect(page.getByRole("alertdialog")).toContainText("every session of");
@@ -240,7 +242,7 @@ async function isolation(
     return { credential: credential.status, workspaces: workspaces.status };
   });
   expect(saved).toEqual({ credential: 201, workspaces: 200 });
-  await page.getByRole("link", { name: "Account" }).first().click();
+  await openAccountPage(page);
   await expect(page.getByText("FIRST-USERS-ACCOUNT")).toBeVisible();
 
   // Signing out forgets all of it in the browser.
@@ -260,7 +262,7 @@ async function isolation(
     await route.continue();
   });
   await signInHere(page, second);
-  await page.getByRole("link", { name: "Account" }).first().click();
+  await openAccountPage(page);
   await expect(page).toHaveURL(/\/account$/);
   await page.waitForTimeout(700);
   expect(answered, "the second user's accounts are still on their way").toBe(0);
@@ -321,7 +323,8 @@ test("a session ended from another machine is refused on the next request, and t
   await endEverySessionElsewhere(request, second);
 
   // The next read of the app is refused, and the app leaves for the sign-in.
-  await page.getByLabel("Refresh data").click();
+  await openAccountMenu(page);
+  await page.getByRole("link", { name: "Exchanges and keys" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByTestId("signed-out-reason")).toContainText("Your session was ended");
   // The API told the browser to drop the cookie it refused.
@@ -437,10 +440,12 @@ test("a write from another origin is refused, though the browser sends the sessi
   // protocol sees both.
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Network.enable");
-  const sent = new Map<string, { url: string; headers: Record<string, string> }>();
+  const sent = new Map<string, { url: string; method: string; headers: Record<string, string> }>();
   const sentExtra = new Map<string, Record<string, string>>();
   const answered = new Map<string, number>();
-  cdp.on("Network.requestWillBeSent", (e) => sent.set(e.requestId, { url: e.request.url, headers: e.request.headers }));
+  cdp.on("Network.requestWillBeSent", (e) =>
+    sent.set(e.requestId, { url: e.request.url, method: e.request.method, headers: e.request.headers }),
+  );
   cdp.on("Network.requestWillBeSentExtraInfo", (e) => sentExtra.set(e.requestId, e.headers));
   cdp.on("Network.responseReceivedExtraInfo", (e) => answered.set(e.requestId, e.statusCode));
 
@@ -463,7 +468,9 @@ test("a write from another origin is refused, though the browser sends the sessi
     await attacker.stop();
   }
 
-  const id = [...sent].find(([, r]) => r.url.endsWith("/api/v1/account/credentials"))?.[0];
+  // The app's own read of the credentials can still be under way when the
+  // listening starts: the one asked about is the other page's write.
+  const id = [...sent].find(([, r]) => r.method === "POST" && r.url.endsWith("/api/v1/account/credentials"))?.[0];
   expect(id, "the browser sent the request").toBeDefined();
   // It carried the session and the origin of the page that made it...
   const headers = Object.fromEntries(Object.entries(sentExtra.get(id ?? "") ?? {}).map(([k, v]) => [k.toLowerCase(), v]));

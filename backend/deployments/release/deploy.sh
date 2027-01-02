@@ -50,6 +50,15 @@ if echo "$services" | grep -qx admin-api; then
 	curl -fsS --max-time 5 --retry 5 --retry-delay 2 --retry-all-errors "http://$address/v1/health" >/dev/null ||
 		fail "the admin api does not answer at $address"
 fi
+# The web app, where the stack has one (issue #396): a page of it and the API,
+# both through its edge, as a browser reaches them.
+if echo "$services" | grep -qx web; then
+	address=$(compose port edge 8088) || fail "the web app has no port"
+	for path in /login /api/v1/health; do
+		curl -fsS --max-time 5 --retry 5 --retry-delay 2 --retry-all-errors "http://$address$path" >/dev/null ||
+			fail "the web app does not answer at http://$address$path"
+	done
+fi
 
 if [ -L "$root/current" ]; then
 	was=$(cd -P "$root/current" && pwd)

@@ -4,20 +4,22 @@ Terraform for the production GCP project, which is separate from the one CI
 uses. Agents write it; the owner applies it. Epic: #158.
 
 One VM runs the whole stack with Docker Compose (both collectors, the API, the
-worker, `position-manager`, Redis, the migration and the backup), as a
+worker, `position-manager`, Redis, the migration, the backup and the web app
+with its edge), as a
 [release](../../backend/deployments/release/README.md) pinned by digest. The
 database is Neon's, outside this project. Nothing is reachable from the
-internet: an operator reaches the API through an IAP tunnel and `gembo`.
+internet: an operator reaches the API through an IAP tunnel and `gembo`, and the
+web app through another.
 
 ## What it creates
 
 | File | Resources |
 |---|---|
 | [`backups.tf`](backups.tf) | the backup bucket, and `gembo-vm`, the service account the VM runs as (#76) |
-| [`network.tf`](network.tf) | a network and subnet; the reserved public address the venues' allowlists hold; the API's internal address; firewall rules that admit only IAP's range, on ports 8080 and 22; the APIs; removes `roles/editor` from the default compute account |
+| [`network.tf`](network.tf) | a network and subnet; the reserved public address the venues' allowlists hold; the internal address the API and the web app are published on; firewall rules that admit only IAP's range, on ports 8080, 8088 and 22; the APIs; removes `roles/editor` from the default compute account |
 | [`secrets.tf`](secrets.tf) | the Secret Manager secrets without a value, readable by `gembo-vm` |
 | [`vm.tf`](vm.tf) | the VM: Debian 12, `e2-medium`, 30 GB, europe-west1, not Spot, shielded, OS Login, no SSH keys |
-| [`access.tf`](access.tf) | the operators' tunnel to the API, and a read-only role to find the VM |
+| [`access.tf`](access.tf) | the operators' tunnels to the API and the web app, and a read-only role to find the VM |
 | [`scripts/startup.sh`](scripts/startup.sh) | what the VM does on every boot: installs Docker, writes its env file from the secrets, deploys the first release, waits for the API |
 
 `terraform.tfstate` stays in this directory, on your machine, and is not in git.
@@ -35,7 +37,7 @@ that git ignores (`*.tfvars`):
 ```hcl
 # prod.tfvars
 project_id      = "<the production project's ID>"
-operators       = []                   # Google accounts that may open the API tunnel
+operators       = []                   # Google accounts that may open the API and web app tunnels
 initial_release = "main-0123456789ab"  # the release the first boot deploys; see below
 ```
 
@@ -159,6 +161,7 @@ Terraform creates the environment once, and a stop and a start change nothing in
 | `make down` | Asks you to confirm that no position is open and no deal waits to enter, takes a backup on the VM, and stops it. If the backup fails or does not say `uploaded`, the VM stays up | owner |
 | `make status` | Whether the VM runs, the release on it, and each service | owner |
 | `make tunnel` | Opens the tunnel to the API on `localhost:18081` (`GEMBO_PROD_PORT`; never 8080, so that production is not at the address of a local API) | any operator |
+| `make web-tunnel` | Opens the tunnel to the web app on `127.0.0.1:18088` (`GEMBO_PROD_WEB_PORT`; never 3000) | any operator |
 | `make reconfigure` | Runs the startup script again: after adding the value of a secret, or changing one | owner |
 | `make startup-log` | What the startup script said, from the serial console; needs no SSH | owner |
 | `make scan` | Scans the public address from your machine; every port should be filtered | owner |
@@ -172,6 +175,23 @@ gembo api add prod http://localhost:18081
 ```bash
 gembo -api prod health
 ```
+
+### The web app (issue #396)
+
+```bash
+GEMBO_PROD_PROJECT=<id> make web-tunnel
+```
+
+then open `http://127.0.0.1:18088` and sign in with your Gembo user. Use that
+address and not `localhost`: a browser shares cookies between the ports of one
+host name, so production's session stays apart from a development server's at
+`localhost`. Which release has the app, and the settings, are in the
+[release README](../../backend/deployments/release/README.md#the-web-app-issue-396).
+
+**To turn it on for a VM that runs already:** `terraform apply` (it adds the
+firewall rule, widens the operators' tunnel to port 8088 and tells the VM the
+port), then `make reconfigure` (the env file gets `GEMBO_WEB_BIND` and
+`GEMBO_WEB_PORT`), then deploy a release that has the app.
 
 ### Before `make down`
 
@@ -222,8 +242,8 @@ deploy restarts the trading services: check for open positions first.
 `operators` in `prod.tfvars` is a list of Google accounts, as plain email
 addresses. Being on it gives:
 
-- the IAP tunnel to the API's port (8080) and no other port, which is an IAM
-  condition on the grant;
+- the IAP tunnel to the API's port (8080) and the web app's (8088) and no other
+  port, which is an IAM condition on the grant;
 - the right to read the VM's description, which `gcloud compute start-iap-tunnel`
   needs to find it.
 

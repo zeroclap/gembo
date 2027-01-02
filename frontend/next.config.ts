@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 
 // Nothing about where this app runs is committed (issue #273). What differs
 // between machines is read from the environment, and README.md lists it.
@@ -28,8 +29,19 @@ function apiOrigin(): string {
   return url.origin;
 }
 
+// The gallery of the shared components (app/gallery) is built by `next dev` and,
+// with GEMBO_GALLERY=1, by the build the browser tests run. Its files are pages
+// only by their extension, so a release build has no such page.
+function pageExtensions(phase: string): string[] {
+  const gallery = phase === PHASE_DEVELOPMENT_SERVER || process.env.GEMBO_GALLERY === "1";
+  return gallery ? ["gallery.tsx", "tsx", "ts"] : ["tsx", "ts"];
+}
+
 const nextConfig: NextConfig = {
   allowedDevOrigins: devOrigins,
+  // The release's image runs the server Next writes for itself, with only what
+  // it needs (frontend/Dockerfile); `next start` runs the ordinary build.
+  output: process.env.GEMBO_STANDALONE === "1" ? "standalone" : undefined,
   async headers() {
     return [
       {
@@ -78,4 +90,6 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default function config(phase: string): NextConfig {
+  return { ...nextConfig, pageExtensions: pageExtensions(phase) };
+}

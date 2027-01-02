@@ -1,0 +1,12 @@
+# What the image of the web app is not built from (Dockerfile): what is
+# installed or built on this machine, the browser tests, and any env file,
+# which Next would copy into the server it writes.
+node_modules
+.next
+.e2e
+e2e
+playwright.config.ts
+test-results
+playwright-report
+tsconfig.tsbuildinfo
+.env*

@@ -8,6 +8,7 @@
 #   GEMBO_PROD_ZONE      europe-west1-b
 #   GEMBO_PROD_INSTANCE  gembo-prod
 #   GEMBO_PROD_PORT      18081, where the tunnel ends on this machine
+#   GEMBO_PROD_WEB_PORT  18088, where the web app's tunnel ends on this machine
 set -eu
 
 project=${GEMBO_PROD_PROJECT:-}
@@ -15,6 +16,8 @@ zone=${GEMBO_PROD_ZONE:-europe-west1-b}
 instance=${GEMBO_PROD_INSTANCE:-gembo-prod}
 port=${GEMBO_PROD_PORT:-18081}
 api_port=8080 # the API's port on the VM (local.api_port in network.tf)
+web_port=8088 # the web app's port on the VM (local.web_port in network.tf)
+web_local=${GEMBO_PROD_WEB_PORT:-18088}
 
 die() {
 	echo "prod: $*" >&2
@@ -109,6 +112,19 @@ TEXT
 		--local-host-port="localhost:$port" --zone "$zone"
 }
 
+# The web app (issue #396), at a loopback address of this machine. The API takes
+# a browser session from that address alone (GEMBO_WEB_ORIGINS of the release,
+# which defaults to port 18088).
+web_tunnel() {
+	[ "$web_local" != 3000 ] ||
+		die "the tunnel ends on a port other than 3000, so that production is never at the address of a local web app"
+	echo "The production web app is at http://127.0.0.1:$web_local while this runs." >&2
+	[ "$web_local" = 18088 ] ||
+		echo "The API must know it: GEMBO_WEB_ORIGINS=http://127.0.0.1:$web_local in the VM's env file, then deploy." >&2
+	exec gcloud --project "$project" compute start-iap-tunnel "$instance" "$web_port" \
+		--local-host-port="127.0.0.1:$web_local" --zone "$zone"
+}
+
 # Runs startup.sh again, which is what to do after adding the value of a secret.
 # The runner ends by sending its own output to Cloud Logging, which the VM's
 # account may not write (it holds no logging role), and it exits non-zero when
@@ -144,6 +160,7 @@ scan() {
 
 case ${1:-} in
 up | down | status | tunnel | reconfigure | scan) "$1" ;;
+web-tunnel) web_tunnel ;;
 startup-log) startup_log ;;
-*) die "usage: $0 up | down | status | tunnel | reconfigure | startup-log | scan" ;;
+*) die "usage: $0 up | down | status | tunnel | web-tunnel | reconfigure | startup-log | scan" ;;
 esac

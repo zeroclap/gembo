@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/arbitrage",
     display: "standalone",
     orientation: "portrait-primary",
-    background_color: "#0a0a0a",
-    theme_color: "#1a7a5e",
+    background_color: "#ffffff",
+    theme_color: "#14532d",
     categories: ["finance", "utilities"],
     icons: [
       {
