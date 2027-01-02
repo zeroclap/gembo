@@ -51,8 +51,10 @@ default) and `GEMBO_API_PORT` (8080), `EXCHANGES`, `ORDER_GUARD_MODE` with the
 (venues whose legs are opened in cross margin, `whitebit` for one with no isolated
 margin; `whitebit` by default, `none` to name no venue), and
 `NOTIFICATIONS_ALLOWED_NETWORKS` (networks a user's webhook may reach although
-they are not public, such as `10.0.0.0/8`; none by default). Compose reads the
-file, so put a value that contains `$` in single quotes.
+they are not public, such as `10.0.0.0/8`; none by default), and
+`GEMBO_BROWSER_TRADING` (the browser order switch, issue #396: `false` by
+default, so that a browser session sends and arms no order; only the owner turns
+it on). Compose reads the file, so put a value that contains `$` in single quotes.
 
 Moving money (issue #384) takes two more, both optional:
 `TRANSFER_KEYS_PUBLIC_KEY_BASE64` and `TRANSFER_KEYS_PRIVATE_KEY_BASE64`

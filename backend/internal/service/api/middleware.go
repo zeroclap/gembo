@@ -28,6 +28,10 @@ type authUser struct {
 	// ViaCookie is true when the token came in the browser's session cookie and
 	// not in an Authorization header (session.go).
 	ViaCookie bool
+	// CanResume is the user's right to clear the order guard's kill switch, as
+	// read with this request, for what the session is told it may do. The route
+	// that clears it reads the user again.
+	CanResume bool
 }
 
 func userFromContext(ctx context.Context) (authUser, bool) {
@@ -196,6 +200,7 @@ func (h *Handler) authenticate(ctx context.Context, tokenStr string) (authUser, 
 	}
 	if user != nil {
 		au.Email = user.Email // the account's own, not what the token said when it was issued
+		au.CanResume = user.CanResume
 	}
 	return au, nil
 }

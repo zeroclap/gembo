@@ -2,7 +2,7 @@
 
 The operator's browser workspace for Gembo: a private Next.js app (Next 16, React 19, Tailwind v4, shadcn/ui) that is a client of Gembo's API, as `gembo` is. It is being restored under [epic #270](https://github.com/zeroclap/gembo/issues/270) to cover every operator workflow; `gembo` stays for scripts, CI and direct operator access.
 
-**What it does not do yet.** It is a client of the API and decides nothing: trading decisions, permissions and the order guard stay in the backend. Its order-sending screens are built behind the owner's sign-off on #270 ([#281](https://github.com/zeroclap/gembo/issues/281)), and nothing here authorizes live trading or a production deployment ([#158](https://github.com/zeroclap/gembo/issues/158)).
+**What it does not do yet.** It is a client of the API and decides nothing: trading decisions, permissions and the order guard stay in the backend. Its order-sending screens are built behind the owner's sign-off on #270 ([#281](https://github.com/zeroclap/gembo/issues/281)), and the API refuses their orders from a browser session unless its browser order switch is on ([Trading from the browser](#trading-from-the-browser)). Nothing here authorizes live trading or a production deployment ([#158](https://github.com/zeroclap/gembo/issues/158)).
 
 ## Which route has a screen
 
@@ -78,6 +78,8 @@ npm run test:e2e
 
 `e2e/session.spec.ts` is the session (below): what holds it, what ends it, what a second user or environment never receives, and what another origin cannot do. It is what makes `POST` and `GET /v1/auth/session`, `GET /v1/account` and the two logouts covered in the route lists.
 
+`e2e/trading-switch.spec.ts` runs with the browser order switch off, as the harness does: the app offers no order and says why, the API refuses one made past the screens, and a refusal is shown in the API's words.
+
 `e2e/pair-picker.spec.ts` reads the opportunities the API serves as `lib/wire.ts` says they are shaped (a row for a pair, its funding part nested in it): the pair picker lists them with no script error. It is a guard on the wire types and does not cover a route, which waits for the screen of #277.
 
 ## Wire types
@@ -99,6 +101,10 @@ The app holds no token (issue #275). The API sets the session as a cookie that n
 - **A change of who or where** (a sign-in or sign-out in this tab or another, another user, another environment) cancels what is in flight, empties the query cache, forgets what the app keeps in the browser (`lib/client-state.ts` removes data left by earlier versions) and builds the screens again from nothing.
 - **The environment** (`DEV`, `CI`, `PROD`) and the user are on every screen, as the API says them (`GET /v1/health` before sign-in, the session after). The app never infers the environment from the address it was opened at.
 - **No service worker, no cache.** An older version cached the API's replies and served them when the network failed. `public/sw.js` is now a worker that deletes every cache and unregisters itself, for the browsers that still have the old one; the app does the same when it loads. Remove the file once installs have had time to update.
+
+## Trading from the browser
+
+The API holds the switch (`server.browser_trading`, `GEMBO_BROWSER_TRADING` for the **API**, off by default; issue #396), not the app. Off, it refuses from a browser session whatever sends or arms an order, switches a protection on or resumes the order guard. The session reply says so (`permissions`), and the app then turns Open, Close and Modify off and shows the API's reason. A refusal of anything else is shown in the API's words too. `gembo` is not affected.
 
 ## Workspaces and account workflows
 

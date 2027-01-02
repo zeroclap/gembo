@@ -97,6 +97,11 @@ func main() {
 	handlerOpts = append(handlerOpts, serviceapi.WithTokenTTL(cfg.Auth.TokenTTL))
 	// Where this API says it is: the browser shows it, and never works it out.
 	handlerOpts = append(handlerOpts, serviceapi.WithEnvironment(cfg.Env), serviceapi.WithWebOrigins(webOrigins...))
+	// Whether a browser session may send orders (issue #396): off unless said.
+	if cfg.Server.BrowserTrading {
+		log.Warn("browser trading is on: a browser session may send and arm orders (server.browser_trading)")
+	}
+	handlerOpts = append(handlerOpts, serviceapi.WithBrowserTrading(cfg.Server.BrowserTrading))
 	// Logout ends a token by writing its id here, so the api refuses every token
 	// until this is set (issue #112).
 	handlerOpts = append(handlerOpts, serviceapi.WithTokenDenylist(st))

@@ -19,7 +19,7 @@ Changes of direction need the owner's approval in an issue.
 1. **Real money.** Production is isolated: a separate GCP project and separate credentials. Agents plan; the owner applies.
 2. **API drift is expected.** Every change to exchange or CCXT code ships with an integration test for each API call and an e2e scenario run against the real public APIs.
 3. There is no sandbox or staging environment.
-4. **CLI and browser; the API decides.** The owner unfroze UI work in epic #270 (recorded here by issue #272): `frontend/` is Gembo's private operator workspace again and is to cover every operator workflow, while `gembo` stays for scripts, CI and direct operator access, and is what the private e2e drives. The unfreeze does not cover #101 (the terminal app) or #158 (production), which stay separate, and it does not turn the browser into an order-sending surface: the screens that open, close or resize a position are built behind a setting that stays off until the owner signs off on #270 (#281, #282). The browser decides nothing: sizing, checks, permissions and the order guard stay in the API and `position-manager`. Work on the frontend follows the rules of "Browser (frontend)" below.
+4. **CLI and browser; the API decides.** The owner unfroze UI work in epic #270 (recorded here by issue #272): `frontend/` is Gembo's private operator workspace again and is to cover every operator workflow, while `gembo` stays for scripts, CI and direct operator access, and is what the private e2e drives. The unfreeze does not cover #101 (the terminal app) or #158 (production), which stay separate, and it does not turn the browser into an order-sending surface: the screens that open, close or resize a position are built behind a setting that stays off until the owner signs off on #270 (#281, #282); the setting is the API's browser order switch ("Browser order switch" below). The browser decides nothing: sizing, checks, permissions and the order guard stay in the API and `position-manager`. Work on the frontend follows the rules of "Browser (frontend)" below.
 5. Code documentation lives next to the code. Reports and other non-product artifacts go in GitHub issues.
 6. **Latency matters, within reason.** Measure first. Do not accept large infrastructure or complexity for marginal gains.
 7. Tooling: Go, GitHub Issues/Projects/Actions, Copilot CLI agents, GCP + Terraform, and free-tier Postgres (Supabase or similar) during beta.
@@ -352,6 +352,16 @@ Every order and margin call passes `internal/pkg/orderguard` before anything is 
 - A refusal is not a venue's failure: record it on the position and leave the position as the venue has it.
 - A new order path gets a row in `orderPaths` (`internal/service/position-manager/order_guard_test.go`), which runs it under every mode, the kill switch and its switches.
 - A missing cap refuses; it never means "no limit".
+
+### Browser order switch (issue #396)
+
+A browser session may send or arm orders only with `server.browser_trading` (`GEMBO_BROWSER_TRADING`) on. It is off by default and only the owner turns it on. `internal/service/api/browser_switch.go` has it:
+
+- Off, the API answers 403 `browser_trading_off`, before it reads the request, to a request that came with the session cookie for: `POST /v1/positions` and `POST /v1/deals`, close, change size, add margin, `POST` and `PUT /v1/work-orders`, `PUT .../margin/auto` and `.../margin/close`, and `POST /v1/order-guard/resume`. A bearer token, which `gembo` signs in with, is not held to it.
+- Halt, previews and simulations, cancelling a deal or rules, deleting a pending position and switching a protection off stay.
+- A new route that changes something is registered with `trading` in `routes.go`, or named with why not in `writesOutsideTheSwitch` (`browser_switch_test.go`), which fails on a route in neither.
+- The session reply says what the session may do and why not (`permissions`). The app shows that, and the API's reason for any refusal; it decides nothing.
+- It only refuses: with it on, every check, the order guard and `position-manager` are as they are without it. Moving money (issue #384) is not behind it; its switch is a later task of #390.
 
 ### Client order IDs
 
