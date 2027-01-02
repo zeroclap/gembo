@@ -42,18 +42,18 @@ func adminAPI(t *testing.T, current *PlatformHalt) *fakeAPI {
 func TestHaltAsksOnceWithWhatUsersAreToldThenSends(t *testing.T) {
 	f := adminAPI(t, nil)
 
-	r := f.run("n\n", "halt")
+	r := f.runAdmin("n\n", "halt")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "Halt trading for every user of "+f.srv.URL, `Users are told "`+suggested+`"`, "[y/N]", "not confirmed, nothing was sent")
 	if got := f.askedFor("POST", "/v1/order-guard/halt"); len(got) != 0 {
 		t.Fatalf("a refused question sent %d halts", len(got))
 	}
 
-	r = f.run("y\n", "halt", "-kind", "maintenance", "-message", "Back soon.", "-back", "2027-01-02T15:00:00Z", "-note", "upgrade")
+	r = f.runAdmin("y\n", "halt", "-kind", "maintenance", "-message", "Back soon.", "-back", "2027-01-02T15:00:00Z", "-note", "upgrade")
 	wantCode(t, r, 0)
 	mustContain(t, "stderr", r.stderr, `Users are told "Back soon."`, "expected back 2027-01-02T15:00:00Z")
 	mustContain(t, "stdout", r.stdout, "Trading is HALTED for every user of "+f.srv.URL, "staff@example.test", "venue incident",
-		"2 waiting trades and 1 entry by rules can open", "gembo -api "+f.srv.URL+" resume", "gembo -api "+f.srv.URL+" halt change")
+		"2 waiting trades and 1 entry by rules can open", "gembo-admin -api "+f.srv.URL+" resume", "gembo-admin -api "+f.srv.URL+" halt change")
 	got := f.askedFor("POST", "/v1/order-guard/halt")
 	if len(got) != 1 {
 		t.Fatalf("halt calls = %d", len(got))
@@ -70,7 +70,7 @@ func TestHaltAsksOnceWithWhatUsersAreToldThenSends(t *testing.T) {
 // A script says -yes, and -reason is still the note's other name.
 func TestHaltWithYesAsksNothing(t *testing.T) {
 	f := adminAPI(t, nil)
-	r := f.run("", "halt", "-yes", "-reason", "venue incident")
+	r := f.runAdmin("", "halt", "-yes", "-reason", "venue incident")
 	wantCode(t, r, 0)
 	mustNotContain(t, "stderr", r.stderr, "[y/N]")
 	if got := f.askedFor("GET", "/v1/order-guard/halt"); len(got) != 0 {
@@ -84,10 +84,10 @@ func TestHaltWithYesAsksNothing(t *testing.T) {
 		t.Errorf("a time nobody gave was sent: %v", body["expected_back"])
 	}
 
-	r = f.run("", "-json", "halt")
+	r = f.runAdmin("", "-json", "halt")
 	wantCode(t, r, 2)
 	mustContain(t, "stderr", r.stderr, "-yes")
-	r = f.run("", "-json", "halt", "-yes")
+	r = f.runAdmin("", "-json", "halt", "-yes")
 	wantCode(t, r, 0)
 	var reply HaltReply
 	if err := json.Unmarshal([]byte(r.stdout), &reply); err != nil || !reply.Started || reply.Halt == nil {
@@ -102,7 +102,7 @@ func TestHaltWhenThePresentHaltCannotBeRead(t *testing.T) {
 	f.on("GET /v1/order-guard/halt", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusInternalServerError, "internal", "database is slow")
 	})
-	r := f.run("y\n", "halt")
+	r := f.runAdmin("y\n", "halt")
 	wantCode(t, r, 0)
 	mustContain(t, "stderr", r.stderr, "warning: the present halt could not be read", "Users are told the suggested text of a incident halt")
 	if got := f.askedFor("POST", "/v1/order-guard/halt"); len(got) != 1 {
@@ -112,7 +112,7 @@ func TestHaltWhenThePresentHaltCannotBeRead(t *testing.T) {
 	f.on("GET /v1/order-guard/halt", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusForbidden, "staff_only", "only staff use this API. To stop your own trading, pause it: gembo trading pause")
 	})
-	r = f.run("y\n", "halt")
+	r = f.runAdmin("y\n", "halt")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "staff_only", "gembo trading pause")
 	mustNotContain(t, "stderr", r.stderr, "[y/N]")
@@ -123,7 +123,7 @@ func TestHaltWhenThePresentHaltCannotBeRead(t *testing.T) {
 
 func TestHaltingWhatIsHaltedAsksNothingAndSaysSo(t *testing.T) {
 	f := adminAPI(t, aHalt())
-	r := f.run("", "halt")
+	r := f.runAdmin("", "halt")
 	wantCode(t, r, 0)
 	mustNotContain(t, "stderr", r.stderr, "[y/N]")
 	mustContain(t, "stdout", r.stdout, "already halted", "since 2020-03-01T09:30:00Z, so nothing changed")
@@ -134,7 +134,7 @@ func TestHaltThatFailsIsNotReportedAsHalted(t *testing.T) {
 	f.on("POST /v1/order-guard/halt", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusInternalServerError, "internal", "database is down")
 	})
-	r := f.run("", "halt", "-yes")
+	r := f.runAdmin("", "halt", "-yes")
 	wantCode(t, r, 1)
 	mustNotContain(t, "stdout", r.stdout, "HALTED")
 	mustContain(t, "stderr", r.stderr, "database is down")
@@ -151,7 +151,7 @@ func TestHaltFlagsAreChecked(t *testing.T) {
 		{"halt", "history", "-limit", "0"},
 		{"resume", "now"},
 	} {
-		wantCode(t, f.run("", args...), 2)
+		wantCode(t, f.runAdmin("", args...), 2)
 	}
 	if got := f.askedFor("POST", "/v1/order-guard"); len(got) != 0 {
 		t.Errorf("a wrong command line sent %v", got)
@@ -160,11 +160,13 @@ func TestHaltFlagsAreChecked(t *testing.T) {
 
 func TestHaltChangeSendsOnlyWhatIsGiven(t *testing.T) {
 	f := adminAPI(t, aHalt())
-	r := f.run("", "halt", "change", "-message", "Still working on it.")
+	r := f.runAdmin("y\n", "halt", "change", "-message", "Still working on it.")
 	wantCode(t, r, 0)
+	mustContain(t, "stderr", r.stderr, `Change the message to "Still working on it." of the halt on `+f.srv.URL+"? [y/N]")
 	mustContain(t, "stdout", r.stdout, "Users are not told again")
-	r = f.run("", "halt", "change", "-back", "none", "-notify")
+	r = f.runAdmin("", "halt", "change", "-back", "none", "-notify", "-yes")
 	wantCode(t, r, 0)
+	mustNotContain(t, "stderr", r.stderr, "[y/N]")
 	mustContain(t, "stdout", r.stdout, "every user is told again")
 
 	got := f.askedFor("PATCH", "/v1/order-guard/halt")
@@ -180,6 +182,34 @@ func TestHaltChangeSendsOnlyWhatIsGiven(t *testing.T) {
 	}
 }
 
+// A change of what users are told is asked about first, naming the API, and
+// nothing is sent without a yes (issue #401).
+func TestHaltChangeAsksBeforeItSends(t *testing.T) {
+	f := adminAPI(t, aHalt())
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-message", "Soon."}, `Change the message to "Soon." of the halt on `},
+		{[]string{"-message", ""}, "Change the message to the suggested text of the halt on "},
+		{[]string{"-back", "none", "-note", "n"}, "Change the time it is expected back to not stated, the note of staff of the halt on "},
+		{[]string{"-back", "2027-01-02T15:00:00Z", "-notify"}, "Change the time it is expected back to 2027-01-02T15:00:00Z of the halt, and tell every user again, on "},
+		{[]string{"-notify"}, "Tell every user of the halt again on "},
+	} {
+		r := f.runAdmin("n\n", append([]string{"halt", "change"}, tc.args...)...)
+		wantCode(t, r, 1)
+		mustContain(t, strings.Join(tc.args, " "), r.stderr, tc.want+f.srv.URL+"? [y/N]", "not confirmed")
+	}
+	wantCode(t, f.runAdmin("", "-json", "halt", "change", "-notify"), 2)
+	// With no session there is nothing to ask about.
+	r := runAdminCLI(t, "y\n", map[string]string{envConfigDir: t.TempDir()}, f.against("halt", "change", "-notify")...)
+	wantCode(t, r, 1)
+	mustNotContain(t, "stderr", r.stderr, "[y/N]")
+	if got := f.askedFor("PATCH", "/v1/order-guard/halt"); len(got) != 0 {
+		t.Fatalf("a change nobody confirmed was sent: %v", got)
+	}
+}
+
 func TestHaltShowAndHistory(t *testing.T) {
 	ended := haltStarted.Add(time.Hour)
 	f := adminAPI(t, aHalt())
@@ -187,11 +217,11 @@ func TestHaltShowAndHistory(t *testing.T) {
 		{Kind: HaltIncident, Source: HaltByGuard, Message: "Halted by a limit.", StartedAt: haltStarted},
 		{Kind: HaltMaintenance, Source: "staff", Message: "Upgrade.", StartedAt: haltStarted.Add(-24 * time.Hour), EndedAt: &ended, StartedBy: "a@x.test", EndedBy: "b@x.test"},
 	})
-	r := f.run("", "halt", "show")
+	r := f.runAdmin("", "halt", "show")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "Trading is HALTED", suggested, "venue incident", "2 waiting trades")
 
-	r = f.run("", "halt", "history", "-limit", "2")
+	r = f.runAdmin("", "halt", "history", "-limit", "2")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "order guard", "holds", "a@x.test", "b@x.test", "Upgrade.")
 	if got := f.askedFor("GET", "/v1/order-guard/halts"); len(got) != 1 || !strings.Contains(got[0].Path, "limit=2") {
@@ -199,7 +229,7 @@ func TestHaltShowAndHistory(t *testing.T) {
 	}
 
 	none := adminAPI(t, nil)
-	r = none.run("", "halt", "show")
+	r = none.runAdmin("", "halt", "show")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "Trading is not halted")
 }
@@ -208,7 +238,7 @@ func TestHaltShowAndHistory(t *testing.T) {
 // rules can open, over all users, and asks.
 func TestResumeSaysWhatCanOpenAndAsks(t *testing.T) {
 	f := adminAPI(t, aHalt())
-	r := f.run("n\n", "resume")
+	r := f.runAdmin("n\n", "resume")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "halted since 2020-03-01T09:30:00Z", "2 waiting trades and 1 entry by rules can open",
 		"Resume trading for every user of "+f.srv.URL+"? [y/N]")
@@ -216,15 +246,15 @@ func TestResumeSaysWhatCanOpenAndAsks(t *testing.T) {
 		t.Fatalf("a refused question sent %d resumes", len(got))
 	}
 
-	r = f.run("y\n", "resume")
+	r = f.runAdmin("y\n", "resume")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "Trading resumed for every user of "+f.srv.URL)
 	if got := f.askedFor("POST", "/v1/order-guard/resume"); len(got) != 1 {
 		t.Fatalf("resume calls = %d", len(got))
 	}
 
-	wantCode(t, f.run("", "-json", "resume"), 2)
-	r = f.run("", "-json", "resume", "-yes")
+	wantCode(t, f.runAdmin("", "-json", "resume"), 2)
+	r = f.runAdmin("", "-json", "resume", "-yes")
 	wantCode(t, r, 0)
 	var reply ResumeReply
 	if err := json.Unmarshal([]byte(r.stdout), &reply); err != nil || !reply.Resumed {
@@ -236,10 +266,10 @@ func TestResumeSaysWhatCanOpenAndAsks(t *testing.T) {
 // end, nothing is sent.
 func TestResumeSendsNothingWhenThereIsNothingToEndOrItCannotBeRead(t *testing.T) {
 	f := adminAPI(t, nil)
-	r := f.run("", "resume", "-yes")
+	r := f.runAdmin("", "resume", "-yes")
 	wantCode(t, r, 0)
 	mustContain(t, "stdout", r.stdout, "not halted", "nothing to resume")
-	r = f.run("", "-json", "resume", "-yes")
+	r = f.runAdmin("", "-json", "resume", "-yes")
 	wantCode(t, r, 0)
 	var out map[string]any
 	if err := json.Unmarshal([]byte(r.stdout), &out); err != nil || out["resumed"] != false {
@@ -249,7 +279,7 @@ func TestResumeSendsNothingWhenThereIsNothingToEndOrItCannotBeRead(t *testing.T)
 	f.on("GET /v1/order-guard/halt", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusInternalServerError, "internal", "database is down")
 	})
-	r = f.run("", "resume", "-yes")
+	r = f.runAdmin("", "resume", "-yes")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "database is down")
 	if got := f.askedFor("POST", "/v1/order-guard/resume"); len(got) != 0 {
@@ -264,55 +294,13 @@ func TestAnAPIWithNoPlatformHaltSaysWhichToName(t *testing.T) {
 		fail(w, http.StatusForbidden, "staff_only", "only staff halt. To stop your own trading, pause it: gembo trading pause")
 	})
 	for _, args := range [][]string{{"halt"}, {"halt", "show"}, {"halt", "history"}, {"resume", "-yes"}} {
-		r := f.run("y\n", args...)
+		r := f.runAdmin("y\n", args...)
 		wantCode(t, r, 1)
-		mustContain(t, strings.Join(args, " "), r.stderr, "that is the admin API's", "gembo api use -admin NAME")
+		mustContain(t, strings.Join(args, " "), r.stderr, "that is the admin API's", "gembo-admin api use NAME")
 		mustNotContain(t, strings.Join(args, " "), r.stderr, "[y/N]")
 	}
 	// -yes asks nothing first, and the private API's own refusal says the rest.
-	r := f.run("", "halt", "-yes")
+	r := f.runAdmin("", "halt", "-yes")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "staff_only", "gembo trading pause")
-}
-
-// halt and resume never go to the current API, which is the one of trading:
-// they take -api or the current admin API.
-func TestStaffCommandsGoToTheAdminAPIAndNeverTheCurrentOne(t *testing.T) {
-	h := newAPIHome(t)
-	h.name("prod")
-	h.signIn(h.prod)
-	for _, args := range [][]string{{"halt", "-yes"}, {"halt", "show"}, {"halt", "history"}, {"resume", "-yes"}, {"-admin", "auth", "status"}} {
-		r := h.run("", args...)
-		wantCode(t, r, 1)
-		mustContain(t, "stderr", r.stderr, "no current admin API", "gembo api use -admin NAME")
-	}
-	if got := h.prod.asked(); len(got) != 0 {
-		t.Fatalf("the current API was asked %v", got)
-	}
-
-	h.dev.onData("GET /v1/order-guard/halt", http.StatusOK, haltStatus(aHalt()))
-	h.dev.onData("POST /v1/order-guard/halt", http.StatusOK, HaltReply{HaltStatus: haltStatus(aHalt()), Started: true})
-	r := h.ok("api", "use", "-admin", "dev")
-	mustContain(t, "stdout", r.stdout, "The current admin API is now dev", "gembo -admin auth login")
-	r = h.run("", "halt", "-yes")
-	wantCode(t, r, 1)
-	mustContain(t, "stderr", r.stderr, "not signed in", `"gembo -admin auth login"`)
-
-	h.signIn(h.dev)
-	r = h.ok("halt", "-yes")
-	mustContain(t, "stderr", r.stderr, "using the current admin API dev ("+h.address(h.dev)+")")
-	mustContain(t, "stdout", r.stdout, "Resume: gembo resume.", "gembo halt change")
-	if got := h.prod.asked(); len(got) != 0 {
-		t.Errorf("the current API was asked %v", got)
-	}
-
-	r = h.ok("api", "current", "-admin")
-	mustContain(t, "stdout", r.stdout, "dev")
-	r = h.ok("api", "current")
-	mustContain(t, "stdout", r.stdout, "prod")
-	r = h.ok("api", "list")
-	mustContain(t, "stdout", r.stdout, "admin")
-	r = h.ok("api", "remove", "dev")
-	mustContain(t, "stdout", r.stdout, "It was the current admin API")
-	wantCode(t, h.run("", "api", "current", "-admin"), 1)
 }

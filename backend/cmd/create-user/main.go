@@ -4,9 +4,10 @@
 //
 //	create-user -email admin@gembo.local -password admin123 [-staff] [-can-move-funds]
 //
-// -staff makes the user staff, who halt and resume the whole platform through
-// the admin API (issue #398). To change an existing user, set users.is_staff in
-// the database; it is read on each request.
+// -staff makes the user staff, who halt and resume the whole platform and delete
+// its market data through the admin API, with gembo-admin (issues #398, #401).
+// To change an existing user, set users.is_staff in the database; it is read on
+// each request.
 // -can-move-funds lets the user move money between their accounts (issue #384),
 // kept in users.can_move_funds.
 package main
@@ -29,7 +30,7 @@ import (
 func main() {
 	email := flag.String("email", "", "user email (required)")
 	password := flag.String("password", "", "user password (required)")
-	staff := flag.Bool("staff", false, "is staff: may halt and resume the platform through the admin API")
+	staff := flag.Bool("staff", false, "is staff: may use the admin API, to halt and resume the platform among other things")
 	canMove := flag.Bool("can-move-funds", false, "may move money between their own accounts")
 	flag.Parse()
 

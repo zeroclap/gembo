@@ -242,7 +242,9 @@ Their `gembo` account is made by `create-user`, as for any API.
 
 ## The admin API (issue #398)
 
-Halting and resuming the platform goes to `admin-api`, not to the API. It is
+Halting and resuming the platform goes to `admin-api`, not to the API, with
+`gembo-admin`, staff's command line ([its
+README](../../cli/cmd/gembo-admin/README.md)). It is
 published on the VM's loopback address (`127.0.0.1:8082`), so no firewall rule
 and no grant of an operator reaches it: it is the owner's, through SSH.
 
@@ -253,10 +255,10 @@ gcloud compute ssh gembo-prod --project "$GEMBO_PROD_PROJECT" --tunnel-through-i
 then, in another terminal:
 
 ```bash
-gembo api add prod-admin http://localhost:18082
-gembo api use -admin prod-admin
-gembo -admin auth login
-gembo halt show
+gembo-admin api add prod-admin http://localhost:18082
+gembo-admin api use prod-admin
+gembo-admin auth login
+gembo-admin halt show
 ```
 
 The account needs the staff right (`create-user -staff`, or `users.is_staff`).

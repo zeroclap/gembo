@@ -73,11 +73,24 @@ func (f *fakeDenylist) Lookup(_ context.Context, id, userID string) (store.Token
 	return store.TokenStatus{Ended: f.revoked[id], UserCutoff: f.users[userID]}, f.err
 }
 
+// fakeMarket is market data that counts how often it was deleted.
+type fakeMarket struct {
+	keys    int64
+	flushes int
+	err     error
+}
+
+func (f *fakeMarket) FlushAll(context.Context) (int64, error) {
+	f.flushes++
+	return f.keys, f.err
+}
+
 type world struct {
-	h     *Handler
-	users *fakeUsers
-	deny  *fakeDenylist
-	halts *storetest.PlatformHalts
+	h      *Handler
+	users  *fakeUsers
+	deny   *fakeDenylist
+	halts  *storetest.PlatformHalts
+	market *fakeMarket
 }
 
 func newWorld(t *testing.T) *world {
@@ -91,10 +104,11 @@ func newWorld(t *testing.T) *world {
 			"staff-1": {ID: "staff-1", Email: "staff@example.test", PasswordHash: string(hash), IsStaff: true},
 			"user-1":  {ID: "user-1", Email: "user@example.test", PasswordHash: string(hash)},
 		}},
-		deny:  &fakeDenylist{revoked: map[string]bool{}, users: map[string]time.Time{}},
-		halts: &storetest.PlatformHalts{Emails: map[string]string{"staff-1": "staff@example.test"}},
+		deny:   &fakeDenylist{revoked: map[string]bool{}, users: map[string]time.Time{}},
+		halts:  &storetest.PlatformHalts{Emails: map[string]string{"staff-1": "staff@example.test"}},
+		market: &fakeMarket{keys: 17},
 	}
-	w.h, err = New(w.users, w.halts, w.deny, WithJWTSecret(secret), WithEnvironment("ci"))
+	w.h, err = New(w.users, w.halts, w.deny, w.market, WithJWTSecret(secret), WithEnvironment("ci"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,19 +167,20 @@ func wantError(t *testing.T, rec *httptest.ResponseRecorder, status int, code st
 	}
 }
 
-// staffRoutes are the routes of the admin API and the gembo command of each.
-// None of them is the browser's.
+// staffRoutes are the routes of the admin API and the gembo-admin command of
+// each. None of them is the browser's.
 var staffRoutes = map[string]string{
-	"GET /v1/health":              "gembo -admin health",
-	"POST /v1/auth/login":         "gembo -admin auth login",
-	"POST /v1/auth/logout":        "gembo -admin auth logout",
-	"POST /v1/auth/logout-all":    "gembo -admin auth logout -everywhere",
-	"GET /v1/account":             "gembo -admin auth status",
-	"GET /v1/order-guard/halt":    "gembo halt show",
-	"POST /v1/order-guard/halt":   "gembo halt",
-	"PATCH /v1/order-guard/halt":  "gembo halt change",
-	"POST /v1/order-guard/resume": "gembo resume",
-	"GET /v1/order-guard/halts":   "gembo halt history",
+	"GET /v1/health":              "gembo-admin health",
+	"POST /v1/auth/login":         "gembo-admin auth login",
+	"POST /v1/auth/logout":        "gembo-admin auth logout",
+	"POST /v1/auth/logout-all":    "gembo-admin auth logout -everywhere",
+	"GET /v1/account":             "gembo-admin auth status",
+	"GET /v1/order-guard/halt":    "gembo-admin halt show",
+	"POST /v1/order-guard/halt":   "gembo-admin halt",
+	"PATCH /v1/order-guard/halt":  "gembo-admin halt change",
+	"POST /v1/order-guard/resume": "gembo-admin resume",
+	"GET /v1/order-guard/halts":   "gembo-admin halt history",
+	"DELETE /v1/flush":            "gembo-admin flush",
 }
 
 // A route is added here when it is added to the table, with the command that
@@ -182,7 +197,7 @@ func TestTheRouteList(t *testing.T) {
 			tokens = append(tokens, r.pattern)
 		}
 		if _, ok := staffRoutes[r.pattern]; !ok {
-			t.Errorf("route %q has no gembo command listed", r.pattern)
+			t.Errorf("route %q has no gembo-admin command listed", r.pattern)
 		}
 	}
 	if len(got) != len(staffRoutes) {
@@ -237,6 +252,24 @@ func TestOnlyStaffAreServed(t *testing.T) {
 	}
 	if h, _ := w.halts.CurrentHalt(context.Background()); h != nil || w.halts.Told() != 0 {
 		t.Fatalf("a refused request changed the halt: %+v", h)
+	}
+	if w.market.flushes != 0 {
+		t.Fatalf("a refused request deleted the market data %d times", w.market.flushes)
+	}
+}
+
+// Issue #401: staff delete the market data, and what fails is not said to be
+// done.
+func TestStaffFlushTheMarketData(t *testing.T) {
+	w := newWorld(t)
+	if got := decode[FlushReply](t, w.staff(t, "DELETE", "/v1/flush", ""), http.StatusOK); got.DeletedKeys != 17 || w.market.flushes != 1 {
+		t.Errorf("reply = %+v after %d flushes", got, w.market.flushes)
+	}
+	w.market.err = errors.New("redis is down: secret detail")
+	rec := w.staff(t, "DELETE", "/v1/flush", "")
+	wantError(t, rec, http.StatusInternalServerError, "internal")
+	if strings.Contains(rec.Body.String(), "secret detail") {
+		t.Errorf("the error was served: %s", rec.Body)
 	}
 }
 
@@ -396,7 +429,7 @@ func TestAStoreThatFailsIsNotReportedAsDone(t *testing.T) {
 
 func TestHealth(t *testing.T) {
 	w := newWorld(t)
-	got := decode[healthView](t, w.call("GET", "/v1/health", "", ""), http.StatusOK)
+	got := decode[HealthView](t, w.call("GET", "/v1/health", "", ""), http.StatusOK)
 	if got.Status != "ok" || got.API != "admin" || got.Environment != "ci" {
 		t.Errorf("health = %+v", got)
 	}
@@ -405,11 +438,12 @@ func TestHealth(t *testing.T) {
 func TestNewNeedsEverything(t *testing.T) {
 	w := newWorld(t)
 	for name, err := range map[string]error{
-		"no users":  second(New(nil, w.halts, w.deny, WithJWTSecret(secret))),
-		"no halts":  second(New(w.users, nil, w.deny, WithJWTSecret(secret))),
-		"no list":   second(New(w.users, w.halts, nil, WithJWTSecret(secret))),
-		"no secret": second(New(w.users, w.halts, w.deny)),
-		"no ttl":    second(New(w.users, w.halts, w.deny, WithJWTSecret(secret), WithTokenTTL(0))),
+		"no users":       second(New(nil, w.halts, w.deny, w.market, WithJWTSecret(secret))),
+		"no halts":       second(New(w.users, nil, w.deny, w.market, WithJWTSecret(secret))),
+		"no list":        second(New(w.users, w.halts, nil, w.market, WithJWTSecret(secret))),
+		"no market data": second(New(w.users, w.halts, w.deny, nil, WithJWTSecret(secret))),
+		"no secret":      second(New(w.users, w.halts, w.deny, w.market)),
+		"no ttl":         second(New(w.users, w.halts, w.deny, w.market, WithJWTSecret(secret), WithTokenTTL(0))),
 	} {
 		if err == nil {
 			t.Errorf("%s: no error", name)

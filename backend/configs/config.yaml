@@ -124,7 +124,8 @@ exchanges:
 
 # public-api (issue #393) serves the market data to anyone, with no account, to
 # its own limits. A zero or a missing figure is the default, never no limit.
-# admin-api (issue #398), the API of staff: halting and resuming the platform.
+# admin-api (issue #398), the API of staff: halting and resuming the platform,
+# and deleting the market data in Redis (issue #401). gembo-admin is its client.
 # Its tokens are signed with AUTH_ADMIN_JWT_SECRET, a secret of its own. It is a
 # program of its own beside the API, on this machine alone unless said otherwise.
 admin_api:

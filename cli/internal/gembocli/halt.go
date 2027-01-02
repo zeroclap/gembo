@@ -1,10 +1,9 @@
 package gembocli
 
-// The platform halt (issue #398), which is staff's: "halt", "halt change",
-// "halt show", "halt history" and "resume" ask the admin API. They go to -api,
-// or without it to the current admin API ("gembo api use -admin"), never to the
-// current API of trading. A user stops only their own trading, with "gembo
-// trading pause".
+// The platform halt (issue #398), which is staff's, and gembo-admin's alone
+// (issue #401): "halt", "halt change", "halt show", "halt history" and "resume"
+// ask the admin API. A user stops only their own trading, with "gembo trading
+// pause".
 
 import (
 	"bytes"
@@ -23,7 +22,7 @@ import (
 
 const haltPath = "/v1/order-guard/halt"
 
-const haltDescription = `For staff: stop, for every user, whatever opens or adds to a position. Closing,
+const haltDescription = `Stop, for every user, whatever opens or adds to a position. Closing,
 reducing, stop-losses, exit rules and added margin go on. It asks once, with the
 message users are told; -yes goes ahead without asking.
 
@@ -32,12 +31,10 @@ the suggested text of the kind. -back is when trading is expected back, as a
 time like 2027-01-02T15:00:00Z or a wait from now like 90m. -note is seen by
 staff alone.
 
-  gembo halt change    change the message, the time or the note while halted
-  gembo halt show      the halt that holds, and what waits for it to end
-  gembo halt history   every earlier halt
-  gembo resume         end the halt
-
-It goes to -api, or to the current admin API ("gembo api use -admin NAME").
+  gembo-admin halt change    change the message, the time or the note while halted
+  gembo-admin halt show      the halt that holds, and what waits for it to end
+  gembo-admin halt history   every earlier halt
+  gembo-admin resume         end the halt
 `
 
 // parseBack reads -back: a time, or how long from now.
@@ -60,7 +57,7 @@ func (a *app) parseBack(value string) (time.Time, error) {
 func notAdmin(err error) error {
 	var ae *APIError
 	if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed) {
-		return fmt.Errorf("this API has no platform halt: that is the admin API's (name it with -api, or \"gembo api use -admin NAME\"): %w", err)
+		return fmt.Errorf("this API has no platform halt: that is the admin API's (name it with -api, or \"gembo-admin api use NAME\"): %w", err)
 	}
 	return err
 }
@@ -85,7 +82,6 @@ func refusedBy(err error) bool {
 }
 
 func (a *app) halt(ctx context.Context, args []string) error {
-	a.admin = true
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		switch sub, rest := args[0], args[1:]; sub {
 		case "change":
@@ -101,7 +97,7 @@ func (a *app) halt(ctx context.Context, args []string) error {
 
 	var kind, message, back, note string
 	var yes bool
-	fs := a.flags("halt", "gembo halt [-kind incident|maintenance] [-message TEXT] [-back TIME|WAIT] [-note TEXT] [-yes]", haltDescription)
+	fs := a.flags("halt", "gembo-admin halt [-kind incident|maintenance] [-message TEXT] [-back TIME|WAIT] [-note TEXT] [-yes]", haltDescription)
 	fs.StringVar(&kind, "kind", string(HaltIncident), "incident or maintenance")
 	fs.StringVar(&message, "message", "", "what every user is told; without it the suggested text of the kind")
 	fs.StringVar(&back, "back", "", "when trading is expected back: a time (2027-01-02T15:00:00Z) or a wait from now (90m)")
@@ -166,7 +162,7 @@ func (a *app) confirmHalt(ctx context.Context, kind HaltKind, message string, ex
 	case err != nil && (refusedBy(err) || a.client == nil):
 		return err
 	case err != nil:
-		a.eprintf("gembo: warning: the present halt could not be read: %s\n", clean(err.Error()))
+		a.eprintf("%s: warning: the present halt could not be read: %s\n", a.prog.name, clean(err.Error()))
 	case status.Halted:
 		// Halting again changes nothing: the request says so, so there is nothing
 		// to ask about.
@@ -220,13 +216,14 @@ func (a *app) printWaiting(w HaltWaiting) {
 
 func (a *app) haltChange(ctx context.Context, args []string) error {
 	var message, back, note string
-	var notify bool
-	fs := a.flags("halt change", "gembo halt change [-message TEXT] [-back TIME|WAIT|none] [-note TEXT] [-notify]",
-		"For staff: change the halt that holds. Only what is given changes. With -notify\nevery user is told again, with the message and time as they then are; without it\nthey are not.\n")
+	var notify, yes bool
+	fs := a.flags("halt change", "gembo-admin halt change [-message TEXT] [-back TIME|WAIT|none] [-note TEXT] [-notify] [-yes]",
+		"Change the halt that holds. Only what is given changes. With -notify every user\nis told again, with the message and time as they then are; without it they are\nnot. It asks once; -yes goes ahead without asking.\n")
 	fs.StringVar(&message, "message", "", "what users are told; \"\" goes back to the suggested text")
 	fs.StringVar(&back, "back", "", "when trading is expected back: a time, a wait from now, or none to take it away")
 	fs.StringVar(&note, "note", "", "what staff alone see")
 	fs.BoolVar(&notify, "notify", false, "tell every user again")
+	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -259,6 +256,18 @@ func (a *app) haltChange(ctx context.Context, args []string) error {
 		return usagef("halt change needs -message, -back, -note or -notify")
 	}
 	body["notify"] = notify
+	if err := a.needYesForJSON(yes); err != nil {
+		return err
+	}
+	if !yes {
+		// Signing in is checked first, and the question names the API.
+		if _, err := a.api(); err != nil {
+			return err
+		}
+		if err := a.confirm(changeQuestion(a.target, body)); err != nil {
+			return err
+		}
+	}
 	raw, err := a.call(ctx, http.MethodPatch, haltPath, nil, body)
 	if err != nil {
 		return err
@@ -279,8 +288,37 @@ func (a *app) haltChange(ctx context.Context, args []string) error {
 	return nil
 }
 
+// changeQuestion is what "halt change" asks before it sends body.
+func changeQuestion(t *apiTarget, body map[string]any) string {
+	var changes []string
+	if message, ok := body["message"].(string); ok {
+		told := "the suggested text"
+		if strings.TrimSpace(message) != "" {
+			told = strconv.Quote(clean(message))
+		}
+		changes = append(changes, "the message to "+told)
+	}
+	if back, ok := body["expected_back"].(string); ok {
+		if back == "" {
+			back = "not stated"
+		}
+		changes = append(changes, "the time it is expected back to "+back)
+	}
+	if _, ok := body["note"]; ok {
+		changes = append(changes, "the note of staff")
+	}
+	what := "Tell every user of the halt again"
+	if len(changes) > 0 {
+		what = "Change " + strings.Join(changes, ", ") + " of the halt"
+		if body["notify"] == true {
+			what += ", and tell every user again,"
+		}
+	}
+	return fmt.Sprintf("%s on %s?", what, t)
+}
+
 func (a *app) haltShow(ctx context.Context, args []string) error {
-	fs := a.flags("halt show", "gembo halt show", "For staff: the halt that holds, and what waits for it to end.\n")
+	fs := a.flags("halt show", "gembo-admin halt show", "The halt that holds, and what waits for it to end.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -307,7 +345,7 @@ func (a *app) haltShow(ctx context.Context, args []string) error {
 
 func (a *app) haltHistory(ctx context.Context, args []string) error {
 	var limit int
-	fs := a.flags("halt history", "gembo halt history [-limit N]", "For staff: the halts of the platform, the latest first.\n")
+	fs := a.flags("halt history", "gembo-admin halt history [-limit N]", "The halts of the platform, the latest first.\n")
 	fs.IntVar(&limit, "limit", 20, "how many halts, 500 at most")
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -355,9 +393,8 @@ func (a *app) haltHistory(ctx context.Context, args []string) error {
 }
 
 func (a *app) resume(ctx context.Context, args []string) error {
-	a.admin = true
 	var yes bool
-	fs := a.flags("resume", "gembo resume [-yes]", "For staff: end the halt. It first says how many waiting trades and entries by\nrules can then open, over all users, and asks. Whether anything is then sent\nstill depends on the order guard's mode, its caps and the switch of each\nautomatic path. It goes to -api, or to the current admin API.\n")
+	fs := a.flags("resume", "gembo-admin resume [-yes]", "End the halt. It first says how many waiting trades and entries by rules can\nthen open, over all users, and asks. Whether anything is then sent still depends\non the order guard's mode, its caps and the switch of each automatic path.\n")
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	rest, err := a.parse(fs, args)
 	if err != nil {

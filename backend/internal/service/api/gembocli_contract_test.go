@@ -53,7 +53,8 @@ import (
 // gemboCLIModule is the CLI's module, beside the backend's.
 const gemboCLIModule = "../../../../cli"
 
-var gemboBuild struct {
+// cliBuild is one command of the cli module, built once.
+type cliBuild struct {
 	once sync.Once
 	dir  string // holds the binary; removed by TestMain
 	path string
@@ -61,59 +62,74 @@ var gemboBuild struct {
 	err  error
 }
 
-// TestMain removes the directory the CLI was built into.
+var gemboBuild, gemboAdminBuild cliBuild
+
+// TestMain removes the directories the CLI was built into.
 func TestMain(m *testing.M) {
 	code := m.Run()
-	if gemboBuild.dir != "" {
-		_ = os.RemoveAll(gemboBuild.dir)
+	for _, b := range []*cliBuild{&gemboBuild, &gemboAdminBuild} {
+		if b.dir != "" {
+			_ = os.RemoveAll(b.dir)
+		}
 	}
 	os.Exit(code)
 }
 
-// gemboBinary builds cmd/gembo of the cli module, once, and returns its path. A
-// checkout without the cli module skips the tests that need it: the backend
-// does not depend on it. CI checks that it is there (make test-cli-contract).
+// gemboBinary and gemboAdminBinary build cmd/gembo and cmd/gembo-admin of the
+// cli module, once each, and return the path. A checkout without the cli module
+// skips the tests that need it: the backend does not depend on it. CI checks
+// that it is there (make test-cli-contract).
 func gemboBinary(t *testing.T) string {
 	t.Helper()
-	gemboBuild.once.Do(func() {
+	return buildCLI(t, &gemboBuild, "gembo")
+}
+
+func gemboAdminBinary(t *testing.T) string {
+	t.Helper()
+	return buildCLI(t, &gemboAdminBuild, "gembo-admin")
+}
+
+func buildCLI(t *testing.T, b *cliBuild, command string) string {
+	t.Helper()
+	b.once.Do(func() {
 		module, err := filepath.Abs(gemboCLIModule)
 		if err != nil {
-			gemboBuild.err = err
+			b.err = err
 			return
 		}
 		if _, err := os.Stat(filepath.Join(module, "go.mod")); errors.Is(err, os.ErrNotExist) {
-			gemboBuild.skip = "there is no cli module at " + module
+			b.skip = "there is no cli module at " + module
 			return
 		}
 		goTool, err := exec.LookPath("go")
 		if err != nil {
-			gemboBuild.err = errors.New("the go tool is not in PATH, so the CLI cannot be built: " + err.Error())
+			b.err = errors.New("the go tool is not in PATH, so the CLI cannot be built: " + err.Error())
 			return
 		}
-		dir, err := os.MkdirTemp("", "gembo-cli-")
+		dir, err := os.MkdirTemp("", command+"-cli-")
 		if err != nil {
-			gemboBuild.err = err
+			b.err = err
 			return
 		}
-		gemboBuild.dir = dir
-		bin := filepath.Join(dir, "gembo")
-		build := exec.Command(goTool, "build", "-trimpath", "-o", bin, "./cmd/gembo")
+		b.dir = dir
+		bin := filepath.Join(dir, command)
+		build := exec.Command(goTool, "build", "-trimpath", "-o", bin, "./cmd/"+command)
 		build.Dir = module
 		// No cgo and no workspace: what is built is what the cli module alone says.
 		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off")
 		if out, err := build.CombinedOutput(); err != nil {
-			gemboBuild.err = errors.New("build cli/cmd/gembo: " + err.Error() + "\n" + string(out))
+			b.err = errors.New("build cli/cmd/" + command + ": " + err.Error() + "\n" + string(out))
 			return
 		}
-		gemboBuild.path = bin
+		b.path = bin
 	})
-	if gemboBuild.skip != "" {
-		t.Skip(gemboBuild.skip)
+	if b.skip != "" {
+		t.Skip(b.skip)
 	}
-	if gemboBuild.err != nil {
-		t.Fatal(gemboBuild.err)
+	if b.err != nil {
+		t.Fatal(b.err)
 	}
-	return gemboBuild.path
+	return b.path
 }
 
 type cliRun struct {
@@ -131,15 +147,30 @@ func runGembo(t *testing.T, apiURL, stdin string, args ...string) cliRun {
 // it.
 func runGemboWithToken(t *testing.T, apiURL, token, stdin string, args ...string) cliRun {
 	t.Helper()
+	dir := t.TempDir()
+	writeSessions(t, dir, "sessions.json", apiURL, token)
+	return runGemboWithEnv(t, map[string]string{"GEMBO_CONFIG_DIR": dir}, stdin, append([]string{"-api", apiURL}, args...)...)
+}
+
+// runGemboAdminWithToken is runGemboWithToken for gembo-admin, which keeps its
+// sessions in a file of its own.
+func runGemboAdminWithToken(t *testing.T, apiURL, token, stdin string, args ...string) cliRun {
+	t.Helper()
+	dir := t.TempDir()
+	writeSessions(t, dir, "admin-sessions.json", apiURL, token)
+	return runGemboAdminWithEnv(t, map[string]string{"GEMBO_CONFIG_DIR": dir}, stdin, append([]string{"-api", apiURL}, args...)...)
+}
+
+// writeSessions writes the sessions file of one program: a token for one API.
+func writeSessions(t *testing.T, dir, file, apiURL, token string) {
+	t.Helper()
 	raw, err := json.Marshal(map[string]any{"version": 1, "sessions": map[string]any{apiURL: map[string]string{"token": token}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "sessions.json"), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, file), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return runGemboWithEnv(t, map[string]string{"GEMBO_CONFIG_DIR": dir}, stdin, append([]string{"-api", apiURL}, args...)...)
 }
 
 // gemboOrder gives the race detector an ordering it cannot see on its own. A
@@ -174,9 +205,20 @@ func gemboServer(t *testing.T, h http.Handler) *httptest.Server {
 // home, reaches it.
 func runGemboWithEnv(t *testing.T, env map[string]string, stdin string, args ...string) cliRun {
 	t.Helper()
+	return runBinary(t, gemboBinary(t), env, stdin, args...)
+}
+
+// runGemboAdminWithEnv is runGemboWithEnv for gembo-admin.
+func runGemboAdminWithEnv(t *testing.T, env map[string]string, stdin string, args ...string) cliRun {
+	t.Helper()
+	return runBinary(t, gemboAdminBinary(t), env, stdin, args...)
+}
+
+func runBinary(t *testing.T, binary string, env map[string]string, stdin string, args ...string) cliRun {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, gemboBinary(t), args...)
+	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Env = make([]string, 0, len(env))
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -190,7 +232,7 @@ func runGemboWithEnv(t *testing.T, env map[string]string, stdin string, args ...
 	if err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
-			t.Fatalf("run gembo %v: %v\nstderr:\n%s", args, err, stderr.String())
+			t.Fatalf("run %s %v: %v\nstderr:\n%s", filepath.Base(binary), args, err, stderr.String())
 		}
 		code = exit.ExitCode()
 	}
@@ -587,11 +629,11 @@ func TestGemboCLIJSONOfEveryCommand(t *testing.T) {
 	hasKeys(t, "guard.settings", state["settings"], "env", "mode", "automatic", "caps")
 	hasKeys(t, "guard.usage", state["usage"], "open_positions", "realized_pnl_today_usd")
 
-	// Halting and resuming are the admin API's.
-	adminURL, _ := serveAdmin(t, h, gs)
+	// Halting and resuming are the admin API's, which gembo-admin asks.
+	adminURL, _, _ := serveAdmin(t, h, gs)
 	staff := func(args ...string) any {
 		t.Helper()
-		r := runGemboWithToken(t, adminURL, staffToken(t, staffUserID), "", append([]string{"-json"}, args...)...)
+		r := runGemboAdminWithToken(t, adminURL, staffToken(t, staffUserID), "", append([]string{"-json"}, args...)...)
 		r.want(t, 0)
 		return oneJSON[any](t, r)
 	}
@@ -601,7 +643,7 @@ func TestGemboCLIJSONOfEveryCommand(t *testing.T) {
 		t.Errorf("halt = %v", got)
 	}
 	hasKeys(t, "halt show", staff("halt", "show"), status...)
-	hasKeys(t, "halt change", staff("halt", "change", "-note", "n"), status...)
+	hasKeys(t, "halt change", staff("halt", "change", "-note", "n", "-yes"), status...)
 	resumed := hasKeys(t, "resume", staff("resume", "-yes"), append(status, "resumed", "ended")...)
 	if resumed["halted"] != false || resumed["resumed"] != true {
 		t.Errorf("resume = %v", resumed)

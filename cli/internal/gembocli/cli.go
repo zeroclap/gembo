@@ -1,9 +1,12 @@
-// Package gembocli is the operator's command line for Gembo's API (issue #71).
+// Package gembocli is the two command lines of Gembo: gembo, the operator's, a
+// client of the trading API (issue #71), and gembo-admin, staff's, a client of
+// the admin API (issue #401).
 //
-// It is a thin client: it signs in with the API's own authentication and calls
+// Each is a thin client: it signs in with the API's own authentication and calls
 // its routes. It reads no database or Redis and reaches no venue, so every
-// order it causes passes the API's checks and then position-manager's order
-// guard. cmd/gembo is the entry point; its README lists the commands.
+// order gembo causes passes the API's checks and then position-manager's order
+// guard. cmd/gembo and cmd/gembo-admin are the entry points; the README of each
+// lists its commands.
 package gembocli
 
 import (
@@ -24,7 +27,7 @@ const defaultTimeout = 30 * time.Second
 const usageText = `gembo: the operator's command line for Gembo's API.
 
 Usage:
-  gembo [-api NAME|URL] [-admin] [-json] [-timeout 30s] <command> [flags] [arguments]
+  gembo [-api NAME|URL] [-json] [-timeout 30s] <command> [flags] [arguments]
 
 Commands:
   credentials list      the exchange accounts stored for you
@@ -125,20 +128,15 @@ Commands:
   auth status           who is signed in to the API, and until when
   auth logout           end the stored token at the API, and forget it (-all, -everywhere)
   api add NAME URL      name an API
-  api use NAME          make it the current API, for runs that name none (-admin: the staff's)
+  api use NAME          make it the current API, for runs that name none
   api list              the named APIs, the current one marked, and who is signed in to each
   api current           the current API
   api remove NAME       forget a name
   guard                 the order guard: mode, kill switch, caps and what is in use (-watch)
-  halt                  staff: stop what opens or adds to a position, for every user (-kind, -message, -back)
-  halt change|show|history
-                        staff: change what users are told, or see the halt and every earlier one
-  resume                staff: end the halt, after saying what can then open
   trading status|pause|resume
                         your own trading: pause what opens or adds to your positions, or let it go on
   flatten               cancel waiting deals and ask for every open position to be closed (-wait to see it done)
   health                whether the API answers; needs no sign-in
-  flush                 delete the market data the API keeps in Redis
 
 -api, -json and -timeout go before the command; a command's own flags go before
 its arguments: gembo -json positions list -status open
@@ -154,9 +152,8 @@ code when it gave one: {"error": {"message": ..., "code": ..., "status": ...}}.
 current API ("gembo api use") and says so on stderr; with no current one,
 nothing is sent. An address is https, or plain http only to this machine.
 
-halt and resume are staff's and go to the admin API, which is an API of its own:
-name it, make it current for staff ("gembo api use -admin NAME") and sign in to
-it ("gembo -admin auth login"). They never go to the current API.
+Staff's commands (halt, resume and flush) are gembo-admin's, a program of its
+own, which speaks to the admin API alone. gembo has none of them.
 
 Sign in once with "gembo auth login". The session is kept for that API in your
 config directory and lasts as long as the API's token (24 hours by default). A password is
@@ -167,6 +164,51 @@ with -api.
 
 Exit status: 0 done, 1 failed or not confirmed, 2 wrong usage.
 Run "gembo <command> -h" for the flags of a command.
+`
+
+const adminUsageText = `gembo-admin: the command line of Gembo's staff, a client of the admin API.
+
+Usage:
+  gembo-admin [-api NAME|URL] [-json] [-timeout 30s] <command> [flags] [arguments]
+
+Commands:
+  halt                  stop what opens or adds to a position, for every user (-kind, -message, -back)
+  halt change|show|history
+                        change what users are told, or see the halt and every earlier one
+  resume                end the halt, after saying what can then open
+  flush                 delete the market data Gembo keeps in Redis, for every user
+  auth login            sign in to the admin API and keep the session (-email, -password-stdin)
+  auth status           who is signed in to the API, and until when
+  auth logout           end the stored token at the API, and forget it (-all, -everywhere)
+  api add NAME URL      name an admin API
+  api use NAME          make it the current API, for runs that name none
+  api list              the named APIs, the current one marked, and who is signed in to each
+  api current           the current API
+  api remove NAME       forget a name
+  health                whether the admin API answers; needs no sign-in
+
+-api, -json and -timeout go before the command; a command's own flags go before
+its arguments: gembo-admin -json halt show
+
+With -json a command that fails prints why on stdout too, with the API's error
+code when it gave one: {"error": {"message": ..., "code": ..., "status": ...}}.
+
+gembo-admin speaks to the admin API alone, which is an API of its own, on an
+address of its own: it signs in to no other. It has no command of trading; those
+are gembo's.
+
+-api takes the name of an API or its address. Without it a command goes to the
+current API ("gembo-admin api use") and says so on stderr; with no current one,
+nothing is sent. An address is https, or plain http only to this machine.
+
+Sign in once with "gembo-admin auth login". The session is kept for that API in
+your config directory, apart from gembo's, and lasts as long as the API's token.
+A password is never read from a flag or the environment. A script signs in with
+-password-stdin, and names its API with -api.
+  GEMBO_CONFIG_DIR   where sessions and named APIs are kept (default: gembo in the user config directory)
+
+Exit status: 0 done, 1 failed or not confirmed, 2 wrong usage.
+Run "gembo-admin <command> -h" for the flags of a command.
 `
 
 // Process is what Run reads and writes, so that a test needs no process.
@@ -211,6 +253,7 @@ var (
 )
 
 type app struct {
+	prog   *program
 	p      Process
 	stdin  *bufio.Reader
 	asJSON bool
@@ -219,9 +262,6 @@ type app struct {
 	// apiFlag is -api, and apiFlagSet whether it was given at all.
 	apiFlag    string
 	apiFlagSet bool
-	// admin is that the run goes to the admin API (issue #398): -admin, or a
-	// command only that API serves. Without -api it takes the current admin API.
-	admin bool
 	// target is the API of this run, nil until chooseAPI has settled it.
 	target *apiTarget
 
@@ -235,8 +275,17 @@ type app struct {
 	writeErr error
 }
 
-// Run executes one command line and returns the exit status.
+// Run executes one command line of gembo and returns the exit status.
 func Run(ctx context.Context, args []string, p Process) int {
+	return run(ctx, args, p, gemboProgram())
+}
+
+// RunAdmin is Run for gembo-admin.
+func RunAdmin(ctx context.Context, args []string, p Process) int {
+	return run(ctx, args, p, adminProgram())
+}
+
+func run(ctx context.Context, args []string, p Process, prog *program) int {
 	if p.Stdin == nil {
 		p.Stdin = strings.NewReader("")
 	}
@@ -248,11 +297,10 @@ func Run(ctx context.Context, args []string, p Process) int {
 	}
 	stdout := &trackedWriter{w: p.Stdout}
 	p.Stdout = stdout
-	a := &app{p: p, stdin: bufio.NewReader(p.Stdin), stdout: stdout, now: p.Now}
+	a := &app{prog: prog, p: p, stdin: bufio.NewReader(p.Stdin), stdout: stdout, now: p.Now}
 
-	fs := a.flags("gembo", "", "")
+	fs := a.flags(prog.name, "", "")
 	fs.StringVar(&a.apiFlag, "api", "", "the API: a name or an address (without it: the current API)")
-	fs.BoolVar(&a.admin, "admin", false, "without -api: the current admin API, not the current API, for staff (halt and resume go there anyway)")
 	fs.BoolVar(&a.asJSON, "json", false, "print the API's data, or why the command failed, as JSON and nothing else; commands that ask first then need -yes")
 	fs.DurationVar(&a.timeout, "timeout", defaultTimeout, "how long one request may take")
 	rest, err := a.parse(fs, args)
@@ -322,12 +370,12 @@ func (a *app) exit(err error) int {
 		return 1
 	case errors.As(err, &ue):
 		if ue.msg != "" {
-			a.eprintf("gembo: %s\n", ue.msg)
+			a.eprintf("%s: %s\n", a.prog.name, ue.msg)
 		}
-		a.eprintln(`Run "gembo -h" for the commands and "gembo <command> -h" for a command's flags.`)
+		a.eprintf("Run \"%[1]s -h\" for the commands and \"%[1]s <command> -h\" for a command's flags.\n", a.prog.name)
 		return 2
 	default:
-		a.eprintf("gembo: %v\n", err)
+		a.eprintf("%s: %v\n", a.prog.name, err)
 		a.emitFailure(err)
 		return 1
 	}
@@ -373,13 +421,14 @@ func (a *app) emitFailure(err error) {
 
 // flags makes a flag set that reports to stderr and never exits the process.
 // synopsis is the command line it is run with, like "gembo positions show ID".
-// The first flag set, "gembo", is the root: its help is the whole usage text.
+// The first flag set, named as the program, is the root: its help is the whole
+// usage text.
 func (a *app) flags(name, synopsis, description string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(a.p.Stderr)
 	fs.Usage = func() {
-		if name == "gembo" {
-			a.eprint(usageText)
+		if name == a.prog.name {
+			a.eprint(a.prog.usage)
 		} else {
 			a.eprintf("Usage: %s\n\n%s\n", synopsis, strings.TrimRight(description, "\n"))
 		}
@@ -417,62 +466,11 @@ func (a *app) parseAnywhere(fs *flag.FlagSet, args []string) ([]string, error) {
 
 func (a *app) dispatch(ctx context.Context, args []string) error {
 	cmd, rest := args[0], args[1:]
-	switch cmd {
-	case "exchanges":
-		return a.exchanges(ctx, rest)
-	case "markets":
-		return a.markets(ctx, rest)
-	case "tickers":
-		return a.tickers(ctx, rest)
-	case "funding-rates":
-		return a.fundingRates(ctx, rest)
-	case "opportunities":
-		return a.opportunities(ctx, rest)
-	case "credentials":
-		return a.credentials(ctx, rest)
-	case "accounts":
-		return a.accounts(ctx, rest)
-	case "wallets":
-		return a.wallets(ctx, rest)
-	case "transfers":
-		return a.transfers(ctx, rest)
-	case "rebalance":
-		return a.rebalance(ctx, rest)
-	case "balances":
-		return a.balances(ctx, rest)
-	case "positions":
-		return a.positions(ctx, rest)
-	case "deals":
-		return a.deals(ctx, rest)
-	case "rules":
-		return a.rules(ctx, rest)
-	case "notifications":
-		return a.notifications(ctx, rest)
-	case "pnl":
-		return a.pnl(ctx, rest)
-	case "auth":
-		return a.auth(ctx, rest)
-	case "api":
-		return a.apiCommand(rest)
-	case "guard":
-		return a.guard(ctx, rest)
-	case "halt":
-		return a.halt(ctx, rest)
-	case "resume":
-		return a.resume(ctx, rest)
-	case "trading":
-		return a.trading(ctx, rest)
-	case "flatten":
-		return a.flatten(ctx, rest)
-	case "health":
-		return a.health(ctx, rest)
-	case "flush":
-		return a.flush(ctx, rest)
-	case "help":
-		a.print(usageText)
-		return nil
+	do, ok := a.prog.commands[cmd]
+	if !ok {
+		return usagef("unknown command %q", cmd)
 	}
-	return usagef("unknown command %q", cmd)
+	return do(a, ctx, rest)
 }
 
 // api returns the client, signed in. It is made on first use, so that a command
@@ -496,7 +494,7 @@ func (a *app) api() (*apiClient, error) {
 	case s.expired(a.now()):
 		return nil, a.sessionEnded(s)
 	}
-	c := newClient(t.base, a.timeout)
+	c := a.newClient(t.base)
 	c.token = s.Token
 	a.client = c
 	return c, nil

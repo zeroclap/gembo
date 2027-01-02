@@ -53,9 +53,9 @@ func (e *APIError) Error() string {
 	return b.String()
 }
 
-// userAgent names this program and its build to the API, which keeps it, cut
-// short, on the events of a deal.
-var userAgent = "gembo/" + buildVersion()
+// userAgent names a program and its build to the API, which keeps it, cut short,
+// on the events of a deal.
+func userAgent(program string) string { return program + "/" + buildVersion() }
 
 // buildVersion is the version of this build: the module's, when it was built as
 // a dependency or from a tag, else the revision it was built from.
@@ -80,6 +80,8 @@ func buildVersion() string {
 type apiClient struct {
 	base  *url.URL
 	token string
+	// agent is the User-Agent of every request.
+	agent string
 	http  *http.Client
 }
 
@@ -110,9 +112,15 @@ func isLoopback(host string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-func newClient(base *url.URL, timeout time.Duration) *apiClient {
+// newClient is a client of the API at base, naming this program.
+func (a *app) newClient(base *url.URL) *apiClient {
+	return newClient(base, a.timeout, userAgent(a.prog.name))
+}
+
+func newClient(base *url.URL, timeout time.Duration, agent string) *apiClient {
 	return &apiClient{
-		base: base,
+		base:  base,
+		agent: agent,
 		http: &http.Client{
 			Timeout: timeout,
 			// A redirect would carry the request, and with it the question of
@@ -191,7 +199,7 @@ func (c *apiClient) callReply(ctx context.Context, method, path string, query ur
 		return none, fmt.Errorf("build %s %s request: %w", method, path, err)
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", c.agent)
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

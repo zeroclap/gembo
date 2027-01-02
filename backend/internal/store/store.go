@@ -77,7 +77,4 @@ type Store interface {
 	// RemoveArbitrage removes one pair's opportunity and announces it. It is a
 	// batch of one.
 	RemoveArbitrage(ctx context.Context, arbType domain.ArbitrageType, symbol, exchangeA, exchangeB string) error
-
-	// Admin
-	FlushAll(ctx context.Context) (int64, error)
 }

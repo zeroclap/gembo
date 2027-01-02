@@ -5,9 +5,8 @@ package api
 // read one database.
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,9 +22,18 @@ const (
 	staffEmail      = "staff@example.test"
 )
 
+// flushCounter is market data that says how often it was deleted.
+type flushCounter struct{ flushes atomic.Int64 }
+
+func (c *flushCounter) FlushAll(context.Context) (int64, error) {
+	c.flushes.Add(1)
+	return 17, nil
+}
+
 // serveAdmin serves the real admin API over the users of h, and returns its
-// address and its halts, whose kill switch is the guard store's.
-func serveAdmin(t *testing.T, h *Handler, gs *fakeGuardStore) (string, *storetest.PlatformHalts) {
+// address, its halts, whose kill switch is the guard store's, and its market
+// data.
+func serveAdmin(t *testing.T, h *Handler, gs *fakeGuardStore) (string, *storetest.PlatformHalts, *flushCounter) {
 	t.Helper()
 	us := h.userStore.(*mockUserStore)
 	us.mu.Lock()
@@ -38,11 +46,12 @@ func serveAdmin(t *testing.T, h *Handler, gs *fakeGuardStore) (string, *storetes
 		Emails:   map[string]string{staffUserID: staffEmail},
 		OnSwitch: func(ks domain.KillSwitch) { gs.kill = ks },
 	}
-	admin, err := adminapi.New(us, halts, h.denylist, adminapi.WithJWTSecret(testAdminSecret), adminapi.WithEnvironment("ci"))
+	market := &flushCounter{}
+	admin, err := adminapi.New(us, halts, h.denylist, market, adminapi.WithJWTSecret(testAdminSecret), adminapi.WithEnvironment("ci"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return gemboServer(t, admin).URL, halts
+	return gemboServer(t, admin).URL, halts, market
 }
 
 // staffToken is a token of the admin API for the user.
@@ -55,20 +64,11 @@ func staffToken(t *testing.T, userID string) string {
 	return tok.Signed
 }
 
-// addAdmin serves the admin API beside the driver's, and signs its CLI in to it
-// as staff.
+// addAdmin serves the admin API beside the driver's, and signs gembo-admin in
+// to it as staff.
 func (d *DriverAPI) addAdmin(t *testing.T, gs *fakeGuardStore) *DriverAPI {
 	t.Helper()
-	d.AdminURL, _ = serveAdmin(t, d.h, gs)
-	raw, err := json.Marshal(map[string]any{"version": 1, "sessions": map[string]any{
-		d.URL:      map[string]string{"token": testToken()},
-		d.AdminURL: map[string]string{"token": staffToken(t, staffUserID)},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(d.ConfigDir, "sessions.json"), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	d.AdminURL, _, _ = serveAdmin(t, d.h, gs)
+	writeSessions(t, d.ConfigDir, "admin-sessions.json", d.AdminURL, staffToken(t, staffUserID))
 	return d
 }

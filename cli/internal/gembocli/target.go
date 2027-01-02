@@ -15,7 +15,7 @@ type chosenBy string
 
 const (
 	byFlag    chosenBy = "flag"    // -api
-	byCurrent chosenBy = "current" // the current API, set by "gembo api use"
+	byCurrent chosenBy = "current" // the current API, set by "api use"
 )
 
 // apiTarget is the API a run goes to.
@@ -63,12 +63,9 @@ func (a *app) chooseAPI() (*apiTarget, error) {
 	var err error
 	// A -api that is empty, from an unset variable say, is a wrong address and
 	// not a request for the current API.
-	switch {
-	case a.apiFlagSet:
+	if a.apiFlagSet {
 		t, err = a.givenAPI(a.apiFlag)
-	case a.admin:
-		t, err = a.currentAdminAPI()
-	default:
+	} else {
 		t, err = a.currentAPI()
 	}
 	if err != nil {
@@ -96,7 +93,7 @@ func (a *app) givenAPI(value string) (*apiTarget, error) {
 	}
 	entry, ok := file.APIs[value]
 	if !ok {
-		return nil, fmt.Errorf("-api: no API is named %q (%s): name it with \"gembo api add %s URL\", or give an address like https://host", value, file.knownNames(), value)
+		return nil, fmt.Errorf("-api: no API is named %q (%s): name it with \"%s api add %s URL\", or give an address like https://host", value, file.knownNames(), a.prog.name, value)
 	}
 	return storedAPI(value, entry, byFlag)
 }
@@ -118,53 +115,30 @@ func (a *app) currentAPI() (*apiTarget, error) {
 		return nil, fmt.Errorf("find the current API: %w\nor name the API with -api", err)
 	}
 	if file.Current == "" {
-		return nil, noCurrentAPI(file)
+		return nil, a.noCurrentAPI(file)
 	}
 	t, err := storedAPI(file.Current, file.APIs[file.Current], byCurrent)
 	if err != nil {
 		return nil, err
 	}
-	a.eprintf("gembo: using the current API %s\n", t)
-	return t, nil
-}
-
-// currentAdminAPI is the stored current admin API. There is no falling back to
-// the current API: that one serves users, and is not where staff's commands go.
-func (a *app) currentAdminAPI() (*apiTarget, error) {
-	file, err := a.config()
-	if err != nil {
-		return nil, fmt.Errorf("find the current admin API: %w\nor name the admin API with -api", err)
-	}
-	if file.CurrentAdmin == "" {
-		return nil, fmt.Errorf(`no current admin API: name it with "gembo api add NAME URL" and "gembo api use -admin NAME", or give -api (%s)`, file.knownNames())
-	}
-	t, err := storedAPI(file.CurrentAdmin, file.APIs[file.CurrentAdmin], byCurrent)
-	if err != nil {
-		return nil, err
-	}
-	a.eprintf("gembo: using the current admin API %s\n", t)
+	a.eprintf("%s: using the current API %s\n", a.prog.name, t)
 	return t, nil
 }
 
 // noCurrentAPI is the error of having no API to go to.
-func noCurrentAPI(file *configFile) error {
+func (a *app) noCurrentAPI(file *configFile) error {
 	if len(file.APIs) == 0 {
-		return errors.New(`no API: name one with "gembo api add NAME URL" and "gembo api use NAME", or give -api`)
+		return errors.New(a.in(`no API: name one with "gembo api add NAME URL" and "gembo api use NAME", or give -api`))
 	}
-	return fmt.Errorf(`no current API: set one with "gembo api use NAME" (%s), or give -api`, file.knownNames())
+	return fmt.Errorf(`no current API: set one with "%s api use NAME" (%s), or give -api`, a.prog.name, file.knownNames())
 }
 
-// command is a gembo command line that goes to the same API as this run, for a
-// hint that the operator may paste. -api is repeated when it chose the API:
-// without it the line would go to the current API, which may be another one.
+// command is a command line of this program that goes to the same API as this
+// run, for a hint that the operator may paste. -api is repeated when it chose the
+// API: without it the line would go to the current API, which may be another one.
 func (a *app) command(rest string) string {
 	if a.target != nil && a.target.by == byFlag {
-		return "gembo -api " + a.target.ref() + " " + rest
+		return a.prog.name + " -api " + a.target.ref() + " " + rest
 	}
-	// halt and resume go to the admin API by themselves; anything else has to be
-	// told to.
-	if a.admin && rest != "resume" && !strings.HasPrefix(rest, "halt") {
-		return "gembo -admin " + rest
-	}
-	return "gembo " + rest
+	return a.prog.name + " " + rest
 }

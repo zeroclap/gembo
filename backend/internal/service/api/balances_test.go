@@ -79,7 +79,6 @@ func (m *mockBalanceStore) ListArbitrage(context.Context, store.ArbitrageQuery) 
 func (m *mockBalanceStore) RemoveArbitrage(context.Context, domain.ArbitrageType, string, string, string) error {
 	return nil
 }
-func (m *mockBalanceStore) FlushAll(context.Context) (int64, error) { return 0, nil }
 
 var _ store.Store = (*mockBalanceStore)(nil)
 

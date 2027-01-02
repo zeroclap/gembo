@@ -286,7 +286,8 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # The API of staff (issue #398), on :8082: halting and resuming the platform.
+  # The API of staff (issue #398), on :8082: halting and resuming the platform,
+  # and deleting the market data. Its client is gembo-admin.
   admin-api:
     image: golang:1.26-alpine
     networks: [gembo]

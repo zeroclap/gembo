@@ -54,7 +54,7 @@ There are three APIs, each a program of its own: `api` is the trading API, priva
 
 `market-data-collector`, `account-data-collector`, `api`, `public-api`, `admin-api`, `arbitrage-worker`, `position-manager`, `notifier` and `wallet-manager` are the services. The others are operator tools, run with `go run ./cmd/<name>` or, for the private ones, by the private CI job, which only the owner starts (see [`infra/ci-private/README.md`](infra/ci-private/README.md)). The ones that send orders do so only on the CI test accounts, under the guard's `ci` caps, and never run by themselves.
 
-The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, the platform halt of staff, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md).
+The operator CLI, `gembo`, is not in this list: it is a client of the API and lives in a module of its own, `cli/`. It covers the whole API ([#123](https://github.com/zeroclap/gembo/issues/123)): sign-in and named APIs, exchange keys and balances, market data, opportunities and what a trade on one would make, positions and deals, P&L and reconciliation, flatten and health. Build it with `make build` there; see [`cli/cmd/gembo/README.md`](cli/cmd/gembo/README.md). The same module holds `gembo-admin`, staff's command line, a client of the admin API alone; see [`cli/cmd/gembo-admin/README.md`](cli/cmd/gembo-admin/README.md).
 
 Exchanges configured in `backend/configs/config.yaml`: Bybit, OKX, Binance, Gate, Aster, Hyperliquid, Bitget, WhiteBIT. HTX and KuCoin are inactive: their public data adapters are kept in the repository, but no process connects to them ([#244](https://github.com/zeroclap/gembo/issues/244), [#242](https://github.com/zeroclap/gembo/issues/242)). Bitget is public data only ([#247](https://github.com/zeroclap/gembo/issues/247)); trading on it is not built. WhiteBIT's trading side is built and no order has been sent with it ([#337](https://github.com/zeroclap/gembo/issues/337)): it has cross margin only, which is on by default (`trader.cross_margin_exchanges`). Aster and Hyperliquid take a key as two wallets, the main wallet's address and an API wallet's private key ([#243](https://github.com/zeroclap/gembo/issues/243), [#246](https://github.com/zeroclap/gembo/issues/246)). Hyperliquid's contracts settle in USDC and are priced in USDT (HYPE and PURR in USDC): the USDT-priced ones pair with the other venues' USDT contracts, and a total over both coins counts 1 USDC as 1 USDT ([#339](https://github.com/zeroclap/gembo/issues/339)).
 
@@ -150,29 +150,29 @@ To stop what opens or adds to your own positions, pause your trading (`gembo tra
 
 ### The platform halt (staff)
 
-The kill switch holds everyone, and only staff set and clear it (`create-user -staff`, or `users.is_staff` in the database), through the admin API (`admin-api`, on `127.0.0.1:8082` by default; `make run-admin-api`). A halt has a kind, a message for users, optionally a time trading is expected back and a note for staff, and earlier halts are kept:
+The kill switch holds everyone, and only staff set and clear it (`create-user -staff`, or `users.is_staff` in the database), through the admin API (`admin-api`, on `127.0.0.1:8082` by default; `make run-admin-api`). Its client is `gembo-admin`, a program apart from `gembo` (`make build` in `cli/` builds both). A halt has a kind, a message for users, optionally a time trading is expected back and a note for staff, and earlier halts are kept:
 
 ```bash
-gembo api add staff http://localhost:8082
+gembo-admin api add staff http://localhost:8082
 ```
 
 ```bash
-gembo api use -admin staff
+gembo-admin api use staff
 ```
 
 ```bash
-gembo -admin auth login
+gembo-admin auth login
 ```
 
 ```bash
-gembo halt -kind maintenance -message "Back by noon." -back 90m
+gembo-admin halt -kind maintenance -message "Back by noon." -back 90m
 ```
 
 ```bash
-gembo resume
+gembo-admin resume
 ```
 
-The trading API refuses halt and resume (`403 staff_only`). See [the admin API](cli/cmd/gembo/README.md#the-admin-api).
+The trading API refuses halt, resume and flush (`403 staff_only`). See [gembo-admin](cli/cmd/gembo-admin/README.md).
 
 ### Make targets (`backend/`)
 
@@ -190,6 +190,6 @@ The trading API refuses halt and resume (`403 staff_only`). See [the admin API](
 
 | Target | Description |
 |---|---|
-| `make build` | Build `bin/gembo` |
+| `make build` | Build `bin/gembo` and `bin/gembo-admin` |
 | `make test` / `vet` / `lint` / `tidy` / `vulncheck` | Tests, `go vet`, golangci-lint, `go mod tidy`, govulncheck; no Redis, Postgres or network needed for the tests |
 

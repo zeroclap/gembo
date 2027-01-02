@@ -1,9 +1,10 @@
 // Command admin-api serves the API of Gembo's staff (issue #398): halting and
-// resuming the whole platform, and the record of it. It is apart from the
-// private API of users (cmd/api) and the public one (cmd/public-api): it has its
-// own port, its own signing key and its own sign-in, and it holds no key of a
-// venue. It needs the private API's database and the Redis that holds the ended
-// tokens. See internal/service/adminapi.
+// resuming the whole platform, the record of it, and deleting the market data
+// (issue #401). Its client is gembo-admin. It is apart from the private API of
+// users (cmd/api) and the public one (cmd/public-api): it has its own port, its
+// own signing key and its own sign-in, and it holds no key of a venue. It needs
+// the private API's database, and the Redis that holds the ended tokens and the
+// market data. See internal/service/adminapi.
 package main
 
 import (
@@ -73,7 +74,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	handler, err := adminapi.New(ps, ps, redistore.New(rc),
+	rs := redistore.New(rc)
+	handler, err := adminapi.New(ps, ps, rs, rs,
 		adminapi.WithJWTSecret(cfg.Auth.AdminJWTSecret),
 		adminapi.WithTokenTTL(cfg.Auth.TokenTTL),
 		adminapi.WithEnvironment(cfg.Env),

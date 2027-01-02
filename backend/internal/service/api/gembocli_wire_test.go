@@ -227,7 +227,9 @@ var wireTypes = map[string]reflect.Type{
 	"Destination":      reflect.TypeFor[domain.Destination](),
 	"DestinationReply": reflect.TypeFor[destinationReply](),
 	"TestReply":        reflect.TypeFor[testReply](),
-	// The platform halt, which the admin API serves (issue #398).
+	// The platform halt and the health of the admin API, which gembo-admin reads
+	// (issues #398, #401).
+	"AdminHealth":  reflect.TypeFor[adminapi.HealthView](),
 	"PlatformHalt": reflect.TypeFor[domain.PlatformHalt](),
 	"HaltWaiting":  reflect.TypeFor[adminapi.WaitingView](),
 	"HaltStatus":   reflect.TypeFor[adminapi.HaltStatus](),
@@ -258,6 +260,7 @@ var wireConstants = map[string]string{
 	"KeyCheckOK":                  string(domain.KeyCheckOK),
 	"KeyCheckNotStated":           string(domain.KeyCheckNotStated),
 	"FactStated":                  string(domain.FactStated),
+	"adminAPIName":                adminapi.Name,
 	"CloseNotSentNote":            domain.CloseNotSentNote,
 	"SizeChangeNote":              domain.SizeChangeNote,
 	"LegRiskNeverRead":            string(domain.LegRiskNeverRead),

@@ -183,7 +183,27 @@ func signedInDir(t *testing.T, address string) string {
 	dir := filepath.Join(t.TempDir(), "config")
 	file := newSessionFile()
 	file.Sessions[mustParseURL(t, address)] = session{Email: testEmail, Token: testToken}
-	if err := (&sessionStore{dir: dir}).save(file); err != nil {
+	if err := (&sessionStore{dir: dir, prog: gemboProgram()}).save(file); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// runAdmin executes gembo-admin against the fake API, signed in with a stored
+// session of its own.
+func (f *fakeAPI) runAdmin(stdin string, args ...string) result {
+	f.t.Helper()
+	return runAdminCLI(f.t, stdin, map[string]string{envConfigDir: signedInAdminDir(f.t, f.srv.URL)}, f.against(args...)...)
+}
+
+// signedInAdminDir is a config directory where gembo-admin holds a session for
+// the API at address.
+func signedInAdminDir(t *testing.T, address string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "config")
+	file := newSessionFile()
+	file.Sessions[mustParseURL(t, address)] = session{Email: testEmail, Token: testToken}
+	if err := (&sessionStore{dir: dir, prog: adminProgram()}).save(file); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -191,8 +211,19 @@ func signedInDir(t *testing.T, address string) string {
 
 func runCLI(t *testing.T, stdin string, env map[string]string, args ...string) result {
 	t.Helper()
+	return runProgram(t, Run, stdin, env, args...)
+}
+
+// runAdminCLI is runCLI for gembo-admin.
+func runAdminCLI(t *testing.T, stdin string, env map[string]string, args ...string) result {
+	t.Helper()
+	return runProgram(t, RunAdmin, stdin, env, args...)
+}
+
+func runProgram(t *testing.T, run func(context.Context, []string, Process) int, stdin string, env map[string]string, args ...string) result {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), args, Process{
+	code := run(context.Background(), args, Process{
 		Stdin:  strings.NewReader(stdin),
 		Stdout: &stdout,
 		Stderr: &stderr,

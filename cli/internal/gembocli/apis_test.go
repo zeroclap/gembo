@@ -69,10 +69,21 @@ func (w journalWriter) Write(b []byte) (int, error) {
 
 func (h *apiHome) run(stdin string, args ...string) result {
 	h.t.Helper()
+	return h.runWith(Run, stdin, args...)
+}
+
+// admin runs gembo-admin over the same config directory.
+func (h *apiHome) admin(stdin string, args ...string) result {
+	h.t.Helper()
+	return h.runWith(RunAdmin, stdin, args...)
+}
+
+func (h *apiHome) runWith(run func(context.Context, []string, Process) int, stdin string, args ...string) result {
+	h.t.Helper()
 	env := map[string]string{envConfigDir: h.dir}
 	maps.Copy(env, h.env)
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), args, Process{
+	code := run(context.Background(), args, Process{
 		Stdin:        strings.NewReader(stdin),
 		Stdout:       &stdout,
 		Stderr:       journalWriter{h: h, out: &stderr},
@@ -115,10 +126,15 @@ func (h *apiHome) tokenFor(f *fakeAPI) string {
 	return fakeJWT(clock.Add(21 * time.Hour))
 }
 
-// signIn stores a session for each API given, as "auth login" would.
+// signIn stores a session of gembo's for each API given, as "auth login" would.
 func (h *apiHome) signIn(apis ...*fakeAPI) {
 	h.t.Helper()
-	store := &sessionStore{dir: h.dir}
+	h.signInAs(gemboProgram(), apis...)
+}
+
+func (h *apiHome) signInAs(prog *program, apis ...*fakeAPI) {
+	h.t.Helper()
+	store := &sessionStore{dir: h.dir, prog: prog}
 	file, err := store.load()
 	if err != nil {
 		h.t.Fatal(err)
@@ -167,7 +183,7 @@ func (h *apiHome) onlyAsked(want *fakeAPI, token string, args ...string) result 
 	return r
 }
 
-func (h *apiHome) config() *configStore { return &configStore{dir: h.dir} }
+func (h *apiHome) config() *configStore { return &configStore{dir: h.dir, prog: gemboProgram()} }
 
 const currentNotice = "gembo: using the current API"
 
@@ -258,7 +274,7 @@ func TestANameThatIsNotThereSendsNothingAndSaysWhatIs(t *testing.T) {
 	mustContain(t, "stderr", r.stderr, `-api: no API is named "prd"`, "named: dev, prod", "gembo api add prd URL")
 
 	// What is neither a name nor an address is refused as an address.
-	r = h.run("", "-api", "localhost:8080", "halt")
+	r = h.run("", "-api", "localhost:8080", "guard")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "http(s)://host")
 
@@ -343,7 +359,7 @@ func TestANamePointedElsewhereTakesNoSessionWithIt(t *testing.T) {
 	r = h.run("", "positions", "list")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "not signed in to prod ("+h.address(h.dev)+")", `run "gembo auth login"`)
-	r = h.run("", "-api", "prod", "halt")
+	r = h.run("", "-api", "prod", "guard")
 	wantCode(t, r, 1)
 	mustContain(t, "stderr", r.stderr, "not signed in to prod", `run "gembo -api prod auth login"`)
 	if got := h.requests(); got != [3]int{} {
@@ -399,7 +415,7 @@ func TestAPICommandsNameUseListAndRemoveAndAskNothingOfAnyAPI(t *testing.T) {
 		t.Fatalf("api current: stdout %q, stderr %q", r.stdout, r.stderr)
 	}
 
-	store := &sessionStore{dir: h.dir}
+	store := &sessionStore{dir: h.dir, prog: gemboProgram()}
 	file := newSessionFile()
 	file.Sessions["https://gembo.example.com"] = session{Email: "me@example.test", Token: "secret-1", ExpiresAt: clock.Add(2 * time.Hour)}
 	file.Sessions["https://old.example.com"] = session{Email: "old@example.test", Token: "secret-2", ExpiresAt: clock.Add(-3 * time.Hour)}
@@ -538,7 +554,7 @@ func TestAStoredAddressIsHeldToTheTransportRulesWhenAddedAndWhenUsed(t *testing.
 	h.writeConfig(`{"version":1,"current":"prod","apis":{"prod":{"url":"http://gembo.example.com"}}}`, 0o600)
 	for _, args := range [][]string{
 		{"positions", "list"},
-		{"-api", "prod", "halt"},
+		{"-api", "prod", "guard"},
 		{"auth", "login", "-email", testEmail},
 		{"api", "use", "prod"},
 	} {
@@ -638,7 +654,7 @@ func TestAConfigFileThatCannotBeReadIsAnErrorAndIsNeverOverwritten(t *testing.T)
 			for _, args := range [][]string{
 				{"positions", "list"},
 				{"-api", "prod", "positions", "list"},
-				{"halt"},
+				{"guard"},
 				{"auth", "logout"},
 				{"api", "add", "dev", h.dev.srv.URL},
 				{"api", "use", "prod"},
@@ -734,7 +750,7 @@ func TestLoginNamesTheAPIBeforeItAsksForThePassword(t *testing.T) {
 	mustContain(t, "what was said before the password", saidByThen, "Signing in to "+h.address(h.dev)+"\n")
 
 	// The session is kept under the address, whatever the API was called.
-	sessions, err := (&sessionStore{dir: h.dir}).load()
+	sessions, err := (&sessionStore{dir: h.dir, prog: gemboProgram()}).load()
 	if err != nil || len(sessions.Sessions) != 2 || sessions.Sessions[h.address(h.prod)].Token == "" || sessions.Sessions[h.address(h.dev)].Token == "" {
 		t.Fatalf("sessions = %+v, %v", sessions, err)
 	}

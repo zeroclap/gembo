@@ -2,27 +2,37 @@ package gembocli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
-// "gembo api" names APIs and keeps one of them current (issue #113), the way
+// "api" names APIs and keeps one of them current (issue #113), the way
 // "gcloud config" keeps a project. These commands only read and write files on
 // this machine: none of them asks anything of an API. target.go says which API a
 // run then goes to.
 
 const apiUsage = `Usage:
   gembo api add NAME URL           name an API
-  gembo api use [-admin] NAME      make it the current API, for runs that name none
-  gembo api list                   the named APIs, the current ones marked, and who is signed in to each
-  gembo api current [-admin]       the current API
+  gembo api use NAME               make it the current API, for runs that name none
+  gembo api list                   the named APIs, the current one marked, and who is signed in to each
+  gembo api current                the current API
   gembo api remove NAME            forget a name; the session stored for its address stays
-
--admin is the current admin API, which staff's commands go to: halt and resume.
 `
 
-func (a *app) apiCommand(args []string) error {
+// in is a help text of gembo's written for the program that runs: the two share
+// the commands of "api" and "auth".
+func (a *app) in(text string) string {
+	if a.prog.admin {
+		return strings.ReplaceAll(text, "gembo ", a.prog.name+" ")
+	}
+	return text
+}
+
+func (a *app) apiCommand(_ context.Context, args []string) error {
+	apiUsage := a.in(apiUsage)
 	if len(args) == 0 {
 		return usagef("api needs a subcommand\n\n%s", apiUsage)
 	}
@@ -57,7 +67,7 @@ func (a *app) mustConfigStore() (*configStore, error) {
 	if dir == "" {
 		return nil, fmt.Errorf("no place to keep the APIs: set %s to an absolute directory", envConfigDir)
 	}
-	return &configStore{dir: dir}, nil
+	return &configStore{dir: dir, prog: a.prog}, nil
 }
 
 // config is the config file, an empty one when there is nowhere to keep one.
@@ -69,7 +79,7 @@ func (a *app) config() (*configFile, error) {
 	if dir == "" {
 		return newConfigFile(), nil
 	}
-	return (&configStore{dir: dir}).load()
+	return (&configStore{dir: dir, prog: a.prog}).load()
 }
 
 // oneName reads the NAME argument of use and remove.
@@ -85,7 +95,7 @@ func unknownName(name string, file *configFile) error {
 }
 
 func (a *app) apiAdd(args []string) error {
-	fs := a.flags("api add", "gembo api add NAME URL", "Give an API a name, to use it as -api NAME or to make it current with api use.\nIt asks nothing of the API. Plain http is accepted only for this machine.\nA name that is taken keeps its address: remove it first to point it elsewhere.\n")
+	fs := a.flags("api add", a.in("gembo api add NAME URL"), "Give an API a name, to use it as -api NAME or to make it current with api use.\nIt asks nothing of the API. Plain http is accepted only for this machine.\nA name that is taken keeps its address: remove it first to point it elsewhere.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -102,7 +112,7 @@ func (a *app) apiAdd(args []string) error {
 		return err
 	}
 	if base.User != nil {
-		return errors.New("an API address holds no user or password: sign in with \"gembo auth login\"")
+		return errors.New(a.in("an API address holds no user or password: sign in with \"gembo auth login\""))
 	}
 	address := sessionKey(base)
 
@@ -117,7 +127,7 @@ func (a *app) apiAdd(args []string) error {
 	// Pointing a name elsewhere changes where "-api NAME", and if it is current
 	// every bare command, goes. That takes two commands, not a repeated one.
 	if old, ok := file.APIs[name]; ok && old.URL != address {
-		return fmt.Errorf("%s is already %s: to point it elsewhere, run \"gembo api remove %s\" first", name, clean(old.URL), name)
+		return fmt.Errorf("%s is already %s: to point it elsewhere, run \"%s api remove %s\" first", name, clean(old.URL), a.prog.name, name)
 	}
 	file.APIs[name] = namedAPI{URL: address}
 	if err := store.save(file); err != nil {
@@ -128,16 +138,18 @@ func (a *app) apiAdd(args []string) error {
 	}
 	a.printf("Added API %s.\n", describeAPI(name, address))
 	if file.Current != name {
-		a.printf("Make it the current one with: gembo api use %s\n", name)
+		a.printf("Make it the current one with: %s api use %s\n", a.prog.name, name)
 	}
 	return nil
 }
 
 func (a *app) apiUse(args []string) error {
-	admin := a.admin
-	fs := a.flags("api use", "gembo api use [-admin] NAME", "Make a named API the current one: every command that has no -api then goes to\nit, orders included, and says so on stderr. With -admin it is the current admin\nAPI instead, which halt, resume and \"gembo -admin auth ...\" go to.\n")
-	fs.BoolVar(&admin, "admin", admin, "the current admin API, for staff")
-	rest, err := a.parseAnywhere(fs, args)
+	description := "Make a named API the current one: every command that has no -api then goes to\nit, orders included, and says so on stderr.\n"
+	if a.prog.admin {
+		description = "Make a named API the current one: every command that has no -api then goes to\nit, and says so on stderr.\n"
+	}
+	fs := a.flags("api use", a.in("gembo api use NAME"), description)
+	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
 	}
@@ -161,25 +173,19 @@ func (a *app) apiUse(args []string) error {
 	if err != nil {
 		return err
 	}
-	what, login := "API", "gembo auth login"
-	if admin {
-		file.CurrentAdmin = name
-		what, login = "admin API", "gembo -admin auth login"
-	} else {
-		file.Current = name
-	}
+	file.Current = name
 	if err := store.save(file); err != nil {
 		return err
 	}
 	if a.asJSON {
 		return a.emit(apiRef{Name: name, Address: t.address()})
 	}
-	a.printf("The current %s is now %s.\n", what, t)
+	a.printf("The current API is now %s.\n", t)
 	// Only what is stored here is read: a sessions file that cannot be read is
 	// for the command that needs it to report.
 	if sessions, err := a.sessions(); err == nil {
 		if s, ok := sessions[t.address()]; !ok || s.expired(a.now()) {
-			a.printf("Not signed in to it: run %s\n", login)
+			a.printf("Not signed in to it: run %s auth login\n", a.prog.name)
 		}
 	}
 	return nil
@@ -205,8 +211,6 @@ type listedAPI struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Current bool   `json:"current"`
-	// CurrentAdmin is that staff's commands go to it.
-	CurrentAdmin bool `json:"current_admin,omitempty"`
 	// SignedIn is that a session is stored that has not ended. The API is not
 	// asked: "auth status" does that.
 	SignedIn  bool      `json:"signed_in"`
@@ -215,7 +219,7 @@ type listedAPI struct {
 }
 
 func (a *app) apiList(args []string) error {
-	fs := a.flags("api list", "gembo api list", "List the named APIs, mark the current one, and say who is signed in to each, as\nstored on this machine. No API is asked.\n")
+	fs := a.flags("api list", a.in("gembo api list"), "List the named APIs, mark the current one, and say who is signed in to each, as\nstored on this machine. No API is asked.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -235,7 +239,7 @@ func (a *app) apiList(args []string) error {
 	listed := make([]listedAPI, 0, len(file.APIs))
 	for _, name := range file.names() {
 		entry := file.APIs[name]
-		l := listedAPI{Name: name, Address: entry.URL, Current: name == file.Current, CurrentAdmin: name == file.CurrentAdmin}
+		l := listedAPI{Name: name, Address: entry.URL, Current: name == file.Current}
 		// The session is the one a run would find, so the address is read the way
 		// a run reads it.
 		if base, err := parseAPIURL(entry.URL); err == nil {
@@ -249,7 +253,7 @@ func (a *app) apiList(args []string) error {
 		return a.emit(listed)
 	}
 	if len(listed) == 0 {
-		a.println("No API is named: add one with gembo api add NAME URL")
+		a.println(a.in("No API is named: add one with gembo api add NAME URL"))
 		return nil
 	}
 	var out bytes.Buffer
@@ -257,13 +261,8 @@ func (a *app) apiList(args []string) error {
 	tw.row("CURRENT\tNAME\tADDRESS\tSIGNED IN")
 	for _, l := range listed {
 		mark := ""
-		switch {
-		case l.Current && l.CurrentAdmin:
-			mark = "*, admin"
-		case l.Current:
+		if l.Current {
 			mark = "*"
-		case l.CurrentAdmin:
-			mark = "admin"
 		}
 		who := "no"
 		switch {
@@ -282,9 +281,7 @@ func (a *app) apiList(args []string) error {
 }
 
 func (a *app) apiCurrent(args []string) error {
-	admin := a.admin
-	fs := a.flags("api current", "gembo api current [-admin]", "Print the current API, or with -admin the current admin API. Exits 1 when there\nis none.\n")
-	fs.BoolVar(&admin, "admin", admin, "the current admin API, for staff")
+	fs := a.flags("api current", a.in("gembo api current"), "Print the current API. Exits 1 when there is none.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -296,33 +293,25 @@ func (a *app) apiCurrent(args []string) error {
 	if err != nil {
 		return err
 	}
-	current := file.Current
-	if admin {
-		current = file.CurrentAdmin
-		if current == "" {
-			return fmt.Errorf(`no current admin API: set one with "gembo api use -admin NAME" (%s)`, file.knownNames())
-		}
+	if file.Current == "" {
+		return a.noCurrentAPI(file)
 	}
-	if current == "" {
-		return noCurrentAPI(file)
-	}
-	address := file.APIs[current].URL
+	address := file.APIs[file.Current].URL
 	if a.asJSON {
-		return a.emit(apiRef{Name: current, Address: address})
+		return a.emit(apiRef{Name: file.Current, Address: address})
 	}
-	a.println(describeAPI(current, address))
+	a.println(describeAPI(file.Current, address))
 	return nil
 }
 
 type removedAPI struct {
-	Name            string `json:"name"`
-	Address         string `json:"address"`
-	WasCurrent      bool   `json:"was_current"`
-	WasCurrentAdmin bool   `json:"was_current_admin,omitempty"`
+	Name       string `json:"name"`
+	Address    string `json:"address"`
+	WasCurrent bool   `json:"was_current"`
 }
 
 func (a *app) apiRemove(args []string) error {
-	fs := a.flags("api remove", "gembo api remove NAME", "Forget a name. Removing the current API leaves none. The session stored for its\naddress stays: auth logout ends it.\n")
+	fs := a.flags("api remove", a.in("gembo api remove NAME"), "Forget a name. Removing the current API leaves none. The session stored for its\naddress stays: auth logout ends it.\n")
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -343,13 +332,10 @@ func (a *app) apiRemove(args []string) error {
 	if !ok {
 		return unknownName(name, file)
 	}
-	res := removedAPI{Name: name, Address: entry.URL, WasCurrent: file.Current == name, WasCurrentAdmin: file.CurrentAdmin == name}
+	res := removedAPI{Name: name, Address: entry.URL, WasCurrent: file.Current == name}
 	delete(file.APIs, name)
 	if res.WasCurrent {
 		file.Current = ""
-	}
-	if res.WasCurrentAdmin {
-		file.CurrentAdmin = ""
 	}
 	if err := store.save(file); err != nil {
 		return err
@@ -359,14 +345,11 @@ func (a *app) apiRemove(args []string) error {
 	}
 	a.printf("Removed API %s.\n", describeAPI(name, entry.URL))
 	if res.WasCurrent {
-		a.println(`It was the current API. There is none now: set one with "gembo api use NAME", or give -api.`)
-	}
-	if res.WasCurrentAdmin {
-		a.println(`It was the current admin API. There is none now: set one with "gembo api use -admin NAME", or give -api.`)
+		a.println(a.in(`It was the current API. There is none now: set one with "gembo api use NAME", or give -api.`))
 	}
 	if sessions, err := a.sessions(); err == nil {
 		if _, ok := sessions[entry.URL]; ok {
-			a.printf("The session for %s is still stored: end it with gembo -api %s auth logout\n", clean(entry.URL), clean(entry.URL))
+			a.printf("The session for %s is still stored: end it with %s -api %s auth logout\n", clean(entry.URL), a.prog.name, clean(entry.URL))
 		}
 	}
 	return nil

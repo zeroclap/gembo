@@ -42,26 +42,32 @@ func depsOf(t *testing.T, pkg string) []string {
 	return strings.Fields(string(out))
 }
 
-// TestTheCLIReachesNothingButTheAPI holds the claim in cmd/gembo/README.md:
-// the binary has no database, Redis or venue access because it links none of
-// their code. It reads the real dependency graph of the binary.
+// binaries are the two command lines of this module.
+var binaries = []string{"gembo", "gembo-admin"}
+
+// TestTheCLIReachesNothingButTheAPI holds the claim in the README of each
+// command: the binary has no database, Redis or venue access because it links
+// none of their code. It reads the real dependency graph of the binary.
 func TestTheCLIReachesNothingButTheAPI(t *testing.T) {
-	for _, pkg := range depsOf(t, "github.com/zeroclap/gembo/cli/cmd/gembo") {
-		for _, f := range forbiddenPackages {
-			if strings.HasPrefix(pkg, f) {
-				t.Errorf("cmd/gembo links %s: the CLI must only call the API", pkg)
+	for _, binary := range binaries {
+		for _, pkg := range depsOf(t, "github.com/zeroclap/gembo/cli/cmd/"+binary) {
+			for _, f := range forbiddenPackages {
+				if strings.HasPrefix(pkg, f) {
+					t.Errorf("cmd/%s links %s: the CLI must only call the API", binary, pkg)
+				}
 			}
 		}
 	}
 }
 
 // TestTheCLILogicLinksNoTerminalLibrary holds the claim in AGENTS.md: reading a
-// password without echo needs the terminal, which only cmd/gembo touches, so
-// that the logic stays testable with a fake and the tests need no terminal.
+// password without echo needs the terminal, which only internal/console touches,
+// for the entry points, so that the logic stays testable with a fake and the
+// tests need no terminal.
 func TestTheCLILogicLinksNoTerminalLibrary(t *testing.T) {
 	for _, pkg := range depsOf(t, "github.com/zeroclap/gembo/cli/internal/gembocli") {
 		if strings.HasPrefix(pkg, "golang.org/x/term") {
-			t.Errorf("internal/gembocli links %s: only cmd/gembo reads the terminal", pkg)
+			t.Errorf("internal/gembocli links %s: only internal/console reads the terminal", pkg)
 		}
 	}
 }

@@ -1,26 +1,22 @@
 package gembocli
 
-// "health" asks whether an API is up, and "flush" clears the market data it keeps
-// in Redis (issue #146).
+// What gembo-admin asks of the admin API besides the platform halt (halt.go):
+// "health", and "flush", which clears the market data Gembo keeps in Redis for
+// every user (issues #146 and #401).
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 )
 
-const healthDescription = `Say whether the API answers, and exit 1 when it does not. It needs no sign-in.
-It also shows, for each venue, how much of the last week of funding settlements
-market-data-collector has stored, as the collector reports it; that never
-changes the exit status. Nothing else is checked: not the API's database, and
-not whether position-manager is running ("gembo guard" says that).
+const adminHealthDescription = `Say whether the admin API answers, and exit 1 when it does not, or when the
+address is another API's. It needs no sign-in.
 `
 
-func (a *app) health(ctx context.Context, args []string) error {
-	fs := a.flags("health", "gembo health", healthDescription)
+func (a *app) adminHealth(ctx context.Context, args []string) error {
+	fs := a.flags("health", "gembo-admin health", adminHealthDescription)
 	rest, err := a.parse(fs, args)
 	if err != nil {
 		return err
@@ -32,59 +28,45 @@ func (a *app) health(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	// A client of its own, with no token: the route takes none.
-	raw, err := newClient(t.base, a.timeout).call(ctx, http.MethodGet, "/v1/health", nil, nil)
+	health, raw, err := a.readAdminHealth(ctx, t)
 	if err != nil {
-		return fmt.Errorf("the API %s does not answer: %w", t, err)
-	}
-	var reply Health
-	if err := json.Unmarshal(raw, &reply); err != nil || reply.Status != "ok" {
-		return fmt.Errorf("the API %s answered, but not that it is ok: %s", t, quote(raw))
+		return err
 	}
 	if a.asJSON {
 		return a.emit(raw)
 	}
-	a.printf("The API %s answers.\n", t)
-	a.printFundingHistory(reply)
+	a.printf("The admin API %s answers (environment %s).\n", t, orDash(clean(health.Environment)))
 	return nil
 }
 
-// printFundingHistory shows how far the collector has come with the funding
-// history, when the API says anything of it.
-func (a *app) printFundingHistory(h Health) {
-	if h.FundingHistoryError != "" {
-		a.printf("\nHow much funding history is stored could not be read: %s.\n", clean(h.FundingHistoryError))
-		return
+// readAdminHealth asks the API at t, with no token, whether it is up, and holds
+// it to being the admin API: gembo-admin speaks to that one alone, and "auth
+// login" asks this before it takes a password.
+func (a *app) readAdminHealth(ctx context.Context, t *apiTarget) (AdminHealth, json.RawMessage, error) {
+	var health AdminHealth
+	raw, err := a.newClient(t.base).call(ctx, http.MethodGet, "/v1/health", nil, nil)
+	if err != nil {
+		return health, nil, fmt.Errorf("the API %s does not answer: %w", t, err)
 	}
-	if len(h.FundingHistory) == 0 {
-		return
+	if err := json.Unmarshal(raw, &health); err != nil || health.Status != "ok" {
+		return health, nil, fmt.Errorf("the API %s answered, but not that it is ok: %s", t, quote(raw))
 	}
-	var out bytes.Buffer
-	tw := newTable(&out)
-	tw.row("VENUE\tCONTRACTS\tCOMPLETE\tPENDING\tERRORS\tNEWEST SETTLEMENT")
-	for _, v := range h.FundingHistory {
-		if !v.Reported {
-			tw.row("%s\tnot reported by market-data-collector", clean(v.ExchangeID))
-			continue
-		}
-		newest := "none"
-		if v.NewestSettlementAgeSeconds != nil {
-			newest = spanText(max(0, time.Duration(*v.NewestSettlementAgeSeconds)*time.Second)) + " ago"
-		}
-		tw.row("%s\t%d\t%d\t%d\t%d\t%s", clean(v.ExchangeID), v.Tracked, v.Complete, v.Pending, v.Errors, newest)
+	if health.API != adminAPIName {
+		return health, nil, fmt.Errorf("%s is not the admin API, and gembo-admin speaks to that one alone. "+
+			"The admin API has an address of its own (port 8082 on the trading host by default)", t)
 	}
-	tw.flush()
-	a.printf("\nFunding history of the last 7 days:\n%s", out.String())
+	return health, raw, nil
 }
 
-const flushDescription = `Delete the market data the API keeps in Redis, which the collectors and the
-arbitrage worker write again. Users' balances and position feed heartbeats stay,
-and tokens that were logged out stay logged out.
+const flushDescription = `For staff: delete the market data Gembo keeps in Redis, for every user. The
+collectors and the arbitrage worker write it again. Users' balances and position
+feed heartbeats stay, and tokens that were logged out stay logged out. It asks
+once; -yes goes ahead without asking.
 `
 
 func (a *app) flush(ctx context.Context, args []string) error {
 	var yes bool
-	fs := a.flags("flush", "gembo flush [-yes]", flushDescription)
+	fs := a.flags("flush", "gembo-admin flush [-yes]", flushDescription)
 	fs.BoolVar(&yes, "yes", false, "do not ask for confirmation")
 	rest, err := a.parse(fs, args)
 	if err != nil {
@@ -101,7 +83,7 @@ func (a *app) flush(ctx context.Context, args []string) error {
 		return err
 	}
 	if !yes {
-		question := fmt.Sprintf("This deletes the market data the API keeps in Redis, until the collectors write it again.\nDelete it on %s?", a.target)
+		question := fmt.Sprintf("This deletes the market data of every user from Redis, until the collectors write it again.\nDelete it on %s?", a.target)
 		if err := a.confirm(question); err != nil {
 			return err
 		}

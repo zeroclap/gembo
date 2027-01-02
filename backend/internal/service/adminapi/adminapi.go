@@ -1,9 +1,10 @@
 // Package adminapi is the API of Gembo's staff (issue #398): halting and
-// resuming the whole platform, the message users are told, and the record of
-// every halt. It is a program of its own (cmd/admin-api), apart from the private
-// API of users and the public API of anyone, with a signing key and a sign-in of
-// its own. It takes bearer tokens alone, never a browser's cookie, and it reaches
-// no venue and holds no exchange key.
+// resuming the whole platform, the message users are told, the record of every
+// halt, and deleting the market data Gembo keeps. It is a program of its own
+// (cmd/admin-api), apart from the private API of users and the public API of
+// anyone, with a signing key and a sign-in of its own. It takes bearer tokens
+// alone, never a browser's cookie, and it reaches no venue and holds no exchange
+// key. Its client is gembo-admin (issue #401).
 package adminapi
 
 import (
@@ -18,6 +19,10 @@ import (
 	"github.com/zeroclap/gembo/internal/store"
 )
 
+// Name is what the API calls itself in its health reply, which is how its client
+// knows it from the private API before it sends a password.
+const Name = "admin"
+
 // Users is what admin-api reads of the accounts.
 type Users interface {
 	GetUserByEmail(ctx context.Context, email string) (*domain.User, error)
@@ -30,6 +35,7 @@ type Handler struct {
 	users    Users
 	halts    store.PlatformHaltStore
 	denylist store.TokenDenylist
+	market   MarketData
 	secret   string
 	tokenTTL time.Duration
 	// environment is the GEMBO_ENV this API runs in; prod when none was given.
@@ -54,14 +60,14 @@ func WithEnvironment(env config.Env) Option { return func(h *Handler) { h.enviro
 // WithClock replaces the clock, for a test.
 func WithClock(now func() time.Time) Option { return func(h *Handler) { h.now = now } }
 
-// New returns the admin API over the users, the halt and the list of ended
-// tokens. Each is required: without one no request could be judged.
-func New(users Users, halts store.PlatformHaltStore, denylist store.TokenDenylist, opts ...Option) (*Handler, error) {
-	if users == nil || halts == nil || denylist == nil {
-		return nil, errors.New("admin api: the users, the halt store and the token denylist are all required")
+// New returns the admin API over the users, the halt, the list of ended tokens
+// and the market data. Each is required.
+func New(users Users, halts store.PlatformHaltStore, denylist store.TokenDenylist, market MarketData, opts ...Option) (*Handler, error) {
+	if users == nil || halts == nil || denylist == nil || market == nil {
+		return nil, errors.New("admin api: the users, the halt store, the token denylist and the market data are all required")
 	}
 	h := &Handler{
-		users: users, halts: halts, denylist: denylist,
+		users: users, halts: halts, denylist: denylist, market: market,
 		tokenTTL: 24 * time.Hour, environment: config.EnvProd, now: time.Now,
 	}
 	for _, o := range opts {
@@ -103,8 +109,8 @@ const (
 )
 
 // routes is every endpoint the admin API serves: New builds its mux from this
-// table and nothing else. TestTheRouteList holds it. Each has its gembo command,
-// and none is the browser's.
+// table and nothing else. TestTheRouteList holds it. Each has its gembo-admin
+// command, and none is the browser's.
 func (h *Handler) routes() []route {
 	public := func(pattern string, handler http.HandlerFunc) route {
 		return route{pattern: pattern, handler: handler, access: forAnyone}
@@ -130,15 +136,19 @@ func (h *Handler) routes() []route {
 		staff("PATCH /v1/order-guard/halt", h.handleChangeHalt),
 		staff("POST /v1/order-guard/resume", h.handleResume),
 		staff("GET /v1/order-guard/halts", h.handleListHalts),
+
+		// The market data in Redis.
+		staff("DELETE /v1/flush", h.handleFlush),
 	}
 }
 
-type healthView struct {
+// HealthView is what health serves.
+type HealthView struct {
 	Status      string     `json:"status"`
 	API         string     `json:"api"`
 	Environment config.Env `json:"environment"`
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	envelope.OK(w, healthView{Status: "ok", API: "admin", Environment: h.environment})
+	envelope.OK(w, HealthView{Status: "ok", API: Name, Environment: h.environment})
 }

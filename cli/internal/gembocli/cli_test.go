@@ -145,8 +145,6 @@ func TestUsageErrorsExit2AndSendNothing(t *testing.T) {
 		{"pnl", "equity", "-to", "yesterday"},
 		{"pnl", "equity", "-from", "2026-12-09", "-to", "2026-12-01"},
 		{"guard", "extra"},
-		{"halt", "extra"},
-		{"resume", "extra"},
 		{"trading"},
 		{"trading", "nonsense"},
 		{"trading", "status", "extra"},
@@ -209,7 +207,6 @@ func TestHelpExitsZero(t *testing.T) {
 		{[]string{"pnl", "equity", "-h"}, []string{"Usage: gembo pnl equity", "-from", "-to", "-entries", "unexplained"}},
 		{[]string{"flatten", "-h"}, []string{"Usage: gembo flatten [-yes]", "does not pause"}},
 		{[]string{"guard", "-h"}, []string{"Usage: gembo guard", "-watch", "-interval", "STALE"}},
-		{[]string{"halt", "-h"}, []string{"Usage: gembo halt", "-reason"}},
 	} {
 		r := f.run("", tc.args...)
 		if r.code != 0 {

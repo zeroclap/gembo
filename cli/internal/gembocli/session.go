@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// A session is what "gembo auth login" keeps: the token the API issued, for the
-// API that issued it (issue #108). Sessions live in one file in gembo's config
-// directory, keyed by the API's address, so that a token is only ever sent to
-// the API it came from. A name for an API (apis.go) is not part of the key:
+// A session is what "auth login" keeps: the token the API issued, for the API
+// that issued it (issue #108). The sessions of one program live in one file in
+// gembo's config directory, keyed by the API's address, so that a token is only
+// ever sent to the API it came from. gembo-admin keeps a file of its own. A name for an API (apis.go) is not part of the key:
 // pointing a name elsewhere takes no token with it.
 //
 // The file holds a bearer token that can halt trading and close positions, so it
@@ -24,7 +24,9 @@ import (
 // outlasts it.
 const (
 	sessionsFileName = "sessions.json"
-	sessionsVersion  = 1
+	// adminSessionsFileName is gembo-admin's.
+	adminSessionsFileName = "admin-sessions.json"
+	sessionsVersion       = 1
 )
 
 // session is one stored sign-in.
@@ -60,18 +62,21 @@ func sessionKey(u *url.URL) string {
 	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + u.EscapedPath()
 }
 
-// sessionStore is the directory holding the sessions file.
-type sessionStore struct{ dir string }
+// sessionStore is the directory holding the sessions file of a program.
+type sessionStore struct {
+	dir  string
+	prog *program
+}
 
 func (s *sessionStore) file() privateFile {
-	return privateFile{dir: s.dir, name: sessionsFileName, what: "sessions file",
+	return privateFile{dir: s.dir, name: s.prog.sessions, what: "sessions file",
 		ifRead: "sign in again if others may have read it"}
 }
 
 func (s *sessionStore) path() string { return s.file().path() }
 
 // load reads the file. A file that does not exist is an empty one. A file that
-// is unreadable, too open, corrupt or from a newer gembo is an error, and
+// is unreadable, too open, corrupt or from a newer build is an error, and
 // nothing replaces it: another API's session in it is not ours to lose.
 func (s *sessionStore) load() (*sessionFile, error) {
 	raw, err := s.file().read()
@@ -86,7 +91,7 @@ func (s *sessionStore) load() (*sessionFile, error) {
 		return nil, fmt.Errorf("sessions file %s is not valid JSON (%v): fix it, or remove it and sign in again", s.path(), err)
 	}
 	if file.Version != sessionsVersion {
-		return nil, fmt.Errorf("sessions file %s is version %d, this gembo reads version %d: use the gembo that wrote it, or remove the file", s.path(), file.Version, sessionsVersion)
+		return nil, fmt.Errorf("sessions file %s is version %d, this %[4]s reads version %[3]d: use the %[4]s that wrote it, or remove the file", s.path(), file.Version, sessionsVersion, s.prog.name)
 	}
 	if file.Sessions == nil {
 		file.Sessions = map[string]session{}

@@ -204,7 +204,7 @@ func TestHaltCloseAndActiveRoutes(t *testing.T) {
 
 func TestSnapshotJoinsMarketsTickersAndFunding(t *testing.T) {
 	g := NewGemboCLI("gembo", "http://127.0.0.1:1", "/gembo-config", WithGemboExec(
-		func(_ context.Context, _, args []string, _ string) (GemboResult, error) {
+		func(_ context.Context, _ string, _, args []string, _ string) (GemboResult, error) {
 			command, venue := args[len(args)-2], args[len(args)-1]
 			out := map[string]string{
 				"markets":       `[{"exchange_id":"` + venue + `","symbol":"SOL/USDT:USDT"},{"exchange_id":"` + venue + `","symbol":"ADA/USDT:USDT"}]`,

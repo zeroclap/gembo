@@ -34,8 +34,9 @@ const (
 // DriverAPI is the real handlers, served, with the built CLI to run against them.
 type DriverAPI struct {
 	Binary, URL string
-	// AdminURL is the admin API served beside it, for a driver that halts.
-	AdminURL string
+	// AdminBinary is gembo-admin, and AdminURL the admin API served beside this
+	// one, for a driver that halts.
+	AdminBinary, AdminURL string
 	// ConfigDir is the CLI's config directory, holding a session for the API
 	// unless the API was made for signing in.
 	ConfigDir string
@@ -48,7 +49,7 @@ type DriverAPI struct {
 
 func serveDriverAPI(t *testing.T, d *DriverAPI) *DriverAPI {
 	t.Helper()
-	d.Binary = gemboBinary(t)
+	d.Binary, d.AdminBinary = gemboBinary(t), gemboAdminBinary(t)
 	d.URL = gemboServer(t, d.h).URL
 	d.ConfigDir = t.TempDir()
 	// As "gembo auth login" would have left it.
@@ -75,7 +76,7 @@ func NewDriverSignInAPI(t *testing.T) *DriverAPI {
 	user := &domain.User{ID: driverUserID, Email: DriverEmail, PasswordHash: string(hash), IsStaff: true}
 	us.usersByID[user.ID], us.usersByEmail[user.Email] = user, user
 	d := serveDriverAPI(t, &DriverAPI{h: h})
-	d.AdminURL, _ = serveAdmin(t, h, &fakeGuardStore{})
+	d.AdminURL, _, _ = serveAdmin(t, h, &fakeGuardStore{})
 	d.ConfigDir = t.TempDir()
 	return d
 }

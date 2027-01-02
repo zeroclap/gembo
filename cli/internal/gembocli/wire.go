@@ -158,6 +158,17 @@ type Health struct {
 	FundingHistoryError string                 `json:"funding_history_error"`
 }
 
+// AdminHealth is what GET /v1/health of the admin API serves, which is how
+// gembo-admin knows that API from the trading one.
+type AdminHealth struct {
+	Status      string `json:"status"`
+	API         string `json:"api"`
+	Environment string `json:"environment"`
+}
+
+// adminAPIName is the name the admin API gives itself.
+const adminAPIName = "admin"
+
 // FundingHistoryReport is one venue's row of a health reply.
 type FundingHistoryReport struct {
 	FundingHistoryStatus

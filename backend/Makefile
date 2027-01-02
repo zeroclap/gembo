@@ -294,7 +294,9 @@ e2e-private-build:
 	@for svc in api admin-api market-data-collector account-data-collector arbitrage-worker position-manager; do \
 		go build -trimpath -ldflags="-s -w" -o $(E2E_PRIVATE_BIN)/$$svc ./cmd/$$svc || exit 1; \
 	done
-	go build -C ../cli -trimpath -ldflags="-s -w" -o $(abspath $(E2E_PRIVATE_BIN))/gembo ./cmd/gembo
+	@for cli in gembo gembo-admin; do \
+		go build -C ../cli -trimpath -ldflags="-s -w" -o $(abspath $(E2E_PRIVATE_BIN))/$$cli ./cmd/$$cli || exit 1; \
+	done
 	go build -trimpath -ldflags="-s -w -X main.commit=$(COMMIT)" -o $(BIN_DIR)/e2e-private ./cmd/e2e-private
 
 e2e-private: e2e-private-build
