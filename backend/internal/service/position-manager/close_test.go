@@ -12,6 +12,7 @@ import (
 
 	"github.com/zeroclap/gembo/internal/domain"
 	"github.com/zeroclap/gembo/internal/exchanges/base"
+	"github.com/zeroclap/gembo/internal/pkg/guardusage"
 	"github.com/zeroclap/gembo/internal/pkg/orderguard"
 )
 
@@ -54,9 +55,9 @@ func closingFixture() (*mockPositionStore, *domain.Position, *flakyVenue, *flaky
 	return ps, p, &flakyVenue{mockTradingExchange: v.bybit}, &flakyVenue{mockTradingExchange: v.okx}
 }
 
-func usageOf(t *testing.T, tr *Trader, state *guardState) orderguard.Usage {
+func usageOf(t *testing.T, tr *Trader, state *guardState) guardusage.Usage {
 	t.Helper()
-	u, err := orderguard.CurrentUsage(context.Background(), state, tr.store, guardPrices{tr}, time.Now())
+	u, err := guardusage.Current(context.Background(), state, tr.store, guardPrices{tr}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

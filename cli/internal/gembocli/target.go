@@ -161,9 +161,9 @@ func (a *app) command(rest string) string {
 	if a.target != nil && a.target.by == byFlag {
 		return "gembo -api " + a.target.ref() + " " + rest
 	}
-	// halt and resume go to the admin API by themselves; anything else has to be
-	// told to.
-	if a.admin && rest != "resume" && !strings.HasPrefix(rest, "halt") {
+	// halt, resume and guard totals go to the admin API by themselves; anything
+	// else has to be told to.
+	if a.admin && rest != "resume" && rest != "guard totals" && !strings.HasPrefix(rest, "halt") {
 		return "gembo -admin " + rest
 	}
 	return "gembo " + rest

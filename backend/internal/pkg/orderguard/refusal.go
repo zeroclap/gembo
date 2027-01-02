@@ -36,7 +36,7 @@ const (
 )
 
 // Refusal is why the guard sent nothing: the rule, and the numbers it was
-// judged on.
+// judged on that the user whose request it is may read.
 type Refusal struct {
 	Rule   Rule
 	Detail string

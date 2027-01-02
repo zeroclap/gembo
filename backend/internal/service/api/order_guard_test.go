@@ -146,6 +146,27 @@ type fakeGuardStore struct {
 	paused   map[string]time.Time
 	waiting  domain.WaitingOpens
 	pauseErr error
+	// halt is the record of the halt that holds, when a test states one, and
+	// record reads the one the admin API served beside this keeps.
+	halt   *domain.PlatformHalt
+	record func(context.Context) (*domain.PlatformHalt, error)
+}
+
+func (f *fakeGuardStore) CurrentHalt(ctx context.Context) (*domain.PlatformHalt, error) {
+	if !f.kill.Halted {
+		return nil, nil
+	}
+	if f.record != nil {
+		if h, err := f.record(ctx); h != nil || err != nil {
+			return h, err
+		}
+	}
+	if f.halt != nil {
+		return f.halt, nil
+	}
+	return &domain.PlatformHalt{
+		Kind: domain.HaltIncident, Message: f.kill.Reason, StartedAt: f.kill.Since, UpdatedAt: f.kill.Since,
+	}, nil
 }
 
 func (f *fakeGuardStore) TradingPause(_ context.Context, userID string) (*time.Time, error) {
@@ -261,10 +282,49 @@ func TestOrderGuardState(t *testing.T) {
 	if len(got.MissingCaps) != 4 {
 		t.Errorf("missing caps %v, want the four not set", got.MissingCaps)
 	}
-	// 0.5 BTC on each venue at 61000.
-	if got.Usage.OpenPositions != 1 || !got.Usage.VenueGrossNotional["okx"].Equal(dec("30500")) ||
-		!got.Usage.RealizedPnLToday.Equal(dec("-4")) {
-		t.Errorf("usage %+v", got.Usage)
+	if got.Halt != nil || got.TradingPausedAt != nil {
+		t.Errorf("halt %+v, paused at %v, want neither", got.Halt, got.TradingPausedAt)
+	}
+}
+
+// Issue #398: a user is told the halt's kind, message and times and their own
+// pause, and no note, nobody's name, no loss figure and nothing counted over all
+// users.
+func TestOrderGuardTellsAUserTheHaltAndTheirPauseAlone(t *testing.T) {
+	since := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	back, paused := since.Add(2*time.Hour), since.Add(-time.Hour)
+	gs := &fakeGuardStore{
+		pnl:  dec("-4.321"),
+		kill: domain.KillSwitch{Halted: true, Reason: "Back soon.", Since: since},
+		halt: &domain.PlatformHalt{
+			ID: "halt-1", Kind: domain.HaltMaintenance, Source: domain.HaltByStaff, Message: "Back soon.",
+			Note: "the database is moving", ExpectedBack: &back, StartedAt: since, StartedBy: "boss@example.test",
+			UpdatedAt: since, UpdatedBy: "boss@example.test",
+		},
+		paused: map[string]time.Time{"test-user-id": paused, "someone-else": since},
+	}
+	h, ps := newGuardHandler(gs)
+	openPositionFor(ps)
+
+	rec := callGuard(h, "GET", "/v1/order-guard", "")
+	got := data[orderGuardState](t, rec)
+	want := domain.HaltNotice{Kind: domain.HaltMaintenance, Message: "Back soon.", Since: since, ExpectedBack: &back}
+	if got.Halt == nil || got.Halt.Kind != want.Kind || got.Halt.Message != want.Message || !got.Halt.Since.Equal(since) ||
+		got.Halt.ExpectedBack == nil || !got.Halt.ExpectedBack.Equal(back) {
+		t.Errorf("halt = %+v, want %+v", got.Halt, want)
+	}
+	if got.TradingPausedAt == nil || !got.TradingPausedAt.Equal(paused) {
+		t.Errorf("paused at %v, want the user's own %v", got.TradingPausedAt, paused)
+	}
+	for _, hidden := range []string{"the database is moving", "boss@example.test", "4.321", "30500", "usage", "open_positions", "realized", "started_by", "note"} {
+		if strings.Contains(rec.Body.String(), hidden) {
+			t.Errorf("the reply holds %q: %s", hidden, rec.Body.String())
+		}
+	}
+
+	gs.pauseErr = errors.New("the database is away")
+	if rec := callGuard(h, "GET", "/v1/order-guard", ""); rec.Code != http.StatusInternalServerError {
+		t.Errorf("a pause that cannot be read: status = %d: %s, want 500 and no reply that says not paused", rec.Code, rec.Body.String())
 	}
 }
 

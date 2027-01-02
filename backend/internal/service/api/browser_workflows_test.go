@@ -64,7 +64,7 @@ type browserWorkflow struct {
 	routes []string
 }
 
-// staffOnly is why the browser has no halt or resume (issue #398).
+// staffOnly is why the browser has no command of the admin API (issue #398).
 const staffOnly = "CLI only: staff, through the admin API, which the browser does not speak to (issue #398)"
 
 // gemboWorkflows is every workflow of gembo and its place in the browser.
@@ -244,7 +244,9 @@ var gemboWorkflows = []browserWorkflow{
 
 	// ---- Risk and operations
 	{name: "guard", kind: commandWorkflow, task: 279, routes: []string{"GET /v1/order-guard"},
-		what: "whether position-manager is listening, and the guard's mode, kill switch, automatic paths and caps with what is in use"},
+		what: "whether position-manager is listening, the platform's halt, the operator's own pause, and the guard's mode, automatic paths and caps"},
+	{name: "guard totals", kind: commandWorkflow, cliOnly: staffOnly,
+		what: "for staff: what is in use of the order guard's caps, counted over all users"},
 	{name: "halt", kind: commandWorkflow, cliOnly: staffOnly,
 		what: "for staff: set the kill switch, with the message users are told: nothing that opens or increases exposure is sent, and nothing is closed"},
 	{name: "halt change", kind: commandWorkflow, cliOnly: staffOnly,

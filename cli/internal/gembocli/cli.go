@@ -129,7 +129,8 @@ Commands:
   api list              the named APIs, the current one marked, and who is signed in to each
   api current           the current API
   api remove NAME       forget a name
-  guard                 the order guard: mode, kill switch, caps and what is in use (-watch)
+  guard                 the order guard: mode and caps, a platform halt and your own pause (-watch)
+  guard totals          staff: what is in use of the caps, over all users (-watch)
   halt                  staff: stop what opens or adds to a position, for every user (-kind, -message, -back)
   halt change|show|history
                         staff: change what users are told, or see the halt and every earlier one
@@ -252,7 +253,7 @@ func Run(ctx context.Context, args []string, p Process) int {
 
 	fs := a.flags("gembo", "", "")
 	fs.StringVar(&a.apiFlag, "api", "", "the API: a name or an address (without it: the current API)")
-	fs.BoolVar(&a.admin, "admin", false, "without -api: the current admin API, not the current API, for staff (halt and resume go there anyway)")
+	fs.BoolVar(&a.admin, "admin", false, "without -api: the current admin API, not the current API, for staff (halt, resume and guard totals go there anyway)")
 	fs.BoolVar(&a.asJSON, "json", false, "print the API's data, or why the command failed, as JSON and nothing else; commands that ask first then need -yes")
 	fs.DurationVar(&a.timeout, "timeout", defaultTimeout, "how long one request may take")
 	rest, err := a.parse(fs, args)

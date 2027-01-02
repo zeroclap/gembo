@@ -19,8 +19,12 @@ var linked = []string{
 	"internal/domain",
 	"internal/pkg/apitoken",
 	"internal/pkg/envelope",
+	// The totals over all users, which the order guard's caps are held against:
+	// read from the positions and the prices, by code that reaches no venue.
+	"internal/pkg/guardusage",
 	"internal/pkg/logger",
 	"internal/pkg/notify",
+	"internal/pkg/ordersize",
 	"internal/pkg/redact",
 	// The database's store and the startup checks bring these: the ciphers and
 	// the webhook's address policy. admin-api is given no key for any of them

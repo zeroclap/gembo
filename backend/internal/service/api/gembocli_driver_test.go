@@ -275,7 +275,7 @@ func TestGemboCLIDriverOfTheE2EOnTheOrderGuard(t *testing.T) {
 			t.Errorf("guard after halt: %+v, %v", v, err)
 		}
 		// The negative suite looks for these words.
-		if _, err := g.Open(ctx, req); err == nil || !strings.Contains(err.Error(), "kill switch is ON") {
+		if _, err := g.Open(ctx, req); err == nil || !strings.Contains(err.Error(), "will not be opened: the platform is halted") {
 			t.Errorf("open under the kill switch: %v", err)
 		}
 	})

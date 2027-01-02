@@ -242,7 +242,8 @@ Their `gembo` account is made by `create-user`, as for any API.
 
 ## The admin API (issue #398)
 
-Halting and resuming the platform goes to `admin-api`, not to the API. It is
+Halting and resuming the platform, and the order guard's totals over all users
+(`gembo guard totals`), go to `admin-api`, not to the API. It is
 published on the VM's loopback address (`127.0.0.1:8082`), so no firewall rule
 and no grant of an operator reaches it: it is the owner's, through SSH.
 

@@ -39,15 +39,26 @@ func TestGemboCLIStaffHaltAndResume(t *testing.T) {
 	if !gs.kill.Halted || gs.kill.Reason != "Back soon." {
 		t.Fatalf("kill switch = %+v", gs.kill)
 	}
+	// A user reads the kind, the message and both times, never the staff's note,
+	// who halted or a total over all users.
 	r := user("", "guard")
-	r.want(t, 0, "kill switch   ON", "Back soon.")
-	if strings.Contains(r.stdout, "the venue is down") {
-		t.Errorf("a user sees the staff's note:\n%s", r.stdout)
+	r.want(t, 0, "platform      HALTED since", "(maintenance, expected back ", "Back soon.", "your trading  not paused")
+	if strings.Contains(r.stdout, "the venue is down") || strings.Contains(r.stdout, staffEmail) || strings.Contains(r.stdout, "IN USE") {
+		t.Errorf("a user sees what is staff's:\n%s", r.stdout)
 	}
-	user("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "kill switch is ON")
+	user("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "this will not be opened: the platform is halted since", "Back soon.")
+	// With a pause of their own too, both are said.
+	user("", "trading", "pause").want(t, 0)
+	user("n\n", append([]string{"positions", "open"}, size...)...).
+		want(t, 1, "you paused your own trading at", ", and the platform is halted since")
+	user("", "guard").want(t, 0, "platform      HALTED", "your trading  PAUSED since")
+	user("", "trading", "resume").want(t, 0)
 	if storedPositions(ps) != 0 {
 		t.Fatal("a position was made while halted")
 	}
+	// Staff read the totals over all users, from the admin API alone.
+	staff("", "guard", "totals").want(t, 0, "Order guard, over all users", "IN USE", "realized P&L today")
+	user("", "guard", "totals").want(t, 1, "that is the admin API's")
 
 	staff("", "halt", "change", "-message", "Still at it.", "-back", "none", "-notify").want(t, 0, "every user is told again")
 	if gs.kill.Reason != "Still at it." || halts.Told() != 2 {
@@ -68,7 +79,7 @@ func TestGemboCLIStaffHaltAndResume(t *testing.T) {
 	if gs.kill.Halted {
 		t.Fatalf("kill switch = %+v", gs.kill)
 	}
-	user("", "guard").want(t, 0, "kill switch   off")
+	user("", "guard").want(t, 0, "platform      not halted")
 	staff("", "resume", "-yes").want(t, 0, "nothing to resume")
 	staff("", "halt", "history").want(t, 0, "maintenance", "staff@example.test", "Still at it.")
 }
@@ -111,7 +122,7 @@ func TestGemboCLIStaffCommandsRefuseEveryoneElse(t *testing.T) {
 	// command.
 	for _, args := range [][]string{
 		{"halt", "-yes"}, {"halt"}, {"halt", "show"}, {"halt", "history"},
-		{"halt", "change", "-message", "x"}, {"resume", "-yes"},
+		{"halt", "change", "-message", "x"}, {"resume", "-yes"}, {"guard", "totals"},
 	} {
 		runGemboWithToken(t, adminURL, staffToken(t, plain.ID), "y\n", args...).want(t, 1, "staff_only", "HTTP 403")
 	}
@@ -119,6 +130,7 @@ func TestGemboCLIStaffCommandsRefuseEveryoneElse(t *testing.T) {
 	cli(private.URL, "", "halt", "-yes").want(t, 1, "staff_only", "gembo trading pause")
 	cli(private.URL, "y\n", "halt").want(t, 1, "admin API")
 	cli(private.URL, "", "resume", "-yes").want(t, 1, "admin API")
+	cli(private.URL, "", "guard", "totals").want(t, 1, "that is the admin API's")
 	if gs.kill.Halted || halts.Told() != 0 {
 		t.Fatalf("a refused command changed something: %+v, told %d", gs.kill, halts.Told())
 	}

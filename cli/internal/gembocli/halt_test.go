@@ -281,7 +281,10 @@ func TestStaffCommandsGoToTheAdminAPIAndNeverTheCurrentOne(t *testing.T) {
 	h := newAPIHome(t)
 	h.name("prod")
 	h.signIn(h.prod)
-	for _, args := range [][]string{{"halt", "-yes"}, {"halt", "show"}, {"halt", "history"}, {"resume", "-yes"}, {"-admin", "auth", "status"}} {
+	for _, args := range [][]string{
+		{"halt", "-yes"}, {"halt", "show"}, {"halt", "history"}, {"resume", "-yes"}, {"guard", "totals"},
+		{"-admin", "auth", "status"},
+	} {
 		r := h.run("", args...)
 		wantCode(t, r, 1)
 		mustContain(t, "stderr", r.stderr, "no current admin API", "gembo api use -admin NAME")

@@ -2251,6 +2251,15 @@ type HaltSource string
 // HaltByGuard is a halt the order guard made by itself.
 const HaltByGuard HaltSource = "guard"
 
+// HaltNotice is what a user is told of the halt that holds, as GET
+// /v1/order-guard serves it: never the staff's note or who halted.
+type HaltNotice struct {
+	Kind         HaltKind   `json:"kind"`
+	Message      string     `json:"message"`
+	Since        time.Time  `json:"since"`
+	ExpectedBack *time.Time `json:"expected_back"`
+}
+
 // PlatformHalt is one halt of the whole platform, as the admin API serves it.
 type PlatformHalt struct {
 	ID           string     `json:"id"`

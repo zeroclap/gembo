@@ -1,6 +1,7 @@
 package orderguard_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -93,6 +94,19 @@ func (p positions) ListPositions(_ context.Context, f domain.PositionFilter) ([]
 	return out, nil
 }
 
+// unquotedPrices has no quote for one symbol.
+type unquotedPrices struct {
+	prices
+	unquoted string
+}
+
+func (p unquotedPrices) GetTicker(ctx context.Context, exchangeID, symbol string) (*domain.Ticker, error) {
+	if symbol == p.unquoted {
+		return nil, nil
+	}
+	return p.prices.GetTicker(ctx, exchangeID, symbol)
+}
+
 // prices holds one ticker per venue.
 type prices map[string]domain.Ticker
 
@@ -166,6 +180,8 @@ type fixture struct {
 	state     *state
 	positions positions
 	prices    prices
+	// unquoted is a symbol with no ticker on any venue, "" for none.
+	unquoted string
 }
 
 // newFixture has one position being opened, "new", and a price of 100 on both
@@ -187,7 +203,7 @@ func (f *fixture) guard(opts ...orderguard.Option) *orderguard.Guard {
 		orderguard.WithClock(func() time.Time { return now }),
 		orderguard.WithLogger(slog.New(slog.DiscardHandler)),
 	}, opts...)
-	return orderguard.New(f.settings, f.state, f.positions, f.prices, opts...)
+	return orderguard.New(f.settings, f.state, f.positions, unquotedPrices{f.prices, f.unquoted}, opts...)
 }
 
 // request opens the position "new" with these orders on each leg.
@@ -276,7 +292,7 @@ func TestEachCapRefusesAndNamesItself(t *testing.T) {
 				f.positions = append(f.positions, position("other", domain.PositionStatusOpen, "0.9", "0.9"))
 				req.Legs[0].Orders = []decimal.Decimal{d("0.2")}
 			},
-			mentions: []string{"bybit", "110", "100"},
+			mentions: []string{"holds on bybit over its cap of 100"},
 		},
 		{
 			rule: orderguard.RuleOpenPositions,
@@ -285,7 +301,7 @@ func TestEachCapRefusesAndNamesItself(t *testing.T) {
 					position("one", domain.PositionStatusOpen, "0.1", "0.1"),
 					position("two", domain.PositionStatusClosing, "0.1", "0.1"))
 			},
-			mentions: []string{"2 positions are open", "cap is 2"},
+			mentions: []string{"as many positions as its cap of 2 allows"},
 		},
 		{
 			rule:     orderguard.RuleLeverage,
@@ -303,7 +319,7 @@ func TestEachCapRefusesAndNamesItself(t *testing.T) {
 			set: func(f *fixture, _ *orderguard.Request) {
 				f.state.realized = []domain.RealizedPnL{{PnL: d("-10"), At: now.Add(-time.Hour)}}
 			},
-			mentions: []string{"loss today is 10", "cap is 10"},
+			mentions: []string{"daily loss cap of 10 is reached"},
 		},
 		{
 			rule:     orderguard.RuleNoPrice,
@@ -710,8 +726,14 @@ func TestAnOpeningPositionCountsInFull(t *testing.T) {
 	other.RequestedBaseQty = d("0.9")
 	f.positions = append(f.positions, other)
 
-	_, err := f.guard().Approve(operator(), request("0.2"))
-	wantRule(t, err, orderguard.RuleVenueGross, "110")
+	// The total is in the log and not in the refusal (issue #398): 90 USD of the
+	// position being opened and 20 asked for.
+	var log bytes.Buffer
+	_, err := f.guard(orderguard.WithLogger(slog.New(slog.NewTextHandler(&log, nil)))).Approve(operator(), request("0.2"))
+	wantRule(t, err, orderguard.RuleVenueGross)
+	if !strings.Contains(log.String(), "would_hold=110") {
+		t.Errorf("the log does not hold what the venue would hold:\n%s", log.String())
+	}
 }
 
 func TestRealizedLossSetsTheKillSwitch(t *testing.T) {
@@ -740,23 +762,4 @@ func TestRealizedLossSetsTheKillSwitch(t *testing.T) {
 	record("100", now)
 	_, err := g.Approve(operator(), request("0.1"))
 	wantRule(t, err, orderguard.RuleKillSwitch)
-}
-
-func TestCurrentUsage(t *testing.T) {
-	f := newFixture()
-	f.positions = positions{
-		position("open", domain.PositionStatusOpen, "0.5", "0.4"),
-		position("pending", domain.PositionStatusPending, "9", "9"),
-		position("closed", domain.PositionStatusClosed, "9", "9"),
-	}
-	f.state.realized = []domain.RealizedPnL{{PnL: d("-3"), At: now}}
-
-	u, err := orderguard.CurrentUsage(context.Background(), f.state, f.positions, f.prices, now)
-	if err != nil {
-		t.Fatalf("CurrentUsage: %v", err)
-	}
-	if u.OpenPositions != 1 || !u.VenueGrossNotional["bybit"].Equal(d("50")) ||
-		!u.VenueGrossNotional["okx"].Equal(d("40")) || !u.RealizedPnLToday.Equal(d("-3")) {
-		t.Errorf("usage %+v", u)
-	}
 }
