@@ -142,6 +142,45 @@ type fakeGuardStore struct {
 	pnl      decimal.Decimal
 	settings json.RawMessage
 	at       time.Time
+	// paused holds the pause of each user, waiting what is said to wait for any.
+	paused   map[string]time.Time
+	waiting  domain.WaitingOpens
+	pauseErr error
+}
+
+func (f *fakeGuardStore) TradingPause(_ context.Context, userID string) (*time.Time, error) {
+	if f.pauseErr != nil {
+		return nil, f.pauseErr
+	}
+	if at, ok := f.paused[userID]; ok {
+		return &at, nil
+	}
+	return nil, nil
+}
+
+func (f *fakeGuardStore) PauseTrading(_ context.Context, userID string) error {
+	if f.pauseErr != nil {
+		return f.pauseErr
+	}
+	if f.paused == nil {
+		f.paused = map[string]time.Time{}
+	}
+	if _, ok := f.paused[userID]; !ok {
+		f.paused[userID] = time.Now().UTC()
+	}
+	return nil
+}
+
+func (f *fakeGuardStore) ResumeTrading(_ context.Context, userID string) error {
+	if f.pauseErr != nil {
+		return f.pauseErr
+	}
+	delete(f.paused, userID)
+	return nil
+}
+
+func (f *fakeGuardStore) WaitingOpens(context.Context, string) (domain.WaitingOpens, error) {
+	return f.waiting, f.pauseErr
 }
 
 func (f *fakeGuardStore) KillSwitch(context.Context) (domain.KillSwitch, error) { return f.kill, nil }

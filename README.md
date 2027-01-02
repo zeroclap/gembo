@@ -121,8 +121,8 @@ The order guard's kill switch stops moves too.
 | Automatic paths | `ORDER_GUARD_AUTO_CLOSE`, `ORDER_GUARD_REBALANCE`, `ORDER_GUARD_SPREAD_MONITOR`, `ORDER_GUARD_RECONCILE`, `ORDER_GUARD_ARMED_ENTRY`, `ORDER_GUARD_EXIT_ORDER`, `ORDER_GUARD_MARGIN_TOPUP`, `ORDER_GUARD_MARGIN_CLOSE` (`true` or `1`) | all off |
 | Caps | `order_guard.caps.<GEMBO_ENV>` in `config.yaml` | a `ci` profile only |
 
-- An open or an increase needs `live`, a cap profile with all six caps, the kill switch clear, and a quote on both venues no older than `quote_quality.max_ticker_age`.
-- A reduce-only close needs `live` (and its switch, when it is an automatic one). The kill switch and the caps never hold it back.
+- An open or an increase needs `live`, a cap profile with all six caps, the kill switch clear, its user's trading not paused, and a quote on both venues no older than `quote_quality.max_ticker_age`.
+- A reduce-only close needs `live` (and its switch, when it is an automatic one). The kill switch, a pause and the caps never hold it back.
 - Switching an automatic path off also stops the closes that path sends.
 - `armed_entry` is the one automatic path that opens: an armed deal ([`gembo deals arm`](cli/cmd/gembo/README.md)) enters once its conditions are met. With the switch off, or while the guard would refuse it, the deal waits and sends nothing.
 - A deal with [entry and exit rules](cli/cmd/gembo/README.md) enters in chunks under `armed_entry` and exits under `exit_order`, which only reduces. With `exit_order` off, its exit rules, stop-loss and max hold send nothing: close the position yourself.
@@ -154,6 +154,8 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" localhost:8080/v1/order-guard/
 ```
 
 Any signed-in user can halt. Resume needs the right to clear the kill switch (`create-user -can-resume`, or `users.can_resume` in the database); a user without it is refused with `403 resume_not_allowed`.
+
+The kill switch holds everyone. To stop only what opens or adds to your own positions, pause your trading (`gembo trading pause`, and `trading resume` to end it; `GET`, `POST` and `DELETE /v1/trading/pause`). Closing and reducing go on, and waiting trades are held until you resume or they expire.
 
 ### Make targets (`backend/`)
 

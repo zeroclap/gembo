@@ -38,6 +38,7 @@ import (
 // cannot be added without saying what it is read from.
 var wireTypes = map[string]reflect.Type{
 	"KeyCheck":          reflect.TypeFor[domain.KeyCheck](),
+	"TradingPause":      reflect.TypeFor[tradingPauseView](),
 	"VenueAccount":      reflect.TypeFor[venueAccountView](),
 	"AccountCredential": reflect.TypeFor[accountCredentialView](),
 	"VenueKey":          reflect.TypeFor[venueKeyView](),

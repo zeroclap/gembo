@@ -454,6 +454,7 @@ func TestSpreadMonitor_CheckPositions_FiltersNonSpread(t *testing.T) {
 
 	// One funding position, one spread position with target-reached condition.
 	fundingPos := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-funding",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpen,

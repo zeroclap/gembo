@@ -229,8 +229,11 @@ func (h *Handler) routes() []route {
 	// trading is auth for what sends or arms an order, lets one be sent later or
 	// takes the halt off: a browser session is refused it while the browser order
 	// switch is off (issue #396).
+	tradingSaying := func(pattern, refusal string, handler http.HandlerFunc) route {
+		return route{pattern: pattern, handler: h.requireAuth(h.requireBrowserTrading(refusal, handler)), trading: true}
+	}
 	trading := func(pattern string, handler http.HandlerFunc) route {
-		return route{pattern: pattern, handler: h.requireAuth(h.requireBrowserTrading(handler)), trading: true}
+		return tradingSaying(pattern, msgBrowserTradingOff, handler)
 	}
 
 	return []route{
@@ -356,6 +359,12 @@ func (h *Handler) routes() []route {
 		auth("GET /v1/order-guard", h.handleGetOrderGuard),
 		auth("POST /v1/order-guard/halt", h.handleHaltOrderGuard),
 		trading("POST /v1/order-guard/resume", h.handleResumeOrderGuard),
+
+		// A user's pause of their own trading (issue #398). Pausing always
+		// works; resuming can let what waits open, so the switch holds it.
+		auth("GET /v1/trading/pause", h.handleGetTradingPause),
+		auth("POST /v1/trading/pause", h.handlePauseTrading),
+		tradingSaying("DELETE /v1/trading/pause", msgBrowserResumeTradingOff, h.handleResumeTrading),
 
 		// Notifications: each user's inbox, which notifier fills (issue #356).
 		auth("GET /v1/notifications", h.handleListNotifications),

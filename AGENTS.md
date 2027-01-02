@@ -348,17 +348,27 @@ Every order and margin call passes `internal/pkg/orderguard` before anything is 
 - `position-manager` is the one process that sends them. The API validates and signals it.
 - A private client comes from `exchanges.NewPrivateExchangeFromCredential`, which puts the guard around it. A process that only reads passes a nil guard. Do not build a private adapter anywhere else.
 - Say what sends a call with `orderguard.WithPath`. A new automatic path gets its own `Path` and switch, off by default. A call that names no path is refused.
-- Anything that opens or increases exposure asks `Guard.Approve` for every leg it is about to send, in one request and before the first is sent, so that a pair goes whole or not at all. A reduce-only close asks `AllowReduce` first for the same reason. Neither the kill switch nor a cap ever holds back a close.
+- Anything that opens or increases exposure asks `Guard.Approve` for every leg it is about to send, in one request and before the first is sent, so that a pair goes whole or not at all. The request names the user whose it is (`Request.UserID`), whose pause refuses it ("Pause of trading" below). A reduce-only close asks `AllowReduce` first for the same reason. Neither the kill switch, a pause nor a cap ever holds back a close.
 - A refusal is not a venue's failure: record it on the position and leave the position as the venue has it.
 - A new order path gets a row in `orderPaths` (`internal/service/position-manager/order_guard_test.go`), which runs it under every mode, the kill switch and its switches.
 - A missing cap refuses; it never means "no limit".
+
+### Pause of trading (issue #398)
+
+Each user can pause their own trading (`trading_pauses`; `GET`, `POST`, `DELETE /v1/trading/pause`; `gembo trading pause|resume|status`). It touches nobody else, and it is apart from the kill switch, which holds everyone: neither one's resume ends the other.
+
+- **The guard enforces it** (`orderguard.RuleTradingPaused`), in `Approve` and `Precheck`, so it holds on every path that opens or adds: an open, each portion of a stepped one, an increase, an armed entry, an entry by rules and putting a leg back. A pause that cannot be read, or a request that names no user, refuses. `AllowReduce` and `ApproveTopUp` do not read it: closing, reducing, stop-losses, exit rules and added margin go on. An order already sent can still fill.
+- **Waiting trades are held, not cancelled.** They still expire, and can open after a resume; the reply counts them.
+- **The API refuses at once** an open, an arm (with rules or without) and an increase, 409 `trading_paused`, and the preflight says the same. No deal is kept of it: it is the user's own state and no refusal of the trade. A new route that opens or adds calls `refusePaused`.
+- Pausing always works from a browser session; resuming is behind the browser order switch, since it can let orders go.
+- A platform halt for staff, its message and the screens are the later parts of #398. Moves between wallets keep their own pause ("Moves inside a venue").
 
 ### Browser order switch (issue #396)
 
 A browser session may send or arm orders only with `server.browser_trading` (`GEMBO_BROWSER_TRADING`) on. It is off by default and only the owner turns it on. `internal/service/api/browser_switch.go` has it:
 
-- Off, the API answers 403 `browser_trading_off`, before it reads the request, to a request that came with the session cookie for: `POST /v1/positions` and `POST /v1/deals`, close, change size, add margin, `POST` and `PUT /v1/work-orders`, `PUT .../margin/auto` and `.../margin/close`, and `POST /v1/order-guard/resume`. A bearer token, which `gembo` signs in with, is not held to it.
-- Halt, previews and simulations, cancelling a deal or rules, deleting a pending position and switching a protection off stay.
+- Off, the API answers 403 `browser_trading_off`, before it reads the request, to a request that came with the session cookie for: `POST /v1/positions` and `POST /v1/deals`, close, change size, add margin, `POST` and `PUT /v1/work-orders`, `PUT .../margin/auto` and `.../margin/close`, `POST /v1/order-guard/resume` and `DELETE /v1/trading/pause`. A bearer token, which `gembo` signs in with, is not held to it.
+- Halt, pausing your own trading, previews and simulations, cancelling a deal or rules, deleting a pending position and switching a protection off stay.
 - A new route that changes something is registered with `trading` in `routes.go`, or named with why not in `writesOutsideTheSwitch` (`browser_switch_test.go`), which fails on a route in neither.
 - The session reply says what the session may do and why not (`permissions`). The app shows that, and the API's reason for any refusal; it decides nothing.
 - It only refuses: with it on, every check, the order guard and `position-manager` are as they are without it. Moving money (issue #384) is not behind it; its switch is a later task of #390.

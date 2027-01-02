@@ -21,6 +21,9 @@ type State interface {
 	SetKillSwitch(ctx context.Context, halted bool, reason string) error
 	AddRealizedPnL(ctx context.Context, r domain.RealizedPnL) error
 	RealizedPnLSince(ctx context.Context, since time.Time) (decimal.Decimal, error)
+	// TradingPause is when the user paused their own trading, nil when they have
+	// not (issue #398).
+	TradingPause(ctx context.Context, userID string) (*time.Time, error)
 }
 
 // Guard decides what may be sent. A nil Guard allows nothing.
@@ -92,6 +95,7 @@ type Leg struct {
 
 // Request is everything that goes out together to open or increase a position.
 type Request struct {
+	UserID      string // whose request it is: their pause refuses it (issue #398)
 	PositionID  string // an opening, open or partially open position
 	Symbol      string
 	Leverage    int  // the leverage the legs are held at
@@ -135,8 +139,9 @@ func (g *Guard) switches(ctx context.Context) error {
 }
 
 // AllowReduce reports whether a reduce-only close, or an addition of margin, may
-// be sent. The kill switch and the caps do not apply to either. Call it before
-// the first leg of a pair, so that neither is sent when it refuses.
+// be sent. The kill switch, a user's pause and the caps do not apply to either.
+// Call it before the first leg of a pair, so that neither is sent when it
+// refuses.
 func (g *Guard) AllowReduce(ctx context.Context) error {
 	return g.sendable(ctx)
 }
@@ -208,9 +213,9 @@ func (g *Guard) Approve(ctx context.Context, req Request) (context.Context, erro
 	return context.WithValue(ctx, permitKey{}, p), nil
 }
 
-// check applies the kill switch and the caps. unstored stands for the position
-// of a request whose position is not stored yet; it is nil for one that is, which
-// is then looked up.
+// check applies the kill switch, the user's pause and the caps. unstored stands
+// for the position of a request whose position is not stored yet; it is nil for
+// one that is, which is then looked up.
 func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Position) error {
 	if g.state == nil || g.positions == nil || g.prices == nil {
 		return refuse(RuleStateUnavailable, "this guard has no state to check the kill switch and the caps against: it only allows a close")
@@ -221,6 +226,16 @@ func (g *Guard) check(ctx context.Context, req Request, unstored *domain.Positio
 	}
 	if ks.Halted {
 		return refuse(RuleKillSwitch, "halted since %s: %s", ks.Since.UTC().Format(time.RFC3339), ks.Reason)
+	}
+	if req.UserID == "" {
+		return refuse(RuleStateUnavailable, "the request does not say whose it is, so a pause of theirs cannot be checked")
+	}
+	paused, err := g.state.TradingPause(ctx, req.UserID)
+	if err != nil {
+		return refuse(RuleStateUnavailable, "cannot read whether the user paused their trading: %v", err)
+	}
+	if paused != nil {
+		return refuse(RuleTradingPaused, "the user paused their trading at %s", paused.UTC().Format(time.RFC3339))
 	}
 
 	caps := g.settings.Caps

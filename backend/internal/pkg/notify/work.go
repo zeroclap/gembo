@@ -168,6 +168,8 @@ func heldBecause(reason string) string {
 		return "the order guard's switch for it is off"
 	case "order_guard/kill_switch":
 		return "the kill switch is on"
+	case "order_guard/trading_paused":
+		return "you paused your trading"
 	case "order_guard/mode_off":
 		return "the order guard is off"
 	case "order_guard/dry_run":

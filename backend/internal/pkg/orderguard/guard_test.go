@@ -31,6 +31,21 @@ type state struct {
 	kill     domain.KillSwitch
 	realized []domain.RealizedPnL
 	err      error
+	// paused holds the pause of each user who paused their trading.
+	paused   map[string]time.Time
+	pauseErr error
+}
+
+func (s *state) TradingPause(_ context.Context, userID string) (*time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pauseErr != nil {
+		return nil, s.pauseErr
+	}
+	if at, ok := s.paused[userID]; ok {
+		return &at, nil
+	}
+	return nil, nil
 }
 
 func (s *state) KillSwitch(context.Context) (domain.KillSwitch, error) {
@@ -181,7 +196,7 @@ func request(orders ...string) orderguard.Request {
 		amounts[i] = d(o)
 	}
 	return orderguard.Request{
-		PositionID: "new", Symbol: symbol, Leverage: 2, NewPosition: true, Margin: true,
+		UserID: "user-1", PositionID: "new", Symbol: symbol, Leverage: 2, NewPosition: true, Margin: true,
 		Legs: []orderguard.Leg{
 			{Name: "long", Venue: "bybit", Side: domain.OrderSideBuy, ContractSize: d("1"), Orders: amounts},
 			{Name: "short", Venue: "okx", Side: domain.OrderSideSell, ContractSize: d("1"), Orders: amounts},

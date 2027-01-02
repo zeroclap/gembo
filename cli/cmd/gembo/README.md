@@ -2,8 +2,8 @@
 
 The operator's command line for Gembo's API (issue #71): sign-in, exchange keys
 and balances, market data, opportunities and what a trade on one would make,
-positions, the order guard's halt and resume, flatten, P&L, health, and a current
-API.
+positions, the order guard's halt and resume, a pause of your own trading,
+flatten, P&L, health, and a current API.
 
 It is a thin client. It signs in with the API's own authentication and calls
 its routes. It has no database, Redis or venue access, and it links none of
@@ -264,6 +264,9 @@ update` and `remove`, `deals cancel`, and `positions increase`, `reduce`,
 | `guard [-watch]` | Whether `position-manager` is listening now, then the order guard as it published it when it started: mode, kill switch, automatic paths, each cap with what is in use. |
 | `halt [-reason TEXT]` | Sets the kill switch: nothing that opens or increases exposure is sent. A close is never held back. |
 | `resume` | Clears the kill switch, for a user who may (below). Whether anything is then sent still depends on the mode, the caps and the switch of each automatic path (`guard`). |
+| `trading status` | Whether you paused your own trading, and how many waiting trades and entries by rules can open once you resume (`GET /v1/trading/pause`) ([Pausing your own trading](#pausing-your-own-trading)). |
+| `trading pause` | Pauses your own trading: nothing that opens or adds to your positions is sent (`POST /v1/trading/pause`). |
+| `trading resume` | Ends your pause (`DELETE /v1/trading/pause`). |
 | `flatten [-stale-after 5m] [-wait 5m]` | Cancels every deal that waits to enter, naming it, then asks for every open or partially open position to be closed. |
 | `notifications list [-unread] [-severity S] [-limit N] [-before NUMBER] [-watch]` | The inbox, newest first (`GET /v1/notifications`): what happened to your positions, what is unread, and a warning, with exit 1, when the notifier has not been seen. |
 | `notifications show ID` | One notification (`GET /v1/notifications/{id}`): its text, the position and deal it is about, the figures, the venue's or Gembo's error behind it, which never leaves the inbox, and how its delivery to each channel went. |
@@ -417,6 +420,23 @@ change the column:
 ```sql
 UPDATE users SET can_resume = false WHERE email = 'someone@example.com';
 ```
+
+### Pausing your own trading
+
+`trading pause` stops what opens or adds to **your** positions, and touches
+nobody else: an open, each later part of an open in portions, an increase, an
+armed deal, an entry by rules, and `position-manager` putting a leg back. The API
+refuses an open, an arm and an increase at once (`trading_paused`), and
+`preflight` says so. Closing, reducing, stop-losses, exit rules and added margin
+go on. An order already sent can still fill.
+
+Waiting trades and entries are held, not cancelled: they still expire, and can
+open after `trading resume`, which is why `trading status` counts them. Your
+pause is apart from the kill switch: `halt` holds every user, and neither
+`resume` nor `trading resume` ends the other's.
+
+Any signed-in user may pause and resume their own trading. From a browser
+session, resuming needs the server's browser order switch; pausing always works.
 
 ### Is position-manager running
 

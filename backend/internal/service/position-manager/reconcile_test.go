@@ -378,6 +378,7 @@ func TestReconcile_ZeroContractsExplicit(t *testing.T) {
 func TestRecoverOpening_BothLegsPresent(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-opening",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -451,6 +452,7 @@ func TestRecoverOpening_BothLegsPresent(t *testing.T) {
 func TestRecoverOpening_OnlyLongLeg(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-opening-partial",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -502,6 +504,7 @@ func TestRecoverOpening_OnlyLongLeg(t *testing.T) {
 func TestRecoverOpening_OnlyShortLeg(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-opening-short-only",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -553,6 +556,7 @@ func TestRecoverOpening_OnlyShortLeg(t *testing.T) {
 func TestRecoverOpening_NoLegs(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-opening-empty",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -601,6 +605,7 @@ func TestRecoverOpening_NoLegs(t *testing.T) {
 func TestRecoverOpening_RecentSkipped(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-opening-recent",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -638,6 +643,7 @@ func TestRecoverOpening_RecentSkipped(t *testing.T) {
 func TestRecoverOpening_FetchError(t *testing.T) {
 	ps := newMockPositionStore()
 	p := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-opening-err",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -851,6 +857,7 @@ func TestReconcileOnStartup_MixedStates(t *testing.T) {
 
 	// Stuck opening position.
 	openingPos := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stuck-opening",
 		Symbol:          "ETH/USDT:USDT",
 		Status:          domain.PositionStatusOpening,
@@ -862,6 +869,7 @@ func TestReconcileOnStartup_MixedStates(t *testing.T) {
 
 	// Stuck closing position.
 	closingPos := &domain.Position{
+		UserID:          "test-user-id",
 		ID:              "pos-stuck-closing",
 		Symbol:          "BTC/USDT:USDT",
 		Status:          domain.PositionStatusClosing,

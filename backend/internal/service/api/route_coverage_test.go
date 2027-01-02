@@ -114,6 +114,11 @@ var coveredRoutes = map[string]string{
 	"POST /v1/order-guard/halt":   "halt",
 	"POST /v1/order-guard/resume": "resume",
 
+	// A user's pause of their own trading (#398).
+	"GET /v1/trading/pause":    "trading status",
+	"POST /v1/trading/pause":   "trading pause",
+	"DELETE /v1/trading/pause": "trading resume",
+
 	"POST /v1/auth/login":      "auth login",
 	"POST /v1/auth/logout":     "auth logout",
 	"POST /v1/auth/logout-all": "auth logout -everywhere",
@@ -263,6 +268,11 @@ var browserPendingRoutes = map[string]int{
 	// the returned deletion count and the data's recovery.
 	"POST /v1/order-guard/resume": 282,
 	"DELETE /v1/flush":            282,
+
+	// A user's pause of their own trading: its controls are part 4 of #398.
+	"GET /v1/trading/pause":    398,
+	"POST /v1/trading/pause":   398,
+	"DELETE /v1/trading/pause": 398,
 
 	// Task 12, #283: deals, P&L and reconciliation views.
 	"GET /v1/deals":                         283,

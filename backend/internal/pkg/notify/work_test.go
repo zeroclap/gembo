@@ -150,14 +150,15 @@ func TestMessagesOfAWaitingOrder(t *testing.T) {
 		t.Errorf("%s %q: %s %s / %s", n.Severity, n.Title, n.Body, n.Data, n.Detail)
 	}
 	for reason, words := range map[string]string{
-		"order_guard/path_off":    "switch for it is off",
-		"order_guard/kill_switch": "kill switch is on",
-		"order_guard/dry_run":     "dry-run",
-		"order_guard/no_price":    "order guard refuses it",
-		"credential/long":         "credential cannot be used",
-		"order_limits":            "order limits",
-		"close_failed":            "a close of the position failed",
-		"feed_stale":              "position feed is not current",
+		"order_guard/path_off":       "switch for it is off",
+		"order_guard/kill_switch":    "kill switch is on",
+		"order_guard/trading_paused": "you paused your trading",
+		"order_guard/dry_run":        "dry-run",
+		"order_guard/no_price":       "order guard refuses it",
+		"credential/long":            "credential cannot be used",
+		"order_limits":               "order limits",
+		"close_failed":               "a close of the position failed",
+		"feed_stale":                 "position feed is not current",
 	} {
 		says(t, prepared(Stuck(exit, reason, "", at, "k", at)), words)
 	}

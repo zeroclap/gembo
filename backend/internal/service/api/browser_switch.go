@@ -25,6 +25,10 @@ const codeBrowserTradingOff = "browser_trading_off"
 
 const msgBrowserTradingOff = "trading from the browser is switched off on this server; use gembo"
 
+// msgBrowserResumeTradingOff is the same refusal of ending one's own pause,
+// which names the command that does it (issue #398).
+const msgBrowserResumeTradingOff = "trading from the browser is switched off on this server; use gembo trading resume"
+
 // WithBrowserTrading sets the browser order switch (config server.browser_trading).
 // A handler that is told nothing has it off.
 func WithBrowserTrading(on bool) HandlerOption {
@@ -40,7 +44,7 @@ func (h *Handler) switchedOff(au authUser) bool {
 // requireBrowserTrading refuses a browser session while the switch is off,
 // before anything of the request is read, so that nothing is stored, signalled
 // or kept as a refused deal. It runs inside requireAuth.
-func (h *Handler) requireBrowserTrading(next http.HandlerFunc) http.HandlerFunc {
+func (h *Handler) requireBrowserTrading(message string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		au, ok := userFromContext(r.Context())
 		if !ok {
@@ -48,7 +52,7 @@ func (h *Handler) requireBrowserTrading(next http.HandlerFunc) http.HandlerFunc 
 			return
 		}
 		if h.switchedOff(au) {
-			writeErr(w, http.StatusForbidden, codeBrowserTradingOff, msgBrowserTradingOff)
+			writeErr(w, http.StatusForbidden, codeBrowserTradingOff, message)
 			return
 		}
 		next(w, r)
@@ -72,7 +76,8 @@ func refused(code, message string) permission { return permission{Code: code, Me
 // told so that a client can say why a control cannot be used; the routes decide,
 // each time, whatever a client was told.
 type sessionPermissions struct {
-	// Trade is the routes the browser order switch holds, resuming apart.
+	// Trade is the routes the browser order switch holds, resuming after a halt
+	// apart; ending one's own pause is one of them.
 	Trade permission `json:"trade"`
 	// Resume is clearing the kill switch: the browser order switch, and the
 	// user's own right to (handleResumeOrderGuard).

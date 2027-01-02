@@ -51,6 +51,7 @@ func limitsTrader(ps *mockPositionStore, price string, long, short base.PrivateE
 func pendingPosition(id string, sizeType domain.SizeType, size, portion string, steps int) *domain.Position {
 	p := &domain.Position{
 		ID:              id,
+		UserID:          "test-user-id",
 		Symbol:          limitsSymbol,
 		Status:          domain.PositionStatusPending,
 		SizeType:        sizeType,

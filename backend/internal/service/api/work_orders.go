@@ -208,6 +208,9 @@ func (h *Handler) armWithRules(w http.ResponseWriter, r *http.Request, au authUs
 		writeErr(w, http.StatusServiceUnavailable, codeWorkNotAvailable, "deals require a configured database")
 		return
 	}
+	if h.refusePaused(w, r, au.ID) {
+		return
+	}
 	if req.Entry == nil {
 		bad(codeInvalidRules, "exit rules go with entry rules; to give an open position exit rules, use POST /v1/work-orders")
 		return
