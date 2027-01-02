@@ -212,8 +212,8 @@ func TestResizeWaitJSONIsThePositionAsLastRead(t *testing.T) {
 	mustContain(t, "stderr", r.stderr, "the change failed", message)
 }
 
-// The kill switch and a missing cap hold back an increase and not a reduction;
-// the mode holds both. The request is still made, and position-manager records
+// A platform halt, the user's own pause and a missing cap hold back an increase
+// and not a reduction; the mode holds both. The request is still made, and position-manager records
 // what it did with it.
 func TestResizeSaysWhenTheOrderGuardWillRefuse(t *testing.T) {
 	missingCaps := guardData("live", false)
@@ -226,8 +226,10 @@ func TestResizeSaysWhenTheOrderGuardWillRefuse(t *testing.T) {
 	}{
 		"mode off, reducing":          {guardData("off", false), "reduce", 1, "the order guard mode is off"},
 		"dry run, increasing":         {guardData("dry_run", false), "increase", 1, "the order guard mode is dry_run"},
-		"kill switch, increasing":     {guardData("live", true), "increase", 1, "the kill switch is ON"},
-		"kill switch, reducing":       {guardData("live", true), "reduce", 0, "kill switch ON"},
+		"halted, increasing":          {guardData("live", true), "increase", 1, "this increase will be refused: the platform is halted"},
+		"halted, reducing":            {guardData("live", true), "reduce", 0, "the platform HALTED"},
+		"paused, increasing":          {pausedGuard("live", false), "increase", 1, "this increase will be refused: you paused your own trading"},
+		"paused, reducing":            {pausedGuard("live", false), "reduce", 0, "your trading PAUSED"},
 		"a cap unset, increasing":     {missingCaps, "increase", 1, "caps are not set (max_leverage)"},
 		"a cap unset, reducing":       {missingCaps, "reduce", 0, "mode live"},
 		"everything allows, reducing": {guardData("live", false), "reduce", 0, "mode live"},

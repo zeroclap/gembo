@@ -481,8 +481,9 @@ var (
 
 // guardSummary says, for the confirmation, whether what is about to be asked can
 // be sent, and returns why not when the open would be refused outright: with
-// position-manager not listening the API takes no open, and with the kill switch
-// on, the mode off or a cap unset, a position would be created only to fail.
+// position-manager not listening the API takes no open, nor from a user who
+// paused their trading, and with the platform halted, the mode off or a cap
+// unset, a position would be created only to fail.
 // dry_run is not that, since it records what it would send. When the guard cannot
 // be read, the API and position-manager still decide.
 func (a *app) guardSummary(ctx context.Context) (summary string, refusal error) {
@@ -493,8 +494,8 @@ func (a *app) guardSummary(ctx context.Context) (summary string, refusal error) 
 	switch {
 	case g.Listening != nil && !*g.Listening:
 		return "position-manager: not listening (stopped or still starting), so this open would not reach it", errNotListening
-	case g.KillSwitch.Halted:
-		return "order guard: kill switch is ON, so position-manager will not open this", errGuardRefuses
+	case g.stopped() != "":
+		return "order guard: this will not be opened: " + g.stopped(), errGuardRefuses
 	case g.Settings == nil:
 		return "order guard: position-manager has not published its settings, so nothing is enforced or sent yet", nil
 	case g.Settings.Mode != modeLive && g.Settings.Mode != modeDryRun:
@@ -504,7 +505,7 @@ func (a *app) guardSummary(ctx context.Context) (summary string, refusal error) 
 	case g.Settings.Mode == modeDryRun:
 		return "order guard: mode is dry_run, so nothing will be sent to a venue", nil
 	}
-	return "order guard: mode live, kill switch off", nil
+	return "order guard: mode live, not halted, your trading not paused", nil
 }
 
 const openDescription = `Check an open, show the edge being bought, ask, then create a position.

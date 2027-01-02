@@ -662,7 +662,7 @@ func (r *runner) killSwitch(ctx context.Context, pair Pair) {
 // gemboWillNotOpen checks that gembo does not ask for an open while the kill
 // switch is on: it fails and says why, and no position is created.
 func (r *runner) gemboWillNotOpen(ctx context.Context, suite string, p plan) {
-	r.notStored(ctx, suite, p, "gembo will not open under the kill switch", "kill switch is ON")
+	r.notStored(ctx, suite, p, "gembo will not open under the kill switch", "will not be opened: the platform is halted")
 }
 
 // notStored asks gembo for an open that must be refused before it is stored, and

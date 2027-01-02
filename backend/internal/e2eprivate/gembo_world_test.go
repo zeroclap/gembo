@@ -146,7 +146,7 @@ func (w *world) gemboCommand(ctx context.Context, name string, args []string) (G
 		}
 		if w.halted && !w.f.gemboIgnoresKillSwitch {
 			return gemboSays(1, map[string]any{"preflight": preflight, "position": nil},
-				"gembo: order guard: kill switch is ON, so position-manager will not open this"), nil
+				"gembo: order guard: this will not be opened: the platform is halted since 2026-12-26T00:00:00Z (incident): e2e"), nil
 		}
 		if pf, refused := preflightOf(request()); refused {
 			return gemboSays(1, map[string]any{"preflight": pf, "position": nil},

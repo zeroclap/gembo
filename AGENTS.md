@@ -119,7 +119,7 @@ CI's `Frontend (lint, typecheck)` job runs `npm ci`, lint, typecheck and `npm ru
 ### Project layout
 
 - `cmd/` — entrypoints, each with a single `main.go`: `market-data-collector/`, `account-data-collector/`, `api/`, `public-api/`, `admin-api/`, `arbitrage-worker/`, `position-manager/`, `notifier/`, `wallet-manager/`, `migrate/`, plus the CLI tools `exchange-probe/`, `e2e-public/`, `e2e-browser/`, `e2e-private/`, `reconnect-check/`, `private-reconnect-check/`, `private-smoke/`, `private-flatten/`, `private-integration/`, `liquidation-probe/`, `create-user/`, `delete-user/`, `ccxt-raw-positions/`
-- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres; `store/redismarket` is the market data's read side, which `store/redis` embeds), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`, `pkg/pairbooks/`, `pkg/venueaccounts/`, `pkg/networks/`, `pkg/activity/`, `pkg/marketapi/`, `pkg/envelope/`, `pkg/apitoken/`, `pkg/startup/`)
+- `internal/` — private packages: `config/`, `domain/`, `exchanges/` (adapters, e.g. `exchanges/bybit/`, `exchanges/base/`), `service/` (per-binary wiring, e.g. `service/api/`), `store/` (Redis + Postgres; `store/redismarket` is the market data's read side, which `store/redis` embeds), `pkg/` (`pkg/hook/`, `pkg/arbitrage/`, `pkg/orderguard/`, `pkg/ordersize/`, `pkg/depth/`, `pkg/pairbooks/`, `pkg/venueaccounts/`, `pkg/networks/`, `pkg/activity/`, `pkg/guardusage/`, `pkg/marketapi/`, `pkg/envelope/`, `pkg/apitoken/`, `pkg/startup/`)
 - `pkg/` (top-level) — shared utilities (e.g., `rediskey`)
 - Module path: `github.com/zeroclap/gembo` (the backend's, whatever its directory). The CLI's is `github.com/zeroclap/gembo/cli`, a module of its own in `cli/`: `cmd/gembo/` and `internal/gembocli/`, with its own `go.mod`.
 
@@ -221,12 +221,12 @@ The market routes (venues, markets, tickers, funding rates, the opportunity list
 
 There are three APIs, each a program of its own (the owner, #398): `api`, the trading API, private to its users; `public-api`, for anyone; and `admin-api` (`internal/service/adminapi`), for staff. What is staff's is served by `admin-api` alone, and a new staff route goes there, never into the private API.
 
-- **Its route list is short**, and `TestTheRouteList` holds it: health and sign-in for anyone, sign-out for whoever holds a token, and the platform halt for staff. Each route has its `gembo` command, and none is the browser's.
+- **Its route list is short**, and `TestTheRouteList` holds it: health and sign-in for anyone, sign-out for whoever holds a token, and for staff the platform halt and the order guard's totals over all users (`GET /v1/order-guard`, `gembo guard totals`). Each route has its `gembo` command, and none is the browser's.
 - **Staff is read on each request** (`users.is_staff`, set with `create-user -staff` or in the database), so that a right taken away takes effect at once. Signing out is not refused to a user who lost it.
 - **A token of one API is not good at another:** its own signing secret (`AUTH_ADMIN_JWT_SECRET`) and audience (`internal/pkg/apitoken`), a bearer token only, no cookie and no browser. It ends the same ways as the private API's (the shared denylist and logout-everywhere).
 - **It holds nothing that trades:** `startup.CheckAdminAPI` refuses an encryption, transfer or exchange key and the private API's signing secret, and `cmd/admin-api/deps_test.go` lists what the binary may link. The private API refuses to start with the admin secret.
 - It runs on the trading host, over the same database and Redis, and listens on `127.0.0.1:8082` unless told otherwise (`admin_api`, `ADMIN_API_HOST`, `ADMIN_API_PORT`).
-- The private API's `POST /v1/order-guard/halt` and `/resume` are kept only to answer 403 `staff_only` and say what to do. Its `GET /v1/order-guard` still serves every signed-in user the totals; part 3 of #398 decides what a user who is not staff sees there.
+- The private API's `POST /v1/order-guard/halt` and `/resume` are kept only to answer 403 `staff_only` and say what to do. Its `GET /v1/order-guard` serves a user the settings, the halt's notice and their own pause, and no figure over all users.
 
 ### Platform halt (issue #398)
 
@@ -236,6 +236,7 @@ The kill switch is the platform's halt, set and cleared by staff through the adm
 - **The switch comes first.** A halt takes effect even if its record cannot be written, and a switch found set with no record is recorded as one. Halting while halted changes nothing; `PATCH` changes the message and time, and notifies again only when asked.
 - A resume says how many armed deals and entries by rules can open, over all users, and names no user.
 - What a user is told never holds the note, a figure of the account or of the platform (`notify.Halted`, `HaltUpdated`, `Resumed`).
+- **What a user reads of a halt** is `domain.HaltNotice` (kind, message, since, expected back), never the `PlatformHalt`, which holds the note and who halted. `GET /v1/order-guard` serves it as `halt`, with `trading_paused_at` for the user's own pause, and `gembo` says which of the two stops an order, both when both do.
 
 ### Reading opportunities
 
@@ -372,6 +373,7 @@ Every order and margin call passes `internal/pkg/orderguard` before anything is 
 - Say what sends a call with `orderguard.WithPath`. A new automatic path gets its own `Path` and switch, off by default. A call that names no path is refused.
 - Anything that opens or increases exposure asks `Guard.Approve` for every leg it is about to send, in one request and before the first is sent, so that a pair goes whole or not at all. The request names the user whose it is (`Request.UserID`), whose pause refuses it ("Pause of trading" below). A reduce-only close asks `AllowReduce` first for the same reason. Neither the kill switch, a pause nor a cap ever holds back a close.
 - A refusal is not a venue's failure: record it on the position and leave the position as the venue has it.
+- **A user reads every refusal**, in the reply, on the position, in the deal's timeline and in their inbox, and the caps are the platform's. So a refusal never quotes a figure counted over all users (the day's loss, the venue's notional, the number of positions, another's unpriced symbol): it says which cap, and the figures go to the log (`Guard.logPlatformCap`) and to staff (`internal/pkg/guardusage`, `GET /v1/order-guard` of the admin API). A new rule judged on more than the request does the same.
 - A new order path gets a row in `orderPaths` (`internal/service/position-manager/order_guard_test.go`), which runs it under every mode, the kill switch and its switches.
 - A missing cap refuses; it never means "no limit".
 
@@ -383,7 +385,7 @@ Each user can pause their own trading (`trading_pauses`; `GET`, `POST`, `DELETE 
 - **Waiting trades are held, not cancelled.** They still expire, and can open after a resume; the reply counts them.
 - **The API refuses at once** an open, an arm (with rules or without) and an increase, 409 `trading_paused`, and the preflight says the same. No deal is kept of it: it is the user's own state and no refusal of the trade. A new route that opens or adds calls `refusePaused`.
 - Pausing always works from a browser session; resuming is behind the browser order switch, since it can let orders go.
-- The screens, and what a user who is not staff is shown of the platform's figures, are the later parts of #398. Moves between wallets keep their own pause ("Moves inside a venue").
+- The screens are a later part of #398. Moves between wallets keep their own pause ("Moves inside a venue").
 
 ### Browser order switch (issue #396)
 

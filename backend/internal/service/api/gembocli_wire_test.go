@@ -227,7 +227,9 @@ var wireTypes = map[string]reflect.Type{
 	"Destination":      reflect.TypeFor[domain.Destination](),
 	"DestinationReply": reflect.TypeFor[destinationReply](),
 	"TestReply":        reflect.TypeFor[testReply](),
-	// The platform halt, which the admin API serves (issue #398).
+	// The platform halt, which the admin API serves, and what a user is told of
+	// it (issue #398).
+	"HaltNotice":   reflect.TypeFor[domain.HaltNotice](),
 	"PlatformHalt": reflect.TypeFor[domain.PlatformHalt](),
 	"HaltWaiting":  reflect.TypeFor[adminapi.WaitingView](),
 	"HaltStatus":   reflect.TypeFor[adminapi.HaltStatus](),

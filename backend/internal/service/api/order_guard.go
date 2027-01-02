@@ -71,6 +71,9 @@ func (h *Handler) signalPositionManager(w http.ResponseWriter, r *http.Request, 
 	writeAccepted(w, p)
 }
 
+// orderGuardState is what any signed-in user is told of the order guard. It
+// holds nothing counted over all users, no note of a halt and nothing of who
+// halted: those are staff's, through the admin API (issue #398).
 type orderGuardState struct {
 	// Settings is what position-manager enforces; null until it has started once.
 	Settings   *orderguard.Settings `json:"settings"`
@@ -79,7 +82,12 @@ type orderGuardState struct {
 	// opens or increases exposure is approved.
 	MissingCaps []orderguard.Rule `json:"missing_caps,omitempty"`
 	KillSwitch  domain.KillSwitch `json:"kill_switch"`
-	Usage       orderguard.Usage  `json:"usage"`
+	// Halt is what users are told of the platform's halt, null while trading is
+	// on.
+	Halt *domain.HaltNotice `json:"halt"`
+	// TradingPausedAt is when the user asking paused their own trading, null
+	// when they have not.
+	TradingPausedAt *time.Time `json:"trading_paused_at"`
 	// PositionManagerListening is whether position-manager takes requests now,
 	// which SettingsAt, the time it started, does not say. Null when Redis
 	// cannot tell.
@@ -108,10 +116,10 @@ func (h *Handler) requireOrderGuard(w http.ResponseWriter) bool {
 			"the order guard requires a configured database")
 		return false
 	}
-	return h.requirePositionStore(w)
+	return true
 }
 
-func (h *Handler) orderGuardState(ctx context.Context) (orderGuardState, error) {
+func (h *Handler) orderGuardState(ctx context.Context, userID string) (orderGuardState, error) {
 	state := orderGuardState{PositionManagerListening: h.positionManagerListening(ctx)}
 	raw, at, err := h.guardStore.OrderGuardSettings(ctx)
 	if err != nil {
@@ -127,17 +135,29 @@ func (h *Handler) orderGuardState(ctx context.Context) (orderGuardState, error) 
 	if state.KillSwitch, err = h.guardStore.KillSwitch(ctx); err != nil {
 		return state, err
 	}
-	state.Usage, err = orderguard.CurrentUsage(ctx, h.guardStore, h.positionStore, h.store, time.Now())
+	halt, err := h.guardStore.CurrentHalt(ctx)
+	if err != nil {
+		return state, err
+	}
+	if halt != nil {
+		notice := halt.Notice()
+		state.Halt = &notice
+	}
+	state.TradingPausedAt, err = h.guardStore.TradingPause(ctx, userID)
 	return state, err
 }
 
-// handleGetOrderGuard shows the mode, the kill switch, the caps and how much of
-// them is in use.
+// handleGetOrderGuard shows the mode and the caps, the platform's halt and the
+// user's own pause.
 func (h *Handler) handleGetOrderGuard(w http.ResponseWriter, r *http.Request) {
 	if !h.requireOrderGuard(w) {
 		return
 	}
-	state, err := h.orderGuardState(r.Context())
+	au, ok := h.currentAuthUser(w, r)
+	if !ok {
+		return
+	}
+	state, err := h.orderGuardState(r.Context(), au.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return

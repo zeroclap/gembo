@@ -343,7 +343,7 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 	})
 
 	t.Run("guard reads what position-manager published", func(t *testing.T) {
-		cli("", "guard").want(t, 0, "mode          unknown", "kill switch   off")
+		cli("", "guard").want(t, 0, "mode          unknown", "platform      not halted")
 
 		settings := orderguard.Settings{Env: "ci", Mode: orderguard.ModeLive}
 		settings.Automatic.AutoClose = true
@@ -359,19 +359,18 @@ func TestGemboCLIAgainstTheRealRoutes(t *testing.T) {
 		}
 
 		cli("", "guard").want(t, 0,
-			"mode          live; env ci", "auto_close on", "kill switch   off",
+			"mode          live; env ci", "auto_close on", "platform      not halted", "your trading  not paused",
 			"max_order_notional_usd", "20", "max_leg_notional_usd", "50",
-			"max_venue_gross_notional_usd", "100", "max_open_positions", "2", "max_leverage",
-			"realized P&L today -4")
-		cli("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "mode live, kill switch off")
+			"max_venue_gross_notional_usd", "100", "max_open_positions", "2", "max_leverage")
+		cli("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "mode live, not halted, your trading not paused")
 	})
 
 	// The kill switch is set at the admin API (gembocli_admin_test.go); what it
 	// does to this one is the same whoever set it.
-	t.Run("a kill switch refuses an open", func(t *testing.T) {
+	t.Run("a halt refuses an open", func(t *testing.T) {
 		gs.kill = domain.KillSwitch{Halted: true, Reason: "venue incident"}
-		cli("", "guard").want(t, 0, "kill switch   ON", "venue incident")
-		cli("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "kill switch is ON")
+		cli("", "guard").want(t, 0, "platform      HALTED since", "venue incident")
+		cli("n\n", append([]string{"positions", "open"}, size...)...).want(t, 1, "the platform is halted since", "venue incident")
 		gs.kill = domain.KillSwitch{}
 	})
 
@@ -583,9 +582,12 @@ func TestGemboCLIJSONOfEveryCommand(t *testing.T) {
 	ps.positions["p1"].Status = domain.PositionStatusClosed
 	hasKeys(t, "wait", run(0, "positions", "wait", "p1"), position...)
 
-	state := hasKeys(t, "guard", run(0, "guard"), "settings", "settings_at", "kill_switch", "usage", "position_manager_listening")
+	state := hasKeys(t, "guard", run(0, "guard"), "settings", "settings_at", "kill_switch", "halt", "trading_paused_at",
+		"position_manager_listening")
 	hasKeys(t, "guard.settings", state["settings"], "env", "mode", "automatic", "caps")
-	hasKeys(t, "guard.usage", state["usage"], "open_positions", "realized_pnl_today_usd")
+	if _, served := state["usage"]; served {
+		t.Errorf("guard: the private API serves a user the totals over all users: %v", state["usage"])
+	}
 
 	// Halting and resuming are the admin API's.
 	adminURL, _ := serveAdmin(t, h, gs)

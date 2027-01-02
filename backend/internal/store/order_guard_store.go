@@ -14,6 +14,9 @@ import (
 // PostgreSQL.
 type OrderGuardStore interface {
 	KillSwitch(ctx context.Context) (domain.KillSwitch, error)
+	// CurrentHalt is the halt that holds, nil while trading is on. The trading
+	// API tells its users its HaltNotice and nothing else of it (issue #398).
+	CurrentHalt(ctx context.Context) (*domain.PlatformHalt, error)
 	// HaltByGuard halts the platform for the order guard's own reason. detail
 	// is what it found, which staff alone are shown. While trading is halted
 	// already it changes nothing. Staff halt and resume through

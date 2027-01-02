@@ -47,8 +47,7 @@ const (
 
 // PlatformHalt is one halt of the whole platform, the one that holds or a past
 // one (issue #398). It is served to staff alone, by the admin API: a user is
-// told the message, through the kill switch's reason and the notifications, and
-// never the note or who.
+// told its HaltNotice and its notifications, and never the note or who.
 type PlatformHalt struct {
 	ID      string     `json:"id"`
 	Kind    HaltKind   `json:"kind"`
@@ -65,6 +64,21 @@ type PlatformHalt struct {
 	UpdatedBy string     `json:"updated_by"`
 	EndedAt   *time.Time `json:"ended_at"`
 	EndedBy   string     `json:"ended_by"`
+}
+
+// HaltNotice is what a user is told of the halt that holds (issue #398): never
+// the note, who halted or a figure.
+type HaltNotice struct {
+	Kind    HaltKind  `json:"kind"`
+	Message string    `json:"message"`
+	Since   time.Time `json:"since"`
+	// ExpectedBack is when trading is expected back, null when nobody said.
+	ExpectedBack *time.Time `json:"expected_back"`
+}
+
+// Notice is what a user is told of h.
+func (h PlatformHalt) Notice() HaltNotice {
+	return HaltNotice{Kind: h.Kind, Message: h.Message, Since: h.StartedAt, ExpectedBack: h.ExpectedBack}
 }
 
 // NewHalt is what a halt starts with.

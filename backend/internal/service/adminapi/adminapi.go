@@ -1,6 +1,6 @@
 // Package adminapi is the API of Gembo's staff (issue #398): halting and
-// resuming the whole platform, the message users are told, and the record of
-// every halt. It is a program of its own (cmd/admin-api), apart from the private
+// resuming the whole platform, the message users are told, the record of every
+// halt, and the order guard's totals over all users. It is a program of its own (cmd/admin-api), apart from the private
 // API of users and the public API of anyone, with a signing key and a sign-in of
 // its own. It takes bearer tokens alone, never a browser's cookie, and it reaches
 // no venue and holds no exchange key.
@@ -29,6 +29,7 @@ type Handler struct {
 	mux      http.Handler // built from routes()
 	users    Users
 	halts    store.PlatformHaltStore
+	totals   Totals
 	denylist store.TokenDenylist
 	secret   string
 	tokenTTL time.Duration
@@ -54,14 +55,17 @@ func WithEnvironment(env config.Env) Option { return func(h *Handler) { h.enviro
 // WithClock replaces the clock, for a test.
 func WithClock(now func() time.Time) Option { return func(h *Handler) { h.now = now } }
 
-// New returns the admin API over the users, the halt and the list of ended
-// tokens. Each is required: without one no request could be judged.
-func New(users Users, halts store.PlatformHaltStore, denylist store.TokenDenylist, opts ...Option) (*Handler, error) {
+// New returns the admin API over the users, the halt, the order guard's totals
+// and the list of ended tokens. Each is required.
+func New(users Users, halts store.PlatformHaltStore, totals Totals, denylist store.TokenDenylist, opts ...Option) (*Handler, error) {
 	if users == nil || halts == nil || denylist == nil {
 		return nil, errors.New("admin api: the users, the halt store and the token denylist are all required")
 	}
+	if totals.Records == nil || totals.Positions == nil || totals.Prices == nil {
+		return nil, errors.New("admin api: the order guard's records, the positions and the prices are all required")
+	}
 	h := &Handler{
-		users: users, halts: halts, denylist: denylist,
+		users: users, halts: halts, totals: totals, denylist: denylist,
 		tokenTTL: 24 * time.Hour, environment: config.EnvProd, now: time.Now,
 	}
 	for _, o := range opts {
@@ -123,6 +127,9 @@ func (h *Handler) routes() []route {
 		signedIn("POST /v1/auth/logout-all", h.handleLogoutAll),
 
 		staff("GET /v1/account", h.handleAccount),
+
+		// The order guard's totals over all users.
+		staff("GET /v1/order-guard", h.handleGetTotals),
 
 		// The platform halt.
 		staff("GET /v1/order-guard/halt", h.handleGetHalt),
