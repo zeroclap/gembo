@@ -69,6 +69,8 @@ jobs:
               - 'backend/cmd/e2e-browser/**'
               - 'backend/internal/e2ebrowser/**'
               - 'backend/internal/e2epublic/**'
+              - 'backend/internal/e2eprivate/**'
+              - 'backend/internal/service/adminapi/**'
               - 'backend/internal/service/api/**'
               - 'backend/internal/pkg/marketapi/**'
               - 'backend/internal/pkg/envelope/**'
@@ -337,6 +339,11 @@ jobs:
       - name: npm run typecheck
         working-directory: frontend
         run: npm run typecheck
+      # How figures and times are set and how a pause is reported, on Node's
+      # own test runner (issue #396).
+      - name: npm run test:unit
+        working-directory: frontend
+        run: npm run test:unit
       # A clean checkout builds for production: the proxy, the Content Security
       # Policy's nonces and the pages that are rendered for each request all show
       # up here and nowhere in lint.

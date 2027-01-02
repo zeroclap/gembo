@@ -12,6 +12,7 @@ locals {
   vm_attributes = {
     gembo-api-bind        = google_compute_address.api.address
     gembo-api-port        = tostring(local.api_port)
+    gembo-web-port        = tostring(local.web_port)
     gembo-backup-bucket   = google_storage_bucket.backups.name
     gembo-exchanges       = var.exchanges
     gembo-initial-release = var.initial_release

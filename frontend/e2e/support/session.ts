@@ -24,12 +24,27 @@ export async function signInHere(page: Page, account: Account) {
   await page.getByLabel("Password").fill(account.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByTestId("signed-in-as").first()).toHaveText(account.email);
+  await expect(page.getByTestId("signed-in-as").locator("visible=true")).toHaveText(account.email);
 }
 
-/** Signs out with the button of the top bar. */
+/** Opens the menu of the account: of the top bar, or of a phone. */
+export async function openAccountMenu(page: Page) {
+  await page.getByTestId("account-menu").or(page.getByRole("button", { name: "Menu", exact: true })).click();
+}
+
+/** Goes to the account page from the menu, without loading the app again. */
+export async function openAccountPage(page: Page) {
+  await openAccountMenu(page);
+  await page.getByRole("link", { name: "Exchanges and keys" }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  // The menu holds its own ways to sign out until it has gone.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+}
+
+/** Signs out from the account menu. */
 export async function signOutOfTheHeader(page: Page) {
-  await page.getByLabel("Sign out", { exact: true }).click();
+  await openAccountMenu(page);
+  await page.getByRole("dialog").getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
 }
 

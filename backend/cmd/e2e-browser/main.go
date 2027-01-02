@@ -25,8 +25,9 @@ const usageText = `e2e-browser: the API the browser tests run against.
 
 Starts a throwaway redis-server, the replay market-data-collector and, for two
 venues or more, arbitrage-worker, from the venues' recordings, and serves the
-real API handlers over them with one user in memory. Once the API answers it has
-written the user's sign-in to -session-file, which it removes when it stops.
+real API handlers over them with two users and a member of staff in memory, and
+the real admin API for that member beside them. Once the API answers it has
+written their sign-ins to -session-file, which it removes when it stops.
 
 Needs the binaries of "make e2e-public-build" and redis-server in PATH.
 
@@ -59,6 +60,7 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&cfg.Listen, "listen", "127.0.0.1:0", "address the API serves on; the app is built to forward /api to one address (GEMBO_API_URL)")
 	fs.StringVar(&webOrigins, "web-origin", "http://localhost:3000", "origin of the app under test, comma-separated for several: the API takes a session cookie only from these (issue #275)")
 	fs.StringVar(&cfg.RedisServer, "redis-server", "redis-server", "redis-server executable")
+	fs.StringVar(&cfg.ControlListen, "control-listen", "127.0.0.1:0", "address of the admin API and of a test's own switches (issue #396)")
 	fs.StringVar(&cfg.SessionFile, "session-file", "", "file to write the URL and the sign-in of the run to, once the API answers (required)")
 	if err := fs.Parse(args); err != nil {
 		return 2

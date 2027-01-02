@@ -46,9 +46,9 @@ run "an_operator_gets_the_tunnel_to_the_api_port_only" {
       m.role == "roles/iap.tunnelResourceAccessor" &&
       m.member == "user:${k}" &&
       length(m.condition) == 1 &&
-      m.condition[0].expression == "destination.port == 8080"
+      m.condition[0].expression == "destination.port == 8080 || destination.port == 8088"
     ])
-    error_message = "The tunnel must be limited to port 8080, the API's, so that SSH on port 22 is not an operator's."
+    error_message = "The tunnel must be limited to ports 8080 and 8088, the API's and the web app's, so that SSH on port 22 is not an operator's."
   }
 
   # On the VM, not on the project: the tunnel to any other machine is not theirs.

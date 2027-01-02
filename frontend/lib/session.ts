@@ -47,6 +47,10 @@ export interface SessionState {
   /** True while signed in and the last check of the session got no answer, so
    * what is on the screen cannot be said to belong to a session that stands. */
   unverified: boolean;
+  /** True when that check got no answer of Gembo's API at all. */
+  unreachable: boolean;
+  /** When the API last answered who is signed in, by the clock of this machine. */
+  answeredAt: number | null;
   /** Why the app is signed out, until the next sign-in. */
   ended: SessionEnd | null;
   /** The environment the API says it is, which the sign-in screen shows before
@@ -60,6 +64,8 @@ export const useSession = create<SessionState>()(() => ({
   status: "loading",
   session: null,
   unverified: false,
+  unreachable: false,
+  answeredAt: null,
   ended: null,
   environment: null,
   generation: 0,
@@ -105,6 +111,8 @@ function apply(next: { session: Session | null; ended?: SessionEnd | null }) {
     status: next.session ? "signed-in" : "signed-out",
     session: next.session,
     unverified: false,
+    unreachable: false,
+    answeredAt: next.session ? Date.now() : null,
     ended: next.session ? null : (next.ended ?? null),
     environment: next.session ? next.session.environment : prev.environment,
     generation: changed ? prev.generation + 1 : prev.generation,
@@ -146,20 +154,33 @@ async function drain(res: Response) {
 type Answer =
   | { kind: "session"; session: Session }
   | { kind: "none" } // 401: there is no session, or it ended
-  | { kind: "unavailable" }; // 503, or no answer: nothing is known
+  // 503, or no answer: nothing is known. answered says that Gembo's API gave the
+  // reply, and not that nothing did.
+  | { kind: "unavailable"; answered: boolean };
 
 async function ask(): Promise<Answer> {
   try {
     const res = await fetch(SESSION_URL, { cache: "no-store" });
-    if (!res.ok) {
+    if (res.status === 401) {
       await drain(res);
-      return { kind: res.status === 401 ? "none" : "unavailable" };
+      return { kind: "none" };
     }
+    if (!res.ok) return { kind: "unavailable", answered: await fromTheAPI(res) };
     const body = (await res.json()) as ApiResponse<Session | null>;
-    if (body.error || !body.data) return { kind: "unavailable" };
+    if (body.error || !body.data) return { kind: "unavailable", answered: true };
     return { kind: "session", session: body.data };
   } catch {
-    return { kind: "unavailable" };
+    return { kind: "unavailable", answered: false };
+  }
+}
+
+/** Whether a reply is the API's own: one of the app's server, which forwards to
+ * it, says nothing of it when the API is not there. */
+async function fromTheAPI(res: Response): Promise<boolean> {
+  try {
+    return Boolean(((await res.json()) as ApiResponse<unknown>).error?.code);
+  } catch {
+    return false;
   }
 }
 
@@ -181,7 +202,7 @@ export function refreshSession(): Promise<void> {
       if (state.status === "signed-out") return;
       apply({ session: null, ended: endOf(state.session) });
     } else if (state.status === "signed-in") {
-      useSession.setState({ unverified: true });
+      useSession.setState({ unverified: true, unreachable: !answer.answered });
     } else if (state.status === "loading") {
       useSession.setState({ status: "unavailable" });
     }
@@ -273,7 +294,7 @@ export function reportUnauthorized() {
 /** A request of the app was answered 503 by the session check: whether the
  * session stands is not known. */
 export function reportUnavailable() {
-  if (useSession.getState().status === "signed-in") useSession.setState({ unverified: true });
+  if (useSession.getState().status === "signed-in") useSession.setState({ unverified: true, unreachable: false });
 }
 
 // ---- keeping up ---------------------------------------------------------------

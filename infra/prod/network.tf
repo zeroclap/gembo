@@ -14,8 +14,10 @@
 locals {
   name = "gembo-prod"
 
-  # The port the API is published on, on the VM's internal address.
+  # The ports the API and the web app (issue #396) are published on, on the
+  # VM's internal address.
   api_port = 8080
+  web_port = 8088
 
   # Where IAP's TCP forwarding comes from.
   # https://cloud.google.com/iap/docs/using-tcp-forwarding
@@ -98,8 +100,8 @@ resource "google_compute_address" "api" {
 
 # ---- Firewall -----------------------------------------------------------------
 #
-# Ingress is denied unless a rule below allows it, and both rules allow the IAP
-# range only. Rules name the VM's service account and not a network tag, because
+# Ingress is denied unless a rule below allows it, and every such rule allows the
+# IAP range only. Rules name the VM's service account and not a network tag, because
 # a tag can be changed by anyone who can edit the instance.
 
 resource "google_compute_firewall" "deny_ingress" {
@@ -129,6 +131,24 @@ resource "google_compute_firewall" "api_from_iap" {
   allow {
     protocol = "tcp"
     ports    = [tostring(local.api_port)]
+  }
+}
+
+# The web app (issue #396), through IAP as the API is. It holds nothing of its
+# own: what it shows and does is the API's to decide.
+resource "google_compute_firewall" "web_from_iap" {
+  project   = var.project_id
+  name      = "${local.name}-web-from-iap"
+  network   = google_compute_network.prod.name
+  direction = "INGRESS"
+  priority  = 1000
+
+  source_ranges           = [local.iap_range]
+  target_service_accounts = [google_service_account.vm.email]
+
+  allow {
+    protocol = "tcp"
+    ports    = [tostring(local.web_port)]
   }
 }
 

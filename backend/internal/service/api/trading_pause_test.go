@@ -181,3 +181,33 @@ func TestAPauseThatCannotBeReadRefusesTheOpen(t *testing.T) {
 		t.Error("a position was made")
 	}
 }
+
+// The pause says how many of the user's positions hold contracts, which it
+// leaves open, and says nothing of it when that cannot be told (issue #396).
+func TestTradingPauseCountsTheOpenPositionsOfTheUserOnly(t *testing.T) {
+	h, ps := newGuardHandler(&fakeGuardStore{})
+	for id, p := range map[string]struct {
+		user   string
+		status domain.PositionStatus
+	}{
+		"open":      {"test-user-id", domain.PositionStatusOpen},
+		"partly":    {"test-user-id", domain.PositionStatusPartiallyOpen},
+		"closed":    {"test-user-id", domain.PositionStatusClosed},
+		"waiting":   {"test-user-id", domain.PositionStatusPending},
+		"another's": {"another-user", domain.PositionStatusOpen},
+	} {
+		ps.positions[id] = &domain.Position{ID: id, UserID: p.user, Status: p.status}
+	}
+	for _, method := range []string{"GET", "POST", "DELETE"} {
+		got := data[tradingPauseView](t, callGuard(h, method, "/v1/trading/pause", ""))
+		if got.OpenPositions == nil || *got.OpenPositions != 2 {
+			t.Errorf("%s: open positions %v, want 2", method, got.OpenPositions)
+		}
+	}
+
+	h.positionStore = nil
+	rec := callGuard(h, "GET", "/v1/trading/pause", "")
+	if got := data[tradingPauseView](t, rec); got.OpenPositions != nil || !strings.Contains(rec.Body.String(), `"open_positions":null`) {
+		t.Errorf("with no position store: %s", rec.Body.String())
+	}
+}

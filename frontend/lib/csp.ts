@@ -8,7 +8,8 @@
 //     and no third-party origin to load one from.
 //   - Nothing is loaded from another origin: not a script, a style, a font, an
 //     image, a frame or a connection. The API is reached through this origin's
-//     /api rewrite (next.config.ts), and the fonts are served by next/font.
+//     /api rewrite (next.config.ts), and the font is a file of the app
+//     (app/fonts).
 //   - A page cannot be framed, cannot submit a form elsewhere and cannot change
 //     its base URL.
 //

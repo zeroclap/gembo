@@ -47,7 +47,7 @@ variable "boot_disk_gb" {
 
 variable "operators" {
   description = <<-EOT
-    Google accounts (plain email addresses) that can open the tunnel to the API
+    Google accounts (plain email addresses) that can open the tunnels to the API and the web app
     and nothing else: see access.tf. The owner is not listed: the owner role
     already gives all of it, and SSH and start and stop with it.
   EOT

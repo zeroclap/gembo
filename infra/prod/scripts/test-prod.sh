@@ -112,6 +112,12 @@ echo 0 >"$work/ssh.status"
 GEMBO_PROD_PORT=8080 run '' tunnel
 check "the tunnel refuses port 8080" 'grep -q "other than 8080" "$work/out" && ! grep -q start-iap-tunnel "$work/calls"'
 
+run '' web-tunnel
+check "the web tunnel goes to the web app's port and ends on a loopback address" 'grep -q "start-iap-tunnel gembo-prod 8088" "$work/calls" && grep -q "local-host-port=127.0.0.1:18088" "$work/calls"'
+
+GEMBO_PROD_WEB_PORT=3000 run '' web-tunnel
+check "the web tunnel refuses port 3000" 'grep -q "other than 3000" "$work/out" && ! grep -q start-iap-tunnel "$work/calls"'
+
 : >"$work/calls"
 printf '' | WORK="$work" PATH="$work/bin:$PATH" GEMBO_PROD_PROJECT='' "$dir/prod.sh" status >"$work/out" 2>&1
 check "nothing runs without the project's ID" 'grep -q "GEMBO_PROD_PROJECT" "$work/out" && [ ! -s "$work/calls" ]'

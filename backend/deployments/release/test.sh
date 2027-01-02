@@ -1,12 +1,14 @@
 #!/bin/sh
 # Runs releases on this machine as the VM does (issue #76): builds them into a
 # local registry, deploys one, deploys a newer one with a new migration, rolls
-# back, fails a migration, backs the database up and restores it. Then the same
-# releases' public stack (issue #393), as its own VM does: deployed, reached
+# back, fails a migration, backs the database up and restores it. The web app is
+# reached through its edge as a browser reaches it through the tunnel (issue
+# #396), and is rolled back with the rest. Then the same releases' public stack
+# (issue #393), as its own VM does: deployed, reached
 # through its edge, deployed again and rolled back.
 #
 # Needs Docker with Compose, curl and openssl, and takes ports 5055, 18080 to
-# 18083 and 18443, and the subnet of the public stack.
+# 18084 and 18443, and the subnet of the public stack.
 # The stack runs in GEMBO_ENV=prod with random secrets, the order guard off and
 # a throwaway Postgres; the market data collector reads Gate's public API.
 # CI runs it (.github/workflows/release.yml).
@@ -121,6 +123,7 @@ NOTIFICATIONS_ENCRYPTION_KEY_BASE64=$(openssl rand -base64 32)
 BACKUP_BUCKET=test-backups
 GEMBO_API_PORT=18080
 GEMBO_ADMIN_API_PORT=18083
+GEMBO_WEB_PORT=18084
 EXCHANGES=gate
 ENV
 step "how build.sh pushes"
@@ -146,7 +149,34 @@ expect "the admin api without a token" "$(admin -o /dev/null -w '%{http_code}' -
 sleep 5
 expect "wallet-manager" "$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(current ps --quiet wallet-manager)")" "running 0"
 first_schema=$(sql 'SELECT version FROM schema_migrations')
-sql "INSERT INTO users (email, password_hash) VALUES ('restore@example.test', 'unused')" >/dev/null
+# The user who signs in to the web app below, and comes back from the backup.
+hash=$(docker run --rm caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 \
+	caddy hash-password --plaintext "$password")
+sql "INSERT INTO users (email, password_hash) VALUES ('restore@example.test', '$hash')" >/dev/null
+
+step "the web app of test-1, through its edge"
+web=http://127.0.0.1:18084
+# The address the tunnel gives the app on the machine of whoever opens it.
+origin=http://127.0.0.1:18088
+expect "the web app's image" "$(running_image web)" "$(released_image test-1 GEMBO_IMAGE_WEB)"
+page() { curl -fsS --max-time 10 --retry 15 --retry-delay 1 --retry-all-errors "$@"; }
+status_of() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
+page -D "$work/login.headers" -o /dev/null "$web/login"
+grep -qi "^content-security-policy:.*script-src 'self' 'nonce-" "$work/login.headers" || die "a page is served with no policy"
+expect "the gallery of components" "$(status_of "$web/gallery")" 404
+page "$web/api/v1/health" | grep -q '"environment":"prod"' || die "the edge does not reach the api"
+signin() { # the origin the browser says it is at
+	curl -s --max-time 30 -D "$work/signin.headers" -o "$work/signin.json" -w '%{http_code}' \
+		-H "Origin: $1" -H 'Content-Type: application/json' \
+		-d "{\"email\":\"restore@example.test\",\"password\":\"$password\"}" "$web/api/v1/auth/session"
+}
+expect "a sign-in from another site" "$(signin https://elsewhere.example.test)" 403
+expect "a sign-in at the tunnel's address" "$(signin "$origin")" 200
+cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \(__Host-gembo_session=[^;]*\).*/\1/p' "$work/signin.headers")
+[ -n "$cookie" ] || die "the sign-in set no session cookie"
+page -H "Cookie: $cookie" "$web/api/v1/auth/session" | grep -q 'restore@example.test' || die "the session is not kept"
+# The browser order switch is off in a release (issue #396).
+expect "an order from the browser" "$(status_of -X POST -H "Cookie: $cookie" -H "Origin: $origin" "$web/api/v1/positions")" 403
 
 step "build and deploy test-2, which brings a migration"
 cp -R "$backend" "$work/source-2"
@@ -159,6 +189,7 @@ expect "current" "$(linked current)" test-2
 expect "previous" "$(linked previous)" test-1
 expect "the schema version" "$(sql 'SELECT version FROM schema_migrations')" 900
 expect "the api's image" "$(running_image api)" "$(released_image test-2 GEMBO_IMAGE_API)"
+expect "the web app's image" "$(running_image web)" "$(released_image test-2 GEMBO_IMAGE_WEB)"
 
 step "roll back to test-1"
 "$vm/previous/deploy.sh" >"$work/rollback.log" 2>&1 || die "rollback failed: $(cat "$work/rollback.log")"
@@ -166,11 +197,13 @@ cat "$work/rollback.log"
 grep -q 'from a newer release' "$work/rollback.log" || die "the migration step did not say that the schema is newer"
 expect "current" "$(linked current)" test-1
 expect "previous" "$(linked previous)" test-2
-for service in api admin-api position-manager account-data-collector; do
+for service in api web admin-api position-manager account-data-collector; do
 	variable=GEMBO_IMAGE_$(echo "$service" | tr 'a-z-' 'A-Z_')
 	expect "the image of $service" "$(running_image "$service")" "$(released_image test-1 "$variable")"
 done
 expect "the schema version" "$(sql 'SELECT version FROM schema_migrations')" 900
+page -o /dev/null "$web/login" || die "the web app of test-1 does not answer after the rollback"
+page "$web/api/v1/health" >/dev/null || die "the edge does not reach the api after the rollback"
 
 step "a release whose migration fails"
 cp -R "$work/source-2" "$work/source-3"
@@ -256,4 +289,4 @@ expect "the public current" "$(basename "$(cd -P "$publicvm/current" && pwd)")" 
 expect "public-api's image" "$(docker inspect --format '{{.Config.Image}}' "$(public_current ps --quiet public-api)")" \
 	"$(sed -n 's/^GEMBO_IMAGE_PUBLIC_API=//p' "$publicvm/releases/test-1/images.env")"
 
-step "PASS: releases deploy, roll back from schema 900 to a build that stops at $first_schema, and restore; the public stack serves through its edge"
+step "PASS: releases deploy, roll back from schema 900 to a build that stops at $first_schema, and restore; the web app and the public stack serve through their edges"

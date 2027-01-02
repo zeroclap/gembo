@@ -1,0 +1,22 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+# The web app and the API it calls, on one origin (issue #396, part 4). Plain
+# HTTP: the only way to it is a tunnel to this host (compose.yml,
+# GEMBO_WEB_BIND), which carries it encrypted and ends at a loopback address on
+# the machine of whoever opens it.
+:8088 {
+	encode zstd gzip
+
+	# The API takes it from here: it holds the session, and judges the Origin.
+	handle_path /api/* {
+		reverse_proxy api:8080
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

@@ -9,7 +9,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { EnvironmentBadge } from "@/components/identity";
+import { EnvironmentTag } from "@/components/frame/env-tag";
 import { signOut, useSession } from "@/lib/session";
 
 /**
@@ -50,7 +50,7 @@ export function SessionSection() {
           <div className="flex items-center gap-2">
             <dt className="w-24 shrink-0 text-muted-foreground">Environment</dt>
             <dd>
-              <EnvironmentBadge env={session.environment} />
+              <EnvironmentTag env={session.environment} />
             </dd>
           </div>
           <div className="flex items-center gap-2">
@@ -72,8 +72,7 @@ export function SessionSection() {
         )}
 
         {confirming ? (
-          // Asked inline: a dialog of the UI kit injects a style without the
-          // nonce of the request, which the Content Security Policy refuses.
+          // Asked inline, beside the button that asks it.
           <div role="alertdialog" aria-label="Sign out everywhere" className="flex flex-col gap-2 rounded-md border p-3">
             <p className="text-xs font-medium">Sign out everywhere?</p>
             <p className="text-xs text-muted-foreground">

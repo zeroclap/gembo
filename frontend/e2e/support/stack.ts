@@ -34,6 +34,10 @@ export interface Session {
   email: string;
   password: string;
   second: Account;
+  /** The admin API of the run and its switches, and the member of staff who
+   * halts the platform with it. */
+  control_url: string;
+  staff: Account;
   environment: "dev" | "ci" | "prod";
   exchanges: string[];
 }

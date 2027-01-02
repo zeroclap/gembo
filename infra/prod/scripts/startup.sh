@@ -135,6 +135,10 @@ render_env() {
 		printf "BACKUP_BUCKET='%s'\n" "$(attr gembo-backup-bucket)"
 		printf "GEMBO_API_BIND='%s'\n" "$(attr gembo-api-bind)"
 		printf "GEMBO_API_PORT='%s'\n" "$(attr gembo-api-port)"
+		# The web app is published where the API is: on the internal address,
+		# which only the tunnel reaches (issue #396).
+		printf "GEMBO_WEB_BIND='%s'\n" "$(attr gembo-api-bind)"
+		printf "GEMBO_WEB_PORT='%s'\n" "$(attr gembo-web-port)"
 		exchanges=$(attr gembo-exchanges)
 		[ -z "$exchanges" ] || printf "EXCHANGES='%s'\n" "$exchanges"
 	} >>"$block"

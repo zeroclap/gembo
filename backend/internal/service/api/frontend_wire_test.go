@@ -119,6 +119,12 @@ func defaultWirePairs() wirePairs {
 			"Permission":         reflect.TypeFor[permission](),
 			"SessionPermissions": reflect.TypeFor[sessionPermissions](),
 			"Health":             reflect.TypeFor[healthView](),
+			// What the bar and bands of every signed-in page read (issue #396): the
+			// platform's halt and the user's own pause.
+			"OrderGuardState": reflect.TypeFor[orderGuardState](),
+			"KillSwitch":      reflect.TypeFor[domain.KillSwitch](),
+			"HaltNotice":      reflect.TypeFor[domain.HaltNotice](),
+			"TradingPause":    reflect.TypeFor[tradingPauseView](),
 			// GET /v1/account serves the user itself.
 			"Account": reflect.TypeFor[domain.User](),
 			"Balance": reflect.TypeFor[domain.Balance](),
@@ -143,6 +149,9 @@ func defaultWirePairs() wirePairs {
 			}},
 			"FundingTimingUnknown": {domainType: "FundingTimingUnknown", values: []string{
 				string(domain.FundingTimingNoRate), string(domain.FundingTimingNoInterval), string(domain.FundingTimingNoTime),
+			}},
+			"HaltKind": {domainType: "HaltKind", values: []string{
+				string(domain.HaltMaintenance), string(domain.HaltIncident),
 			}},
 			"FundingEntryAdvice": {domainType: "FundingEntryAdvice", values: []string{
 				string(domain.FundingEnterNow), string(domain.FundingEnterWait), string(domain.FundingEntryPays),

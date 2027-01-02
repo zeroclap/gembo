@@ -17,7 +17,7 @@ world() {
 	cat >"$FAKE_GCP" <<JSON
 {"project": "test-project",
  "attributes": {
-   "gembo-api-bind": "10.10.0.5", "gembo-api-port": "8080",
+   "gembo-api-bind": "10.10.0.5", "gembo-api-port": "8080", "gembo-web-port": "8088",
    "gembo-backup-bucket": "test-backups", "gembo-exchanges": "bybit,binance,okx",
    "gembo-initial-release": "${release-v0.1.0}",
    "gembo-secret-database-url": "gembo-database-url",
@@ -74,6 +74,7 @@ expected=$(printf "DATABASE_URL='%s'" "$database_url")
 check "the database URL is single-quoted, its dollars as they are" 'grep -qxF -- "$expected" "$GEMBO_ENV_FILE"'
 check "the keys and secrets are written" 'grep -qxF "AUTH_JWT_SECRET='"'$jwt'"'" "$GEMBO_ENV_FILE" && grep -qxF "AUTH_ADMIN_JWT_SECRET='"'$admin_jwt'"'" "$GEMBO_ENV_FILE" && grep -qxF "CREDENTIALS_ENCRYPTION_KEY_BASE64='"'$key'"'" "$GEMBO_ENV_FILE" && grep -qxF "NOTIFICATIONS_ENCRYPTION_KEY_BASE64='"'$notify_key'"'" "$GEMBO_ENV_FILE"'
 check "the bucket, bind address and venues are written" 'grep -qxF "BACKUP_BUCKET='"'test-backups'"'" "$GEMBO_ENV_FILE" && grep -qxF "GEMBO_API_BIND='"'10.10.0.5'"'" "$GEMBO_ENV_FILE" && grep -qxF "EXCHANGES='"'bybit,binance,okx'"'" "$GEMBO_ENV_FILE"'
+check "the web app's address and port are written" 'grep -qxF "GEMBO_WEB_BIND='"'10.10.0.5'"'" "$GEMBO_ENV_FILE" && grep -qxF "GEMBO_WEB_PORT='"'8088'"'" "$GEMBO_ENV_FILE"'
 check "only root can read it" '[ "$(stat -c %a "$GEMBO_ENV_FILE")" = 600 ]'
 check "the order guard is not written" '! grep -q ORDER_GUARD "$GEMBO_ENV_FILE"'
 check "the transfer keys, which have no value, are left out and said so" '! grep -q TRANSFER_ "$GEMBO_ENV_FILE" && grep -q "TRANSFER_KEYS_PRIVATE_KEY_BASE64 is left unset" /tmp/out'

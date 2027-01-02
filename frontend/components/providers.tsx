@@ -1,6 +1,7 @@
 "use client";
 
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { setNonce } from "get-nonce";
 import { ThemeProvider } from "next-themes";
 import { useEffect, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -35,6 +36,11 @@ function SessionBridge() {
 }
 
 export function Providers({ children, nonce }: { children: React.ReactNode; nonce?: string }) {
+  // A dialog of the UI kit adds a style element to lock the page's scroll. This
+  // gives it the nonce of the request, which the Content Security Policy asks of
+  // every style (lib/csp.ts).
+  if (nonce && typeof document !== "undefined") setNonce(nonce);
+
   const [queryClient] = useState(
     () =>
       new QueryClient({
