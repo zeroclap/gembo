@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { readSession } from "./support/stack";
-import { envelope, signInAs } from "./support/session";
+import { envelope, signInAs, openAccountPage } from "./support/session";
 import { watchPage } from "./support/watch";
 
 test("adds, edits, defaults, rotates and removes exchange credentials", async ({ page }) => {
   const watch = await watchPage(page, [/^400 POST .*\/credentials$/]);
   await signInAs(page, readSession());
-  await page.getByRole("link", { name: "Account", exact: true }).first().click();
+  await openAccountPage(page);
 
   const firstKey = "replay-only-key-1001";
   const firstSecret = "replay-only-secret";
@@ -83,7 +83,7 @@ for (const venue of ["Aster", "Hyperliquid"]) {
   test(`adds the account of ${venue} by its two wallets`, async ({ page }) => {
     const watch = await watchPage(page, [/^400 POST .*\/credentials$/]);
     await signInAs(page, readSession());
-    await page.getByRole("link", { name: "Account", exact: true }).first().click();
+    await openAccountPage(page);
     const region = page.getByRole("region", { name: venue });
     await region.getByRole("button", { name: `Add ${venue} credential` }).click();
     const dialog = page.getByRole("dialog");
@@ -112,7 +112,7 @@ for (const venue of ["Aster", "Hyperliquid"]) {
 test("rechecks a removal whose response was lost", async ({ page }) => {
   const watch = await watchPage(page, [/^502 DELETE .*\/credentials\//, /^503 GET .*\/credentials$/]);
   await signInAs(page, readSession().second);
-  await page.getByRole("link", { name: "Account", exact: true }).first().click();
+  await openAccountPage(page);
   await page.getByRole("button", { name: "Add Binance credential" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Title").fill("Lost response account");
@@ -133,8 +133,8 @@ test("rechecks a removal whose response was lost", async ({ page }) => {
   await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Removal status unknown" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove Lost response account" })).toBeDisabled();
-  await page.getByRole("link", { name: "Arbitrage", exact: true }).first().click();
-  await page.getByRole("link", { name: "Account", exact: true }).first().click();
+  await page.getByRole("link", { name: "Trade", exact: true }).first().click();
+  await openAccountPage(page);
   await expect(page.getByRole("alert").filter({ hasText: "Removal status unknown" })).toBeVisible();
 
   await page.route("**/api/v1/account/credentials", (route) =>

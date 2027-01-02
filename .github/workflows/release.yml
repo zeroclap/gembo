@@ -1,7 +1,7 @@
 name: Release
 
-# A release is the image of every service, pushed to GitHub's registry, and one
-# more image that holds the compose file and the digest of each of them
+# A release is the image of every service and of the web app, pushed to GitHub's
+# registry, and one more image that holds the compose file and the digest of each of them
 # (backend/deployments/release, issue #76). A merge to main releases
 # main-<commit>; a tag v* releases the tag. The VM pulls a release by name.
 #
@@ -22,6 +22,15 @@ on:
       - "backend/cmd/migrate/**"
       - "backend/internal/store/postgres/**"
       - "backend/.dockerignore"
+      # What the web app's image is made from (issue #396). The app itself is
+      # checked by CI's frontend jobs.
+      - "frontend/Dockerfile"
+      - "frontend/.dockerignore"
+      - "frontend/.npmrc"
+      - "frontend/.nvmrc"
+      - "frontend/next.config.ts"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
       - ".github/workflows/release.yml"
 
 # A newer commit replaces a pull request's run. Every push keeps its own, so

@@ -18,7 +18,7 @@ test("the app loads and an operator signs in", async ({ page }) => {
   // The app takes an operator who is not signed in to the sign-in.
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByRole("heading", { name: "Gembo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
   await page.getByLabel("Email").fill(session.email);
   await page.getByLabel("Password").fill(session.password);
@@ -27,7 +27,7 @@ test("the app loads and an operator signs in", async ({ page }) => {
   // Signed in: the app moves to the dashboard and shows its navigation, and not
   // the form.
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole("link", { name: "Arbitrage" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Trade", exact: true })).toBeVisible();
   await expect(page.getByLabel("Password")).toHaveCount(0);
 
   // The API accepts the session the browser holds, on a route that needs one.

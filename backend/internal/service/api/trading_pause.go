@@ -13,6 +13,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/zeroclap/gembo/internal/domain"
 )
 
 const (
@@ -64,6 +66,27 @@ type tradingPauseView struct {
 	// WaitingEntries their entries by rules that have not ended or expired.
 	WaitingTrades  int `json:"waiting_trades"`
 	WaitingEntries int `json:"waiting_entries"`
+	// OpenPositions are the positions of theirs that hold contracts, which a
+	// pause leaves open; null when they cannot be counted.
+	OpenPositions *int `json:"open_positions"`
+}
+
+// openPositions counts the user's positions that hold contracts, or nil when
+// that cannot be told. It says nothing about what may be opened or closed.
+func (h *Handler) openPositions(ctx context.Context, userID string) *int {
+	if h.positionStore == nil {
+		return nil
+	}
+	held, err := h.positionStore.ListPositions(ctx, domain.PositionFilter{
+		UserID: userID,
+		Status: []domain.PositionStatus{domain.PositionStatusOpen, domain.PositionStatusPartiallyOpen},
+	})
+	if err != nil {
+		slog.Warn("count open positions", "user_id", userID, "error", err)
+		return nil
+	}
+	n := len(held)
+	return &n
 }
 
 func (h *Handler) handleGetTradingPause(w http.ResponseWriter, r *http.Request) {
@@ -117,5 +140,8 @@ func (h *Handler) changeTradingPause(w http.ResponseWriter, r *http.Request, don
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	writeOK(w, tradingPauseView{PausedAt: at, WaitingTrades: waiting.Trades, WaitingEntries: waiting.Entries})
+	writeOK(w, tradingPauseView{
+		PausedAt: at, WaitingTrades: waiting.Trades, WaitingEntries: waiting.Entries,
+		OpenPositions: h.openPositions(ctx, au.ID),
+	})
 }

@@ -210,6 +210,14 @@ var browserCoveredRoutes = map[string]browserEntry{
 	"GET /v1/exchanges/{exchange}/balances": {Screen: "/dashboard", Test: "e2e/account-workflows.spec.ts"},
 	"GET /v1/positions/{id}":                {Screen: "/positions/{id}", Test: "e2e/detail-links.spec.ts"},
 	"GET /v1/deals/{id}":                    {Screen: "/deals/{id}", Test: "e2e/detail-links.spec.ts"},
+
+	// #396, part 3: on every signed-in page, the platform's halt as users are
+	// told it and the user's own pause. The guard's settings and caps have no
+	// screen yet: they are #279's.
+	"GET /v1/order-guard":      {Screen: "/dashboard", Test: "e2e/trading-pause.spec.ts"},
+	"GET /v1/trading/pause":    {Screen: "/dashboard", Test: "e2e/trading-pause.spec.ts"},
+	"POST /v1/trading/pause":   {Screen: "/dashboard", Test: "e2e/trading-pause.spec.ts"},
+	"DELETE /v1/trading/pause": {Screen: "/dashboard", Test: "e2e/trading-pause.spec.ts"},
 }
 
 // browserPendingRoutes are the routes that have no browser entry point yet, each
@@ -237,7 +245,6 @@ var browserPendingRoutes = map[string]int{
 	"GET /v1/positions":              279,
 	"GET /v1/positions/{id}/orders":  279,
 	"GET /v1/positions/{id}/funding": 279,
-	"GET /v1/order-guard":            279,
 
 	// Task 9, #280: the evaluation ticket.
 	"POST /v1/arbitrage/funding/simulate": 280,
@@ -267,11 +274,6 @@ var browserPendingRoutes = map[string]int{
 	"DELETE /v1/positions/{id}":               282,
 	// Flush shows the returned deletion count and the data's recovery.
 	"DELETE /v1/flush": 282,
-
-	// A user's pause of their own trading: its controls are part 4 of #398.
-	"GET /v1/trading/pause":    398,
-	"POST /v1/trading/pause":   398,
-	"DELETE /v1/trading/pause": 398,
 
 	// Task 12, #283: deals, P&L and reconciliation views.
 	"GET /v1/deals":                         283,

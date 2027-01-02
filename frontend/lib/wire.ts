@@ -560,6 +560,39 @@ export interface Session {
   permissions: SessionPermissions;
 }
 
+/** Why the platform is halted. */
+export type HaltKind = "maintenance" | "incident";
+
+/** The order guard's kill switch: whether the platform is halted. */
+export interface KillSwitch {
+  halted: boolean;
+}
+
+/** What every user is told of a halt: never staff's note or who. */
+export interface HaltNotice {
+  kind: HaltKind;
+  message: string;
+  since: string;
+  expected_back: string | null;
+}
+
+/** GET /v1/order-guard: what the pages read of it. */
+export interface OrderGuardState {
+  kill_switch: KillSwitch;
+  /** Null while trading is on. */
+  halt: HaltNotice | null;
+}
+
+/** GET, POST and DELETE /v1/trading/pause: the user's own pause. */
+export interface TradingPause {
+  paused_at: string | null;
+  /** What can open by itself once the pause is over. */
+  waiting_trades: number;
+  waiting_entries: number;
+  /** Null when they cannot be counted. */
+  open_positions: number | null;
+}
+
 /** GET /v1/account. */
 export interface Account {
   email: string;

@@ -3,7 +3,7 @@
 # These are not `gembo` commands (decision 6 in #158), and none of them applies
 # or destroys anything. scripts/prod.sh has what each does.
 
-.PHONY: up down status tunnel reconfigure startup-log scan test test-startup
+.PHONY: up down status tunnel web-tunnel reconfigure startup-log scan test test-startup
 
 # The owner's: start the VM and wait until the API answers; check, back up and
 # stop it; see it; run its startup script again; read its log; scan it.
@@ -13,6 +13,10 @@ up down status reconfigure startup-log scan:
 # Any operator's: open the tunnel to the API, on a local port other than 8080.
 tunnel:
 	@./scripts/prod.sh tunnel
+
+# Any operator's: open the tunnel to the web app, at 127.0.0.1:18088.
+web-tunnel:
+	@./scripts/prod.sh web-tunnel
 
 # Offline: the provider is mocked, and prod.sh is run against stand-ins.
 test:

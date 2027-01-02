@@ -17,11 +17,16 @@
 //   - One user to sign in as, in a UserStore in memory (users.go), because the
 //     stack has no Postgres. Its password is made for the run and handed to the
 //     tests through a file, never printed.
+//   - The order guard's halt and pauses of the fake world of
+//     internal/e2eprivate, served by the real routes of the private API, and the
+//     real admin API for a member of staff to halt with (guard.go, issue #396).
 //
 // What is not there, so that nothing a test does can send an order: no venue
 // credential for a real venue, no account-data-collector and no
 // position-manager. Synthetic balances and the read-only position and deal
-// records let the browser test account workflows and follow detail links.
+// records let the browser test account workflows and follow detail links. A
+// test can switch the browser order switch on to end its own pause, which sends
+// nothing either: no position store takes an open.
 package e2ebrowser
 
 import (
@@ -82,6 +87,9 @@ type Config struct {
 	// is built to forward /api to one address (GEMBO_API_URL), so a run for it
 	// names the same.
 	Listen string
+	// ControlListen is the address of the admin API and of a test's own
+	// switches, 127.0.0.1:0 when empty.
+	ControlListen string
 	// WebOrigins are the origins of the app under test, which the API accepts a
 	// session cookie from (issue #275). With none, nobody can sign in.
 	WebOrigins []string
@@ -110,6 +118,10 @@ type Session struct {
 	// Second is another user of the run, for a test of what one user never
 	// receives of another's (issue #275).
 	Second Account `json:"second"`
+	// ControlURL is the origin of the admin API and of the run's switches, and
+	// Staff is who halts the platform through it.
+	ControlURL string  `json:"control_url"`
+	Staff      Account `json:"staff"`
 	// Environment is what the API says it is.
 	Environment config.Env `json:"environment"`
 	// Exchanges are the venues whose recording is being replayed.
@@ -191,11 +203,22 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	staffPassword, err := randomToken(18)
+	if err != nil {
+		return err
+	}
+	adminSecret, err := randomToken(32)
+	if err != nil {
+		return err
+	}
 	users := NewUsers()
 	if err := seedOperator(ctx, users, OperatorEmail, password); err != nil {
 		return err
 	}
 	if err := seedOperator(ctx, users, SecondEmail, secondPassword); err != nil {
+		return err
+	}
+	if err := seedStaff(ctx, users, StaffEmail, staffPassword); err != nil {
 		return err
 	}
 
@@ -230,6 +253,13 @@ func Run(ctx context.Context, cfg Config) error {
 	ordinary := serviceapi.NewHandler(registry, st, options...)
 	mux.Handle("GET /v1/deals/report", ordinary)
 	mux.Handle("/", ordinary)
+	guard := e2eprivate.NewGuardRecords(operator.ID)
+	trading := newSwitchable(func(extra ...serviceapi.HandlerOption) http.Handler {
+		return serviceapi.NewHandler(registry, st, append(slices.Clone(options), extra...)...)
+	}, guard)
+	for _, route := range guardRoutes {
+		mux.Handle(route, trading)
+	}
 
 	listen := cfg.Listen
 	if listen == "" {
@@ -239,11 +269,23 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("e2e browser listen: %w", err)
 	}
+	served := make(chan error, 2)
+	ctl, err := startControl(cfg.ControlListen, users, guard, st, st, adminSecret, trading, served)
+	if err != nil {
+		_ = ln.Close()
+		return err
+	}
+	defer func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ctl.stop(shutdown)
+	}()
 	// Written before the API answers its first request, so that whoever waits
 	// for it to answer finds the session there.
 	session := Session{
 		URL: "http://" + ln.Addr().String(), Email: OperatorEmail, Password: password,
-		Second:      Account{Email: SecondEmail, Password: secondPassword},
+		Second:     Account{Email: SecondEmail, Password: secondPassword},
+		ControlURL: ctl.url, Staff: Account{Email: StaffEmail, Password: staffPassword},
 		Environment: Environment, Exchanges: ids,
 	}
 	if err := writeSession(cfg.SessionFile, session); err != nil {
@@ -253,7 +295,6 @@ func Run(ctx context.Context, cfg Config) error {
 	defer func() { _ = os.Remove(cfg.SessionFile) }()
 
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	logf("serving the API at %s as %s", session.URL, OperatorEmail)
 
@@ -324,13 +365,24 @@ func firstMissing(ctx context.Context, st store.Store, ids []string) string {
 }
 
 func seedOperator(ctx context.Context, users *Users, email, password string) error {
+	// Not staff: the user a browser test signs in as holds no right that the
+	// operator of a real stack has to give by hand.
+	return seedUser(ctx, users, &domain.User{Email: email}, password)
+}
+
+// seedStaff is who halts the platform through the admin API, and signs in to no
+// screen.
+func seedStaff(ctx context.Context, users *Users, email, password string) error {
+	return seedUser(ctx, users, &domain.User{Email: email, IsStaff: true}, password)
+}
+
+func seedUser(ctx context.Context, users *Users, user *domain.User, password string) error {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	if err != nil {
 		return fmt.Errorf("e2e browser hash password: %w", err)
 	}
-	// Not staff: the user a browser test signs in as holds no right that the
-	// operator of a real stack has to give by hand.
-	return users.CreateUser(ctx, &domain.User{Email: email, PasswordHash: string(hash)})
+	user.PasswordHash = string(hash)
+	return users.CreateUser(ctx, user)
 }
 
 // seedBalances gives the operator two separate readings at one venue and a

@@ -1,17 +1,12 @@
 "use client";
 
-import { useCallback, useState, useSyncExternalStore } from "react";
-import { useTheme } from "next-themes";
+import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
-import { Plus, X, TrendingUp, Sun, Moon, RefreshCw } from "lucide-react";
+import { Plus, X, TrendingUp, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ExchangeBadge } from "@/components/arbitrage/shared";
 import type { ArbitrageWorkspace } from "@/hooks/use-arbitrage-workspaces";
-
-const emptySubscribe = () => () => {};
-const getTrue = () => true;
-const getFalse = () => false;
 
 // ---------------------------------------------------------------------------
 // WorkspaceNav — workspace switcher, vertical (sidebar) or horizontal (top bar)
@@ -45,9 +40,7 @@ export function WorkspaceNav({
     [onClose]
   );
 
-  const { theme, setTheme } = useTheme();
   const queryClient = useQueryClient();
-  const mounted = useSyncExternalStore(emptySubscribe, getTrue, getFalse);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const isHorizontal = orientation === "horizontal";
@@ -105,21 +98,6 @@ export function WorkspaceNav({
               className={cn("h-3.5 w-3.5", isRefreshing && "animate-spin")}
             />
           </Button>
-          {mounted && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              aria-label="Toggle theme"
-            >
-              {theme === "dark" ? (
-                <Sun className="h-3.5 w-3.5" />
-              ) : (
-                <Moon className="h-3.5 w-3.5" />
-              )}
-            </Button>
-          )}
         </div>
       </nav>
     );
