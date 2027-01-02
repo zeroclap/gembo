@@ -46,6 +46,13 @@ type authFixture struct {
 // puts for a route's parameter.
 const pendingRoute = "/v1/positions/x"
 
+// holdPending puts the position pendingRoute deletes there, or back.
+func (f *authFixture) holdPending() {
+	f.positions.mu.Lock()
+	defer f.positions.mu.Unlock()
+	f.positions.positions["x"] = &domain.Position{ID: "x", UserID: "operator-1", Symbol: sizedBTC, Status: domain.PositionStatusPending}
+}
+
 // deleted says whether the write these tests try ran.
 func (f *authFixture) deleted() bool {
 	f.positions.mu.Lock()
@@ -84,7 +91,6 @@ func newAuthFixture(t *testing.T) *authFixture {
 	t.Helper()
 	gs := &fakeGuardStore{}
 	h, ps := newGuardHandler(gs)
-	ps.positions["x"] = &domain.Position{ID: "x", UserID: "operator-1", Symbol: sizedBTC, Status: domain.PositionStatusPending}
 	hash, err := bcrypt.GenerateFromPassword([]byte(authTestPassword), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +107,9 @@ func newAuthFixture(t *testing.T) *authFixture {
 	}
 	spy := &spyUsers{UserStore: users}
 	h.userStore = spy
-	return &authFixture{h: h, guard: gs, deny: deny, users: users, spy: spy, positions: ps}
+	f := &authFixture{h: h, guard: gs, deny: deny, users: users, spy: spy, positions: ps}
+	f.holdPending()
+	return f
 }
 
 // do sends a request with the token, or none when token is empty.
@@ -494,7 +502,7 @@ func TestADeletedUsersTokenIsRefusedOnEveryAuthenticatedRoute(t *testing.T) {
 	if rec := f.do(http.MethodDelete, pendingRoute, token, ""); rec.Code != http.StatusNoContent || !f.deleted() {
 		t.Fatalf("a write before the deletion: status = %d: %s", rec.Code, rec.Body.String())
 	}
-	f.positions.positions["x"] = &domain.Position{ID: "x", UserID: "operator-1", Symbol: sizedBTC, Status: domain.PositionStatusPending}
+	f.holdPending()
 
 	delete(f.users.usersByID, "operator-1")
 	delete(f.users.usersByEmail, authTestEmail)

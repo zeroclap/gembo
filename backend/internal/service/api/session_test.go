@@ -297,6 +297,10 @@ func TestASessionIsHeldToTheOriginOnEveryRoute(t *testing.T) {
 				}
 			}
 
+			if f.deleted() {
+				t.Error("a refused request deleted a position")
+			}
+
 			// A bearer token carries no ambient authority: no page can make a
 			// browser add one, so its origin is not what decides.
 			req := httptest.NewRequest(r.method, r.path, strings.NewReader(`{"reason":"must not happen"}`))
@@ -307,10 +311,11 @@ func TestASessionIsHeldToTheOriginOnEveryRoute(t *testing.T) {
 			if bearer.Code == http.StatusForbidden && strings.Contains(bearer.Body.String(), "origin_refused") {
 				t.Errorf("a bearer token was held to an origin: %s", bearer.Body.String())
 			}
+			// That request may run: it does unless its token was issued in the
+			// second of a logout everywhere. The position it may have deleted is
+			// put back for the routes after this one.
+			f.holdPending()
 		})
-	}
-	if f.deleted() {
-		t.Error("a refused request deleted a position")
 	}
 }
 
